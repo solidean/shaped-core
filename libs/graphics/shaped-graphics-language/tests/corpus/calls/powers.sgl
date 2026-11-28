@@ -1,0 +1,42 @@
+// `pow` of a constant integer exponent from 0 to 256 is a chain of multiplications on every target (EMIT-294)
+// so a power of two is exact, as a product of exact factors is
+
+test pow(2.0, 10.0) == 1024.0
+test pow(2.0, 10) == 1024.0
+test pow(3.0, 2.0) == 9.0 and pow(3.0, 3) == 27.0
+test pow(1.5, 2.0) == 2.25
+
+// it holds however the exponent is spelled: an operator over literals, a const, an argument an inlined call bound
+const three = 0.5 + 2.5
+
+fun cube_of(x: float, n: float) => pow(x, n)
+
+test pow(2.0, 1 + 2) == 8.0 and pow(2.0, 0.5 + 2.5) == 8.0 and pow(2.0, three) == 8.0
+test cube_of(2.0, 3.0) == 8.0
+
+// 0 is 1 and 1 is the base itself, at both ends of the range too
+test pow(7.0, 0.0) == 1.0 and pow(7.0, 1.0) == 7.0
+test pow(2.0, 127.0) == 170141183460469231731687303715884105728.0
+test pow(1.0, 128.0) == 1.0 and pow(1.0, 255.0) == 1.0 and pow(1.0, 256.0) == 1.0
+
+// a vector is componentwise, each lane the same chain
+test pow(float3(1.0, 2.0, 3.0), float3(2.0)) == float3(1.0, 4.0, 9.0)
+test pow(half2(2.0, 4.0), half2(3.0)) == half2(8.0, 64.0)
+
+// a power that is no such integer is still the transcendental, within its tolerance
+fun close(a: float, b: float) => nearly_equal(a, b, within = 0.000001)
+
+test close(pow(4.0, 0.5), 2.0) and close(pow(8.0, 1.0 / 3.0), 2.0)
+
+// a negative base still has no value whatever the exponent (EVAL-87), a constant one included
+@expect(error = "constant-without-value")
+test pow(-2.0, 3.0) == -8.0
+
+binding work:
+    values: mut buffer[float4]
+
+@compute(64) fun powers_cs(@thread_id id: int3){work}:
+    let v = work.values[id.x]
+    let low = pow(v.x, 0.0) + pow(v.x, 1.0) + pow(v.y, 2.0) + pow(v.z, 3) + pow(v.w, 1 + 2) + pow(v.x, 0.5 + 2.5)
+    let high = pow(v.y, 128.0) + pow(v.z, 255.0) + pow(v.w, three) + cube_of(v.x, 256.0)
+    work.values[id.x] = pow(v, float4(3.0)) + float4(low, high, 0.0, 0.0)
