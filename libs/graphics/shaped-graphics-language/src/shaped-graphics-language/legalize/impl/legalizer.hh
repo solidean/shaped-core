@@ -70,6 +70,13 @@ void expand_print(flat_builder& out,
 /// store one assignment per element under its test; `body` as it is where there is none.
 [[nodiscard]] stmt_list lower_selected_arrays(flat_builder& out, stmt_list const& body);
 
+/// LEGAL-74, right after G1: whether `e` holds a `pow` whose exponent is a constant integer 0 to 256 (EMIT-294).
+[[nodiscard]] bool has_constant_powers(checked_module const& m, flat_entry_point const& e);
+
+/// LEGAL-74: each such `pow` of `out.e` as a block that binds its base and leaves with a chain of multiplications,
+/// rewritten in place; `body` as it is.
+[[nodiscard]] stmt_list lower_constant_powers(flat_builder& out, stmt_list const& body);
+
 /// What ends the invocation of the entry point's stage where an `assert` failed or a guard tripped, appended to `into`.
 /// A stage that returns nothing returns, a pixel stage discards, and a stage with a result returns one that culls what
 /// it is part of; nothing for a stage it does not know how to end.

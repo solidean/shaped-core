@@ -435,6 +435,14 @@ binding affine:
   A half is tested as the float it widens to, which keeps a NaN and an infinity exactly, since WGSL bitcasts no lone `f16`.
   WGSL writes a reinterpretation as `bitcast<T>`, MSL as `as_type<T>` and HLSL as `asuint`, `asint` or `asfloat`.
   MSL's `first_bit_*` and HLSL's packing functions are helpers the text declares (EMIT-102).
+* **EMIT-294** `pow(x, y)` whose `y` is a constant exact integer `n` from 0 to 256, both included, is a chain of multiplications ([why](why/emitting.md#emit-294)).
+  That holds on every target and both native routes, and none of them writes a `pow` for it.
+  It holds however `y` is spelled: `3`, `3.0`, `1 + 2`, `0.5 + 2.5`, a `const`, or an argument an inlined call bound to a constant.
+  A vector `y` qualifies where every lane is the same `n`, and its chain multiplies whole vectors.
+  The chain squares and multiplies from the top bit of `n` down: `x * x`, `(x * x) * x`, each longer square bound to a `let`, so `n` below 256 takes at most 14 multiplications and 256 takes 8.
+  `n` of 0 is 1 and `n` of 1 is `x`, whose operand is still evaluated once.
+  Above 256, or for a `y` that is no such integer, which a target computes is unspecified, its own `pow` or a chain.
+  The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87), and a profile's guard tests it ahead of the chain (LEGAL-65).
 * **EMIT-127** A stage input is a parameter of the target's entry point, handed over as the target's own type, and converted to SGL's where the body reads it.
   HLSL marks it with a semantic (`SV_VertexID`, `SV_DispatchThreadID`, …), WGSL with `@builtin(…)` and MSL with an attribute (`[[vertex_id]]`, …).
   One the body never reads stays a parameter, and has no line converting it.

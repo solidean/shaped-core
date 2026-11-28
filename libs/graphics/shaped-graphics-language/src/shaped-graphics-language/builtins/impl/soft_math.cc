@@ -128,6 +128,31 @@ f64 impl::soft_floor(f64 x)
     return t > x ? t - 1.0 : t;
 }
 
+i32 impl::multiplied_exponent(f64 y)
+{
+    if (!(y >= 0.0 && y <= f64(k_max_multiplied_exponent)) || soft_floor(y) != y)
+        return -1;
+    return i32(y);
+}
+
+f32 impl::multiplied_power(f32 x, i32 n, bool is_half)
+{
+    auto const rounded = [&](f32 v) { return is_half ? float_of_half_bits(half_bits_of(v)) : v; };
+    if (n <= 0)
+        return 1.0f;
+    auto top = 0;
+    while ((n >> (top + 1)) != 0)
+        ++top;
+    auto r = x;
+    for (auto bit = top - 1; bit >= 0; --bit)
+    {
+        r = rounded(r * r);
+        if (((n >> bit) & 1) != 0)
+            r = rounded(r * x);
+    }
+    return r;
+}
+
 f64 impl::soft_round(f64 x)
 {
     if (!(absolute(x) < k_integral))

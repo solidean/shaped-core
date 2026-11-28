@@ -85,8 +85,12 @@ f64 sign_of(f64 x)
 {
     return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0;
 }
+// the chain every target computes for a constant exponent, and so for any exponent that is such an integer
+template <bool IsHalf>
 f64 pow_of(f64 x, f64 y)
 {
+    if (auto const n = multiplied_exponent(y); n >= 0)
+        return f64(multiplied_power(f32(x), n, IsHalf));
     if (x == 0.0)
         return 0.0;
     return soft_exp(y * soft_log(x));
@@ -810,7 +814,8 @@ void sgl::builtins::register_math(registry& r)
             nullptr, false, "/// -1, 0 or 1, by the sign of each component.");
         add(r, cc::format("@pure fun atan2(y: {0}, x: {0}) -> {0}", t), binary<soft_atan2>, {}, atan2_undefined, false,
             "/// The angle of (x, y), in -pi to pi; `y` comes first, as in every target.");
-        add(r, cc::format("@pure fun pow(x: {0}, y: {0}) -> {0}", t), binary<pow_of>, {}, pow_undefined);
+        add(r, cc::format("@pure fun pow(x: {0}, y: {0}) -> {0}", t),
+            t.starts_with("half") ? binary<pow_of<true>> : binary<pow_of<false>>, {}, pow_undefined);
         add(r, cc::format("@pure fun step(edge: {0}, x: {0}) -> {0}", t), binary<step_of>, {}, nullptr, false,
             "/// 0 where `x` is below `edge`, and 1 from it on.");
         add(r, cc::format("@pure fun smoothstep(low: {0}, high: {0}, x: {0}) -> {0}", t), smoothstep,

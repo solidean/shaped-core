@@ -535,6 +535,17 @@ A division by a square root is two operations every route writes alike, so `v * 
 
 A transcendental is no basic operation: each vendor computes `exp2` or `sin` its own way within the precision its API states, and no flag makes two of them agree.
 
+## EMIT-294
+
+Shaders write `pow(x, 2.0)` and `pow(x, 5.0)` constantly, and a target's `pow` is two transcendental operations, a log and an exp.
+A chain of at most 14 multiplications does the same for any `n` below 256.
+A multiplication is correctly rounded, so `pow(x, 2.0)` is `x * x` to the last bit and a power of two is exact, where `exp2(y * log2(x))` is only within a few units in the last place.
+The log also has no value below zero, so a base a hair below zero, the rounding of a difference, is NaN through it.
+The chain has a value there, and the guard still reports the base all the same, since EVAL-87 is unchanged: a negative base is a bug the author fixes with a `saturate`, not one the chain hides.
+Drivers treat the transcendental form differently, too: NVIDIA folded SGL's DXIL `Exp(Log(x))` of `pow(x, 1.0)` to `x` (EMIT-281), so the same source computed differently by route.
+One rewrite of the core tree that every target prints makes every route compute the same operations, the interpreter included.
+256 bounds the chain at 14 multiplications; past it the two transcendental operations cost about as much, and a larger integer exponent is rare, so the rule promises nothing there.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.

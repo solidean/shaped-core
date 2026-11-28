@@ -961,9 +961,28 @@ struct guarder
         out.inlined_through = x.inlined_through;
         auto const label = out.add_label("guard");
         auto stmts = stmt_list();
+        // an operand no safe value replaces stays immutable, so a constant exponent of `pow` stays one (LEGAL-74)
+        auto const replaced = [&](isize k)
+        {
+            if (name == "atan2")
+                return k == 1;
+            if (name == "smoothstep")
+                return k <= 1;
+            if (name == "clamp")
+                return k == 2;
+            return k == 0;
+        };
         auto locals = cc::vector<local_id>();
-        for (auto const a : operands)
-            locals.push_back(pinned("operand", a, stmts));
+        for (auto k = isize(0); k < operands.size(); ++k)
+        {
+            if (replaced(k))
+                locals.push_back(pinned("operand", operands[k], stmts));
+            else
+            {
+                locals.push_back(out.add_local(local_kind::temporary, "operand", out.e.at(operands[k]).type));
+                stmts.push_back(out.let(locals.back(), operands[k]));
+            }
+        }
 
         auto bad = flat_expr_id::none;
         for (auto i = 0; i < s.width; ++i)

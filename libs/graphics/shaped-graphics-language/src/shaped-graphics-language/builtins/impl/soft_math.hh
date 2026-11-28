@@ -34,6 +34,14 @@ namespace sgl::builtins::impl
 /// Ties to even, as WGSL's `round` and HLSL's do.
 [[nodiscard]] f64 soft_round(f64 x);
 
+/// The largest exponent of `pow` that EMIT-294 writes as a chain of multiplications.
+constexpr i32 k_max_multiplied_exponent = 256;
+/// `y` as the `n` of EMIT-294's chain where it is an integer 0 to 256; -1 for every other value.
+[[nodiscard]] i32 multiplied_exponent(f64 y);
+/// `x` to the power `n`, 0 <= n <= 256, by EMIT-294's chain: from the top bit of `n` down, a square, then a product
+/// with `x` where the bit is set, each rounded to f32, or to a half where `is_half`, as a target's multiplication is.
+[[nodiscard]] f32 multiplied_power(f32 x, i32 n, bool is_half = false);
+
 /// The half closest to `x`, ties to even, as its bits; what `pack_half2x16` stores and what a `half` holds.
 /// TEMPORARY(debt-sgl-soft-math-half-conversion): clean-core has no half type yet, and SGL cannot reach `tg::f16`.
 [[nodiscard]] u32 half_bits_of(f32 x);
