@@ -6,6 +6,7 @@
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/result.hh>
+#include <clean-core/memory/range_allocator.hh>
 #include <sgl_modules/tracer.hh> // sv::shaders::tracer::instance_record
 #include <shaped-graphics/binding/bindless_array.hh>
 #include <shaped-graphics/fwd.hh>
@@ -13,7 +14,6 @@
 #include <shaped-viewer/fwd.hh>
 #include <shaped-viewer/impl/cache_owner.hh>
 #include <shaped-viewer/resources/bindless_tables.hh>
-#include <shaped-viewer/resources/impl/range_allocator.hh>
 #include <shaped-viewer/resources/instance_data.hh>
 #include <shaped-viewer/resources/material_shader_cache.hh>
 #include <shaped-viewer/resources/resource_managers.hh>
@@ -567,7 +567,7 @@ private:
     /// A full pool is replaced by a larger one and its generation bumped; each block uploads again from its `uploaded` bytes.
     /// No GPU copy carries the old one over, since blocks this list already uploaded would land in it after the copy.
     sg::buffer<byte> _param_pool;
-    impl::range_allocator _param_ranges;
+    cc::range_allocator _param_ranges;
     u64 _param_pool_generation = 1;
 
     /// A range of `bytes` in the parameter pool, growing it when none fits.

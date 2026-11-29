@@ -69,6 +69,7 @@ struct node_allocation;
 template <class T, class NodeTraits>
 struct poly_node_allocation;
 struct scoped_default_node_allocator; // scoped override of the default node allocator (memory/node_allocation.hh)
+class range_allocator;                // first-fit offset ranges out of one growable span (memory/range_allocator.hh)
 struct scoped_environment_variable; // one environment variable, set for a scope and put back (platform/environment.hh)
 enum class cache_kind : u8;         // what a cache level holds: data, instructions or both (platform/system_info.hh)
 struct cpu_cache_level;             // one level of one core class's cache hierarchy (platform/system_info.hh)

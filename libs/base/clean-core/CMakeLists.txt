@@ -54,6 +54,7 @@ add_library(clean-core
     src/clean-core/memory/allocation.cc
     src/clean-core/memory/large_allocations.cc
     src/clean-core/memory/node_allocation.cc
+    src/clean-core/memory/range_allocator.cc
     src/clean-core/error/result.cc
     src/clean-core/record/domain.cc
     src/clean-core/record/chunk.cc
@@ -183,6 +184,7 @@ target_sources(clean-core
     src/clean-core/memory/allocation.hh
     src/clean-core/memory/large_allocations.hh
     src/clean-core/memory/node_allocation.hh
+    src/clean-core/memory/range_allocator.hh
     src/clean-core/memory/unique_ptr.hh
     src/clean-core/memory/impl/object_lifetime_util.hh
 
@@ -596,6 +598,7 @@ if(SC_BUILD_TESTS)
         tests/memory/node_allocation-sizes-test.cc
         tests/memory/node_allocation-slabs-test.cc
         tests/memory/node_allocation-handles-test.cc
+        tests/memory/range_allocator-test.cc
         tests/memory/unique_ptr-test.cc
         tests/memory/shared_ptr-test.cc
 

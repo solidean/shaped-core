@@ -1,9 +1,9 @@
 #include <clean-core/common/assert.hh>
-#include <shaped-viewer/resources/impl/range_allocator.hh>
+#include <clean-core/memory/range_allocator.hh>
 
-namespace sv::impl
-{
-cc::optional<isize> range_allocator::allocate(isize size)
+using namespace cc::primitive_defines;
+
+cc::optional<isize> cc::range_allocator::allocate(isize size)
 {
     CC_ASSERT(size > 0, "a range must hold at least one element");
     for (auto i = isize(0); i < _free.size(); ++i)
@@ -22,7 +22,7 @@ cc::optional<isize> range_allocator::allocate(isize size)
     return {};
 }
 
-void range_allocator::free(isize offset, isize size)
+void cc::range_allocator::free(isize offset, isize size)
 {
     CC_ASSERT(size > 0 && offset >= 0 && offset + size <= _capacity, "freeing a range outside the span");
     CC_ASSERT(size <= _used, "freeing more than was allocated");
@@ -53,7 +53,7 @@ void range_allocator::free(isize offset, isize size)
         _free.insert_at(i, free_range{.offset = offset, .size = size});
 }
 
-void range_allocator::grow(isize new_capacity)
+void cc::range_allocator::grow(isize new_capacity)
 {
     CC_ASSERT(new_capacity >= _capacity, "a span never shrinks");
     if (new_capacity == _capacity)
@@ -66,11 +66,10 @@ void range_allocator::grow(isize new_capacity)
     _capacity = new_capacity;
 }
 
-isize range_allocator::largest_free() const
+isize cc::range_allocator::largest_free() const
 {
     auto largest = isize(0);
     for (auto const& r : _free)
         largest = r.size > largest ? r.size : largest;
     return largest;
 }
-} // namespace sv::impl

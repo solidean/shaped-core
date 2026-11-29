@@ -480,6 +480,11 @@ T* raw = s.release();  auto back = cc::shared_ptr<T>::adopt(raw);   // MOVE a co
 // raw ptrs) with no inc/dec pair. Whoever holds the raw pointer owes the release, or it leaks.
 cc::fused_refcount                                 // strong hi / weak lo in one atomic<u64>; both stock Traits use it
 // sole-owner (1,1) teardown = one acquire load, ZERO locked RMWs; leaves the counts untouched (nothing may read them)
+
+#include <clean-core/memory/range_allocator.hh>   // cc::range_allocator — first-fit offset ranges out of a growable span
+auto r = cc::range_allocator(capacity);            // offsets only: what lives there, and when a freed range is safe to reuse, is yours
+r.allocate(n);  r.free(offset, n);  r.grow(c);     // allocate -> optional<isize>, none when no free range fits; free coalesces
+r.capacity();  r.used();  r.largest_free();        // linear in the free ranges, which stay sorted and merged
 ```
 
 ## Utility & bit

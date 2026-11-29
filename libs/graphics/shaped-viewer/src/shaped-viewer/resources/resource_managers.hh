@@ -7,6 +7,7 @@
 #include <clean-core/container/span.hh> // cc::span
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
+#include <clean-core/memory/range_allocator.hh>
 #include <shaped-graphics/bytes_future.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/buffer.hh>
@@ -14,7 +15,6 @@
 #include <shaped-graphics/transfer/stream_handle.hh>
 #include <shaped-viewer/fwd.hh>
 #include <shaped-viewer/resources/impl/lru_pool.hh>
-#include <shaped-viewer/resources/impl/range_allocator.hh>
 #include <shaped-viewer/resources/quadric_data.hh>
 #include <shaped-viewer/resources/resource_data.hh>
 #include <shaped-viewer/resources/value_summary.hh>
@@ -339,8 +339,8 @@ private:
     geometry_range _placeholder;
     sg::buffer<tg::pos3f> _vertex_pool;
     sg::buffer<u32> _index_pool;
-    impl::range_allocator _vertex_ranges;
-    impl::range_allocator _index_ranges;
+    cc::range_allocator _vertex_ranges;
+    cc::range_allocator _index_ranges;
     cc::vector<retiring_ranges> _retiring;
     cc::vector<retiring_block> _retiring_blocks;
     cc::map<mesh_id, pending_mesh> _settling;
@@ -558,7 +558,7 @@ private:
     sg::context& _ctx;
 
     sg::buffer<byte> _pool;
-    impl::range_allocator _ranges;
+    cc::range_allocator _ranges;
     cc::vector<retiring_range> _retiring;
 
     cc::map<attribute_id, pending_attribute> _settling;
