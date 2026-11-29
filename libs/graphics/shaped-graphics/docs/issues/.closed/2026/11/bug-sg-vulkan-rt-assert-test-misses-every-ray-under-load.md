@@ -4,6 +4,8 @@ refs:
   - test: "sg - an SGL ray-tracing pipeline's raygen, closest hit and miss each report a failed assert"
   - test: "sg vulkan - the list that reuses a dropped list's pool traces the BLAS it builds"
   - file: libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_command_list.cc
+closed: 2026-11-29
+resolution: fixed
 ---
 
 # The vulkan ray-tracing assert test's rays all miss when it runs right after a dropped list
