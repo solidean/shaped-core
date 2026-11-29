@@ -4,6 +4,8 @@ parent: epic-sg-raster-gaps
 refs:
   - file: libs/graphics/shaped-graphics/src/shaped-graphics/command_list
   - symbol: dispatch_groups_indirect
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-11-29T11:08Z
 ---
 
 # Indirect draws
