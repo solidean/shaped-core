@@ -417,6 +417,7 @@ private:
     friend class reconstruct_routine;
     friend class dlss_rr_routine;
     friend class metalfx_rr_routine;
+    friend struct impl::reconstruct_history_access;
 
     /// Brings this to `method` at this pair of extents, dropping everything if any of the three changed.
     /// Returns whether the call starts from no history.

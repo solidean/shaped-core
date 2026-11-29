@@ -69,7 +69,6 @@ cc::mutex<ngx_state>& ngx()
     return s;
 }
 
-auto released_streams = cc::atomic<int>(0);
 
 [[nodiscard]] ID3D12Device* device_of(sg::context const& ctx)
 {
@@ -348,7 +347,7 @@ void dlss_release_stream(dlss_stream* stream)
             }
             (void)NVSDK_NGX_D3D12_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(stream->feature));
             (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
-            ++released_streams;
+            stream->released->store(true);
         });
 
     delete stream;
@@ -367,10 +366,6 @@ int dlss_open_count(sg::context const& ctx)
         });
 }
 
-int dlss_released_stream_count()
-{
-    return released_streams.load();
-}
 
 bool dlss_evaluate(sg::command_list& cmd, dlss_stream& stream, dlss_eval_desc const& desc)
 {

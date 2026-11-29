@@ -158,3 +158,23 @@ reconstruct_outcome dlss_rr_routine::execute(sg::command_list& cmd,
     return {.status = reconstruct_status::denoised, .denoiser = denoise_method::dlss_rr, .restarted = restarted};
 }
 } // namespace sr
+
+/// The one read a member's seam makes of a history it is no friend of.
+struct sr::impl::reconstruct_history_access
+{
+    [[nodiscard]] static void const* member_state(sr::reconstruct_history const& history)
+    {
+        return history._member_state.get();
+    }
+};
+
+std::shared_ptr<cc::atomic<bool> const> sr::impl::dlss_released_flag(sr::reconstruct_history const& history)
+{
+    if (history.denoiser() != sr::denoise_method::dlss_rr)
+        return {};
+    auto const* const stream
+        = static_cast<sr::impl::dlss_stream const*>(sr::impl::reconstruct_history_access::member_state(history));
+    if (stream == nullptr)
+        return {};
+    return stream->released;
+}

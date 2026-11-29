@@ -1320,22 +1320,23 @@ ASYNC_INVOCABLE_TEST("sr - dlss ray reconstruction denoises, and refuses a call 
             {.format = sg::pixel_format::rgba32_float, .width = k_size * 2, .height = k_size * 2, .usage = image_usage});
         // Nothing is awaited since the first call, so the frame that evaluated the old feature may still be on the GPU
         // when this call drops it.
-        auto const released_before = sr::impl::dlss_released_stream_count();
+        // This stream's own flag, which the other tests releasing streams meanwhile do not move.
+        auto const old_released = sr::impl::dlss_released_flag(history);
+        REQUIRE(old_released != nullptr);
         auto cmd2 = ctx.create_command_list();
         auto const upscaled
             = sr::dlss_rr_routine::execute(*cmd2, {.color = color, .guides = guides, .output = wider}, history);
 
         // The drop happened inside that execute, and a release never runs inline.
         // Checked here and nowhere later: once the GPU may have finished, "not yet released" is a race.
-        CHECK(sr::impl::dlss_released_stream_count() == released_before)
-            .context("a dropped stream waits for the epoch it was dropped in");
+        CHECK(!old_released->load()).context("a dropped stream waits for the epoch it was dropped in");
         ctx.submit_command_list(cc::move(cmd2));
         ctx.advance_epoch();
 
         CHECK(upscaled.restarted).context("the output extent moved, so the feature is rebuilt");
         CHECK(history.output_extent() == tg::vec2i(k_size * 2, k_size * 2));
         (void)co_await ctx.idle_completion();
-        CHECK(sr::impl::dlss_released_stream_count() == released_before + 1);
+        CHECK(old_released->load());
 
         // `quality` is fixed at creation like the extents, so a new one is a new stream rather than a no-op.
         auto cmd3 = ctx.create_command_list();

@@ -44,11 +44,6 @@ void dlss_release_stream(dlss_stream* stream)
     delete stream;
 }
 
-int dlss_released_stream_count()
-{
-    return 0;
-}
-
 int dlss_open_count(sg::context const& ctx)
 {
     (void)ctx;

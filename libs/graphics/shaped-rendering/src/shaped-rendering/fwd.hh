@@ -167,7 +167,8 @@ class imgui_routine;
 namespace impl
 {
 class imgui_texture_registry;
-class imgui_texture_routine; // the routine owning that registry, shared by every imgui_routine parametrization
+class imgui_texture_routine;       // the routine owning that registry, shared by every imgui_routine parametrization
+struct reconstruct_history_access; // what a member's seam reads of a history it is not a friend of
 } // namespace impl
 
 /// The domain every recording site in shaped-rendering is attributed to.

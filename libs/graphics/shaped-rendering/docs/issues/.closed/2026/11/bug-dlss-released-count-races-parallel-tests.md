@@ -3,6 +3,8 @@ created: 2026-10-31
 refs:
   - file: libs/graphics/shaped-rendering/tests/denoise-test.cc
   - test: "sr - dlss ray reconstruction denoises, and refuses a call without its guides"
+closed: 2026-11-29
+resolution: fixed
 ---
 
 # The DLSS rebuild test reads a process-wide release counter that parallel tests also move

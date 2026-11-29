@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/thread/atomic.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/texture.hh>
 #include <shaped-rendering/fwd.hh>
@@ -54,6 +55,8 @@ struct dlss_stream
     std::shared_ptr<dlss_instance> instance;
     denoise_quality quality = denoise_quality::balanced;
     bool hdr = true;
+    /// Set once `dlss_release_stream` released the feature; shared, so it outlives the stream for whoever watches it.
+    std::shared_ptr<cc::atomic<bool>> released = std::make_shared<cc::atomic<bool>>(false);
 };
 
 /// One evaluation's resources and per-frame values.
@@ -121,8 +124,9 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance);
 /// and the struct is deleted without calling NGX.
 void dlss_release_stream(dlss_stream* stream);
 
-/// How many streams `dlss_release_stream` has released, for a test to observe when that happens.
-[[nodiscard]] int dlss_released_stream_count();
+/// The flag `history`'s stream sets once it is released, null where it holds none, for a test to see when that happens.
+/// It names this one stream, so streams other code releases meanwhile do not move it.
+[[nodiscard]] std::shared_ptr<cc::atomic<bool> const> dlss_released_flag(reconstruct_history const& history);
 
 /// How many `dlss_open` calls the instance open for `ctx`'s device answers, or 0 when none is open.
 /// A test reads it to see that every open has its close: one left over keeps NGX open for the device until exit.
