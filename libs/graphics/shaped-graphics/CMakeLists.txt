@@ -370,7 +370,8 @@ if(SC_BUILD_TESTS)
         endif()
         if(Vulkan_FOUND)
             target_sources(shaped-graphics-test PRIVATE tests/backends/vulkan-entry.cc
-                                                        tests/backends/vulkan-shared-atomics-test.cc)
+                                                        tests/backends/vulkan-shared-atomics-test.cc
+                                                        tests/backends/vulkan-dropped-list-test.cc)
         endif()
         if(APPLE AND TARGET metal-cpp)
             target_sources(shaped-graphics-test PRIVATE tests/backends/metal-entry.cc)

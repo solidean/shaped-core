@@ -170,7 +170,7 @@ cc::default_memory_usage cc::query_default_memory_usage()
     if (!mi_stats_get(&stats))
         return {};
     return {.live_bytes = stats.malloc_normal.current + stats.malloc_huge.current + large_live_bytes(),
-            .committed_bytes = stats.committed.current};
+            .committed_bytes = stats.committed.current + large_live_bytes()};
 }
 
 void cc::publish_thread_memory_usage()
