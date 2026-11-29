@@ -452,6 +452,13 @@ void vulkan_context::reclaim_unsubmitted_command_list(vulkan_command_list& cmd)
     // A future nobody ever settles parks its dependents for the life of the process.
     _download_inline.discard_unsubmitted(cmd._pending_downloads);
 
+    // Ended, a rendering scope it left open closed first, although Vulkan resets a pool whose buffer is still recording.
+    // Intel's driver breaks the next recording in a pool reset while recording once what that referenced is destroyed,
+    // even where the reset came first: docs/bugs-external/intel-vulkan-reset-while-recording-corrupts-next-recording.
+    if (cmd._in_render_pass && !cmd._rendering_suspended)
+        vkCmdEndRendering(cmd._buffer);
+    vkEndCommandBuffer(cmd._buffer);
+
     // Never submitted, so the GPU never touched this pool — return it straight to the free set, where reset happens at reuse.
     // Null the handles so nothing double-frees them.
     _command_pools.lock([&](vulkan_command_pool_set& p) { p.free.push_back({cmd._pool, cmd._buffer, cmd._pre_buffer}); });

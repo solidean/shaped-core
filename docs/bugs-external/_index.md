@@ -90,6 +90,7 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [warp-arm64-pac-fastfail](warp-arm64-pac-fastfail/readme.md) | WARP on Windows 11 arm64 | trigger not yet isolated, worked around in shaped-graphics |
 | [warp-raytracing-wrong-capture](warp-raytracing-wrong-capture/readme.md) | system WARP 10.0.26100.9711, x64 | gone in NuGet WARP 1.0.21, its test skipped on WARP in shaped-viewer |
 | [libcxx-float-h-guard-vs-macos27-math-h](libcxx-float-h-guard-vs-macos27-math-h/readme.md) | Homebrew LLVM 22 libc++, macOS 27 SDK | fixed upstream in LLVM 23, worked around in the build |
+| [intel-vulkan-reset-while-recording-corrupts-next-recording](intel-vulkan-reset-while-recording-corrupts-next-recording/readme.md) | Intel Vulkan driver 101.9150, Arc B580 | reproduced standalone, not yet filed, worked around in shaped-graphics |
 
 ## Retiring one
 
