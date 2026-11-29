@@ -58,7 +58,8 @@ ASYNC_TEST("sg vulkan - the list that reuses a dropped list's pool traces the BL
     float const square[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
     auto const input = ctx->persistent.create_buffer_from_data(square, sg::buffer_usage::accel_structure_build_input);
     auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src;
-    auto const hits = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4f>::create_defaulted(grid * grid), usage);
+    auto const hits
+        = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4f>::create_defaulted(grid * grid), usage);
     auto const ids = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4i>::create_defaulted(grid * grid), usage);
     co_await ctx->idle_completion();
 
@@ -73,7 +74,9 @@ ASYNC_TEST("sg vulkan - the list that reuses a dropped list's pool traces the BL
     auto const tlas = cmd->raytracing.build_tlas(instances);
     auto const group = ctx->transient.create_binding_group(
         *cmd, ctx->cached.acquire_binding_group_layout<shaders::raytracing::scene>(),
-        shaders::raytracing::scene{.world = tlas->as_view(), .hits = hits.as_readwrite_buffer(), .ids = ids.as_readwrite_buffer()});
+        shaders::raytracing::scene{.world = tlas->as_view(),
+                                   .hits = hits.as_readwrite_buffer(),
+                                   .ids = ids.as_readwrite_buffer()});
     cmd->compute.bind_pipeline(*pipeline);
     cmd->compute.bind_group(0, *group);
     cmd->compute.dispatch_threads(grid, grid);
