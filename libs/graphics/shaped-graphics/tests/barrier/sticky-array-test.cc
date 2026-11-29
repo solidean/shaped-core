@@ -773,6 +773,57 @@ ASYNC_INVOCABLE_TEST("sg - two raster pipelines touching an array at different s
     co_await ctx->idle_completion();
 }
 
+ASYNC_INVOCABLE_TEST("sg - a raster array declared before its scope applies where the group is prepared, and the draws "
+                     "find it current",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    require_arrays(*ctx);
+    if (ctx->backend() == sg::backend_kind::webgpu)
+        SKIP("webgpu emits no barriers sg sees, so preparing does nothing there");
+    if (ctx->backend() == sg::backend_kind::metal)
+        SKIP("metal prepares no binding array yet; issue: feat-sg-metal-prepare-binding-arrays");
+
+    auto const both = co_await ctx->cached.acquire_raster_pipeline(shaders::sticky_arrays::shelf_in_both);
+    sg::buffer<i32> const sources[] = {make_source(*ctx, 0), make_source(*ctx, 1), make_source(*ctx, 2)};
+    auto const target = ctx->persistent.create_texture_2d(
+        {.format = sg::pixel_format::rgba32_float, .width = 1, .height = 1, .usage = sg::texture_usage::render_target});
+
+    auto cmd = ctx->create_command_list();
+    auto const shelf = shelf_of(*cmd, sources);
+    // Written in this list, so each element's read waits on its copy: inside the scope, a split on vulkan.
+    i32 const word[] = {7};
+    for (auto const& source : sources)
+        cmd->upload.data_to_buffer(source, cc::span<i32 const>(word));
+
+    auto const before = ctx->metrics.stats();
+    auto const declared
+        = cmd->raster.declare_array_buffer_access(shaders::sticky_arrays::shelf::arrays::sources, reads_of_three());
+    auto const tracked = tracks(*cmd);
+    cmd->raster.prepare_group(*both, 0, *shelf);
+    auto const prepared = tracks(*cmd) - tracked;
+    auto drawn = i64(0);
+    {
+        auto pass
+            = cmd->raster.render_to({.color_targets = {target.as_render_target_view().cleared(tg::vec4f(0, 0, 0, 0))},
+                                     .target_set = shaders::sticky_arrays::shelf_target::name});
+        auto const at_draw = tracks(*cmd);
+        pass.bind_pipeline(*both);
+        pass.bind_group(0, *shelf);
+        pass.draw({.vertex_range = {.offset = 0, .size = 3}});
+        drawn = tracks(*cmd) - at_draw;
+    }
+    ctx->submit_command_list(cc::move(cmd));
+    auto const d = ctx->metrics.stats() - before;
+
+    // Every element applied while preparing, and none again at the draw, whose pipeline and stages it covers.
+    CHECK(prepared == 3);
+    CHECK(drawn == 0);
+    sg_test::require_counted(d, sg::stat::render_pass_splits);
+    CHECK(d[sg::stat::render_pass_splits] == 0);
+    co_await ctx->idle_completion();
+}
+
 ASYNC_INVOCABLE_TEST("sg - a dispatch and a trace on one bind point each apply an array declaration once, then skip",
                      (sg::context_handle const& ctx))
 {

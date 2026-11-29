@@ -699,15 +699,48 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
                 draw_own(pass, *draw, *bins[draw->permutation].pipeline);
     };
 
+    // Before a scope: what `bind_groups` binds, as a draw of `pipeline` touches it, so the barriers go out as the scope opens.
+    // The tables are declared before the scope too, so preparing the bindless group applies them here, not at a draw.
+    auto const prepare_groups = [&](sg::raster_pipeline const& pipeline)
+    {
+        cmd.raster.prepare_group(pipeline, 0, traced ? *d.traced : *drawn);
+        cmd.raster.prepare_group(pipeline, bindless_group, *d.bindless->group());
+        cmd.raster.prepare_group(pipeline, 2, *tables);
+    };
+
+    // Before a scope: what `draw_bins` reads, its pipelines drawn through `only` where one is given.
+    auto const prepare_bins
+        = [&](sg::buffer<sg::draw_indexed_args> const& args, bool with_own, sg::raster_pipeline const* only)
+    {
+        if (total > 0)
+        {
+            cmd.raster.prepare_indirect_args(args);
+            cmd.raster.prepare_index_buffer(d.index_pool.as_index_buffer());
+            for (auto const& b : bins)
+                if (b.count != 0)
+                    prepare_groups(only != nullptr ? *only : *b.pipeline);
+        }
+        if (with_own)
+            for (auto const* draw : own)
+            {
+                cmd.raster.prepare_index_buffer(draw->indices.as_index_buffer());
+                prepare_groups(only != nullptr ? *only : *bins[draw->permutation].pipeline);
+            }
+    };
+
     // The depth of every opaque draw in `args`, into `depth` as `target` opens it; with `with_own` the opaque frame meshes' too.
     auto const draw_depth
         = [&](sg::buffer<sg::draw_indexed_args> const& args, sg::depth_stencil_target target, bool with_own)
     {
-        auto pass = cmd.raster.render_to({.depth_stencil_target = cc::move(target)});
         if (opaque_total == 0 && !(with_own && own_opaque))
+        {
+            auto pass = cmd.raster.render_to({.depth_stencil_target = cc::move(target)});
             return;
+        }
         // The vertex stage reads the vertex pool through the bindless tables.
         auto const declared = d.bindless->declare_raster_access(cmd);
+        prepare_bins(args, with_own, depth_only.get());
+        auto pass = cmd.raster.render_to({.depth_stencil_target = cc::move(target)});
         if (opaque_total > 0)
         {
             pass.bind_index_buffer(d.index_pool.as_index_buffer());
@@ -765,6 +798,11 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
         if (!any)
             return;
 
+        auto const declared = d.bindless->declare_raster_access(cmd);
+        for (auto const& draw : d.draws)
+            if (draw.primitive_count != 0 && bins[draw.permutation].pipeline != nullptr)
+                prepare_groups(*bins[draw.permutation].pipeline);
+
         auto const keep = [](sg::texture_2d const& texture) { return texture.as_render_target_view().preserved(); };
         // A return per branch rather than `?:`: MSVC wants the deleted move for a conditional of two prvalue scopes, where a return elides it
         auto pass = [&]
@@ -793,7 +831,6 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
                 .depth_stencil = depth.as_depth_stencil_view().preserved(),
             });
         }();
-        auto const declared = d.bindless->declare_raster_access(cmd);
         for (auto const& draw : d.draws)
         {
             if (draw.primitive_count == 0)
@@ -814,6 +851,8 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
         pass.bind_group(0, *drawn);
         pass.draw({.vertex_range = {.offset = 0, .size = 3}});
     };
+    auto const prepare_environment
+        = [&] { cmd.raster.prepare_group(thin ? *self->_environment_thin : *self->_environment, 0, *drawn); };
 
     // Two culling passes where the caller keeps a visibility record and the kernels built; otherwise one, culled by the view alone.
     auto const occlusion = d.culling == raster_culling::occlusion && d.visibility != nullptr && total > 0
@@ -844,14 +883,16 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
         if (prepass)
             draw_depth(drawn_args, depth.as_depth_stencil_view().cleared(0.0f), true);
 
+        // Every table is declared once for the pass, before it opens, and the scope's end ends them.
+        // Preparing applies them, and a draw finds them current unless its pipeline touches them at new stages.
+        // The environment draw binds no table, so it leaves them dormant.
+        auto const declared = d.bindless->declare_raster_access(cmd);
+        prepare_bins(drawn_args, true, nullptr);
+        prepare_environment();
         // Without a prepass the depth is cleared here, to the far plane the environment tests against.
         auto pass = open_shading(
             prepass ? depth.as_depth_stencil_view().preserved() : depth.as_depth_stencil_view().cleared(0.0f), false,
             false);
-        // Every table is declared once for the pass, after `pass` so it dies first.
-        // The first draw applies them, and a later one finds them current unless its pipeline touches them at new stages.
-        // The environment draw binds no table, so it leaves them dormant, and a pass with nothing else to draw ends them silently.
-        auto const declared = d.bindless->declare_raster_access(cmd);
         draw_bins(pass, drawn_args, true);
         draw_environment(pass);
     }
@@ -891,8 +932,9 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
             draw_depth(first_drawn, depth.as_depth_stencil_view().cleared(0.0f), true);
         else
         {
-            auto pass = open_shading(depth.as_depth_stencil_view().cleared(0.0f), false, true);
             auto const declared = d.bindless->declare_raster_access(cmd);
+            prepare_bins(first_drawn, true, nullptr);
+            auto pass = open_shading(depth.as_depth_stencil_view().cleared(0.0f), false, true);
             draw_bins(pass, first_drawn, true);
         }
         impl::gpu_mark(cmd, "raster: first cull and draw");
@@ -964,8 +1006,11 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
         {
             // Every surface is shaded once, both passes' draws against the depth they laid down together.
             draw_depth(drawn_args, depth.as_depth_stencil_view().preserved(), false);
-            auto pass = open_shading(depth.as_depth_stencil_view().preserved(), false, false);
             auto const declared = d.bindless->declare_raster_access(cmd);
+            prepare_bins(first_drawn, true, nullptr);
+            prepare_bins(drawn_args, false, nullptr);
+            prepare_environment();
+            auto pass = open_shading(depth.as_depth_stencil_view().preserved(), false, false);
             draw_bins(pass, first_drawn, true);
             draw_bins(pass, drawn_args, false);
             draw_environment(pass);
@@ -973,8 +1018,10 @@ sg::routine_outcome raster_routine::execute(sg::command_list& cmd, raster_frame_
         else
         {
             // The first pass's surfaces stay, and the environment fills what neither pass covered.
-            auto pass = open_shading(depth.as_depth_stencil_view().preserved(), true, false);
             auto const declared = d.bindless->declare_raster_access(cmd);
+            prepare_bins(drawn_args, false, nullptr);
+            prepare_environment();
+            auto pass = open_shading(depth.as_depth_stencil_view().preserved(), true, false);
             draw_bins(pass, drawn_args, false);
             draw_environment(pass);
         }

@@ -53,9 +53,8 @@ private:
 /// **Two calls, because a rendering scope must not hold what imgui needs before it draws.**
 /// Its texture requests and its geometry are copies, and a copy inside a scope closes and reopens the pass on vulkan, webgpu and metal.
 /// So prepare() records them on the command list before the scope opens, and execute() only draws.
-/// On vulkan the first draw's barrier on that uploaded geometry still splits the scope once per frame, until sg can
-/// declare a buffer's access before a scope opens — libs/graphics/shaped-rendering/docs/imgui.md says it too, and
-/// issue: feat-sg-declare-scope-accesses-up-front is the declaration this waits on.
+/// prepare() also prepares that geometry for the draws, so its barrier goes out as the scope opens.
+/// A frame that updates the atlas still splits once on vulkan; issue: perf-sr-routine-atlas-update-splits-scope.
 ///
 /// This frame's geometry is deliberately *not* routine state:
 /// it is allocated from the transient scope and travels in the prepared_frame, so the pair is re-entrant across imgui's viewports.

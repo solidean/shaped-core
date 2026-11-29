@@ -259,6 +259,8 @@ slug_routine::prepared_shapes slug_routine::prepare(sg::command_list& cmd,
     shapes.instances = cmd.context().transient.create_buffer<slug_instance>(
         instances.size(), sg::buffer_usage::vertex_buffer | sg::buffer_usage::copy_dst);
     cmd.upload.data_to_buffer(shapes.instances, instances);
+    // The draws fetch what was just copied in; prepared, that barrier goes out as the scope opens.
+    cmd.raster.prepare_vertex_buffers({shapes.instances.as_vertex_buffer()});
     return shapes;
 }
 

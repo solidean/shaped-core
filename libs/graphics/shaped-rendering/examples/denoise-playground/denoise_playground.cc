@@ -356,9 +356,8 @@ ASYNC_EXAMPLE("shaped-rendering/denoise-playground")
     // failed run.
     nx::allow_warnings("did not run: the call is missing a guide buffer this member requires");
 
-    // The blit samples what the denoiser computed this frame, and imgui draws the geometry prepare() uploaded, so each
-    // draw's barrier is found inside its scope, and vulkan splits the scope for it.
-    // Nothing states a scope's accesses before it opens yet; issue: feat-sg-declare-scope-accesses-up-front.
+    // A frame that updates imgui's atlas meets that texture's barrier inside the scope, which vulkan splits for.
+    // issue: perf-sr-routine-atlas-update-splits-scope.
     nx::allow_warnings("was closed and reopened around a barrier", "sg");
 
     // A named capture selects the member, so the harness can walk every one of them rather than photographing
@@ -637,6 +636,7 @@ ASYNC_EXAMPLE("shaped-rendering/denoise-playground")
             auto rt = capture.active ? capture_target.as_render_target_view() : swapchain->acquire_backbuffer();
             auto blitted = sg::routine_outcome::declined;
             auto panelled = sg::routine_outcome::declined;
+            sr::blit_routine::prepare(*cmd, rt.format(), images.composed);
             {
                 auto pass = cmd->raster.render_to({.color_targets = {rt.cleared(tg::vec4f(0.02f, 0.02f, 0.03f, 1))}});
                 blitted = sr::blit_routine::execute(pass, images.composed);

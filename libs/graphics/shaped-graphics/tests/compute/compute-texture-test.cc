@@ -210,11 +210,6 @@ ASYNC_INVOCABLE_TEST("sg - an SGL pixel shader samples a texture at the level it
     if (!sg_test::shaders_reach(*ctx))
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
 
-    // The texture this draw samples was uploaded in this list, so its barrier is found only at the draw, and a backend
-    // that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a texture's first use before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     auto const vs_node = shaders::textures::screen_vs->acquire(*ctx);
     auto const ps_node = shaders::textures::textured_ps->acquire(*ctx);
     auto const& vs = co_await vs_node;
@@ -262,6 +257,8 @@ ASYNC_INVOCABLE_TEST("sg - an SGL pixel shader samples a texture at the level it
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::textures::material>();
     auto const group = ctx->transient.create_binding_group(
         *cmd, layout, shaders::textures::material{.albedo = albedo.as_texture_view()});
+    // The texture was uploaded in this list; prepared, its move to the sampled layout goes out as the scope opens.
+    cmd->raster.prepare_group(*pipeline, 0, *group);
     {
         auto pass = cmd->raster.render_to(
             shaders::textures::textured_target{.color = image.as_render_target_view().cleared(tg::vec4f(0, 0, 0, 1))});
@@ -386,11 +383,6 @@ ASYNC_INVOCABLE_TEST("sg - an SGL pipeline carries the sampler of the file its p
     if (!sg_test::shaders_reach(*ctx))
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
 
-    // The texture this draw samples was uploaded in this list, so its barrier is found only at the draw, and a backend
-    // that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a texture's first use before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     auto const pipeline = co_await ctx->cached.acquire_raster_pipeline(shaders::textures::clamped_draw);
 
     // Every row is alike, so which way up a backend draws does not matter.
@@ -425,6 +417,8 @@ ASYNC_INVOCABLE_TEST("sg - an SGL pipeline carries the sampler of the file its p
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::textures::material>();
     auto const group = ctx->transient.create_binding_group(
         *cmd, layout, shaders::textures::material{.albedo = albedo.as_texture_view()});
+    // The texture was uploaded in this list; prepared, its move to the sampled layout goes out as the scope opens.
+    cmd->raster.prepare_group(*pipeline, 0, *group);
     {
         auto pass = cmd->raster.render_to(
             shaders::textures::textured_target{.color = image.as_render_target_view().cleared(tg::vec4f(0, 0, 0, 1))});

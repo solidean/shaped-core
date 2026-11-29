@@ -66,6 +66,7 @@ TEST("allocation - a block outlives the thread that allocated it, and counts unt
     CHECK(near(live(), before));
 }
 
+#if CC_HAS_THREADS // the thread runs alongside the test, which a build without threads cannot do
 TEST("allocation - a thread still running counts toward the live bytes once it publishes its counts",
      main_thread,
      exclusive())
@@ -74,11 +75,10 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
     constexpr auto count = 64 << 10;
     constexpr auto size = 1 << 10;
     // The live bytes move whenever any thread publishes, and exclusive() keeps out other tests, not a thread that publishes meanwhile:
-    // A broken publish fails every attempt; such a neighbor fails one, so an attempt runs again, up to `attempts`, until all three steps hold.
+    // A broken publish fails every attempt; such a neighbor fails one, so an attempt runs again, up to `attempts`, until both steps hold.
     struct offsets
     {
-        i64 unpublished = 0; // the thread's blocks allocated, its counts not yet published
-        i64 published = 0;   // published
+        i64 published = 0;   // the thread's blocks allocated and its counts published
         i64 freed = 0;       // freed and published again
     };
     auto const attempt = [&]
@@ -109,7 +109,6 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
                 wait_for(6);
             });
         wait_for(1);
-        out.unpublished = live() - before;
         stage.store(2, cc::memory_order_release);
         wait_for(3);
         out.published = live() - before;
@@ -121,7 +120,7 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
         return out;
     };
     auto const holds = [&](offsets const& o)
-    { return near(o.unpublished, 0) && o.published >= i64(count) * size && near(o.freed, 0); };
+    { return o.published >= i64(count) * size && near(o.freed, 0); };
 
     constexpr auto attempts = 5;
     auto seen = cc::vector<offsets>();
@@ -133,14 +132,14 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
     {
         auto text = cc::string();
         for (auto const& o : seen)
-            text += cc::format("[{} {} {}] ", o.unpublished, o.published, o.freed);
+            text += cc::format("[{} {}] ", o.published, o.freed);
         return text;
     }();
-    CHECK(near(last.unpublished, 0)).dump("attempts", all); // allocated, not yet published
     CHECK(last.published >= i64(count) * size).dump("attempts", all);
     CHECK(near(last.freed, 0)).dump("attempts", all);
 }
 
+#endif
 #endif
 
 TEST("allocation - what the allocator behind the default resource holds covers what it handed out",

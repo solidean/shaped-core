@@ -20,6 +20,7 @@
 #include <shaped-graphics/backends/dx12/dx12_view_desc.hh>      // create_render_target_view / create_depth_stencil_view
 #include <shaped-graphics/barrier/access_inference.hh>          // shader_access_of / shader_layout_of
 #include <shaped-graphics/command_list/raster.hh>
+#include <shaped-graphics/context/impl/debug_windows.hh>
 #include <shaped-graphics/resource/pixel_format.hh>
 
 
@@ -334,7 +335,6 @@ void dx12_command_list::raster_bind_index_buffer(sg::index_buffer_view const& vi
 u32 dx12_command_list::raster_declare_array_buffer_access(cc::string_view binding_name,
                                                           cc::span<sg::array_buffer_access const> elements)
 {
-    CC_ASSERT(_in_render_pass, "declare_array_buffer_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_buffer_access requires a binding name");
     auto const id = next_array_declaration_id();
     _raster_arrays.declare_buffers(id, binding_name, elements);
@@ -344,7 +344,6 @@ u32 dx12_command_list::raster_declare_array_buffer_access(cc::string_view bindin
 u32 dx12_command_list::raster_declare_array_texture_access(cc::string_view binding_name,
                                                            cc::span<sg::array_texture_access const> elements)
 {
-    CC_ASSERT(_in_render_pass, "declare_array_texture_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_texture_access requires a binding name");
     auto const id = next_array_declaration_id();
     _raster_arrays.declare_textures(id, binding_name, elements);
@@ -674,6 +673,59 @@ void dx12_command_list::raster_draw_indexed(sg::draw_indexed_config const& confi
     _list->DrawIndexedInstanced(UINT(config.index_range.size), UINT(config.instance_range.size),
                                 UINT(config.index_range.offset), config.vertex_offset,
                                 UINT(config.instance_range.offset));
+}
+
+void dx12_command_list::raster_prepare_group(sg::raster_pipeline const& pipeline,
+                                             int group_index,
+                                             sg::binding_group const& group)
+{
+    CC_ASSERT(!_in_render_pass, "a scope is prepared before it opens");
+    auto const* rp = dynamic_cast<dx12_raster_pipeline const*>(&pipeline);
+    auto const* dg = dynamic_cast<dx12_binding_group const*>(&group);
+    CC_ASSERT(rp != nullptr && dg != nullptr, "the prepared pipeline or group is not dx12's");
+    CC_ASSERT(group_index >= 0 && group_index < int(rp->layout->groups.size()), "binding-group slot out of range "
+                                                                                "for the pipeline's layout");
+    CC_ASSERTF(
+        dg->layout == rp->layout->groups[group_index].layout, "{}",
+        sg::impl::describe_layout_mismatch(group_index, rp->layout->groups[group_index].layout.get(), dg->layout.get()));
+    CC_ASSERT(!(dg->transient && dg->creation_epoch != _ctx.current_epoch()),
+              "transient binding_group used past its epoch (its descriptors have been recycled)");
+
+    keep_bound(group.weak_from_this().lock());
+    auto const graphics_stages = sg::pipeline_stage_flag::vertex | sg::pipeline_stage_flag::fragment;
+    auto const& footprint = pipeline.footprint();
+    declare_group_views(group_index, *dg, &footprint, graphics_stages);
+
+    // The draw declares the pipeline's debug window too, which a reset copy may have written just before.
+    if (rp->layout->debug_root_param >= 0)
+    {
+        auto const window = std::dynamic_pointer_cast<dx12_buffer const>(
+            _ctx.debug_windows().window_for_recording(!footprint.debug_stages().is_empty()));
+        CC_ASSERT(window != nullptr, "the debug window is not a dx12 buffer");
+        auto const stages = footprint.debug_stages().is_empty() ? graphics_stages : footprint.debug_stages();
+        (void)track_buffer_access(window, stages, sg::access_flag::shader_append);
+    }
+
+    // Arrays declared on cmd.raster before the scope apply to this group as a draw applies them, and the draw finds them current.
+    // An application's skip guard holds only until the next flush, so this one flushes here rather than with the targets.
+    if (!dg->array_bindings.empty())
+    {
+        auto groups = cc::vector<dx12_binding_group const*>::create_filled(group_index + 1, nullptr);
+        groups[group_index] = dg;
+        declare_array_accesses(groups, &footprint, &pipeline, graphics_stages, _raster_arrays);
+        flush_barriers();
+    }
+}
+
+void dx12_command_list::raster_prepare_buffer(sg::raw_buffer_handle const& buffer,
+                                              sg::pipeline_stage_flags stages,
+                                              sg::access_flags access)
+{
+    CC_ASSERT(!_in_render_pass, "a scope is prepared before it opens");
+    auto const dx_buffer = std::dynamic_pointer_cast<dx12_buffer const>(buffer);
+    CC_ASSERT(dx_buffer != nullptr, "the prepared buffer is not a dx12 buffer");
+    CC_ASSERT(!dx_buffer->is_expired(), "a prepared buffer is a transient buffer used past its epoch");
+    track_buffer_access(dx_buffer, stages, access);
 }
 
 void dx12_command_list::raster_draw_indexed_indirect(sg::raw_buffer_handle const& args, isize offset_in_bytes, isize count)

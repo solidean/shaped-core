@@ -34,3 +34,9 @@ With mesh blobs forbidden again, as shipped, about 11 runs of the whole binary p
 Ruled out: `UnregisterMessageCallback` returning while a callback is in flight, which a standalone test showed it does not; it waits.
 Not known: the writer, which page heap would name, and that needs an administrator (gflags).
 Related: bug-sg-intel-dx12-mesh-draws-nothing-after-blob-restores, the same restores drawing nothing.
+
+**2026-11-29: found in a vulkan allocation, mesh blobs forbidden as shipped.**
+`uv run dev.py ship` met it twice in a row on a change no Windows code reaches, then the base commit passed once.
+The whole stack found the corruption in `operator new`, under `make_shared<vulkan_buffer>` from `sv::mesh_manager::_ensure_pools`, at `raster-test.cc:1037`.
+It was running `sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound` again, with two vulkan and raster_bound tests awaiting.
+So the heap is found broken outside the D3D12 debug layer too, and with no blob restore of mesh pipelines.

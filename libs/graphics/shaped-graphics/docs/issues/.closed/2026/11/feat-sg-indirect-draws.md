@@ -27,4 +27,4 @@ Geometry a vertex shader builds from `@vertex_index` alone draws indexed too, fr
 That index buffer is what lets the GPU shade a vertex several triangles share once: a seven-vertex grass blade of five triangles shades about 7 vertices indexed and 15 not.
 
 **A culling pass before the draw splits the scope on vulkan**, since the barrier for the count and the records is found only at the draw.
-That is [feat-sg-declare-scope-accesses-up-front](../../../feat-sg-declare-scope-accesses-up-front.md)'s, not this issue's.
+That is [feat-sg-declare-scope-accesses-up-front](feat-sg-declare-scope-accesses-up-front.md)'s, not this issue's.

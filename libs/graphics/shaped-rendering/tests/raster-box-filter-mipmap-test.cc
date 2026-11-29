@@ -59,11 +59,6 @@ ASYNC_INVOCABLE_TEST("sr - raster box filter mipmap fills an sRGB chain in linea
     REQUIRE(ctx_h != nullptr);
     sg::context& ctx = *ctx_h;
 
-    // Each level is sampled right after the pass before wrote it, and that barrier is found only at the draw, so a
-    // backend that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a texture's first use before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
 
     // 2x2 down to 1x1: the whole filter in one pass, and one texel to read back.
     auto const tex_srgb = ctx.persistent.create_texture_2d(
@@ -132,11 +127,6 @@ ASYNC_INVOCABLE_TEST("sr - raster box filter mipmap fills a tail of the chain",
 {
     REQUIRE(ctx_h != nullptr);
     sg::context& ctx = *ctx_h;
-
-    // Each level is sampled right after the pass before wrote it, and that barrier is found only at the draw, so a
-    // backend that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a texture's first use before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
 
 
     // 8x8 down to 1x1.
