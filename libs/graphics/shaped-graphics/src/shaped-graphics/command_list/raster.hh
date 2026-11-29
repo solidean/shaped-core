@@ -224,10 +224,25 @@ public:
     /// Records `count` indexed draws of the active pipeline, whose parameters the GPU reads from `args[first, first + count)` when they run.
     ///
     /// This is how a pass that only the GPU decides — culling — chooses what draws, with no readback: a draw it rejects holds an `instance_count` of 0, which draws nothing.
-    /// The count is the caller's; a GPU-written count is not supported yet.
+    /// The count is the caller's; `draw_indexed_indirect_count` reads it from the GPU instead, which spares walking the rejected records.
     /// `args` needs `buffer_usage::indirect_command_buffer`, and a shader writing it needs `readwrite_buffer` too; it must not be bound writable to the same draw.
     /// An index buffer must be bound, and a 16-bit one needs every `first_index` even, which nothing can check on the CPU.
+    ///
+    /// There is deliberately no non-indexed indirect draw: geometry a vertex shader builds from `@vertex_index` alone draws indexed too.
+    /// One small index buffer repeating its pattern serves every copy, the copy being `@vertex_index` divided by its vertex count,
+    /// and the index buffer is what lets the GPU shade a vertex shared by several triangles once.
+    /// A non-indexed form waits for a use that indexing would not serve.
     void draw_indexed_indirect(buffer<draw_indexed_args> const& args, isize first = 0, isize count = 1);
+    /// Records up to `max_count` indexed draws as `draw_indexed_indirect` does, of which the GPU runs as many as `count[count_index]` says, at most `max_count`.
+    ///
+    /// This is how a culling pass compacts what it keeps: it appends a record per kept draw and counts them, and the rest of `args` is never read.
+    /// It needs `sg::feature::indirect_draw_count`; Metal and WebGPU have none, and sg emulates none.
+    /// `count` needs `buffer_usage::indirect_command_buffer` as `args` does, and must not be bound writable to the same draw either.
+    void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                     buffer<u32> const& count,
+                                     isize max_count,
+                                     isize first = 0,
+                                     isize count_index = 0);
     /// Records `count` mesh draws of the bound mesh-shaded pipeline, each the workgroup counts the GPU reads from
     /// `args[first, first + count)` when it runs: a culling pass decides how many meshlets draw, with no readback.
     /// A record of a zero count draws nothing; `args` needs `buffer_usage::indirect_command_buffer`, as for
@@ -297,6 +312,11 @@ public:
     void draw_indexed(draw_indexed_config const& config = {});
     void draw_mesh_tasks(int x, int y = 1, int z = 1);
     void draw_indexed_indirect(buffer<draw_indexed_args> const& args, isize first = 0, isize count = 1);
+    void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                     buffer<u32> const& count,
+                                     isize max_count,
+                                     isize first = 0,
+                                     isize count_index = 0);
     void draw_mesh_tasks_indirect(buffer<dispatch_args> const& args, isize first = 0, isize count = 1);
 
     // Pinned to its owning command list: neither copyable nor movable.
@@ -369,6 +389,11 @@ public:
     void draw_indexed(draw_indexed_config const& config = {});
     void draw_mesh_tasks(int x, int y = 1, int z = 1);
     void draw_indexed_indirect(buffer<draw_indexed_args> const& args, isize first = 0, isize count = 1);
+    void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                     buffer<u32> const& count,
+                                     isize max_count,
+                                     isize first = 0,
+                                     isize count_index = 0);
     void draw_mesh_tasks_indirect(buffer<dispatch_args> const& args, isize first = 0, isize count = 1);
 
     // Pinned to its owning command list: neither copyable nor movable.

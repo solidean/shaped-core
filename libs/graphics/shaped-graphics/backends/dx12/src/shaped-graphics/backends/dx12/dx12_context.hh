@@ -283,6 +283,7 @@ public:
         case sg::feature::texture_compression_bc:  // BC1-BC7 are required at feature level 11_0
         case sg::feature::first_instance:          // SV_StartInstanceLocation, of the shader model 6.8 SGL emits
         case sg::feature::indirect_first_instance: // StartInstanceLocation is a plain field of the indirect arguments
+        case sg::feature::indirect_draw_count:     // ExecuteIndirect's count buffer
         // `IsHelperLane()` needs SM 6.6 and SGL compiles at SM 6.8; `InterlockedCompareExchange` is strong, so no loop asks it
         case sg::feature::helper_lane_query:
             return true;

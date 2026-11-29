@@ -204,6 +204,9 @@ bool metal_context::supports(sg::feature f) const
     case sg::feature::opacity_micromap:
         // Metal 4 has no opacity micromaps.
         return false;
+    case sg::feature::indirect_draw_count:
+        // Only an indirect command buffer runs a range the GPU wrote, which this backend does not record yet.
+        return false;
     case sg::feature::depth32_float_stencil8:
         // `MTLPixelFormatDepth32Float_Stencil8` is on every Apple GPU.
         return true;

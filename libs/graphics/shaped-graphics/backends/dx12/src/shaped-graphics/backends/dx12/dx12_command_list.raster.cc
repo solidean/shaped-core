@@ -694,6 +694,30 @@ void dx12_command_list::raster_draw_indexed_indirect(sg::raw_buffer_handle const
                            UINT64(offset_in_bytes), nullptr, 0);
 }
 
+void dx12_command_list::raster_draw_indexed_indirect_count(sg::raw_buffer_handle const& args,
+                                                           isize offset_in_bytes,
+                                                           sg::raw_buffer_handle const& count,
+                                                           isize count_offset_in_bytes,
+                                                           isize max_count)
+{
+    CC_ASSERT(_in_render_pass, "an indirect draw requires an open rendering scope");
+    CC_ASSERT(_bound_raster_layout != nullptr, "bind a raster pipeline before drawing");
+    CC_ASSERT(_bound_index_buffer != nullptr, "an indirect indexed draw requires a bound index buffer");
+    auto const buffer = std::dynamic_pointer_cast<dx12_buffer const>(args);
+    auto const count_buffer = std::dynamic_pointer_cast<dx12_buffer const>(count);
+    CC_ASSERT(buffer != nullptr && count_buffer != nullptr, "indirect draw buffers are not dx12 buffers");
+    CC_ASSERT(!buffer->is_expired() && !count_buffer->is_expired(), "indirect draw buffers are transient buffers used "
+                                                                    "past their epoch");
+
+    track_buffer_access(buffer, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    track_buffer_access(count_buffer, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    select_strip_cut();
+    declare_raster_draw_barriers(true);
+    flush_barriers();
+    _list->ExecuteIndirect(_ctx._draw_indexed_signature.Get(), UINT(max_count), buffer->_resource.Get(),
+                           UINT64(offset_in_bytes), count_buffer->_resource.Get(), UINT64(count_offset_in_bytes));
+}
+
 void dx12_command_list::raster_draw_mesh_tasks_indirect(sg::raw_buffer_handle const& args,
                                                         isize offset_in_bytes,
                                                         isize count)

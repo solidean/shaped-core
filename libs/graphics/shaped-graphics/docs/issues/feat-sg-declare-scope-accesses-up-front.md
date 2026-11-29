@@ -27,6 +27,9 @@ Not every transition is even legal inside a scope, so the declaration has to rea
 
 Tests and examples that touch a resource once before a scope, to keep its barrier out of the scope, carry an `issue:` marker naming this.
 
+**A culling pass ahead of an indirect draw splits every frame on vulkan.**
+The records and the count it wrote are the draw's indirect reads, whose barrier is found only at the draw; `draw-params-test`'s culling test allows the warning under this issue.
+
 **sv's raster path splits every frame on vulkan.**
 `raster_routine` declares its bindless tables after its shading scope opens, and their barriers land at the first draw inside it.
 So every frame of the forward hybrid on vulkan pays a store and a reload of every target, which `backend-agreement-test` allows under this issue.

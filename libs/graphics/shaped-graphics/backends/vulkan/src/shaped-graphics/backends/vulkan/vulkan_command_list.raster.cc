@@ -11,6 +11,7 @@
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/assertf.hh>
+#include <clean-core/common/utility.hh>
 #include <clean-core/container/fixed_vector.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_binding_group.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_buffer.hh>
@@ -740,10 +741,40 @@ void vulkan_command_list::raster_draw_indexed_indirect(sg::raw_buffer_handle con
     flush_barriers();
     resume_rendering();
 
-    // One draw per call: several in one call need the `multiDrawIndirect` feature, which the device is not created with.
+    // As many records a call as the device takes, which is one without `multiDrawIndirect`.
     auto const stride = isize(sizeof(sg::draw_indexed_args));
-    for (auto i = isize(0); i < count; ++i)
-        vkCmdDrawIndexedIndirect(_buffer, buffer->_buffer, VkDeviceSize(offset_in_bytes + i * stride), 1, u32(stride));
+    auto const per_call = _ctx.max_draw_indirect_count();
+    for (auto i = isize(0); i < count; i += per_call)
+        vkCmdDrawIndexedIndirect(_buffer, buffer->_buffer, VkDeviceSize(offset_in_bytes + i * stride),
+                                 u32(cc::min(per_call, count - i)), u32(stride));
+}
+
+void vulkan_command_list::raster_draw_indexed_indirect_count(sg::raw_buffer_handle const& args,
+                                                             isize offset_in_bytes,
+                                                             sg::raw_buffer_handle const& count,
+                                                             isize count_offset_in_bytes,
+                                                             isize max_count)
+{
+    CC_ASSERT(_in_render_pass, "an indirect draw requires an open rendering scope");
+    CC_ASSERT(_bound_raster_layout != nullptr, "bind a raster pipeline before drawing");
+    CC_ASSERT(_bound_index_buffer != nullptr, "an indirect indexed draw requires a bound index buffer");
+    auto const buffer = std::dynamic_pointer_cast<vulkan_buffer const>(args);
+    auto const count_buffer = std::dynamic_pointer_cast<vulkan_buffer const>(count);
+    CC_ASSERT(buffer != nullptr && count_buffer != nullptr, "indirect draw buffers are not vulkan buffers");
+    CC_ASSERT(!buffer->is_expired() && !count_buffer->is_expired(), "indirect draw buffers are transient buffers used "
+                                                                    "past their epoch");
+    // A count spans every record, so it cannot be split across calls the way a count the CPU knows is.
+    CC_ASSERTF(max_count <= _ctx.max_draw_indirect_count(), "this device takes at most {} records in one indirect draw",
+               _ctx.max_draw_indirect_count());
+
+    track_buffer_access(*buffer, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    track_buffer_access(*count_buffer, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    declare_raster_draw_barriers(true);
+    flush_barriers();
+    resume_rendering();
+    vkCmdDrawIndexedIndirectCount(_buffer, buffer->_buffer, VkDeviceSize(offset_in_bytes), count_buffer->_buffer,
+                                  VkDeviceSize(count_offset_in_bytes), u32(max_count),
+                                  u32(sizeof(sg::draw_indexed_args)));
 }
 
 void vulkan_command_list::raster_draw_mesh_tasks_indirect(sg::raw_buffer_handle const& args,
@@ -763,10 +794,11 @@ void vulkan_command_list::raster_draw_mesh_tasks_indirect(sg::raw_buffer_handle 
     flush_barriers();
     resume_rendering();
 
-    // One draw per call, as for an indexed draw: several in one need `multiDrawIndirect`
+    // As many records a call as the device takes, as for an indexed draw.
     auto const stride = isize(sizeof(sg::dispatch_args));
-    for (auto i = isize(0); i < count; ++i)
-        _ctx._cmd_draw_mesh_tasks_indirect(_buffer, buffer->_buffer, VkDeviceSize(offset_in_bytes + i * stride), 1,
-                                           u32(stride));
+    auto const per_call = _ctx.max_draw_indirect_count();
+    for (auto i = isize(0); i < count; i += per_call)
+        _ctx._cmd_draw_mesh_tasks_indirect(_buffer, buffer->_buffer, VkDeviceSize(offset_in_bytes + i * stride),
+                                           u32(cc::min(per_call, count - i)), u32(stride));
 }
 } // namespace sg::backend::vulkan

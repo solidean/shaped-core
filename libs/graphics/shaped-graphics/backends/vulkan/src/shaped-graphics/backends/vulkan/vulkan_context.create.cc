@@ -523,6 +523,8 @@ struct optional_shader_features
     VkBool32 subgroup_size_control = VK_FALSE;
     /// SPIR-V's `Layer` written by a vertex shader, which DXC declares as `ShaderLayer`.
     VkBool32 shader_output_layer = VK_FALSE;
+    /// `vkCmdDrawIndexedIndirectCount`, no shader's, but read from the same 1.2 structure.
+    VkBool32 draw_indirect_count = VK_FALSE;
     /// SPIR-V's `ViewportIndex` written by a vertex shader, which DXC declares as `ShaderViewportIndex`.
     VkBool32 shader_output_viewport_index = VK_FALSE;
     /// One draw rendering several views through a rendering's view mask, and SPIR-V's `ViewIndex` that reads which.
@@ -607,6 +609,7 @@ optional_shader_features query_optional_shader_features(VkPhysicalDevice dev)
         .subgroup_extended_types = vk12.shaderSubgroupExtendedTypes,
         .subgroup_size_control = vk13.subgroupSizeControl,
         .shader_output_layer = vk12.shaderOutputLayer,
+        .draw_indirect_count = vk12.drawIndirectCount,
         .shader_output_viewport_index = vk12.shaderOutputViewportIndex,
         .multiview = vk11.multiview,
         .has_compute_derivatives = has_compute_derivatives,
@@ -1137,6 +1140,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .runtimeDescriptorArray = VK_TRUE,
         .scalarBlockLayout = VK_TRUE,
         .shaderSubgroupExtendedTypes = shader_features.subgroup_extended_types,
+        .drawIndirectCount = shader_features.draw_indirect_count,
         // How the query system resets a pool: vkCmdResetQueryPool cannot be recorded inside a render-pass instance,
         // and a timestamp legitimately can be.
         // See vulkan_query.hh.
@@ -1195,6 +1199,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     // a pipeline that uses one without the device feature enabled fails validation, whatever the device has.
     // `samplerAnisotropy` is enabled wherever the device has it too, and a sampler asking for anisotropy without it is created with it off.
     // `drawIndirectFirstInstance` too, without which an indirect record's `first_instance` must be 0.
+    // `multiDrawIndirect` too, without which an indirect draw call takes one record and a GPU-written count at most 1.
     // `shaderClipDistance` too, which sg::feature::clip_distances reports.
     // `independentBlend` too, without which every color target of a pipeline must blend alike, as dx12, metal and webgpu never ask.
     auto supported = VkPhysicalDeviceFeatures{};
@@ -1206,6 +1211,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
                      .independentBlend = supported.independentBlend,
                      .geometryShader = supported.geometryShader,
                      .multiViewport = supported.multiViewport,
+                     .multiDrawIndirect = supported.multiDrawIndirect,
                      .tessellationShader = supported.tessellationShader,
                      .sampleRateShading = supported.sampleRateShading,
                      .drawIndirectFirstInstance = supported.drawIndirectFirstInstance,
@@ -1424,6 +1430,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     // a device that runs ray-tracing pipelines has the operations in their stages, or SGL has no subgroups on it
     ctx->_subgroups = shader_features.subgroups && (!raytracing_supported || shader_features.subgroups_in_ray_stages);
     ctx->_vertex_layer_output = shader_features.shader_output_layer == VK_TRUE;
+    ctx->_indirect_draw_count = shader_features.draw_indirect_count == VK_TRUE && supported.multiDrawIndirect == VK_TRUE;
     ctx->_multi_viewport = supported.multiViewport == VK_TRUE && shader_features.shader_output_viewport_index == VK_TRUE;
     ctx->_view_instancing = shader_features.multiview == VK_TRUE;
     ctx->_vertex_pipeline_stores = supported.vertexPipelineStoresAndAtomics == VK_TRUE;

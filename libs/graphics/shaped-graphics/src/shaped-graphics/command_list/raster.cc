@@ -355,6 +355,51 @@ void command_list::draw_indexed_indirect(raw_buffer_handle const& args, isize of
     raster_draw_indexed_indirect(args, offset_in_bytes, count);
 }
 
+void command_list::draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                               isize offset_in_bytes,
+                                               raw_buffer_handle const& count,
+                                               isize count_offset_in_bytes,
+                                               isize max_count)
+{
+    CC_ASSERT(context().supports(feature::indirect_draw_count), "a GPU-written draw count needs "
+                                                                "sg::feature::indirect_draw_count");
+    CC_ASSERT(!_raster_mesh_polyfill.has_value() && !_raster_tessellation_polyfill.has_value()
+                  && _raster_geometry_mesh_corners == 0,
+              "a polyfilled stage draws with draw, draw_indexed or draw_mesh_tasks alone so far, since its counts "
+              "would be the GPU's to write");
+    CC_ASSERT(args != nullptr, "indirect draw arguments buffer is null");
+    CC_ASSERT(count != nullptr, "indirect draw count buffer is null");
+    CC_ASSERT(args->usage().has(buffer_usage::indirect_command_buffer), "indirect draw arguments need "
+                                                                        "buffer_usage::indirect_command_buffer");
+    CC_ASSERT(count->usage().has(buffer_usage::indirect_command_buffer), "an indirect draw count needs "
+                                                                         "buffer_usage::indirect_command_buffer");
+    CC_ASSERT(offset_in_bytes >= 0 && offset_in_bytes % 4 == 0, "indirect draw arguments offset must be a "
+                                                                "non-negative multiple of 4");
+    CC_ASSERT(count_offset_in_bytes >= 0 && count_offset_in_bytes % 4 == 0, "indirect draw count offset must be a "
+                                                                            "non-negative multiple of 4");
+    CC_ASSERT(max_count >= 0, "indirect draw count must be non-negative");
+    CC_ASSERT(offset_in_bytes + max_count * isize(sizeof(draw_indexed_args)) <= args->size_in_bytes(),
+              "indirect draw arguments extend past the buffer");
+    CC_ASSERT(count_offset_in_bytes + isize(sizeof(u32)) <= count->size_in_bytes(), "indirect draw count lies past its "
+                                                                                    "buffer");
+    if (max_count == 0)
+        return;
+    // At most, since the GPU decides how many of them run.
+    _stats.add(stat::draws, max_count);
+    if (context().portability_checks())
+    {
+        check_raster_aliasing(true);
+        _raster_aliasing.add_indirect_args(args.get());
+        _raster_aliasing.add_indirect_args(count.get());
+    }
+    raster_draw_indexed_indirect_count(args, offset_in_bytes, count, count_offset_in_bytes, max_count);
+}
+
+void command_list::raster_draw_indexed_indirect_count(raw_buffer_handle const&, isize, raw_buffer_handle const&, isize, isize)
+{
+    CC_UNREACHABLE("a context that supports indirect_draw_count overrides this");
+}
+
 void command_list::draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count)
 {
     CC_ASSERT(_raster_is_mesh_shaded, "draw_mesh_tasks_indirect draws a mesh-shaded pipeline; bind one first");
@@ -551,6 +596,18 @@ void rendering_scope::draw_indexed_indirect(buffer<draw_indexed_args> const& arg
                                                                                  "arguments buffer");
     _cmd.draw_indexed_indirect(args.raw(), first * isize(sizeof(draw_indexed_args)), count);
 }
+void rendering_scope::draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                                  buffer<u32> const& count,
+                                                  isize max_count,
+                                                  isize first,
+                                                  isize count_index)
+{
+    CC_ASSERT(first >= 0 && max_count >= 0 && first + max_count <= args.element_count(), "indirect draws read past "
+                                                                                         "the arguments buffer");
+    CC_ASSERT(count_index >= 0 && count_index < count.element_count(), "the indirect draw count is past its buffer");
+    _cmd.draw_indexed_indirect_count(args.raw(), first * isize(sizeof(draw_indexed_args)), count.raw(),
+                                     count_index * isize(sizeof(u32)), max_count);
+}
 
 void command_list_raster_manual_scope::begin_rendering(rendering_info const& info)
 {
@@ -666,6 +723,18 @@ void command_list_raster_scope::draw_indexed_indirect(buffer<draw_indexed_args> 
                                                                                  "arguments buffer");
     _cmd.draw_indexed_indirect(args.raw(), first * isize(sizeof(draw_indexed_args)), count);
 }
+void command_list_raster_scope::draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                                            buffer<u32> const& count,
+                                                            isize max_count,
+                                                            isize first,
+                                                            isize count_index)
+{
+    CC_ASSERT(first >= 0 && max_count >= 0 && first + max_count <= args.element_count(), "indirect draws read past "
+                                                                                         "the arguments buffer");
+    CC_ASSERT(count_index >= 0 && count_index < count.element_count(), "the indirect draw count is past its buffer");
+    _cmd.draw_indexed_indirect_count(args.raw(), first * isize(sizeof(draw_indexed_args)), count.raw(),
+                                     count_index * isize(sizeof(u32)), max_count);
+}
 
 void command_list_raster_manual_scope::bind_pipeline(raster_pipeline const& pipeline)
 {
@@ -766,5 +835,17 @@ void command_list_raster_manual_scope::draw_indexed_indirect(buffer<draw_indexed
     CC_ASSERT(first >= 0 && count >= 0 && first + count <= args.element_count(), "indirect draws read past the "
                                                                                  "arguments buffer");
     _cmd.draw_indexed_indirect(args.raw(), first * isize(sizeof(draw_indexed_args)), count);
+}
+void command_list_raster_manual_scope::draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
+                                                                   buffer<u32> const& count,
+                                                                   isize max_count,
+                                                                   isize first,
+                                                                   isize count_index)
+{
+    CC_ASSERT(first >= 0 && max_count >= 0 && first + max_count <= args.element_count(), "indirect draws read past "
+                                                                                         "the arguments buffer");
+    CC_ASSERT(count_index >= 0 && count_index < count.element_count(), "the indirect draw count is past its buffer");
+    _cmd.draw_indexed_indirect_count(args.raw(), first * isize(sizeof(draw_indexed_args)), count.raw(),
+                                     count_index * isize(sizeof(u32)), max_count);
 }
 } // namespace sg

@@ -227,6 +227,9 @@ public:
             return _texture_compression_bc;
         case sg::feature::indirect_first_instance:
             return _indirect_first_instance;
+        case sg::feature::indirect_draw_count:
+            // WebGPU has no draw count a buffer holds, and sg emulates none
+            return false;
         }
         return false;
     }
