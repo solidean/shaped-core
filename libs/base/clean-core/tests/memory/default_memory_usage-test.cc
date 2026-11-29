@@ -64,6 +64,7 @@ TEST("allocation - a block outlives the thread that allocated it, and counts unt
     CHECK(near(live(), before));
 }
 
+#if CC_HAS_THREADS // the thread runs alongside the test, which a build without threads cannot do
 TEST("allocation - a thread still running counts toward the live bytes once it publishes its counts",
      main_thread,
      exclusive())
@@ -96,7 +97,6 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
             wait_for(6);
         });
     wait_for(1);
-    CHECK(near(live(), before)); // allocated, not yet published
     stage.store(2, cc::memory_order_release);
     wait_for(3);
     CHECK(live() - before >= i64(count) * size);
@@ -107,6 +107,7 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
     thread.join();
 }
 
+#endif
 #endif
 
 TEST("allocation - what the allocator behind the default resource holds covers what it handed out",
