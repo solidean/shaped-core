@@ -9,6 +9,7 @@ Best-effort by contract: a missing symbolizer, a binary without debug info or a 
 
 Public API:
     report(logs, artifact, build_dir, root) -> list[str]   (prints and returns the lines it added)
+    report_failed_run(stdout_log, stderr_log, artifact, build_dir, root) -> None   (the same, appended to the stderr log)
 """
 
 from __future__ import annotations
@@ -305,3 +306,14 @@ def report(logs: list[Path | None], artifact: Path, build_dir: Path, root: Path)
     for line in lines:
         ui.write_line(console.yellow(line) if line.startswith("  sites") else line)
     return lines
+
+
+def report_failed_run(stdout_log: Path | None, stderr_log: Path | None, artifact: Path, build_dir: Path, root: Path) -> None:
+    """Print a failed run's opaque sites resolved, and append them to its stderr log; never raises."""
+    try:
+        lines = report([stdout_log, stderr_log], artifact, build_dir, root)
+        if lines and stderr_log is not None:
+            with open(stderr_log, "a", encoding="utf-8") as f:
+                f.write("\n[dev.py] the sites above, resolved through the build's debug info:\n" + "\n".join(lines) + "\n")
+    except Exception as e:  # a report on a failure must not become a failure of its own
+        ui.write_line(console.yellow(f"  sites not resolved: {e}"))
