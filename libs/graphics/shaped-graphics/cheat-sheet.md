@@ -465,6 +465,7 @@ cmd.raster.manual.begin_rendering(info) / .end_rendering()   // void — same, b
 cmd.raster.prepare_group(pipeline, group_index, group) / cmd.raster.prepare<G>(pipeline, group)  // what a draw of `pipeline` makes of `group`: its footprint, each texture's layout
 cmd.raster.prepare_indirect_args(buffer)                // indirect records or a count | prepare_vertex_buffers({views}) | prepare_index_buffer(view)
 //   inferred as the draw infers it, so it names no access; one no draw touches costs a needless barrier, one left out the split
+//   cmd.raster.declare_array_*_access BEFORE the scope too: prepare_group applies it, and the scope's close ends it (not on metal yet)
 
 // draw recording — on the `pass` scope, or equivalently cmd.raster / cmd.raster.manual (all forward to the one list); valid while a scope is open:
 cmd.raster.bind_pipeline(raster_pipeline)               // void — active raster PSO + IA topology + graphics root sig

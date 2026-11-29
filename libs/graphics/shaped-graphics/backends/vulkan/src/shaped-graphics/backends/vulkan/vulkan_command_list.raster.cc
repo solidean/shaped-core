@@ -350,7 +350,6 @@ void vulkan_command_list::raster_bind_index_buffer(sg::index_buffer_view const& 
 u32 vulkan_command_list::raster_declare_array_buffer_access(cc::string_view binding_name,
                                                             cc::span<sg::array_buffer_access const> elements)
 {
-    CC_ASSERT(_in_render_pass, "declare_array_buffer_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_buffer_access requires a binding name");
     auto const id = next_array_declaration_id();
     _raster_arrays.declare_buffers(id, binding_name, elements);
@@ -360,7 +359,6 @@ u32 vulkan_command_list::raster_declare_array_buffer_access(cc::string_view bind
 u32 vulkan_command_list::raster_declare_array_texture_access(cc::string_view binding_name,
                                                              cc::span<sg::array_texture_access const> elements)
 {
-    CC_ASSERT(_in_render_pass, "declare_array_texture_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_texture_access requires a binding name");
     auto const id = next_array_declaration_id();
     _raster_arrays.declare_textures(id, binding_name, elements);
@@ -512,6 +510,16 @@ void vulkan_command_list::raster_prepare_group(sg::raster_pipeline const& pipeli
         auto const window = _ctx.debug_windows().window_for_recording(!footprint.debug_stages().is_empty());
         auto const stages = footprint.debug_stages().is_empty() ? graphics_stages : footprint.debug_stages();
         (void)track_buffer_access(static_cast<vulkan_buffer const&>(*window), stages, sg::access_flag::shader_append);
+    }
+
+    // Arrays declared on cmd.raster before the scope apply to this group as a draw applies them, and the draw finds them current.
+    // An application's skip guard holds only until the next flush, so this one flushes here rather than with the targets.
+    if (!vg->array_bindings.empty())
+    {
+        auto groups = cc::vector<vulkan_binding_group const*>::create_filled(group_index + 1, nullptr);
+        groups[group_index] = vg;
+        declare_array_accesses(groups, &footprint, &pipeline, graphics_stages, _raster_arrays);
+        flush_barriers();
     }
 }
 

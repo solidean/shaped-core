@@ -55,7 +55,7 @@ So the caller declares it explicitly, split by resource family since buffers car
 The compute, raytracing and raster scopes each carry the pair, and an element is tracked at the stages the pipeline's code touches its array in, as a scalar binding is.
 
 **A declaration is a value, `sg::array_access_declaration`, in force on its bind point until it is withdrawn or destroyed.**
-Compute and raytracing are one bind point, raster the other, and a raster declaration also ends when its rendering scope closes.
+Compute and raytracing are one bind point, raster the other, and a raster declaration also ends when the next rendering scope closes, whether it was made inside that scope or before it.
 Binding a pipeline or a group ends nothing, and an op where no bound group holds the array leaves the declaration dormant.
 Every live declaration naming an array applies to it, as several declarations before one op always have.
 Submitting or dropping the list ends every live one silently, and a value outliving that does nothing.
@@ -152,6 +152,8 @@ Each tracks the access the draw would, inferred as the draw infers it, so prepar
 What they track is flushed with the next barrier batch, which is the scope's opening at the latest, and the draw then finds it synced.
 A resource prepared that no draw touches costs a needless barrier, and one left out costs the split it would have spared; neither is wrong.
 Preparing a group declares the pipeline's debug window too, which every draw declares.
+It also applies the raster array declarations alive at that point, so tables declared before the scope are found current at its draws.
+Metal does not yet: [feat-sg-metal-prepare-binding-arrays](../issues/feat-sg-metal-prepare-binding-arrays.md).
 On webgpu, which emits no barriers sg sees, preparing does nothing.
 
 One copy is refused rather than split around: one naming a subresource the open scope itself renders into.

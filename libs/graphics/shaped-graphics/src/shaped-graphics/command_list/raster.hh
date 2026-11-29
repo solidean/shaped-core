@@ -355,6 +355,7 @@ public:
     // neither is wrong, and the draws still declare everything themselves.
 
     /// What a draw of `pipeline` touches of `group` bound at `group_index`: its footprint's accesses, and each texture's layout.
+    /// Array declarations made on `cmd.raster` before the scope apply here too, and they end when that scope closes.
     void prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group);
     /// The same at the index the generated group `G` declares.
     template <declared_binding_group G>

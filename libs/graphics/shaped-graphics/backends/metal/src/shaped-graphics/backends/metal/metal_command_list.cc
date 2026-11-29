@@ -1126,7 +1126,6 @@ void metal_command_list::raster_bind_vertex_buffers(int first_slot, cc::span<ver
 u32 metal_command_list::raster_declare_array_buffer_access(cc::string_view binding_name,
                                                            cc::span<array_buffer_access const> elements)
 {
-    CC_ASSERT(in_rendering_scope(), "declare_array_buffer_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_buffer_access requires a binding name");
 
     auto const id = next_array_declaration_id();
@@ -1137,7 +1136,6 @@ u32 metal_command_list::raster_declare_array_buffer_access(cc::string_view bindi
 u32 metal_command_list::raster_declare_array_texture_access(cc::string_view binding_name,
                                                             cc::span<array_texture_access const> elements)
 {
-    CC_ASSERT(in_rendering_scope(), "declare_array_texture_access requires an open rendering scope");
     CC_ASSERT(!binding_name.empty(), "declare_array_texture_access requires a binding name");
 
     auto const id = next_array_declaration_id();
