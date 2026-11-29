@@ -397,6 +397,13 @@ def _cases_red(xml: Path) -> dict[str, bool]:
     return out
 
 
+def _thorough(ctx: Context) -> bool:
+    """The test gate's thorough leg over what this push sends: whether the tests its `rerun_on` globs select pass."""
+    from .check import branch_scope, thorough_gate
+
+    return thorough_gate(ctx, branch_scope(ctx))
+
+
 def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = None) -> None:
     # The static gates first, then the question only they raise, so a fixer's rewrite stops ship before the test tail runs.
     if _dev(ctx, "check", "--fix", "--no-test") != 0:
@@ -409,12 +416,9 @@ def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = No
     proven = _prove(ctx, prover) if prover is not None else None
     if proven is False:
         ctx.die("ship: the proof does not hold; nothing was pushed (the bump commit, if any, stays local)")
-    # A proof knows the default runs alone; the thorough tests the change declared itself about are the test gate's, so they run here.
-    if proven:
-        from .check import branch_scope, thorough_gate
-
-        if not thorough_gate(ctx, branch_scope(ctx)):
-            ctx.die("ship: a thorough test the change reruns failed; nothing was pushed (the bump commit, if any, stays local)")
+    # A proof runs no thorough test, and the ones the change declared itself about are the test gate's: so they run here.
+    if proven and not _thorough(ctx):
+        ctx.die("ship: a thorough test the change reruns failed; nothing was pushed (the bump commit, if any, stays local)")
     # --memo, so a test binary that already passed on these exact bytes is not run again.
     if proven is None and _dev(ctx, "check", "test", "--memo") != 0:
         ctx.die("ship: the tests failed; nothing was pushed (the bump commit, if any, stays local)")
