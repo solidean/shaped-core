@@ -328,10 +328,12 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
     CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
 
     // Pack the instances into DXR descs, collecting the referenced BLASes (to keep alive + barrier accel_read).
+    // Each BLAS is collected once however many instances name it, and nothing per instance touches a reference count.
     cc::vector<D3D12_RAYTRACING_INSTANCE_DESC> instance_descs;
     instance_descs.reserve(instances.size());
     cc::vector<sg::blas_handle> referenced_blases;
     cc::vector<dx12_buffer_handle> referenced_storage;
+    auto const build = sg::impl::next_tlas_build();
 
     for (auto const& inst : instances)
     {
@@ -339,8 +341,14 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
         CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
         CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
         CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
-        auto const dx_blas = std::dynamic_pointer_cast<dx12_blas const>(inst.blas);
-        CC_ASSERT(dx_blas != nullptr, "tlas_instance.blas is not a dx12 blas");
+        auto const* const dx_blas = static_cast<dx12_blas const*>(inst.blas.get());
+        if (sg::impl::first_take(*inst.blas, build))
+        {
+            CC_ASSERT(dynamic_cast<dx12_blas const*>(inst.blas.get()) != nullptr, "tlas_instance.blas is not a dx12 "
+                                                                                  "blas");
+            referenced_blases.push_back(inst.blas);
+            referenced_storage.push_back(dx_blas->_dx12_storage);
+        }
 
         D3D12_RAYTRACING_INSTANCE_DESC d = {};
         for (int k = 0; k < 12; ++k) // both row-major 3x4: element k maps straight through
@@ -368,8 +376,6 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
         d.AccelerationStructure = dx_blas->_dx12_storage->gpu_virtual_address();
 
         instance_descs.push_back(d);
-        referenced_blases.push_back(inst.blas);
-        referenced_storage.push_back(dx_blas->_dx12_storage);
     }
 
     // Upload the packed descs into a transient build-input buffer (copy_dst so the inline upload can write it).

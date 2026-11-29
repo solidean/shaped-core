@@ -234,6 +234,13 @@ void set_software_region(blas const& blas, software_region region);
 void set_software_region(tlas const& tlas, software_region region);
 [[nodiscard]] software_region const& software_region_of(blas const& blas);
 [[nodiscard]] software_region const& software_region_of(tlas const& tlas);
+
+/// A number no other TLAS build of the process takes, which a backend's build marks the structures it takes with.
+[[nodiscard]] u64 next_tlas_build();
+/// Whether `build` takes `blas` for the first time, marking it so: a build naming one structure in many instances
+/// tracks it and keeps it alive once.
+/// Two builds taking it at once may each be told so more than once, which costs a repeat and never a miss.
+[[nodiscard]] bool first_take(blas const& blas, u64 build);
 } // namespace sg::impl
 
 /// A bottom-level acceleration structure: an opaque, driver-built index over one mesh's triangles or procedural primitives.
@@ -309,13 +316,15 @@ private:
     friend void impl::set_instance_records(tlas const& tlas, cc::vector<impl::tlas_instance_record> records);
     friend void impl::set_software_region(blas const& blas, impl::software_region region);
     friend impl::software_region const& impl::software_region_of(blas const& blas);
+    friend bool impl::first_take(blas const& blas, u64 build);
 
     impl::software_region _software;
     blas_geometry _geometry = blas_geometry::triangles;
     int _hit_record_stride = 1;
-    cc::vector<micromap_handle> _micromaps; // the ownership edge: keeps every micromap a geometry named alive
-    cluster_set_handle _clusters;           // the ownership edge of a cluster BLAS: keeps the clusters it lists alive
-    u64 _cluster_generation = 0;            // the generation of `_clusters` the BLAS was built from
+    cc::vector<micromap_handle> _micromaps;   // the ownership edge: keeps every micromap a geometry named alive
+    cluster_set_handle _clusters;             // the ownership edge of a cluster BLAS: keeps the clusters it lists alive
+    u64 _cluster_generation = 0;              // the generation of `_clusters` the BLAS was built from
+    mutable std::atomic<u64> _taken_by = {0}; // the TLAS build that last took it, as impl::first_take marks it
 };
 
 /// A top-level acceleration structure: an opaque index over a set of instances, each placing a blas with a transform.

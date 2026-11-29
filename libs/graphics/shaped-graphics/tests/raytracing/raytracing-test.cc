@@ -84,6 +84,49 @@ ASYNC_INVOCABLE_TEST("sg - builds a triangle blas and a tlas", (sg::context_hand
     CHECK(!tlas->is_expired());
 }
 
+ASYNC_INVOCABLE_TEST("sg - a build takes a blas first once however many instances name it, and the next build takes it "
+                     "anew",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!raytracing_supported(ctx))
+        SKIP("ray tracing not supported on this backend/device");
+
+    auto const verts = make_triangle_vertices(ctx);
+    sg::blas_triangles tri;
+    tri.vertices = verts;
+    tri.vertex_count = 3;
+
+    auto cmd = ctx->create_command_list();
+    auto const a = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&tri, 1));
+    auto const b = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&tri, 1));
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+
+    // what a backend asks of each instance: only the first naming a structure tracks it and keeps it alive
+    auto const build = sg::impl::next_tlas_build();
+    CHECK(sg::impl::first_take(*a, build));
+    CHECK(!sg::impl::first_take(*a, build));
+    CHECK(sg::impl::first_take(*b, build));
+    CHECK(!sg::impl::first_take(*a, build));
+    auto const next = sg::impl::next_tlas_build();
+    CHECK(next != build);
+    CHECK(sg::impl::first_take(*a, next));
+
+    // a build naming each structure in several instances, interleaved, keeps them alive past the handles that made them
+    sg::tlas_instance const instances[] = {{.blas = a}, {.blas = b}, {.blas = a}, {.blas = b}, {.blas = a}};
+    auto const tlas = cmd->raytracing.build_tlas(instances);
+    REQUIRE(tlas != nullptr);
+    CHECK(tlas->instance_count() == 5);
+    ctx->submit_command_list(cc::move(cmd));
+
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+    CHECK(!a->is_expired());
+    CHECK(!b->is_expired());
+    CHECK(!tlas->is_expired());
+}
+
 ASYNC_INVOCABLE_TEST("sg - builds a procedural (aabb) blas", (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);
