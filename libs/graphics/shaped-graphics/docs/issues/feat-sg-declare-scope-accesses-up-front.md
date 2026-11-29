@@ -7,6 +7,8 @@ refs:
   - file: libs/graphics/shaped-graphics/tests/compute/compute-texture-test.cc
   - symbol: resource_access_state::flush
   - symbol: render_pass_split_warnings
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-11-29T11:26Z
 ---
 
 # Declaring a scope's accesses up front, so their barriers land outside it
