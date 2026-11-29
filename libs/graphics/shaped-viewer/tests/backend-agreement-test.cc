@@ -109,9 +109,6 @@ ASYNC_TEST("sv vulkan - every mode and every denoiser draws the view it draws on
     if (dx12.has_error() || !agreement::can_trace(*dx12.value()))
         SKIP("no dx12 hardware device that traces, to hold vulkan to");
 
-    // The raster path applies its bindless tables' barriers at the first draw, inside the scope, which vulkan cannot.
-    // issue: feat-sg-declare-scope-accesses-up-front
-    nx::allow_warnings("a rendering scope*was closed and reopened around*");
     auto& vk_ctx = *vulkan.value();
     auto& dx_ctx = *dx12.value();
     auto vk_resources = sv::gpu_resource_manager::create(vk_ctx);

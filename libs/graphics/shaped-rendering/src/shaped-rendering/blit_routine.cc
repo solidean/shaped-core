@@ -50,6 +50,20 @@ cc::shared_async<cc::unit> blit_routine::init(sg::routine_init_scope scope)
     co_return;
 }
 
+void blit_routine::prepare(sg::command_list& cmd, sg::pixel_format format, sg::texture_2d const& src)
+{
+    auto const self = try_acquire(cmd, format);
+    if (!self.is_ready())
+        return;
+    auto const* const pipeline = self->_pipeline != nullptr ? self->_pipeline->try_value() : nullptr;
+    if (pipeline == nullptr || *pipeline == nullptr)
+        return;
+
+    auto const group = cmd.context().transient.create_binding_group(
+        cmd, self->_group_layout, sgl_shaders::blit::blit_source{.texture = src.as_texture_view()});
+    cmd.raster.prepare_group(**pipeline, 0, *group);
+}
+
 sg::routine_outcome blit_routine::execute(sg::rendering_scope& scope, sg::texture_2d const& src)
 {
     auto& cmd = scope.command_list();

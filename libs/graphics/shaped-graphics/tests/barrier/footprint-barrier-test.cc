@@ -182,11 +182,6 @@ ASYNC_INVOCABLE_TEST("sg - a draw pays for the buffer its vertex stage reads, an
     if (!sg_test::shaders_reach(*ctx))
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
 
-    // The draw reads what the dispatch before the scope wrote, and that barrier is found only at the draw, so a backend
-    // that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a buffer's access before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     auto const fill = co_await shaders::footprint::fill.acquire_pipeline(*ctx);
     auto const traffic_layout = ctx->cached.acquire_binding_group_layout<shaders::footprint::traffic>();
     auto const shift_layout = ctx->cached.acquire_binding_group_layout<shaders::footprint::shift>();
@@ -234,6 +229,8 @@ ASYNC_INVOCABLE_TEST("sg - a draw pays for the buffer its vertex stage reads, an
     cmd->compute.bind_pipeline(*fill);
     cmd->compute.bind_group(0, *traffic);
     cmd->compute.dispatch_threads(k_count);
+    // The draw reads what the dispatch wrote; prepared, that barrier goes out as the scope opens, not at the draw.
+    cmd->raster.prepare_group(*pipeline, 0, *shift);
     {
         auto pass = cmd->raster.render_to(shaders::footprint::shift_target{.color = image.as_render_target_view()});
         pass.bind_pipeline(*pipeline);
@@ -248,7 +245,10 @@ ASYNC_INVOCABLE_TEST("sg - a draw pays for the buffer its vertex stage reads, an
     // The compute write to `offsets`, ordered before the vertex stage that reads it.
     CHECK(d[sg::stat::buffer_barriers] == 1);
     // Bound, and never sampled: it stays in its copy layout rather than being moved for a read that never happens.
+    // Preparing the group follows the footprint as the draw does, so it does not move it either.
     CHECK(d[sg::stat::texture_barriers] == 0);
+    sg_test::require_counted(d, sg::stat::render_pass_splits);
+    CHECK(d[sg::stat::render_pass_splits] == 0);
 
     // Nothing above waits on the draw, so the test settles it before it ends.
     co_await ctx->idle_completion();

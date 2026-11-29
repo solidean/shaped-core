@@ -208,23 +208,27 @@ void vulkan_command_list::declare_group_accesses(cc::span<vulkan_binding_group c
 {
     declare_debug_window(footprint, op_stages);
     for (auto group = 0; group < int(groups.size()); ++group)
-    {
-        auto const* bound_group = groups[group];
-        if (bound_group == nullptr)
-            continue;
+        if (groups[group] != nullptr)
+            declare_group_views(group, *groups[group], footprint, op_stages);
+}
 
-        for (auto const& view : bound_group->hazard_views)
-            if (view.buffer != nullptr)
-                if (auto const a = sg::access_at(footprint, group, view.binding, view.bound_as, op_stages); a.has_value())
-                    track_buffer_access(*view.buffer, a.value().stages, a.value().access);
+void vulkan_command_list::declare_group_views(int group_index,
+                                              vulkan_binding_group const& group,
+                                              sg::impl::pipeline_footprint const* footprint,
+                                              sg::pipeline_stage_flags op_stages)
+{
+    for (auto const& view : group.hazard_views)
+        if (view.buffer != nullptr)
+            if (auto const a = sg::access_at(footprint, group_index, view.binding, view.bound_as, op_stages);
+                a.has_value())
+                track_buffer_access(*view.buffer, a.value().stages, a.value().access);
 
-        // A bound texture also moves to the layout its view class needs, a sampled one to shader_texture and a
-        // storage one to shader_image, but only where the code touches it at all.
-        for (auto const& tv : bound_group->texture_hazard_views)
-            if (auto const a = sg::access_at(footprint, group, tv.binding, tv.bound_as, op_stages); a.has_value())
-                (void)track_texture_access(*tv.texture, tv.range, a.value().stages, a.value().access,
-                                           sg::shader_layout_of(tv.bound_as));
-    }
+    // A bound texture also moves to the layout its view class needs, a sampled one to shader_texture and a
+    // storage one to shader_image, but only where the code touches it at all.
+    for (auto const& tv : group.texture_hazard_views)
+        if (auto const a = sg::access_at(footprint, group_index, tv.binding, tv.bound_as, op_stages); a.has_value())
+            (void)track_texture_access(*tv.texture, tv.range, a.value().stages, a.value().access,
+                                       sg::shader_layout_of(tv.bound_as));
 }
 
 void vulkan_command_list::declare_array_accesses(cc::span<vulkan_binding_group const* const> groups,

@@ -57,13 +57,10 @@ constexpr auto extent = 4;
     sr::blit_routine::prewarm(ctx, format);
     (void)co_await ctx.routines.idle_completion();
 
-    // The source is uploaded in this list and first sampled inside the scope, so its barrier is found only at the draw,
-    // and a backend that cannot hold it inside a pass splits the scope for it.
-    // Nothing states a texture's first use before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     auto cmd = ctx.create_command_list();
     cmd->upload.bytes_to_texture(source.raw(), source_texels());
+    // The source is uploaded in this list; prepared, its move to a sampled read goes out as the scope opens.
+    sr::blit_routine::prepare(*cmd, format, source);
     {
         auto pass = cmd->raster.render_to({.color_targets = {target.as_render_target_view().discarded()}});
         CHECK(sr::blit_routine::execute(pass, source) == sg::routine_outcome::executed);

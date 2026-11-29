@@ -1,5 +1,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/memory/allocation.hh>
+#include <clean-core/string/format.hh>
+#include <clean-core/string/string.hh>
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/native_thread.hh>
 #include <clean-core/thread/spin.hh>
@@ -72,39 +74,68 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
     // small blocks, which mimalloc counts per thread, unlike a huge block
     constexpr auto count = 64 << 10;
     constexpr auto size = 1 << 10;
-    auto stage = cc::atomic<int>(0);
-    auto const wait_for = [&](int s)
+    // The live bytes move whenever any thread publishes, and exclusive() keeps out other tests, not a thread that publishes meanwhile:
+    // A broken publish fails every attempt; such a neighbor fails one, so an attempt runs again, up to `attempts`, until both steps hold.
+    struct offsets
     {
-        while (stage.load(cc::memory_order_acquire) != s)
-            cc::spin_pause();
+        i64 published = 0; // the thread's blocks allocated and its counts published
+        i64 freed = 0;     // freed and published again
     };
-    auto const before = live();
-    auto thread = cc::native_thread::start(
-        [&]
+    auto const attempt = [&]
+    {
+        auto out = offsets();
+        auto stage = cc::atomic<int>(0);
+        auto const wait_for = [&](int s)
         {
-            auto blocks = cc::vector<cc::vector<byte>>();
-            blocks.reserve(count);
-            for (auto i = 0; i < count; ++i)
-                blocks.emplace_back().reserve(size);
-            stage.store(1, cc::memory_order_release);
-            wait_for(2);
-            cc::publish_thread_memory_usage();
-            stage.store(3, cc::memory_order_release);
-            wait_for(4);
-            blocks = {};
-            cc::publish_thread_memory_usage();
-            stage.store(5, cc::memory_order_release);
-            wait_for(6);
-        });
-    wait_for(1);
-    stage.store(2, cc::memory_order_release);
-    wait_for(3);
-    CHECK(live() - before >= i64(count) * size);
-    stage.store(4, cc::memory_order_release);
-    wait_for(5);
-    CHECK(near(live(), before));
-    stage.store(6, cc::memory_order_release);
-    thread.join();
+            while (stage.load(cc::memory_order_acquire) != s)
+                cc::spin_pause();
+        };
+        auto const before = live();
+        auto thread = cc::native_thread::start(
+            [&]
+            {
+                auto blocks = cc::vector<cc::vector<byte>>();
+                blocks.reserve(count);
+                for (auto i = 0; i < count; ++i)
+                    blocks.emplace_back().reserve(size);
+                stage.store(1, cc::memory_order_release);
+                wait_for(2);
+                cc::publish_thread_memory_usage();
+                stage.store(3, cc::memory_order_release);
+                wait_for(4);
+                blocks = {};
+                cc::publish_thread_memory_usage();
+                stage.store(5, cc::memory_order_release);
+                wait_for(6);
+            });
+        wait_for(1);
+        stage.store(2, cc::memory_order_release);
+        wait_for(3);
+        out.published = live() - before;
+        stage.store(4, cc::memory_order_release);
+        wait_for(5);
+        out.freed = live() - before;
+        stage.store(6, cc::memory_order_release);
+        thread.join();
+        return out;
+    };
+    auto const holds = [&](offsets const& o) { return o.published >= i64(count) * size && near(o.freed, 0); };
+
+    constexpr auto attempts = 5;
+    auto seen = cc::vector<offsets>();
+    do
+        seen.push_back(attempt());
+    while (!holds(seen.back()) && seen.size() < attempts);
+    auto const& last = seen.back();
+    auto const all = [&]
+    {
+        auto text = cc::string();
+        for (auto const& o : seen)
+            text += cc::format("[{} {}] ", o.published, o.freed);
+        return text;
+    }();
+    CHECK(last.published >= i64(count) * size).dump("attempts", all);
+    CHECK(near(last.freed, 0)).dump("attempts", all);
 }
 
 #endif

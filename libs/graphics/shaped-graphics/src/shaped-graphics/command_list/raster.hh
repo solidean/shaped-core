@@ -345,6 +345,36 @@ public:
     /// Prefer render_to, which pairs them via RAII.
     command_list_raster_manual_scope manual;
 
+    // Preparing a scope — valid only while no rendering scope is open.
+    //
+    // A barrier a draw needs is found at the draw, and vulkan and metal cannot hold one inside a scope: they close it,
+    // store and reload every target, and open it again.
+    // So name before the scope what its draws will touch, after whatever writes it, and the barriers go out as the scope opens.
+    // Each infers the access as the draw does, so nothing here says what the access is.
+    // A resource named that no draw touches costs a needless barrier, and one left out costs the split it would have spared;
+    // neither is wrong, and the draws still declare everything themselves.
+
+    /// What a draw of `pipeline` touches of `group` bound at `group_index`: its footprint's accesses, and each texture's layout.
+    /// Array declarations made on `cmd.raster` before the scope apply here too, and they end when that scope closes.
+    void prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group);
+    /// The same at the index the generated group `G` declares.
+    template <declared_binding_group G>
+    void prepare(raster_pipeline const& pipeline, binding_group const& group)
+    {
+        prepare_group(pipeline, G::group_index, group);
+    }
+    /// A buffer an indirect draw reads its records or its count from.
+    void prepare_indirect_args(raw_buffer_handle const& args);
+    template <class T>
+    void prepare_indirect_args(buffer<T> const& args)
+    {
+        prepare_indirect_args(args.raw());
+    }
+    /// Buffers the draws fetch vertices or indices from.
+    void prepare_vertex_buffers(cc::span<vertex_buffer_view const> views);
+    void prepare_vertex_buffers(std::initializer_list<vertex_buffer_view> views);
+    void prepare_index_buffer(index_buffer_view const& view);
+
     // Draw recording — valid only while a rendering scope is open (render_to keeps one alive, or manual.begin_rendering).
     // Identical to `rendering_scope`'s, which documents each call; all forward to the owning command list.
 

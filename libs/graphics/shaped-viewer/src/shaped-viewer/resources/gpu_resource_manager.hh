@@ -115,9 +115,9 @@ public:
     /// A dispatch binding no table leaves the declarations dormant.
     [[nodiscard]] declared_tables declare_compute_access(sg::command_list& cmd) const;
 
-    /// The same, for **every draw of the open rendering scope** while the result lives — what a raster pass's material
+    /// The same, for **every draw of the next rendering scope** while the result lives — what a raster pass's material
     /// pixel stage reading the tables needs.
-    /// The scope's end also ends them, so declare after it opens.
+    /// Declared before the scope opens, `cmd.raster.prepare_group` applies them ahead of it; the scope's end also ends them.
     [[nodiscard]] declared_tables declare_raster_access(sg::command_list& cmd) const;
 
 private:

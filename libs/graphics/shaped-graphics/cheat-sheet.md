@@ -459,6 +459,14 @@ auto pass = cmd.raster.render_to({.color_targets={rtv.cleared(tg::vec4f(1,0,0,1)
 //   viewport/scissor unset => full target extent. sg::viewport { tg::pos2f offset; tg::vec2f size; float min_depth=0, max_depth=1 }
 cmd.raster.manual.begin_rendering(info) / .end_rendering()   // void — same, by hand (must balance); prefer render_to
 
+// preparing a scope — BEFORE render_to, after whatever writes what its draws read; their barriers then go out as it opens
+//   vulkan (and metal, for a fragment-stage source) cannot hold a barrier inside a scope: one found at a draw splits it,
+//   storing and reloading every target, and warns once ("was closed and reopened around a barrier")
+cmd.raster.prepare_group(pipeline, group_index, group) / cmd.raster.prepare<G>(pipeline, group)  // what a draw of `pipeline` makes of `group`: its footprint, each texture's layout
+cmd.raster.prepare_indirect_args(buffer)                // indirect records or a count | prepare_vertex_buffers({views}) | prepare_index_buffer(view)
+//   inferred as the draw infers it, so it names no access; one no draw touches costs a needless barrier, one left out the split
+//   cmd.raster.declare_array_*_access BEFORE the scope too: prepare_group applies it, and the scope's close ends it (not on metal yet)
+
 // draw recording — on the `pass` scope, or equivalently cmd.raster / cmd.raster.manual (all forward to the one list); valid while a scope is open:
 cmd.raster.bind_pipeline(raster_pipeline)               // void — active raster PSO + IA topology + graphics root sig
 cmd.raster.bind_group(group_index, binding_group)      // void — bind at slot `group_index` (indexes the pipeline layout's groups)
