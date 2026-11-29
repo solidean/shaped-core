@@ -44,6 +44,17 @@ tlas::tlas(isize size_in_bytes,
 {
 }
 
+u64 impl::next_tlas_build()
+{
+    static auto builds = std::atomic<u64>(0);
+    return builds.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+bool impl::first_take(blas const& blas, u64 build)
+{
+    return blas._taken_by.exchange(build, std::memory_order_relaxed) != build;
+}
+
 void impl::set_build_record(blas const& blas, blas_geometry geometry, int hit_record_stride)
 {
     // Only ever called on a structure nobody else holds yet, and never on one created const.

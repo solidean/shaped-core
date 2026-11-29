@@ -460,6 +460,9 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
     cc::vector<VkAccelerationStructureInstanceKHR> instance_descs;
     cc::vector<sg::blas_handle> referenced_blases;
     cc::vector<vulkan_buffer_handle> referenced_storage;
+    instance_descs.reserve(instances.size());
+    // Each BLAS is collected once however many instances name it, and nothing per instance touches a reference count.
+    auto const build = sg::impl::next_tlas_build();
 
     for (auto const& inst : instances)
     {
@@ -467,8 +470,14 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
         CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
         CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
         CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
-        auto const vk_blas = std::dynamic_pointer_cast<vulkan_blas const>(inst.blas);
-        CC_ASSERT(vk_blas != nullptr, "tlas_instance.blas is not a vulkan blas");
+        auto const* const vk_blas = static_cast<vulkan_blas const*>(inst.blas.get());
+        if (sg::impl::first_take(*inst.blas, build))
+        {
+            CC_ASSERT(dynamic_cast<vulkan_blas const*>(inst.blas.get()) != nullptr, "tlas_instance.blas is not a "
+                                                                                    "vulkan blas");
+            referenced_blases.push_back(inst.blas);
+            referenced_storage.push_back(vk_blas->_vulkan_storage);
+        }
 
         VkAccelerationStructureInstanceKHR d = {};
         for (int k = 0; k < 12; ++k) // both row-major 3x4: element k maps straight through
@@ -497,8 +506,6 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
         d.accelerationStructureReference = u64(vk_blas->_address);
 
         instance_descs.push_back(d);
-        referenced_blases.push_back(inst.blas);
-        referenced_storage.push_back(vk_blas->_vulkan_storage);
     }
 
     // The packed instances go into a transient build-input buffer, written by the inline upload path.
