@@ -59,6 +59,7 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [nvidia-device-create-vs-pending-wait-deadlock](nvidia-device-create-vs-pending-wait-deadlock/readme.md) | NVIDIA Vulkan driver, RTX 5070 Ti | not yet filed, worked around in shaped-graphics |
 | [nvidia-reorder-payload-qualifiers-across-pipelines](nvidia-reorder-payload-qualifiers-across-pipelines/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti, Agility SDK 1.620.1 | reproduced standalone, not yet filed, worked around in SGL's DXIL writer |
 | [nvidia-mesh-groupshared-atomics-lost](nvidia-mesh-groupshared-atomics-lost/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti | reproduced standalone, not yet filed, its one test skipped on NVIDIA in shaped-rendering |
+| [nvidia-d3d12-ray-query-loop-value-lost](nvidia-d3d12-ray-query-loop-value-lost/readme.md) | NVIDIA D3D12 driver 610.88, RTX 5080 | reproduced standalone, reported to NVIDIA, no SGL workaround; its tests skipped on NVIDIA dx12 as a workaround |
 | [d3d12-cached-pso-static-sampler-mixup](d3d12-cached-pso-static-sampler-mixup/readme.md) | NVIDIA D3D12 driver 32.0.15.9186, RTX 5070 Ti | not yet filed, worked around in shaped-graphics |
 | [intel-d3d12-cached-pso-draws-nothing](intel-d3d12-cached-pso-draws-nothing/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | not yet filed, its tests skipped in shaped-viewer |
 | [intel-d3d12-view-instancing-draws-nothing](intel-d3d12-view-instancing-draws-nothing/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | not yet filed, worked around in the shaders that draw by view |
@@ -90,7 +91,6 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [warp-arm64-pac-fastfail](warp-arm64-pac-fastfail/readme.md) | WARP on Windows 11 arm64 | trigger not yet isolated, worked around in shaped-graphics |
 | [warp-raytracing-wrong-capture](warp-raytracing-wrong-capture/readme.md) | system WARP 10.0.26100.9711, x64 | gone in NuGet WARP 1.0.21, its test skipped on WARP in shaped-viewer |
 | [libcxx-float-h-guard-vs-macos27-math-h](libcxx-float-h-guard-vs-macos27-math-h/readme.md) | Homebrew LLVM 22 libc++, macOS 27 SDK | fixed upstream in LLVM 23, worked around in the build |
-| [intel-vulkan-reset-while-recording-corrupts-next-recording](intel-vulkan-reset-while-recording-corrupts-next-recording/readme.md) | Intel Vulkan driver 101.9150, Arc B580 | reproduced standalone, not yet filed, worked around in shaped-graphics |
 
 ## Retiring one
 
