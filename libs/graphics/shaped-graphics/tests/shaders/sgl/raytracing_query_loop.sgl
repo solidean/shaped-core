@@ -1,0 +1,72 @@
+// A raygen that steps through a query's candidates and then traces a ray, which NVIDIA's dx12 driver 610.88 gets wrong
+// (docs/bugs-external/nvidia-d3d12-ray-query-loop-value-lost).
+// Each ray crosses one non-opaque quad at z = 1 once, so the loop meets one candidate: each cell keeps the count, the
+// nearest candidate's t, and what the trace's miss wrote, which a correct run reads as (1, 1.0, 2.0).
+require raytracing_pipeline
+require ray_query
+
+binding looped:
+    world: acceleration_structure[.triangles]
+    cells: mut buffer[float4]
+
+struct marker:
+    value: float
+
+rays loop_rays:
+    probe: marker
+
+fun cell_ray(id: int3) -> ray => ray(
+    origin = pos3(((id.x as float) + 0.5) / 8.0, ((id.y as float) + 0.5) / 8.0, 0.0)
+    direction = vec3(0.0, 0.0, 1.0)
+    t_min = 0.5
+    t_max = 2.0
+)
+
+// the trace's interval lies behind the quad, so only its miss writes
+fun traced_marker(id: int3){looped} -> float:
+    let mut p = marker(0.0)
+    let r = ray(origin = cell_ray(id).origin, direction = vec3(0.0, 0.0, 1.0), t_min = 3.0, t_max = 4.0)
+    trace(looped.world, r, loop_rays.probe, mut p)
+    return p.value
+
+// the body reads the candidate and goes on
+@raygen fun nearest(@launch_id id: int3){looped}:
+    let q = looped.world.query(cell_ray(id))
+    let mut n = 0
+    let mut nearest_t = 1.0e30
+    for c in q.candidates:
+        nearest_t = min(nearest_t, c.t)
+        n += 1
+    looped.cells[id.x + id.y * 8] = float4(n as float, nearest_t, traced_marker(id), 0.0)
+
+// a cap after the candidate's read, which leaves the loop from its body, as the defect's reduction does
+@raygen fun capped(@launch_id id: int3){looped}:
+    let q = looped.world.query(cell_ray(id))
+    let mut n = 0
+    let mut nearest_t = 1.0e30
+    for c in q.candidates:
+        nearest_t = min(nearest_t, c.t)
+        n += 1
+        if n == 16 => break
+    looped.cells[id.x + id.y * 8] = float4(n as float, nearest_t, traced_marker(id), 0.0)
+
+@miss fun missed(p: mut marker):
+    p.value = 2.0
+
+@closest_hit fun hit(h: triangle_hit, p: mut marker):
+    p.value = 1.0
+
+hit_group surface for loop_rays:
+    probe = (closest_hit = hit)
+
+@raytracing pipeline nearest_path:
+    rays = loop_rays
+    raygen = nearest
+    miss.probe = missed
+    hit_groups = (surface)
+
+@raytracing pipeline capped_path:
+    rays = loop_rays
+    raygen = capped
+    miss.probe = missed
+    hit_groups = (surface)

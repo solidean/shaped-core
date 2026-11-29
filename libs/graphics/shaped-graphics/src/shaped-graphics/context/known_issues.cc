@@ -76,6 +76,19 @@ constexpr sg::known_issue registry[] = {
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},
+    // A WORKAROUND for an NVIDIA driver defect, with no fix of ours in SGL: once a fixed driver is out, this entry goes
+    // and the tests that skip by it must pass.
+    {.id = "nvidia-d3d12-ray-query-loop-value-lost",
+     .symptom = "WORKAROUND for an NVIDIA driver defect: NVIDIA's dx12 driver up to 32.0.16.1088 loses a value a "
+                "raygen's "
+                "candidate loop carries out to a trace after it; remove this skip once a fixed driver is out, and the "
+                "test must pass then",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         return ctx.backend() == sg::backend_kind::dx12 && is_hardware(ctx, vendor_nvidia)
+             && dx12_driver_at_most(ctx, {32, 0, 16, 1088});
+     }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "
                 "stale values",

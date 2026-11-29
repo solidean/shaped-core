@@ -497,6 +497,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/tessellation-polyfill-benchmark.cc
             tests/pipeline/software-trace-test.cc
             tests/pipeline/raytracing-pipeline-test.cc
+            tests/pipeline/ray-query-loop-test.cc
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
         )
@@ -539,6 +540,7 @@ if(SC_BUILD_TESTS)
                 raytracing_scenes.sgl:*
                 raytracing_transforms.sgl:*
                 raytracing_end_search.sgl:*
+                raytracing_query_loop.sgl:*
                 raytracing_open.sgl:*
                 raytracing_callables.sgl:*
                 raytracing_callables_used.sgl:*
