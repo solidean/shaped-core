@@ -288,22 +288,9 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
         ok = dev.report.summarize_tests(records, presets, ctx.root, table=False) if names else True
 
         # The thorough tests the change declared itself about, at full strength and on the default preset alone.
-        # Counted rather than trusted: a filter that matches nothing exits 0, and a renamed test would otherwise pass unrun.
-        for binary, tests in thorough.items():
-            dev.ui.write_line(console.dim(f"test: {binary} --thorough for {len(tests)} test(s) that rerun on this change"))
-            thorough_records = dev.test(
-                presets[:1], [binary], root=ctx.root, test_name=None,
-                extra_args=["--thorough", *(nexus_filter(t) for t in tests)],
-                timeout=60.0 * THOROUGH_TIMEOUT_FACTOR, write_xml=True, mirror=mirror, verbose=verbose,
-                watchdog_fraction=0.5,
-                server=ctx.build_server(gate=True),
-            )
-            ran = sum(r["junit"]["tests"] for r in thorough_records if r.get("junit"))
-            if ran < len(tests):
-                dev.ui.write_line(console.red(f"test: {binary} ran {ran} of the {len(tests)} thorough test(s) selected by name"))
-                ok = False
-            ok = dev.report.summarize_tests(thorough_records, presets[:1], ctx.root, table=False) and ok
-            records += thorough_records
+        thorough_ok, thorough_records = _run_thorough(ctx, presets[0], thorough, mirror=mirror, verbose=verbose)
+        ok = thorough_ok and ok
+        records += thorough_records
 
         # After the verdict, and never part of it: this is a measurement of the run that just happened.
         # `check` is the longest command anyone here runs, and a single total cannot say which preset or which half.
@@ -887,6 +874,57 @@ def _thorough_triggers(ctx: Context, preset: dev.Preset, scope: dev.ChangeScope 
     if dead:
         ctx.die("check: these rerun_on globs match no tracked file, so the rule is stale:\n" + "\n".join(dead))
     return chosen
+
+
+def _run_thorough(ctx: Context, preset: dev.Preset, thorough: dict[str, list[str]],
+                  *, mirror: bool, verbose: bool) -> tuple[bool, list[dict]]:
+    """Each binary's thorough tests named in `thorough`, under --thorough on `preset`: whether all ran and passed, and the records.
+
+    Counted rather than trusted: a filter that matches nothing exits 0, and a renamed test would otherwise pass unrun.
+    """
+    ok = True
+    records: list[dict] = []
+    for binary, tests in thorough.items():
+        dev.ui.write_line(console.dim(f"test: {binary} --thorough for {len(tests)} test(s) that rerun on this change"))
+        thorough_records = dev.test(
+            [preset], [binary], root=ctx.root, test_name=None,
+            extra_args=["--thorough", *(nexus_filter(t) for t in tests)],
+            timeout=60.0 * THOROUGH_TIMEOUT_FACTOR, write_xml=True, mirror=mirror, verbose=verbose,
+            watchdog_fraction=0.5,
+            server=ctx.build_server(gate=True),
+        )
+        ran = sum(r["junit"]["tests"] for r in thorough_records if r.get("junit"))
+        if ran < len(tests):
+            dev.ui.write_line(console.red(f"test: {binary} ran {ran} of the {len(tests)} thorough test(s) selected by name"))
+            ok = False
+        ok = dev.report.summarize_tests(thorough_records, [preset], ctx.root, table=False) and ok
+        records += thorough_records
+    return ok, records
+
+
+def thorough_gate(ctx: Context, scope: dev.ChangeScope | None, *, mirror: bool = False, verbose: bool = False) -> bool:
+    """The thorough tests whose `rerun_on` globs `scope`'s change touched, at full strength on the default preset: whether they pass.
+
+    The test gate runs these itself; this is for what replaces that gate's test run, as `ship`'s proof does, or a project's own test gate.
+    The test binaries must be built already.
+    A whole-tree scope selects none, as in the test gate.
+    """
+    preset = ctx.resolve_presets([ctx.default_preset_name()])[0]
+    candidates = [t.name for t in ctx.discover(preset) if ctx.is_test_target(t)]
+    thorough = _thorough_triggers(ctx, preset, scope, candidates)
+    if not thorough:
+        dev.ui.write_line(console.dim("test: no thorough test reruns on this change"))
+        return True
+    return _run_thorough(ctx, preset, thorough, mirror=mirror, verbose=verbose)[0]
+
+
+def branch_scope(ctx: Context) -> dev.ChangeScope | None:
+    """What a push of this branch sends: everything since its merge base with the integration branch, working tree included.
+
+    None, the whole tree, when there is no base.
+    """
+    base = _branch_base(ctx)
+    return dev.ChangeScope(since=base) if base is not None else None
 
 
 def _select_test_binaries(ctx: Context, preset: dev.Preset, scope: dev.ChangeScope | None, candidates: list[str]) -> list[str]:

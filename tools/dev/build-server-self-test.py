@@ -537,12 +537,14 @@ def test_ship_proves_only_when_asked_and_opted_in() -> None:
 def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
     from tools.dev.cmd import ship
     calls: list[tuple] = []
-    saved = (ship._dev, ship._dirty, ship._prove)
+    saved = (ship._dev, ship._dirty, ship._prove, ship._thorough)
     ship._dev = lambda ctx, *argv: calls.append(argv) or 0
     ship._dirty = lambda repo: []
+    # the thorough leg runs after a proof that holds, since no proof runs a thorough test; the test gate runs it itself
+    ship._thorough = lambda ctx: calls.append(("thorough",)) or True
     ctx = _ship_ctx(None)
     try:
-        for proven, expected in ((True, [("check", "--fix", "--no-test")]),
+        for proven, expected in ((True, [("check", "--fix", "--no-test"), ("thorough",)]),
                                  (None, [("check", "--fix", "--no-test"), ("check", "test", "--memo")])):
             calls.clear()
             ship._prove = lambda ctx, server, p=proven: p
@@ -559,8 +561,16 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
         calls.clear()
         ship._gate(ctx, tests=True)
         assert calls[-1] == ("check", "test", "--memo"), "without a prover the gate is today's"
+        calls.clear()
+        ship._prove = lambda ctx, server: True
+        ship._thorough = lambda ctx: False
+        try:
+            ship._gate(ctx, tests=True, prover=object())
+            raise AssertionError("a thorough test that fails after a proof must stop ship")
+        except SystemExit as e:
+            assert "thorough test" in str(e), e
     finally:
-        ship._dev, ship._dirty, ship._prove = saved
+        ship._dev, ship._dirty, ship._prove, ship._thorough = saved
 
 
 def test_a_red_run_at_the_change_s_base_decides_whether_it_blocks() -> None:
