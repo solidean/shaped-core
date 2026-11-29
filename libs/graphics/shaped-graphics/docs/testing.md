@@ -148,6 +148,24 @@ and each topic file is added to the `if(_sg_test_drivers)` block in the library
 > A backend-agnostic test still needs *some* backend to execute.
 > Until an always-available CPU/validation backend exists (a TODO in `CMakeLists.txt`), tier 1 runs only where a real backend builds — dx12 on Windows, vulkan wherever the SDK is.
 
+### Transfers and command lists in a recording
+
+The vulkan backend records what orders its work, at the domain's `debug` level, so a run's `.ccrec` holds it only when asked.
+`CC_LOG_LEVEL=debug uv run dev.py test "<pattern>" --rec` turns it on; on a vulkan test run it grows the compacted recording by about half.
+
+| event | one per | fields |
+|---|---|---|
+| `sg.vulkan.upload` | async upload enqueued | `resource`, `timeline`, `value`, `bytes` |
+| `sg.vulkan.upload.signal` | completion value queued on the upload queue | `timeline`, `value`, `copied` (0 when no copy rides it) |
+| `sg.vulkan.list.open` | command list opened | `buffer`, `pool`, `detail` (1 where the pool was reused) |
+| `sg.vulkan.list.drop` | command list dropped | `buffer`, `pool` |
+| `sg.vulkan.submit` | command list submitted | `buffer`, `pool`, `detail` (the submission token) |
+| `sg.vulkan.submit.wait` | timeline value a submitted list waits on | `buffer`, `timeline`, `value`, `reached` |
+
+An upload joins its signal and the waits on it by `timeline` and `value`, and a list its pool by `pool`.
+That is what answers "which list waited on what" or "which list reused a dropped list's pool" from a recording alone,
+the question [intel-vulkan-reset-while-recording-corrupts-next-recording](../../../../docs/bugs-external/intel-vulkan-reset-while-recording-corrupts-next-recording/readme.md) needed tracing for.
+
 ---
 
 ## Tier 2 — per-backend suites (`backends/<backend>/tests/`)

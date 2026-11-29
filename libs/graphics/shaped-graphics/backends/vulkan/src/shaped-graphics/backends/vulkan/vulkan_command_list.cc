@@ -6,6 +6,7 @@
 #include <clean-core/string/print.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_barrier.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
+#include <shaped-graphics/backends/vulkan/vulkan_record.hh>
 #include <shaped-graphics/exceptions.hh>
 
 namespace sg::backend::vulkan
@@ -93,6 +94,9 @@ cc::result<std::unique_ptr<vulkan_command_list>> vulkan_context::create_vulkan_c
     }
 
     _open_command_lists.fetch_add(1, std::memory_order_relaxed); // must reach 0 before the epoch can advance
+    SG_VK_RECORD(
+        "sg.vulkan.list.open", rec::list_fields,
+        rec::list{.buffer = rec::id(buffer), .pool = rec::id(pool), .detail = reused.pool != VK_NULL_HANDLE ? 1u : 0u});
     // Stamped with the epoch it must be submitted/dropped in, plus an access-tracking slot freed on submit/drop.
     return std::make_unique<vulkan_command_list>(*this, current_epoch(), _command_list_slots.acquire(), pool, buffer,
                                                  pre_buffer);
@@ -321,6 +325,14 @@ sg::submission_token vulkan_context::submit_vulkan_command_list(std::unique_ptr<
 
             // Waits: the async-transfer timelines gathered above, plus — for a presenting list — the acquire
             // semaphore, which must be satisfied before any color is written.
+            SG_VK_RECORD("sg.vulkan.submit", rec::list_fields,
+                         rec::list{.buffer = rec::id(cmd->_buffer), .pool = rec::id(cmd->_pool), .detail = u64(t)});
+            for (isize i = 0; i < async_waits.size(); ++i)
+                SG_VK_RECORD("sg.vulkan.submit.wait", rec::wait_fields,
+                             rec::wait{.buffer = rec::id(cmd->_buffer),
+                                       .timeline = rec::id(async_wait_groups[i]),
+                                       .value = async_wait_values[i],
+                                       .reached = async_wait_groups[i]->has_reached(async_wait_values[i]) ? 1u : 0u});
             cc::vector<VkSemaphore> waits = async_waits;
             cc::vector<u64> wait_values = async_wait_values;
             cc::vector<VkPipelineStageFlags> wait_stages;
@@ -434,6 +446,8 @@ void vulkan_context::reclaim_unsubmitted_command_list(vulkan_command_list& cmd)
 {
     CC_ASSERT(!cmd._consumed, "command list already submitted or dropped");
     cmd._consumed = true;
+    SG_VK_RECORD("sg.vulkan.list.drop", rec::list_fields,
+                 rec::list{.buffer = rec::id(cmd._buffer), .pool = rec::id(cmd._pool)});
 
     // The recorded work never runs, so this list's declared accesses leave no hazard behind and every resource's
     // current state is untouched.

@@ -11,6 +11,7 @@
 #include <shaped-graphics/backends/vulkan/vulkan_buffer.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_format.hh> // region_row_bytes, copyable_block_rows
+#include <shaped-graphics/backends/vulkan/vulkan_record.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_texture.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_texture_copy_regions.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_upload_async.hh>
@@ -242,6 +243,8 @@ void vulkan_upload_async_system::signal_on_queue(vulkan_group_value const& value
     };
     (void)_ctx->queue_guard().lock([&](int&) { return vkQueueSubmit(_ctx->upload_queue(), 1, &submit, VK_NULL_HANDLE); });
     note_signal_submitted(value.group->forward_waits, signal_value);
+    SG_VK_RECORD("sg.vulkan.upload.signal", rec::upload_signal_fields,
+                 rec::upload_signal{.timeline = rec::id(value.group.get()), .value = signal_value, .copied = 0});
 }
 
 void vulkan_upload_async_system::settle_now(vulkan_async_upload_job& job, bool delivered)
@@ -746,7 +749,13 @@ bool vulkan_upload_async_system::run_one_window()
             return true;
         }
         if (signal_count == 2)
+        {
             note_signal_submitted(job.completion.group->forward_waits, job.completion.value);
+            SG_VK_RECORD("sg.vulkan.upload.signal", rec::upload_signal_fields,
+                         rec::upload_signal{.timeline = rec::id(job.completion.group.get()),
+                                            .value = job.completion.value,
+                                            .copied = 1});
+        }
 
         _window_log.note({
             .window_value = _window_next_value,
@@ -826,6 +835,11 @@ void vulkan_upload_async_system::upload_buffer(sg::raw_buffer_handle const& buff
 
     // Forward: a later graphics-queue list touching this buffer waits for this value at submit.
     dst->_pending_async_upload_value.store(job.completion.value, cc::memory_order_release);
+    SG_VK_RECORD("sg.vulkan.upload", rec::upload_fields,
+                 rec::upload{.resource = rec::id(dst->_buffer),
+                             .timeline = rec::id(job.completion.group.get()),
+                             .value = job.completion.value,
+                             .bytes = u64(job.src.size())});
     job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     // Every readback enqueued before this, async or streaming: one maximum, since both stamps share one timeline.
     if (auto const pending = cc::max(dst->_pending_async_download_value.load(cc::memory_order_acquire),
@@ -962,6 +976,11 @@ void vulkan_upload_async_system::upload_texture(sg::raw_texture_handle const& te
     job.completion = {.group = dst->_upload_group, .value = ticket.value};
 
     dst->_pending_async_upload_value.store(job.completion.value, cc::memory_order_release);
+    SG_VK_RECORD("sg.vulkan.upload", rec::upload_fields,
+                 rec::upload{.resource = rec::id(dst->_image),
+                             .timeline = rec::id(job.completion.group.get()),
+                             .value = job.completion.value,
+                             .bytes = u64(job.src.size())});
     job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     // No wait on a readback of the texture: one here hung the GPU under the full suite on an Arc B580, see
     // bug-sg-vulkan-texture-upload-ignores-readback.
