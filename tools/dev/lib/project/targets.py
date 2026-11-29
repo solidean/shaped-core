@@ -158,6 +158,19 @@ def load_nexus_timeouts(build_dir: Path) -> dict[str, float]:
     return {name: float(secs) for name, secs in data.get("timeouts", {}).items()}
 
 
+def load_runtime_sources(build_dir: Path) -> tuple[str, ...] | None:
+    """The source-tree directories binaries read at run time, relative to the source root, from the same manifest.
+
+    None where the manifest predates them, which a caller treats as unknown rather than as none.
+    """
+    try:
+        data = json.loads((build_dir / "nexus-binaries.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    listed = data.get("runtime_sources")
+    return tuple(listed) if isinstance(listed, list) else None
+
+
 def carries_tests(target: Target) -> bool:
     """A nexus binary with tests in it; by the `*-test` name only when the build predates the manifest."""
     if target.kind != "EXECUTABLE":

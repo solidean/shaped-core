@@ -316,15 +316,44 @@ def test_memo_keys_a_test_binary_on_its_artifact(root: Path) -> None:
     exe = root / "build" / "fake-test.exe"
     exe.parent.mkdir(exist_ok=True)
     exe.write_bytes(b"v1")
-    assert memo.tests_passed_before("p", [("fake-test", exe)]) == set()
-    memo.record_tests("p", [("fake-test", exe)], [])
-    assert memo.tests_passed_before("p", [("fake-test", exe)]) == {"fake-test"}
-    assert memo.tests_passed_before("q", [("fake-test", exe)]) == set(), "per preset"
+    none: tuple[str, ...] = ()
+    assert memo.tests_passed_before("p", [("fake-test", exe)], none) == set()
+    memo.record_tests("p", [("fake-test", exe)], [], none)
+    assert memo.tests_passed_before("p", [("fake-test", exe)], none) == {"fake-test"}
+    assert memo.tests_passed_before("q", [("fake-test", exe)], none) == set(), "per preset"
     exe.write_bytes(b"v2")
-    assert memo.tests_passed_before("p", [("fake-test", exe)]) == set(), "a rebuilt artifact is a new key"
-    memo.record_tests("p", [("fake-test", exe)], [])
-    memo.record_tests("p", [], ["fake-test"])
-    assert memo.tests_passed_before("p", [("fake-test", exe)]) == set(), "a failure forgets the pass"
+    assert memo.tests_passed_before("p", [("fake-test", exe)], none) == set(), "a rebuilt artifact is a new key"
+    memo.record_tests("p", [("fake-test", exe)], [], none)
+    memo.record_tests("p", [], ["fake-test"], none)
+    assert memo.tests_passed_before("p", [("fake-test", exe)], none) == set(), "a failure forgets the pass"
+    # unknown runtime sources, from a build configured before the manifest listed them, never memoize
+    memo.record_tests("p", [("fake-test", exe)], [], None)
+    assert memo.tests_passed_before("p", [("fake-test", exe)], None) == set(), "unknown runtime sources run"
+
+
+def test_memo_keys_a_test_binary_on_what_it_reads_at_run_time(root: Path) -> None:
+    memo = CheckMemo(root, root / "build" / "memo3.json")
+    exe = root / "build" / "fake-test.exe"
+    exe.parent.mkdir(exist_ok=True)
+    exe.write_bytes(b"v1")
+    # a directory of data the binary reads at run time, untracked as a fresh shader would be, so hashed from disk
+    write(root, "data/read.txt", "one\n")
+    reads = ("data",)
+    unrelated = ("no-such-dir",)
+    memo.invalidate_files()
+    memo.record_tests("p", [("fake-test", exe)], [], reads)
+    memo.record_tests("q", [("fake-test", exe)], [], unrelated)
+    assert memo.tests_passed_before("p", [("fake-test", exe)], reads) == {"fake-test"}
+    try:
+        write(root, "data/read.txt", "two\n")
+        memo.invalidate_files()
+        assert memo.tests_passed_before("p", [("fake-test", exe)], reads) == set(), "a file it reads changed, same bytes"
+        assert memo.tests_passed_before("q", [("fake-test", exe)], unrelated) == {"fake-test"}, "a file it does not read"
+    finally:
+        write(root, "data/read.txt", "one\n")
+    memo.invalidate_files()
+    assert memo.tests_passed_before("p", [("fake-test", exe)], reads) == {"fake-test"}, "and reverting restores it"
+    (root / "data" / "read.txt").unlink()
 
 
 def test_resolve_range_expands_a_single_commit_to_its_first_parent(root: Path) -> None:

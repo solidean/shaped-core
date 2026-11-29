@@ -148,6 +148,10 @@ function(sc_add_shader_package)
     if(_module_dirs AND NOT PKG_LANGUAGE STREQUAL "sgl")
         message(FATAL_ERROR "sc_add_shader_package(${PKG_NAME}): MODULE_DIRS is for an SGL package")
     endif()
+    # the sources are compiled when a binary runs, so a test's verdict is keyed on them as well as on its bytes
+    if(COMMAND sc_record_runtime_sources)
+        sc_record_runtime_sources("${_source_dir}" ${_module_dirs})
+    endif()
 
     # Per target, not just per name: two targets in one directory sharing a NAME would collide.
     set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/shader-packages/${PKG_TARGET}")

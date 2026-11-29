@@ -701,6 +701,9 @@ New gates plug into the check registry in [cmd/check.py](../../tools/dev/cmd/che
 Selection asks whether a change could affect a gate; the memo asks whether the gate already passed on exactly these inputs.
 A watched gate is keyed on the content id of every tracked file its globs match, a dirty file hashed from disk, plus a stamp naming its tool, so a clang-format upgrade is a new key.
 A test binary is keyed per preset on the hash of its artifact, which already folds in every source it compiled from.
+It is keyed on the files it reads at run time too, shader sources above all, which no artifact's bytes see:
+`sc_target_source_paths` and `sc_add_shader_package` record their directories, and `nexus-binaries.json` lists them as `runtime_sources`.
+A build configured before that list existed memoizes no test, and a run through the build server memoizes none either, since the server tracks what each binary read.
 The platform and the GPU driver version are part of that key too, because a driver update is the change git never sees.
 A gate or binary whose key matches a recorded pass is skipped and named; a failure forgets the pass.
 An `always` gate and a thorough trigger are never memoized, and `--all` or a gate named on the command line bypasses the reads.

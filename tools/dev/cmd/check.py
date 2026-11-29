@@ -254,15 +254,20 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
             dev.ui.write_line("test: no test binary can be affected by this change")
             return True
 
-        # Per preset, since the memo answers per artifact: a binary that passed before on identical bytes is skipped
-        # on that preset alone, and a pass or failure is recorded the same way.
+        # Per preset, since the memo answers per artifact: a binary that passed before on identical bytes, and on identical
+        # files it reads at run time, is skipped on that preset alone, and a pass or failure is recorded the same way.
+        # A build server keeps the memo out: it knows what each binary read when it ran, which the memo can only approximate.
+        from tools.dev.lib.project.targets import load_runtime_sources
+
+        test_memo = memo if ctx.build_server(gate=True) is None else None
         records: list[dict] = []
         for preset in presets:
             to_run = list(names)
             artifacts: dict[str, Path] = {}
-            if memo is not None and names:
+            runtime_sources = load_runtime_sources(preset.build_dir)
+            if test_memo is not None and names:
                 artifacts = {t.name: t.artifact for t in ctx.discover(preset) if t.name in names and t.artifact}
-                done = memo.tests_passed_before(preset.name, artifacts.items())
+                done = test_memo.tests_passed_before(preset.name, artifacts.items(), runtime_sources)
                 if done:
                     dev.ui.write_line(console.dim(
                         f"test: {preset.name}: {len(done)} of {len(names)} binaries passed before on identical artifacts"))
@@ -279,11 +284,12 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
                 extra_args=[] if preset == presets[0] else ["--smoke"], server=ctx.build_server(gate=True),
             )
             records += preset_records
-            if memo is not None:
-                memo.record_tests(
+            if test_memo is not None:
+                test_memo.record_tests(
                     preset.name,
                     [(r["name"], artifacts[r["name"]]) for r in preset_records if r["returncode"] == 0 and r["name"] in artifacts],
                     [r["name"] for r in preset_records if r["returncode"] != 0],
+                    runtime_sources,
                 )
         ok = dev.report.summarize_tests(records, presets, ctx.root, table=False) if names else True
 

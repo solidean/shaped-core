@@ -101,8 +101,20 @@ function(sc_write_nexus_binary_manifest)
     endforeach()
     list(JOIN _path_entries ",\n" _path_body)
 
+    # the directories binaries read at run time, which sc_record_runtime_sources gathered
+    get_property(_runtime GLOBAL PROPERTY SC_RUNTIME_SOURCE_DIRS)
+    if(_runtime)
+        list(REMOVE_DUPLICATES _runtime)
+        list(SORT _runtime)
+    endif()
+    set(_runtime_entries "")
+    foreach(_dir IN LISTS _runtime)
+        list(APPEND _runtime_entries "    \"${_dir}\"")
+    endforeach()
+    list(JOIN _runtime_entries ",\n" _runtime_body)
+
     # file(GENERATE) because the paths are generator expressions; it rewrites the file only when its content changed.
     # Every preset uses the single-config Ninja generator, so one OUTPUT without $<CONFIG> in its name is fine.
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/nexus-binaries.json"
-        CONTENT "{\n  \"binaries\": {\n${_body}\n  },\n  \"timeouts\": {\n${_timeout_body}\n  },\n  \"paths\": {\n${_path_body}\n  }\n}\n")
+        CONTENT "{\n  \"binaries\": {\n${_body}\n  },\n  \"timeouts\": {\n${_timeout_body}\n  },\n  \"paths\": {\n${_path_body}\n  },\n  \"runtime_sources\": [\n${_runtime_body}\n  ]\n}\n")
 endfunction()
