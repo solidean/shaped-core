@@ -1021,6 +1021,12 @@ A program flag that collides with one of dev.py's own needs the `--` separator.
 `--quiet` captures the output to the step log instead of mirroring it.
 `--timeout SECS` bounds a program that might hang; it defaults to `0`, meaning no limit — unlike `test --timeout`, which defaults to 60.
 
+**A run leaves what a test run leaves.**
+A nexus program records itself into `build/<preset>/run-logs/<program>.ccrec`, and a crash writes its report, minidump and recording into the crash folder.
+`NX_LOG_REC_DIR` and `NX_CRASH_DIR` set by the caller win.
+A failed run prints its opaque sites resolved, as `test` does ([Failure sites](#failure-sites)).
+It keeps its logs and its recording in `build/<preset>/crashes/<program>-<date>-<time>-failed`, since the next run overwrites them.
+
 `run` **refuses `*-test` targets** and points at `dev.py test` — bypassing discovery and result recording is exactly what the rule above forbids.
 It refuses `*-example` targets the same way, pointing at `dev.py example`, which resolves an example name across every example binary rather than making you find the one that holds it.
 

@@ -460,6 +460,8 @@ public:
             return _subgroups;
         case sg::feature::vertex_layer_output:
             return _vertex_layer_output;
+        case sg::feature::indirect_draw_count:
+            return _indirect_draw_count;
         case sg::feature::float_atomic_add:
             return _float_atomic_add;
         case sg::feature::quad_control:
@@ -546,6 +548,11 @@ public:
     /// The pipeline path needs the vendor, device and cache UUID to tell whether a serialized cache blob is one this
     /// device will actually use.
     [[nodiscard]] VkPhysicalDeviceProperties const& device_properties() const { return _device_properties; }
+    /// How many records one indirect draw call may take: 1 without `multiDrawIndirect`, which creation enables wherever the device has it.
+    [[nodiscard]] isize max_draw_indirect_count() const
+    {
+        return isize(_device_properties.limits.maxDrawIndirectCount);
+    }
 
     void set_device_properties(VkPhysicalDeviceProperties const& props) { _device_properties = props; }
 
@@ -1007,6 +1014,8 @@ public:
     /// Weak, so a registration never keeps a resource alive: a transient handle nobody holds is simply gone by then.
     mutable cc::mutex<cc::vector<std::weak_ptr<sg::raw_buffer const>>> _transient_expiring;
     mutable cc::mutex<cc::vector<std::weak_ptr<sg::raw_texture const>>> _transient_expiring_textures;
+    // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
+    mutable cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
 
     /// Descriptors live here, and a binding group is a range of it.
     vulkan_descriptor_heap _descriptor_heap;
@@ -1101,6 +1110,8 @@ public:
     bool _unbounded_binding_arrays = false;
     bool _subgroups = false;
     bool _vertex_layer_output = false;
+    /// `drawIndirectCount` and `multiDrawIndirect` both, enabled wherever the device has them.
+    bool _indirect_draw_count = false;
     /// `multiview`, enabled wherever the device has it.
     bool _view_instancing = false;
     /// `vertexPipelineStoresAndAtomics`, enabled wherever the device has it.

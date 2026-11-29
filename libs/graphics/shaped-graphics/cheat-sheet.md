@@ -481,7 +481,11 @@ cmd.raster.draw_mesh_tasks_indirect(args, first = 0, count = 1)  // void — `co
 cmd.raster.draw_indexed_indirect(args, first = 0, count = 1)  // void — `count` indexed draws, each record of buffer<sg::draw_indexed_args> read by the GPU
 //   sg::draw_indexed_args { u32 index_count, instance_count = 1, first_index; i32 vertex_offset; u32 first_instance } — D3D12/Vk/Metal/WebGPU layout
 //   args need buffer_usage::indirect_command_buffer; instance_count 0 draws nothing, and first_instance is where @instance_index starts (not 0 needs sg::feature::indirect_first_instance)
-//   the count is the CPU's: no GPU-written count yet (feat-sg-indirect-draws); one ExecuteIndirect on dx12, a draw per record elsewhere
+//   the count is the CPU's; one ExecuteIndirect on dx12, one call on vulkan with multiDrawIndirect, a draw per record elsewhere
+cmd.raster.draw_indexed_indirect_count(args, count, max_count, first = 0, count_index = 0)  // void — the same, running min(count[count_index], max_count) records
+//   the count is the GPU's (buffer<u32>, indirect_command_buffer usage): a culling pass appends what it keeps and counts it
+//   needs sg::feature::indirect_draw_count — dx12 always, vulkan with drawIndirectCount + multiDrawIndirect; metal and webgpu never, and nothing emulates it
+//   NO non-indexed draw_indirect, on purpose: procedural geometry draws indexed from one repeating index buffer, which shades shared vertices once
 //   sg::is_aligned_index_fetch(format, view_offset, first_index) -> bool   // ask instead of asserting
 ```
 
@@ -1004,6 +1008,7 @@ cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
+cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
 cmd.raytracing.build_micromap(micromap_triangles)  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
                                         .max_global_instances, .allows_partition_translation, .flags})

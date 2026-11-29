@@ -1,6 +1,8 @@
 """`run` — build one executable target and run it, forwarding the rest of the command line.
 
 The counterpart to `test` for everything that is not a test: a tool, a benchmark, a sample.
+A run leaves what a test run leaves: a nexus program records itself into `run-logs/<program>.ccrec` and a crash report into the crash folder,
+and a failed run's sites are resolved and its logs and recording kept, since the next run overwrites them.
 `*-test` targets are refused rather than bypassing `dev.py test`, which discovers, filters and records results.
 `*-example` targets likewise belong to `dev.py example`, which resolves an example name across every example binary.
 docs/guides/building-and-testing.md says why hand-writing an artifact path is the thing this replaces.
@@ -9,11 +11,18 @@ docs/guides/building-and-testing.md says why hand-writing an artifact path is th
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import sys
 
 from tools import dev
 
+from tools.dev.lib.core import console, crash_reports, ui
+from tools.dev.lib.pipeline import sites
+from tools.dev.lib.pipeline.test import log_rec_dir
 from tools.dev.lib.toolchain import jsruntime as jsr
+
+from pathlib import Path
 
 from . import args as a
 from .context import Context
@@ -78,16 +87,42 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         except jsr.NotFound as e:
             ctx.die(str(e))
 
+    # A nexus program records its run and writes a crash report where these say; a variable the caller set wins.
+    env = dict(os.environ)
+    env.setdefault("NX_LOG_REC_DIR", str(log_rec_dir(preset)))
+    env.setdefault("NX_CRASH_DIR", str(crash_reports.incoming_dir(preset.build_dir)))
+
     # Mirrored by default: seeing the program's output IS the point of this command.
     result = dev.run_step(
         [*launcher, str(artifact), *program_args],
         step_type="run", name=name,
-        build_dir=preset.build_dir, cwd=ctx.root,
+        build_dir=preset.build_dir, cwd=ctx.root, env=env,
         timeout=args.timeout if args.timeout else None,
         mirror=not args.quiet, verbose=args.verbose,
     )
+    _keep_what_failed(result, artifact, preset, ctx, Path(env["NX_LOG_REC_DIR"]))
     # The program's own exit code, not a pass/fail verdict: a linter's non-zero "found something" has to reach the caller intact.
     sys.exit(result.returncode)
+
+
+def _keep_what_failed(result: dev.StepResult, artifact: Path, preset, ctx: Context, rec_dir: Path) -> None:
+    """Files a crash report, and for a failed run resolves its sites and keeps its logs and recording; never raises."""
+    try:
+        kept = crash_reports.collect(preset.build_dir, artifact, result.stdout_log, result.stderr_log)
+        if kept is not None:
+            ui.write_line(console.yellow(f"  crash report kept: {kept}"))
+        if result.ok:
+            return
+        if not preset.is_cross_compiling:
+            sites.report_failed_run(result.stdout_log, result.stderr_log, artifact, preset.build_dir, ctx.root)
+        folder = kept or crash_reports.keep_failure(preset.build_dir, artifact, [result.stdout_log, result.stderr_log])
+        recording = rec_dir / f"{artifact.stem}.ccrec"
+        if recording.is_file() and not (folder / recording.name).exists():
+            shutil.copy2(recording, folder / recording.name)
+        if kept is None:
+            ui.write_line(console.yellow(f"  failed run's logs and recording kept: {folder}"))
+    except Exception as e:  # what a failure leaves must not become a failure of its own
+        ui.write_line(console.yellow(f"  failed run's files not kept: {e}"))
 
 
 def _resolve_one(ctx: Context, targets: list[dev.Target], spec: str) -> str:

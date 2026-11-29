@@ -1,6 +1,7 @@
 #include <clean-core/common/assert.hh>
 #include <shaped-graphics/binding/binding_group.hh>
 #include <shaped-graphics/binding/binding_group_layout.hh>
+#include <shaped-graphics/raytracing/acceleration_structure.hh>
 
 namespace sg
 {
@@ -25,7 +26,12 @@ void add_tlases(cc::vector<tlas_handle>& out, bound_view const& bound)
 {
     for (auto const& v : bound.span())
         if (auto const* tlas = try_as_tlas_view(v); tlas != nullptr && tlas->tlas != nullptr)
+        {
+            CC_ASSERT(!tlas->tlas->is_expired(),
+                      "a binding names an expired tlas: a transient one lives only in the epoch "
+                      "it was built in");
             out.push_back(tlas->tlas);
+        }
 }
 } // namespace
 

@@ -107,7 +107,7 @@ The BLAS keeps the finest level: a trace sees true geometry, and raster and trac
 
 ### What sg grows
 
-- **Indirect draws with a count buffer** — [feat-sg-indirect-draws](../../../shaped-graphics/docs/issues/feat-sg-indirect-draws.md), following `dispatch_groups_indirect`.
+- **Indirect draws with a count buffer** — [feat-sg-indirect-draws](../../../shaped-graphics/docs/issues/.closed/2026/11/feat-sg-indirect-draws.md), following `dispatch_groups_indirect`.
 - **The draw's identity inside an indirect draw.**
   A draw must learn which instance it is: the first-instance value, which dx12 exposes only from shader model 6.8, or a root constant through the command signature.
   Which one sg standardizes on is sg's design.

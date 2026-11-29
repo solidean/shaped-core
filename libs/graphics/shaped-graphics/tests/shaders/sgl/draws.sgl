@@ -124,3 +124,23 @@ pipeline framed_points:
     pixel = framed_ps
     topology = .point_list
     format = .rgba32_float
+
+// An indexed draw's indirect record, laid out as `sg::draw_indexed_args`.
+struct indexed_args:
+    index_count: uint
+    instance_count: uint
+    first_index: uint
+    vertex_offset: int
+    first_instance: uint
+
+// A culling pass that compacts: each candidate with an instance is appended to `kept`, and `count` says how many were.
+binding culling:
+    candidates: buffer[indexed_args]
+    kept: mut buffer[indexed_args]
+    count: mut buffer[atomic[uint]]
+
+@compute(1) fun keep_drawn(@thread_id id: int3){culling}:
+    let candidate = culling.candidates[id.x]
+    if candidate.instance_count > 0u:
+        let slot = culling.count[0].add(1u)
+        culling.kept[slot as int] = candidate

@@ -245,7 +245,8 @@ public:
         cc::span<VkAccelerationStructureGeometryKHR const> geometries,
         cc::span<u32 const> primitive_counts,
         cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges,
-        sg::accel_build_flags flags);
+        sg::accel_build_flags flags,
+        sg::lifetime_scope result_scope = sg::lifetime_scope::persistent);
 
     // Flushes what the build declared, then records it.
     void record_acceleration_structure_build(built_acceleration_structure const& built);
@@ -376,6 +377,11 @@ protected:
     void raster_draw_mesh_tasks(int x, int y, int z) override;
     void raster_draw_indexed(sg::draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(sg::raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    void raster_draw_indexed_indirect_count(sg::raw_buffer_handle const& args,
+                                            isize offset_in_bytes,
+                                            sg::raw_buffer_handle const& count,
+                                            isize count_offset_in_bytes,
+                                            isize max_count) override;
     void raster_draw_mesh_tasks_indirect(sg::raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
     void raster_draw_mesh_polyfilled(sg::impl::mesh_polyfill_state const& polyfill, int x, int y, int z) override;
     void raster_draw_mesh_polyfilled_indirect(sg::impl::mesh_polyfill_state const& polyfill,
@@ -394,7 +400,8 @@ protected:
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
-                                                        sg::accel_build_flags flags) override;
+                                                        sg::accel_build_flags flags,
+                                                        sg::lifetime_scope scope) override;
     void raytracing_update_partitioned_tlas(sg::partitioned_tlas const& ptlas,
                                             sg::ptlas_operations const& ops,
                                             bool is_first,

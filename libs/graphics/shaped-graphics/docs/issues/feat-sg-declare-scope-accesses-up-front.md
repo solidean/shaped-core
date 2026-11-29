@@ -7,6 +7,8 @@ refs:
   - file: libs/graphics/shaped-graphics/tests/compute/compute-texture-test.cc
   - symbol: resource_access_state::flush
   - symbol: render_pass_split_warnings
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-11-29T11:26Z
 ---
 
 # Declaring a scope's accesses up front, so their barriers land outside it
@@ -26,6 +28,9 @@ It is safe only for a consumer after the submit, which is every use it has.
 Not every transition is even legal inside a scope, so the declaration has to reach the barrier before the scope opens, not just avoid the split.
 
 Tests and examples that touch a resource once before a scope, to keep its barrier out of the scope, carry an `issue:` marker naming this.
+
+**A culling pass ahead of an indirect draw splits every frame on vulkan.**
+The records and the count it wrote are the draw's indirect reads, whose barrier is found only at the draw; `draw-params-test`'s culling test allows the warning under this issue.
 
 **sv's raster path splits every frame on vulkan.**
 `raster_routine` declares its bindless tables after its shading scope opens, and their barriers land at the first draw inside it.

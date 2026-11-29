@@ -310,7 +310,9 @@ sg::blas_handle metal_command_list::raytracing_build_blas_aabbs(cc::span<blas_aa
     return result;
 }
 
-sg::tlas_handle metal_command_list::raytracing_build_tlas(cc::span<tlas_instance const> instances, accel_build_flags flags)
+sg::tlas_handle metal_command_list::raytracing_build_tlas(cc::span<tlas_instance const> instances,
+                                                          accel_build_flags flags,
+                                                          lifetime_scope)
 {
     CC_ASSERT(raytracing_is_supported(), "ray tracing is not supported on this device (check "
                                          "cmd.raytracing.is_supported())");

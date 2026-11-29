@@ -127,6 +127,46 @@ ASYNC_INVOCABLE_TEST("sg - a build takes a blas first once however many instance
     CHECK(!tlas->is_expired());
 }
 
+ASYNC_INVOCABLE_TEST("sg - a transient tlas lives in the epoch it was built in and expires with it, a persistent one "
+                     "past it",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!raytracing_supported(ctx))
+        SKIP("ray tracing not supported on this backend/device");
+
+    auto const verts = make_triangle_vertices(ctx);
+    sg::blas_triangles tri;
+    tri.vertices = verts;
+    tri.vertex_count = 3;
+
+    auto cmd = ctx->create_command_list();
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&tri, 1));
+    REQUIRE(blas != nullptr);
+    sg::tlas_instance const instances[] = {{.blas = blas}, {.blas = blas}};
+    auto const transient
+        = cmd->raytracing.build_tlas(instances, sg::accel_build_flag::fast_trace, sg::lifetime_scope::transient);
+    auto const persistent = cmd->raytracing.build_tlas(instances);
+    REQUIRE(transient != nullptr);
+    REQUIRE(persistent != nullptr);
+    ctx->submit_command_list(cc::move(cmd));
+
+    CHECK(transient->instance_count() == 2);
+    CHECK(transient->size_in_bytes() > 0);
+    CHECK(persistent->scope() == sg::lifetime_scope::persistent);
+    CHECK(!transient->is_expired());
+    // dx12 and vulkan give a transient structure; another backend builds a persistent one and says so
+    auto const is_transient = transient->scope() == sg::lifetime_scope::transient;
+    if (ctx->backend() == sg::backend_kind::dx12 || ctx->backend() == sg::backend_kind::vulkan)
+        CHECK(is_transient);
+
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+    CHECK(transient->is_expired() == is_transient);
+    CHECK(!persistent->is_expired());
+    CHECK(!blas->is_expired());
+}
+
 ASYNC_INVOCABLE_TEST("sg - builds a procedural (aabb) blas", (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);

@@ -50,8 +50,14 @@ public:
     /// Under `context::hit_record_checks` the TLAS also keeps each instance's BLAS, offset and mask, which is what dispatch_rays checks.
     /// Throws sg::allocation_exception if the result buffer cannot be allocated.
     /// Requires is_supported().
+    ///
+    /// `scope` transient asks for a structure that lives in this epoch alone, its storage taken from ctx.transient rather
+    /// than made for it: what a structure rebuilt every frame wants, since a persistent one costs an allocation each build.
+    /// It expires as the epoch ends, and only within it may a build with allow_update refit it.
+    /// dx12 and vulkan give it; metal and webgpu build a persistent one, which tlas::scope() reports.
     [[nodiscard]] tlas_handle build_tlas(cc::span<tlas_instance const> instances,
-                                         accel_build_flags flags = accel_build_flag::fast_trace);
+                                         accel_build_flags flags = accel_build_flag::fast_trace,
+                                         lifetime_scope scope = lifetime_scope::persistent);
 
     /// Applies `ops` to `ptlas` in place, rebuilding only the partitions they touch; its first update builds it.
     /// A slot is named once at most across the writes, updates and clears, and each blas they name must be built.

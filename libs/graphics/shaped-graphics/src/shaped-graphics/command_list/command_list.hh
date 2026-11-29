@@ -197,6 +197,11 @@ protected:
     void draw_indexed(draw_indexed_config const& config);
     void draw_mesh_tasks(int x, int y, int z);
     void draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count);
+    void draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                     isize offset_in_bytes,
+                                     raw_buffer_handle const& count,
+                                     isize count_offset_in_bytes,
+                                     isize max_count);
     void draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count);
     void bind_raytracing_pipeline(raytracing_pipeline const& pipeline);
     void bind_raytracing_group(int group_index, binding_group const& group);
@@ -232,6 +237,13 @@ protected:
     // `count` draws of `sg::draw_indexed_args` records from `offset_in_bytes` on; count > 0.
     // The facade has checked the usage, the alignment and the bounds; the backend declares `args` as an indirect read.
     virtual void raster_draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) = 0;
+    // The same with the count read from `count` at `count_offset_in_bytes` when it runs, at most `max_count` > 0.
+    // Reached only on a context that supports sg::feature::indirect_draw_count; the backend declares both buffers as indirect reads.
+    virtual void raster_draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                                    isize offset_in_bytes,
+                                                    raw_buffer_handle const& count,
+                                                    isize count_offset_in_bytes,
+                                                    isize max_count);
     // The same for a mesh draw, whose records are `dispatch_args`; a mesh-shaded pipeline is bound.
     virtual void raster_draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) = 0;
     // A mesh draw of a pipeline that polyfills its mesh stage, bound, with every count positive: dispatch `polyfill`'s
@@ -269,8 +281,10 @@ protected:
     [[nodiscard]] virtual blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                                   accel_build_flags flags,
                                                                   int hit_record_stride) = 0;
+    // A backend that keeps no transient structures builds a persistent one for `scope` transient, and leaves it marked so.
     [[nodiscard]] virtual tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
-                                                            accel_build_flags flags) = 0;
+                                                            accel_build_flags flags,
+                                                            lifetime_scope scope) = 0;
     // Reached only where the context reports sg::feature::partitioned_tlas, after the scope validated `ops`.
     // `is_first` says the structure has no contents yet; `released` are the blases no slot holds any more, which the
     // list keeps until it has run.
