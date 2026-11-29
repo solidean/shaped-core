@@ -1,10 +1,10 @@
 # NVIDIA D3D12: a value a raygen's candidate loop carries out reads 0 after a TraceRay
 
 **Status:** open, reproduced standalone, reported to NVIDIA; no SGL workaround in place; measured on 2026-11-29.
-The two tests it trips over skip on NVIDIA dx12, and that skip is a **workaround**, to be removed once a fixed driver is out.
+The two tests it trips over (on branch `jn/sgl-dxil-peeled-proceed`, in review) skip on NVIDIA dx12, and that skip is a **workaround**, to be removed once a fixed driver is out.
 **Affects:** NVIDIA D3D12 driver 610.88 (UMD 32.0.16.1088), GeForce RTX 5080, Windows 11 Pro build 26300; DXC 1.9.2602.24 and 1.9 (01b62ad47) alike, at `-O3` and `-Od`.
 **Found by:** an SGL ray-tracing pipeline of a project built on shaped-core, whose raygen walks a query's candidates and then traces.
-The two tests of [ray-query-loop-test.cc](../../../libs/graphics/shaped-graphics/tests/pipeline/ray-query-loop-test.cc) fail there on dx12, by DXC's route and SGL's native DXIL alike.
+The two tests of `libs/graphics/shaped-graphics/tests/pipeline/ray-query-loop-test.cc` (that branch) fail there on dx12, by DXC's route and SGL's native DXIL alike.
 
 ## What happens
 
@@ -122,7 +122,7 @@ REPRODUCED: the float carried out of the candidate loop reads 0 after the TraceR
 
 Nothing in SGL's emit: no workaround is in place, and an SGL raygen of this shape still reads the wrong value on this driver.
 The two tests in ray-query-loop-test.cc skip by the known issue `nvidia-d3d12-ray-query-loop-value-lost`.
-It is in sg's [known_issues.cc](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc), and holds on a dx12 NVIDIA hardware adapter up to driver 32.0.16.1088.
+It is in sg's (on branch `jn/sgl-dxil-peeled-proceed`, in review) [known_issues.cc](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc), and holds on a dx12 NVIDIA hardware adapter up to driver 32.0.16.1088.
 That skip is a **workaround**, to be removed once a fixed driver is out; the tests must pass then.
 Vulkan, AMD and Intel keep running them.
 
