@@ -4,7 +4,7 @@
 
 // Pure, backend-free unit tests for the three-timeline access-state machine.
 // These pin the freebie / hazard logic — what makes barriers minimal — without needing a GPU.
-// Buffers only, so layout stays `general` throughout.
+// Buffers, so layout stays `general`, but for the one test that says otherwise.
 
 using sg::access_flag;
 using sg::pipeline_stage_flag;
@@ -115,6 +115,30 @@ TEST("sg access_state - read after read is free, new stage syncs only the delta"
     CHECK(b.dst_stages.has_all(fragment));
     CHECK(!b.dst_stages.has_all(copy)); // copy read was already barriered
     CHECK(b.src_access.has_all(shader_write));
+}
+
+TEST("sg access_state - a read in the layout a transition was made for needs no second barrier")
+{
+    // The one test here with layouts: a transition counts as a write, and the read it carried must not be lost with it.
+    sg::resource_access_state s;
+    s.begin_entry(sg::texture_layout::copy_dst);
+    s.declare(copy, copy_write, sg::texture_layout::copy_dst);
+    (void)s.flush();
+
+    s.declare(fragment, shader_read, sg::texture_layout::shader_texture);
+    auto const transition = s.flush();
+    REQUIRE(transition.needed);
+    CHECK(transition.dst_layout == sg::texture_layout::shader_texture);
+
+    // The same read again, as a draw after the one that moved it: already synced.
+    s.declare(fragment, shader_read, sg::texture_layout::shader_texture);
+    CHECK(!s.flush().needed);
+
+    // A read at a stage the transition did not reach still waits on it.
+    s.declare(compute, shader_read, sg::texture_layout::shader_texture);
+    auto const later = s.flush();
+    REQUIRE(later.needed);
+    CHECK(later.dst_stages.has_all(compute));
 }
 
 TEST("sg access_state - write after write serializes")

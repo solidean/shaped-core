@@ -132,6 +132,8 @@ sg::routine_outcome raster_box_filter_mipmap_routine::_execute(sg::command_list&
             // One scope per level, closed before the next opens.
             // That is not tidiness: the scope end is what releases the output-merger binding, and level N could not
             // transition to a sampled read while it is still bound as a target.
+            // Prepared, the source level's move to a sampled read goes out as the scope opens, not at the draw.
+            cmd.raster.prepare_group(**built, 0, *group);
             auto scope = cmd.raster.render_to({.color_targets = {target.discarded()}});
 
             scope.bind_pipeline(**built);

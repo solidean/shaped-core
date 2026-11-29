@@ -145,6 +145,15 @@ dx12 has no such pass and never splits; every backend that does counts its split
 The first split for each cause on a context also warns, naming the cause and what gets the caller out of it; `ctx.metrics.set_render_pass_split_warnings(false)` is the switch.
 A copy or a barrier moves out of the scope, and a hazard between two of the scope's own draws does not — there the scope itself has to split between them.
 
+**A barrier moves out of the scope by preparing it.**
+A draw's accesses are found at the draw, so a resource written before the scope, by a dispatch, an upload or an earlier scope, meets its barrier inside it.
+`cmd.raster.prepare_group(pipeline, index, group)`, `prepare_indirect_args`, `prepare_vertex_buffers` and `prepare_index_buffer` name, before the scope opens, what its draws will touch.
+Each tracks the access the draw would, inferred as the draw infers it, so preparing breaks no rule above: nothing here names an access.
+What they track is flushed with the next barrier batch, which is the scope's opening at the latest, and the draw then finds it synced.
+A resource prepared that no draw touches costs a needless barrier, and one left out costs the split it would have spared; neither is wrong.
+Preparing a group declares the pipeline's debug window too, which every draw declares.
+On webgpu, which emits no barriers sg sees, preparing does nothing.
+
 One copy is refused rather than split around: one naming a subresource the open scope itself renders into.
 A reopen begins the pass again with the layouts its targets had, and only opening a rendering scope tracks a target into `render_target`.
 So nothing would transition the texture back out of the copy's layout.

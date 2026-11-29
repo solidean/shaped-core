@@ -28,6 +28,11 @@ public:
     /// A caller that cannot show a half-drawn frame has to look at this rather than assume the draw happened.
     [[nodiscard]] static sg::routine_outcome execute(sg::rendering_scope& scope, sg::texture_2d const& src);
 
+    /// Before the scope opens: names `src` as what a blit into a `format` target will sample, so its barrier goes out
+    /// as the scope opens rather than at the draw, which vulkan would close the scope for.
+    /// Optional, and nothing while the instance is still compiling; `src` written in this list, by a dispatch or an upload, is when it pays.
+    static void prepare(sg::command_list& cmd, sg::pixel_format format, sg::texture_2d const& src);
+
 protected:
     cc::shared_async<cc::unit> init(sg::routine_init_scope scope) override;
 

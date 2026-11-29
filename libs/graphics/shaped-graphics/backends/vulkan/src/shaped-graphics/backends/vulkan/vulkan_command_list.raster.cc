@@ -23,6 +23,7 @@
 #include <shaped-graphics/backends/vulkan/vulkan_texture.hh>
 #include <shaped-graphics/barrier/access_inference.hh>
 #include <shaped-graphics/command_list/raster.hh>
+#include <shaped-graphics/context/impl/debug_windows.hh>
 #include <shaped-graphics/resource/pixel_format.hh>
 
 namespace sg::backend::vulkan
@@ -482,6 +483,48 @@ void vulkan_command_list::declare_raster_draw_barriers(bool indexed)
             track_buffer_access(*vb, sg::pipeline_stage_flag::vertex, sg::access_flag::vertex_read);
     if (indexed && _bound_index_buffer != nullptr)
         track_buffer_access(*_bound_index_buffer, sg::pipeline_stage_flag::vertex, sg::access_flag::index_read);
+}
+
+void vulkan_command_list::raster_prepare_group(sg::raster_pipeline const& pipeline,
+                                               int group_index,
+                                               sg::binding_group const& group)
+{
+    CC_ASSERT(!_in_render_pass, "a scope is prepared before it opens");
+    auto const* rp = dynamic_cast<vulkan_raster_pipeline const*>(&pipeline);
+    auto const* vg = dynamic_cast<vulkan_binding_group const*>(&group);
+    CC_ASSERT(rp != nullptr && vg != nullptr, "the prepared pipeline or group is not vulkan's");
+    CC_ASSERT(group_index >= 0 && group_index < int(rp->layout->_groups.size()), "binding-group slot out of range "
+                                                                                 "for the pipeline's layout");
+    CC_ASSERTF(vg->layout == rp->layout->_groups[group_index], "{}",
+               sg::impl::describe_layout_mismatch(group_index, rp->layout->_groups[group_index].get(), vg->layout.get()));
+    CC_ASSERT(!(vg->transient && vg->creation_epoch != _ctx.current_epoch()),
+              "transient binding_group used past its epoch (its descriptors have been recycled)");
+
+    // What it tracks is held by raw pointer until the flush, which the group outlives once the list keeps it.
+    keep_bound(group.weak_from_this().lock());
+    auto const graphics_stages = sg::pipeline_stage_flag::vertex | sg::pipeline_stage_flag::fragment;
+    auto const& footprint = pipeline.footprint();
+    declare_group_views(group_index, *vg, &footprint, graphics_stages);
+
+    // The draw declares the pipeline's debug window too, which a reset copy may have written just before.
+    if (sg::impl::debug_windows::k_enabled)
+    {
+        auto const window = _ctx.debug_windows().window_for_recording(!footprint.debug_stages().is_empty());
+        auto const stages = footprint.debug_stages().is_empty() ? graphics_stages : footprint.debug_stages();
+        (void)track_buffer_access(static_cast<vulkan_buffer const&>(*window), stages, sg::access_flag::shader_append);
+    }
+}
+
+void vulkan_command_list::raster_prepare_buffer(sg::raw_buffer_handle const& buffer,
+                                                sg::pipeline_stage_flags stages,
+                                                sg::access_flags access)
+{
+    CC_ASSERT(!_in_render_pass, "a scope is prepared before it opens");
+    auto const vk_buffer = std::dynamic_pointer_cast<vulkan_buffer const>(buffer);
+    CC_ASSERT(vk_buffer != nullptr, "the prepared buffer is not a vulkan buffer");
+    CC_ASSERT(!vk_buffer->is_expired(), "a prepared buffer is a transient buffer used past its epoch");
+    keep_bound(vk_buffer);
+    track_buffer_access(*vk_buffer, stages, access);
 }
 
 void vulkan_command_list::raster_draw(sg::draw_config const& config)

@@ -400,6 +400,29 @@ void command_list::raster_draw_indexed_indirect_count(raw_buffer_handle const&, 
     CC_UNREACHABLE("a context that supports indirect_draw_count overrides this");
 }
 
+void command_list::prepare_raster_group(raster_pipeline const& pipeline, int group_index, binding_group const& group)
+{
+    CC_ASSERT(!_rendering_formats.has_value(), "a scope is prepared before it opens; inside it the draws declare "
+                                               "their own accesses");
+    raster_prepare_group(pipeline, group_index, group);
+}
+
+void command_list::prepare_raster_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access)
+{
+    CC_ASSERT(!_rendering_formats.has_value(), "a scope is prepared before it opens; inside it the draws declare "
+                                               "their own accesses");
+    CC_ASSERT(buffer != nullptr, "a prepared buffer is null");
+    raster_prepare_buffer(buffer, stages, access);
+}
+
+void command_list::raster_prepare_group(raster_pipeline const&, int, binding_group const&)
+{
+}
+
+void command_list::raster_prepare_buffer(raw_buffer_handle const&, pipeline_stage_flags, access_flags)
+{
+}
+
 void command_list::draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count)
 {
     CC_ASSERT(_raster_is_mesh_shaded, "draw_mesh_tasks_indirect draws a mesh-shaded pipeline; bind one first");
@@ -635,6 +658,30 @@ void command_list_raster_scope::bind_group(int group_index, binding_group const&
 {
     _cmd.bind_raster_group(group_index, group);
 }
+void command_list_raster_scope::prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group)
+{
+    _cmd.prepare_raster_group(pipeline, group_index, group);
+}
+void command_list_raster_scope::prepare_indirect_args(raw_buffer_handle const& args)
+{
+    CC_ASSERT(args != nullptr && args->usage().has(buffer_usage::indirect_command_buffer),
+              "indirect draw arguments need buffer_usage::indirect_command_buffer");
+    _cmd.prepare_raster_buffer(args, pipeline_stage_flag::draw_indirect, access_flag::indirect_read);
+}
+void command_list_raster_scope::prepare_vertex_buffers(cc::span<vertex_buffer_view const> views)
+{
+    for (auto const& view : views)
+        _cmd.prepare_raster_buffer(view.buffer, pipeline_stage_flag::vertex, access_flag::vertex_read);
+}
+void command_list_raster_scope::prepare_vertex_buffers(std::initializer_list<vertex_buffer_view> views)
+{
+    prepare_vertex_buffers(cc::span<vertex_buffer_view const>(views.begin(), views.size()));
+}
+void command_list_raster_scope::prepare_index_buffer(index_buffer_view const& view)
+{
+    _cmd.prepare_raster_buffer(view.buffer, pipeline_stage_flag::vertex, access_flag::index_read);
+}
+
 void command_list_raster_scope::bind_vertex_buffers(cc::span<vertex_buffer_view const> views, int first_slot)
 {
     _cmd.bind_raster_vertex_buffers(first_slot, views);

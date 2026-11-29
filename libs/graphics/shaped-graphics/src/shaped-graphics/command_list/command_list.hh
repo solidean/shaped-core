@@ -203,6 +203,8 @@ protected:
                                      isize count_offset_in_bytes,
                                      isize max_count);
     void draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count);
+    void prepare_raster_group(raster_pipeline const& pipeline, int group_index, binding_group const& group);
+    void prepare_raster_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access);
     void bind_raytracing_pipeline(raytracing_pipeline const& pipeline);
     void bind_raytracing_group(int group_index, binding_group const& group);
     void dispatch_rays(raytracing_shader_table const& table, raygen_index raygen, int width, int height, int depth);
@@ -244,6 +246,12 @@ protected:
                                                     raw_buffer_handle const& count,
                                                     isize count_offset_in_bytes,
                                                     isize max_count);
+    // Outside a rendering scope: track what a draw of `pipeline` would make of `group` bound at `group_index`, or the
+    // access named, without flushing, so the barrier goes out with the next batch, which is at the latest the scope's opening.
+    // The default tracks nothing, which is right for a backend that never closes a scope around a barrier: the draw still
+    // declares all of it, and preparing only moves where a barrier lands.
+    virtual void raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group);
+    virtual void raster_prepare_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access);
     // The same for a mesh draw, whose records are `dispatch_args`; a mesh-shaded pipeline is bound.
     virtual void raster_draw_mesh_tasks_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) = 0;
     // A mesh draw of a pipeline that polyfills its mesh stage, bound, with every count positive: dispatch `polyfill`'s

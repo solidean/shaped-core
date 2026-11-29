@@ -399,11 +399,6 @@ ASYNC_EXAMPLE("graphics/slug-traced")
         swapchain = cc::move(chain.value());
     }
 
-    // The blit samples the image the trace dispatch wrote just before it, so the barrier is found inside the scope, and
-    // vulkan splits the scope for it.
-    // Nothing states a scope's accesses before it opens yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     sr::blit_routine::prewarm(*ctx, color_format);
     (void)co_await ctx->routines.idle_completion();
 
@@ -499,6 +494,8 @@ ASYNC_EXAMPLE("graphics/slug-traced")
         cmd->compute.dispatch_threads(size[0], size[1]);
 
         auto const rt = capture.active ? capture_target.as_render_target_view() : swapchain->acquire_backbuffer();
+        // The blit samples what the trace just wrote; prepared, that barrier goes out as the scope opens.
+        sr::blit_routine::prepare(*cmd, rt.format(), image);
         {
             auto pass = cmd->raster.render_to({.color_targets = {rt.cleared(tg::vec4f(0, 0, 0, 1))}});
             (void)sr::blit_routine::execute(pass, image);

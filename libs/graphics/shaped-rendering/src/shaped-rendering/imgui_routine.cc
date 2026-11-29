@@ -219,6 +219,9 @@ imgui_routine::prepared_frame imgui_routine::prepare(sg::command_list& cmd, ImDr
         vertex_offset += isize(list->VtxBuffer.Size);
         index_offset += isize(list->IdxBuffer.Size);
     }
+    // The draws fetch what was just copied in; prepared, that barrier goes out as the scope opens.
+    cmd.raster.prepare_vertex_buffers({frame.vertices.as_vertex_buffer()});
+    cmd.raster.prepare_index_buffer(frame.indices.as_index_buffer());
     return frame;
 }
 

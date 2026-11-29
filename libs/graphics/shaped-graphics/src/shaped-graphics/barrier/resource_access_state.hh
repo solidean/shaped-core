@@ -154,10 +154,12 @@ struct sg::resource_access_state
                 inflight_read_access = curr_read_access;
                 inflight_write_stages = curr_write_stages;
                 inflight_write_access = curr_write_access;
-                // A real write leaves no reads barriered against the *new* write; a pure layout change
-                // keeps the current reads (they were synced by this transition).
-                barriered_read_stages = has_curr_writes() ? pipeline_stage_flags() : curr_read_stages;
-                barriered_read_access = has_curr_writes() ? access_flags() : curr_read_access;
+                // A real write leaves no reads barriered against the *new* write.
+                // A pure layout change wrote nothing, so every access it was declared for is synced by it, the read
+                // that `declare` routed into the write bucket with the transition included.
+                auto const wrote = has_write_access(curr_write_access);
+                barriered_read_stages = wrote ? pipeline_stage_flags() : all_curr_stages();
+                barriered_read_access = wrote ? access_flags() : all_curr_access();
             }
             prev_layout = curr_layout;
         }

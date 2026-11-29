@@ -443,9 +443,8 @@ ASYNC_EXAMPLE("graphics/slug-cube")
         swapchain = cc::move(chain.value());
     }
 
-    // The routine draws the instances prepare() uploaded and the atlas textures it filled, so each draw's barrier is found
-    // inside the scope, and vulkan splits the scope for it.
-    // Nothing states a scope's accesses before it opens yet; issue: feat-sg-declare-scope-accesses-up-front.
+    // prepare() prepares the instances it uploads, and a frame that fills the atlas meets that texture's barrier inside
+    // the scope, which vulkan splits for; issue: perf-sr-routine-atlas-update-splits-scope.
     nx::allow_warnings("was closed and reopened around a barrier", "sg");
 
     // Both routine parametrizations this frame uses, named up front so the first frame does not decline.

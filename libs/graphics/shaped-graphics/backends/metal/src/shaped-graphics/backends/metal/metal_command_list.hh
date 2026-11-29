@@ -217,6 +217,8 @@ private:
                                              sg::impl::geometry_polyfill_draw const& draw) override;
     void raster_draw_indexed(draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    void raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group) override;
+    void raster_prepare_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access) override;
 
     [[nodiscard]] bool raytracing_is_supported() const override;
     [[nodiscard]] blas_handle raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,

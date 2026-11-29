@@ -300,6 +300,10 @@ protected:
     void raster_draw_mesh_tasks(int x, int y, int z) override;
     void raster_draw_indexed(sg::draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(sg::raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    void raster_prepare_group(sg::raster_pipeline const& pipeline, int group_index, sg::binding_group const& group) override;
+    void raster_prepare_buffer(sg::raw_buffer_handle const& buffer,
+                               sg::pipeline_stage_flags stages,
+                               sg::access_flags access) override;
     void raster_draw_indexed_indirect_count(sg::raw_buffer_handle const& args,
                                             isize offset_in_bytes,
                                             sg::raw_buffer_handle const& count,
@@ -427,6 +431,11 @@ private:
     void declare_group_accesses(cc::span<dx12_binding_group const* const> groups,
                                 sg::impl::pipeline_footprint const* footprint,
                                 sg::pipeline_stage_flags op_stages);
+    /// One group's views, bound at `group_index`, as `footprint` says an op of `op_stages` touches them.
+    void declare_group_views(int group_index,
+                             dx12_binding_group const& group,
+                             sg::impl::pipeline_footprint const* footprint,
+                             sg::pipeline_stage_flags op_stages);
 
     /// The debug window bound with the current pipeline, which every op declares as an append.
     void declare_debug_window(sg::impl::pipeline_footprint const* footprint, sg::pipeline_stage_flags op_stages);

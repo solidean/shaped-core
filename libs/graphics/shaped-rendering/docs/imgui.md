@@ -75,7 +75,8 @@ ctx.submit_command_list(cc::move(cmd));
 **`prepare` goes before the scope opens.**
 imgui's texture requests and its geometry are copies, and a copy inside a rendering scope closes and reopens the pass on vulkan, webgpu and metal, which sg then warns about.
 `execute` only draws.
-vulkan still splits once per frame for the barrier the first draw needs on that geometry, until sg can state a buffer's access ahead of a scope.
+`prepare` also prepares that geometry (`cmd.raster.prepare_vertex_buffers`), so its barrier goes out as the scope opens.
+A frame that updates the atlas still splits once on vulkan: [perf-sr-routine-atlas-update-splits-scope](issues/perf-sr-routine-atlas-update-splits-scope.md).
 
 `render_imgui` is a thin facade over `prepare`, `execute` and the viewport calls;
 it owns the main present, which is why the overlay case uses the primitives directly.

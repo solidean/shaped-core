@@ -245,10 +245,6 @@ ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and coun
     if (!ctx->supports(sg::feature::indirect_first_instance))
         SKIP("this device has no indirect first instance");
 
-    // The draw reads what the culling before the scope wrote, a barrier found only at the draw, which vulkan splits the scope for.
-    // Nothing states a buffer's access before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
-    nx::allow_warnings("was closed and reopened around a barrier", "sg");
-
     auto const draw_pipeline = co_await ctx->cached.acquire_raster_pipeline(shaders::draws::indexed_points);
     auto const cull_pipeline = co_await shaders::draws::keep_drawn.acquire_pipeline(*ctx);
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::draws::culling>();
@@ -273,6 +269,7 @@ ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and coun
     auto const kept = ctx->persistent.create_buffer_from_data(cc::vector<record>{decoy, decoy, decoy, decoy}, indirect);
     auto const count = ctx->persistent.create_buffer_from_data(cc::vector<u32>{0u}, indirect);
 
+    auto const before = ctx->metrics.stats();
     auto const pixels = co_await sg_test::draw_offscreen_passes(
         *ctx, grid_target(),
         [&](sg::command_list& cmd, sg_test::offscreen_targets const& targets)
@@ -287,6 +284,9 @@ ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and coun
             cmd.compute.bind_pipeline(*cull_pipeline);
             cmd.compute.bind_group(0, *group);
             cmd.compute.dispatch_groups(4);
+            // The draw reads both as indirect arguments; prepared, their barrier goes out as the scope opens.
+            cmd.raster.prepare_indirect_args(kept);
+            cmd.raster.prepare_indirect_args(count);
 
             auto info = targets.cleared();
             info.target_set = shaders::draws::index_target::name;
@@ -304,6 +304,10 @@ ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and coun
             auto const expected = drawn ? tg::vec2f(float(c), float(r)) : tg::vec2f(-1, -1);
             CHECK(indices_at(pixels, c, r) == expected).context(cc::format("pixel ({}, {})", c, r));
         }
+
+    auto const d = ctx->metrics.stats() - before;
+    sg_test::require_counted(d, sg::stat::render_pass_splits);
+    CHECK(d[sg::stat::render_pass_splits] == 0);
 }
 
 ASYNC_INVOCABLE_TEST("sg - vertex buffers bound from a first slot other than 0 feed the slots they name",

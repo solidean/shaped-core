@@ -1320,6 +1320,45 @@ void metal_command_list::declare_bound_groups(pipeline_stage_flags stages, sg::i
             }
 }
 
+void metal_command_list::raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group)
+{
+    CC_ASSERT(!in_rendering_scope(), "a scope is prepared before it opens");
+    CC_ASSERT(group_index >= 0 && group_index < sg::max_binding_groups, "group index is out of range");
+
+    // What declare_bound_groups declares of this one group at a draw, which raster_begin_rendering then flushes
+    // before the render encoder opens.
+    auto const& mtl_group = static_cast<metal_binding_group const&>(group);
+    auto const stages = sg::pipeline_stage_flag::vertex | sg::pipeline_stage_flag::fragment;
+    auto const* const footprint = &pipeline.footprint();
+    for (auto const& bound : mtl_group.bound_buffers())
+        if (auto const a = sg::access_at(footprint, group_index, bound.binding, bound.bound_as, stages); a.has_value())
+            declare_buffer(bound.buffer, a.value().stages, a.value().access);
+    for (auto const& bound : mtl_group.bound_textures())
+        if (auto const a = sg::access_at(footprint, group_index, bound.binding, bound.bound_as, stages); a.has_value())
+            declare_texture(bound.texture, a.value().stages, a.value().access);
+    for (auto const& bound : mtl_group.bound_tlases())
+    {
+        auto const& mtl_tlas = static_cast<metal_tlas const&>(*bound);
+        declare_accel(bound, mtl_tlas.storage(), stages, sg::access_flag::accel_read);
+    }
+
+    // The draw declares the pipeline's debug window too, which a reset copy may have written just before.
+    if (sg::impl::debug_windows::k_enabled)
+    {
+        auto const window = _metal_context.debug_windows().window_for_recording(!footprint->debug_stages().is_empty());
+        auto const writing = footprint->debug_stages();
+        declare_buffer(window, writing.is_empty() ? stages : writing, sg::access_flag::shader_append);
+    }
+}
+
+void metal_command_list::raster_prepare_buffer(raw_buffer_handle const& buffer,
+                                               pipeline_stage_flags stages,
+                                               access_flags access)
+{
+    CC_ASSERT(!in_rendering_scope(), "a scope is prepared before it opens");
+    declare_buffer(buffer, stages, access);
+}
+
 void metal_command_list::clear_bound_groups()
 {
     for (auto& bound_group : _bound_groups)

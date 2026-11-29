@@ -59,9 +59,9 @@ struct imgui_fixture
         sr::imgui_routine::prewarm(*ctx, sg::pixel_format::rgba8_unorm);
         (void)co_await ctx->routines.idle_completion();
 
-        // prepare() records every copy before the scope, and what is left is the barrier the first draw needs for the
-        // geometry and any atlas update it uploaded: vulkan closes the scope for it.
-        // Nothing states a buffer's access before a scope yet; issue: feat-sg-declare-scope-accesses-up-front.
+        // prepare() records every copy before the scope and prepares the geometry, and what is left is the barrier the
+        // first draw needs for the atlas it uploaded: vulkan closes the scope for it.
+        // issue: perf-sr-routine-atlas-update-splits-scope.
         nx::allow_warnings("was closed and reopened around a barrier", "sg");
 
         auto cmd = ctx->create_command_list();
