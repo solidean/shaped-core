@@ -177,7 +177,9 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const>
     return blas;
 }
 
-tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances, accel_build_flags flags)
+tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances,
+                                                      accel_build_flags flags,
+                                                      lifetime_scope scope)
 {
     _cmd._stats.add(stat::tlas_builds);
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
@@ -195,7 +197,7 @@ tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance con
                   "build_tlas: an instance moves, which only the software walk sees, so the build takes "
                   "accel_build_flag::software_trace");
     }
-    auto tlas = _cmd.raytracing_build_tlas(instances, flags);
+    auto tlas = _cmd.raytracing_build_tlas(instances, flags, scope);
     if (tlas != nullptr && pool != nullptr)
         impl::set_software_region(*tlas, impl::build_software_tlas(*pool, instances));
 

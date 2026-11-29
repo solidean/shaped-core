@@ -83,6 +83,18 @@ void vulkan_context::do_advance_epoch()
         if (auto const tex = t.lock())
             tex->expire();
 
+    // And `last`'s transient TLASes, whose storage the loop above expired: a handle held past it reports itself expired.
+    auto const expiring_tlases = _transient_expiring_tlases.lock(
+        [](cc::vector<std::weak_ptr<sg::tlas const>>& v)
+        {
+            auto out = cc::move(v);
+            v.clear();
+            return out;
+        });
+    for (auto const& t : expiring_tlases)
+        if (auto const tlas = t.lock())
+            tlas->expire();
+
     // Package everything `last` owns and push it onto the in-flight FIFO.
     // Advance is externally synchronized, so the pool drain races no submit — but the deletion staging below is fed from any thread.
     vulkan_epoch_data data;

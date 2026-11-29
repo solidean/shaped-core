@@ -317,7 +317,8 @@ protected:
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
-                                                        sg::accel_build_flags flags) override;
+                                                        sg::accel_build_flags flags,
+                                                        sg::lifetime_scope scope) override;
     void raytracing_update_partitioned_tlas(sg::partitioned_tlas const& ptlas,
                                             sg::ptlas_operations const& ops,
                                             bool is_first,

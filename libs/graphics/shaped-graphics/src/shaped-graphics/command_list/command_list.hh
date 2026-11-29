@@ -269,8 +269,10 @@ protected:
     [[nodiscard]] virtual blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                                   accel_build_flags flags,
                                                                   int hit_record_stride) = 0;
+    // A backend that keeps no transient structures builds a persistent one for `scope` transient, and leaves it marked so.
     [[nodiscard]] virtual tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
-                                                            accel_build_flags flags) = 0;
+                                                            accel_build_flags flags,
+                                                            lifetime_scope scope) = 0;
     // Reached only where the context reports sg::feature::partitioned_tlas, after the scope validated `ops`.
     // `is_first` says the structure has no contents yet; `released` are the blases no slot holds any more, which the
     // list keeps until it has run.

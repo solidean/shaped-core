@@ -235,6 +235,9 @@ void set_software_region(tlas const& tlas, software_region region);
 [[nodiscard]] software_region const& software_region_of(blas const& blas);
 [[nodiscard]] software_region const& software_region_of(tlas const& tlas);
 
+/// Marks `tlas` as living in `scope`, which a backend does for a transient one it built in its epoch's storage.
+void set_scope(tlas const& tlas, lifetime_scope scope);
+
 /// A number no other TLAS build of the process takes, which a backend's build marks the structures it takes with.
 [[nodiscard]] u64 next_tlas_build();
 /// Whether `build` takes `blas` for the first time, marking it so: a build naming one structure in many instances
@@ -342,6 +345,11 @@ public:
     [[nodiscard]] isize update_scratch_size_in_bytes() const { return _update_scratch_size_in_bytes; }
     [[nodiscard]] accel_build_flags build_flags() const { return _build_flags; }
     [[nodiscard]] int instance_count() const { return _instance_count; }
+
+    /// Whether it lives across epochs, or only in the epoch it was built in: transient where build_tlas asked for it and the
+    /// backend gives it, which dx12 and vulkan do.
+    /// A transient one expires as its epoch ends, so naming it in a binding after that is invalid.
+    [[nodiscard]] lifetime_scope scope() const { return _scope; }
     [[nodiscard]] bool allows_update() const { return _build_flags.has(accel_build_flag::allow_update); }
 
     /// A shader-bindable view of this TLAS — HLSL `RaytracingAccelerationStructure`.
@@ -384,9 +392,11 @@ private:
     friend bool impl::reaches_rebuilt_pool(tlas const& tlas);
     friend void impl::set_software_region(tlas const& tlas, impl::software_region region);
     friend impl::software_region const& impl::software_region_of(tlas const& tlas);
+    friend void impl::set_scope(tlas const& tlas, lifetime_scope scope);
 
     impl::software_region _software;
     // mutable: a partitioned tlas replaces the snapshot at each update, through a const handle
     mutable cc::mutex<std::shared_ptr<cc::vector<impl::tlas_instance_record> const>> _instance_records;
     mutable cc::mutex<cc::vector<impl::reached_pool>> _reached_pools; // of the records, set and cleared with them
+    mutable lifetime_scope _scope = lifetime_scope::persistent; // mutable: handles are const, and the mark lands on one
 };

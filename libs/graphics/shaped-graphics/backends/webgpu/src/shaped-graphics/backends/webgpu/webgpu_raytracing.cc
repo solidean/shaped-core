@@ -511,7 +511,8 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
 }
 
 sg::tlas_handle webgpu_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
-                                                           sg::accel_build_flags flags)
+                                                           sg::accel_build_flags flags,
+                                                           sg::lifetime_scope)
 {
     check_build_flags(flags);
     CC_ASSERT(!instances.empty(), "build_tlas needs at least one instance");

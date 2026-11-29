@@ -908,6 +908,9 @@ public:
     // Dedicated for now, with no bump storage to reuse, but expiry still honours the transient contract.
     cc::mutex<cc::vector<std::weak_ptr<sg::raw_texture const>>> _transient_expiring_textures;
 
+    // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
+    cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
+
     // Shader-visible CBV/SRV/UAV heap binding_groups allocate their descriptor tables from.
     // Initialized in create_dx12_context.
     dx12_descriptor_heap _descriptor_heap;

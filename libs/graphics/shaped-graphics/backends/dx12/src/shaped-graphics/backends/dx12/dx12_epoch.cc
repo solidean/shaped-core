@@ -67,6 +67,18 @@ void dx12_context::do_advance_epoch()
         if (auto const t = w.lock())
             t->expire();
 
+    // And `last`'s transient TLASes, whose storage the loop above expired: a handle held past it reports itself expired.
+    cc::vector<std::weak_ptr<sg::tlas const>> const expiring_tlases = _transient_expiring_tlases.lock(
+        [](cc::vector<std::weak_ptr<sg::tlas const>>& v)
+        {
+            auto out = cc::move(v);
+            v.clear();
+            return out;
+        });
+    for (auto& w : expiring_tlases)
+        if (auto const t = w.lock())
+            t->expire();
+
     // Signal end-of-epoch: enqueues "epoch `last` finished" after all of its recorded GPU work.
     HRESULT const hr = _queue->Signal(_epoch_fence.Get(), u64(last));
     if (FAILED(hr))

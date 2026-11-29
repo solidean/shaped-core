@@ -105,7 +105,8 @@ vulkan_command_list::built_acceleration_structure vulkan_command_list::build_acc
     cc::span<VkAccelerationStructureGeometryKHR const> geometries,
     cc::span<u32 const> primitive_counts,
     cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges,
-    sg::accel_build_flags flags)
+    sg::accel_build_flags flags,
+    sg::lifetime_scope result_scope)
 {
     auto const& rt = _ctx._raytracing_functions;
 
@@ -133,8 +134,12 @@ vulkan_command_list::built_acceleration_structure vulkan_command_list::build_acc
     // slow path.
     auto const scratch_alignment
         = isize(_ctx.acceleration_structure_properties().minAccelerationStructureScratchOffsetAlignment);
-    auto const result_raw = _ctx.persistent.create_raw_buffer(isize(sizes.accelerationStructureSize),
-                                                              sg::buffer_usage::accel_structure_storage);
+    // A transient result, which a TLAS rebuilt every frame asks for, lives in this epoch's transient storage.
+    auto const result_raw = result_scope == sg::lifetime_scope::transient
+                              ? _ctx.transient.create_raw_buffer(isize(sizes.accelerationStructureSize),
+                                                                 sg::buffer_usage::accel_structure_storage)
+                              : _ctx.persistent.create_raw_buffer(isize(sizes.accelerationStructureSize),
+                                                                  sg::buffer_usage::accel_structure_storage);
     auto const scratch_raw = _ctx.transient.create_raw_buffer(isize(sizes.buildScratchSize) + scratch_alignment,
                                                               sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<vulkan_buffer const>(result_raw);
@@ -449,7 +454,8 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
 }
 
 sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
-                                                           sg::accel_build_flags flags)
+                                                           sg::accel_build_flags flags,
+                                                           sg::lifetime_scope scope)
 {
     CC_ASSERT(_ctx.is_raytracing_supported(), "ray tracing is not supported on this device (check "
                                               "cmd.raytracing.is_supported())");
@@ -532,7 +538,7 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
     auto built = build_acceleration_structure(
         VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, cc::span<VkAccelerationStructureGeometryKHR const>(&geometry, 1),
         cc::span<u32 const>(&primitive_count, 1), cc::span<VkAccelerationStructureBuildRangeInfoKHR const>(&range, 1),
-        flags);
+        flags, scope);
 
     // The instance descs are an ordinary buffer read; each referenced BLAS is read *as* an acceleration structure.
     track_buffer_access(*instance_buf, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
@@ -540,9 +546,15 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
         track_buffer_access(*s, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
     record_acceleration_structure_build(built);
 
-    return std::make_shared<vulkan_tlas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
-                                         built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes, flags,
-                                         int(instances.size()), cc::move(referenced_blases));
+    auto tlas = std::make_shared<vulkan_tlas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
+                                              built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes,
+                                              flags, int(instances.size()), cc::move(referenced_blases));
+    if (scope == sg::lifetime_scope::transient)
+    {
+        sg::impl::set_scope(*tlas, scope);
+        _ctx._transient_expiring_tlases.lock([&](cc::vector<std::weak_ptr<sg::tlas const>>& v) { v.push_back(tlas); });
+    }
+    return tlas;
 }
 
 void vulkan_command_list::record_acceleration_structure_build(built_acceleration_structure const& built)

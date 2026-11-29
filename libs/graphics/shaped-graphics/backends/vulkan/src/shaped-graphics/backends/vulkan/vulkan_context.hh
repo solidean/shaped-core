@@ -1007,6 +1007,8 @@ public:
     /// Weak, so a registration never keeps a resource alive: a transient handle nobody holds is simply gone by then.
     mutable cc::mutex<cc::vector<std::weak_ptr<sg::raw_buffer const>>> _transient_expiring;
     mutable cc::mutex<cc::vector<std::weak_ptr<sg::raw_texture const>>> _transient_expiring_textures;
+    // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
+    mutable cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
 
     /// Descriptors live here, and a binding group is a range of it.
     vulkan_descriptor_heap _descriptor_heap;

@@ -313,7 +313,8 @@ sg::blas_handle dx12_command_list::raytracing_build_blas_aabbs(cc::span<sg::blas
 }
 
 sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
-                                                         sg::accel_build_flags flags)
+                                                         sg::accel_build_flags flags,
+                                                         sg::lifetime_scope scope)
 {
     CC_ASSERT(_ctx.supports_raytracing(), "ray tracing is not supported on this device (check "
                                           "cmd.raytracing.is_supported())");
@@ -405,8 +406,12 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
     }
     CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size TLAS result");
 
-    auto const result_raw = _ctx.persistent.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
-                                                              sg::buffer_usage::accel_structure_storage);
+    // A transient structure's storage is placed in this epoch's transient heap, which the next epoch reuses.
+    auto const result_raw = scope == sg::lifetime_scope::transient
+                              ? _ctx.transient.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
+                                                                 sg::buffer_usage::accel_structure_storage)
+                              : _ctx.persistent.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
+                                                                  sg::buffer_usage::accel_structure_storage);
     auto const scratch_raw
         = _ctx.transient.create_raw_buffer(isize(prebuild.ScratchDataSizeInBytes), sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<dx12_buffer const>(result_raw);
@@ -432,8 +437,14 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
         list4->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
     }
 
-    return std::make_shared<dx12_tlas>(
+    auto tlas = std::make_shared<dx12_tlas>(
         result, isize(prebuild.ResultDataMaxSizeInBytes), isize(prebuild.ScratchDataSizeInBytes),
         isize(prebuild.UpdateScratchDataSizeInBytes), flags, int(instances.size()), cc::move(referenced_blases));
+    if (scope == sg::lifetime_scope::transient)
+    {
+        sg::impl::set_scope(*tlas, scope);
+        _ctx._transient_expiring_tlases.lock([&](cc::vector<std::weak_ptr<sg::tlas const>>& v) { v.push_back(tlas); });
+    }
+    return tlas;
 }
 } // namespace sg::backend::dx12

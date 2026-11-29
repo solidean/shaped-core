@@ -44,6 +44,11 @@ tlas::tlas(isize size_in_bytes,
 {
 }
 
+void impl::set_scope(tlas const& tlas, lifetime_scope scope)
+{
+    tlas._scope = scope;
+}
+
 u64 impl::next_tlas_build()
 {
     static auto builds = std::atomic<u64>(0);

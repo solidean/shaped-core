@@ -2,6 +2,7 @@
 #include <shaped-graphics/binding/impl/portability.hh>
 #include <shaped-graphics/binding/staging_binding_group.hh>
 #include <shaped-graphics/exceptions.hh>
+#include <shaped-graphics/raytracing/acceleration_structure.hh>
 
 namespace sg
 {
@@ -231,6 +232,8 @@ void staging_binding_group::record_use(binding_slot slot, int first_element, cc:
         for (auto i = isize(0); i < views.size(); ++i)
         {
             auto const* const tlas = try_as_tlas_view(views[i]);
+            CC_ASSERT(tlas == nullptr || tlas->tlas == nullptr || !tlas->tlas->is_expired(),
+                      "a binding names an expired tlas: a transient one lives only in the epoch it was built in");
             elements[first_element + i] = tlas != nullptr ? tlas->tlas : nullptr;
         }
     }

@@ -78,10 +78,14 @@ Allocation and build are therefore one **recorded** step, and sg never records c
 So creation is a command-list op on the **`cmd.raytracing`** scope, which also carries `dispatch_rays`.
 `cmd.raytracing.build_blas(...)` / `build_tlas(...)` size and allocate the structure, record the build with **transient** scratch, and return the handle.
 
-The returned handle is **persistent — valid across epochs**.
+The returned handle is **persistent — valid across epochs** — unless the build asked otherwise.
 "How long may I use this handle" *is* the persistent-vs-transient axis — see [memory](memory.md).
 A persistent structure outlives the epoch that built it, and is rebuilt or refit only when its geometry changes.
-A **transient (single-epoch) variant may come later** for structures rebuilt from scratch every frame, and it would be a property of the build call's result rather than a separate scope.
+**A TLAS rebuilt every frame asks for `lifetime_scope::transient`**, a property of the build call's result rather than a separate scope:
+`build_tlas(instances, flags, lifetime_scope::transient)` takes its storage from ctx.transient instead of making it, which is the allocation a per-frame rebuild otherwise pays every time.
+It expires as its epoch ends, `tlas::scope()` says which it is, and a binding naming an expired TLAS asserts.
+dx12 and vulkan give a transient TLAS; metal and webgpu build a persistent one and say so.
+A BLAS is always persistent.
 Build scratch is transient either way.
 
 Ordering is inferred, never hand-synchronized.
@@ -174,6 +178,7 @@ Preserve these; the rest is tuning:
    BLAS outlives every TLAS using it.
 3. **Scratch is transient** (single-epoch), never retained.
    What the built structure itself *is* belongs to the backend — a buffer on DXR, an object of its own on Metal.
+   A transient TLAS lives in its epoch's transient storage, and expires with it.
 4. **Build/refit/trace ordering is inferred** from `accel_build`/`accel_write`/`accel_read` + the
    `raytracing` stage — resources are never hand-synchronized.
 
