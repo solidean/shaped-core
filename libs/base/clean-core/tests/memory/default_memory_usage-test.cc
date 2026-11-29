@@ -78,8 +78,8 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
     // A broken publish fails every attempt; such a neighbor fails one, so an attempt runs again, up to `attempts`, until both steps hold.
     struct offsets
     {
-        i64 published = 0;   // the thread's blocks allocated and its counts published
-        i64 freed = 0;       // freed and published again
+        i64 published = 0; // the thread's blocks allocated and its counts published
+        i64 freed = 0;     // freed and published again
     };
     auto const attempt = [&]
     {
@@ -119,8 +119,7 @@ TEST("allocation - a thread still running counts toward the live bytes once it p
         thread.join();
         return out;
     };
-    auto const holds = [&](offsets const& o)
-    { return o.published >= i64(count) * size && near(o.freed, 0); };
+    auto const holds = [&](offsets const& o) { return o.published >= i64(count) * size && near(o.freed, 0); };
 
     constexpr auto attempts = 5;
     auto seen = cc::vector<offsets>();
