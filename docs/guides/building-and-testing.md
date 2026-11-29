@@ -408,6 +408,7 @@ It is never required: where it is not installed, everything builds and tests the
   red there too, and red in that worktree at the commit pushed, it is listed to be filed; green there, it blocks.
   Fetched dependencies are linked in where the base pins the same version, so a run there needs nothing fetched.
   The static gates run as always, `--no-proof` runs the full gate, and so does any problem with the server; off by default.
+  A proof runs no thorough test, so one that holds is followed by the test gate's thorough leg, the `rerun_on` tests below.
 
 [build_server.py](../../tools/dev/lib/pipeline/build_server.py) has the client contract, and [its self-test](../../tools/dev/build-server-self-test.py) runs with `check`.
 
@@ -676,6 +677,7 @@ A changed file that is neither and that no target owns runs everything, and the 
 A test opts in with `nx::config::rerun_on("<glob>")`, written by its author: a fuzzer names the one file implementing what it exercises, a viewer sweep names its surface tree.
 dev.py reads the triggers from each binary's `--list-tests-json` listing, runs the matching tests by name with `--thorough` on the default preset alone, and fails if fewer ran than were selected.
 A glob matching no tracked file is an error, so a moved file cannot silently disarm the rule.
+A project whose own test gate replaces `check`'s runs that leg through `thorough_gate` (tools/dev/cmd/check.py), as `ship` does after a proof.
 [test-runtime.md](../../libs/base/nexus/docs/test-runtime.md) has the declaration.
 It builds and runs the suite on the platform default **relwithdebinfo**, `CC_ASSERT` on.
 Each further variant is a whole build of its own, so they are opt-in: `--all-presets` adds them, each under `--smoke`, and CI runs them all:
