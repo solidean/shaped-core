@@ -335,6 +335,8 @@ private:
     void describe(instruction const& i);
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
+    /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
+    [[nodiscard]] bool locate_debug(instruction const& i);
     /// The `DIType` of `t` as DXC writes HLSL's, made once; 0 for a type a debugger shows no value of.
     [[nodiscard]] u32 debug_type(type_ref t);
     /// Each leaf of `t` as its bit offset in the packed value and its bits, in the order `leaf_at` numbers them.

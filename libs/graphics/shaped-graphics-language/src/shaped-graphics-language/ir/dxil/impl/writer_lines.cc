@@ -269,6 +269,25 @@ void writer::write_debug_info()
     _m.md_named("dx.source.args", nothing);
 }
 
+bool writer::locate_debug(instruction const& i)
+{
+    // LLVM's verifier asks each `llvm.dbg.*` a location: one with no line of its own, as a copy a pass made, takes the
+    // line that declares its variable, and one with neither is stated nowhere
+    auto const& variable = _p.debug_variables[_p.operands_of(i)[0]];
+    auto const names = [&](u32 statement)
+    {
+        auto const place = _p.lines.place_of(statement);
+        return place.file >= 0 && place.file < i32(_p.lines.names.size());
+    };
+    if (names(i.statement))
+        _m.set_location(i.statement + 1);
+    else if (names(variable.statement))
+        _m.set_location(variable.statement + 1);
+    else
+        return false;
+    return true;
+}
+
 void writer::declare(instruction const& i)
 {
     auto const local = value_ref(_p.operands_of(i)[1]);
@@ -279,7 +298,8 @@ void writer::declare(instruction const& i)
     if (memory.columns.size() != 1)
         return;
     auto const pointer = memory.columns[0];
-    locate(i);
+    if (!locate_debug(i))
+        return;
     _m.debug_declare(pointer, u32(_debug_keys.size()));
     _debug_keys.push_back({.variable = _p.operands_of(i)[0],
                            .leaf = _p.operands_of(i)[2],
@@ -298,7 +318,8 @@ void writer::describe(instruction const& i)
     // a value a pass removed is optimized out from here, which no dbg.value is stated for yet
     if (!is_valid(value))
         return;
-    locate(i);
+    if (!locate_debug(i))
+        return;
     auto const count = leaves_of(_p.type_of(value));
     for (auto k = u32(0); k < count; ++k)
     {

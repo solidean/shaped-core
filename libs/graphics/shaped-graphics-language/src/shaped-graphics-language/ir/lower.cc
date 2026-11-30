@@ -22,6 +22,7 @@ lowering::lowering(emit::impl::plan const& plan, program& out) : _plan(plan), _m
     _locals.resize_to_filled(_e.locals.size(), value_ref::none);
     _is_variable.resize_to_filled(_e.locals.size(), false);
     _variable_of.resize_to_filled(_e.locals.size(), k_no_element);
+    _let_values.resize_to_filled(_e.locals.size(), value_ref::none);
     if (_out.describes_variables)
         for (auto i = isize(0); i < _e.locals.size(); ++i)
             if (is_valid(_e.locals[i].names_local) && !_e.locals[i].scope_through.empty())
@@ -654,7 +655,12 @@ void lowering::declare(local_id id, flat_expr_id value, bool is_mut)
     _is_variable[position] = true;
     _locals[position] = variable;
     if (is_valid(value))
-        add(op::store, type_ref::none, {variable, expr(value)});
+    {
+        auto const stored = expr(value);
+        add(op::store, type_ref::none, {variable, stored});
+        if (!is_mut)
+            _let_values[position] = stored;
+    }
     else if (l.is_zeroed)
         add(op::store, type_ref::none, {variable, null_of(type)});
     describe(id, variable, true);
@@ -696,23 +702,42 @@ void lowering::describe(local_id id, value_ref held, bool is_variable)
 void lowering::state(local_id id, value_ref held, bool is_variable, u32 leaf)
 {
     auto const& l = _e.at(id);
-    if (l.source_name.empty())
+    if (l.source_name.empty() || !is_valid(held))
         return;
     _describing = true;
     auto const position = index_of(id);
-    // an entry point's parameter is described ahead of every statement, and takes the body's first for its place, as a
-    // debugger needs a line and a scope to show it in
+    // an entry point's parameter is described ahead of every statement, and takes the body's first line of its own for
+    // its place, as a debugger needs a line and a scope to show it in; a statement a pass put first names none
     auto const statement = _statement;
     if (auto const body = _e.at(_e.body); _statement == 0xffffffffu && !body.empty())
+    {
         _statement = u32(index_of(body[0]));
-    // an inlined call's parameter is its callee's variable, placed at a statement of the callee's body
+        for (auto const s : body)
+            if (auto const place = _out.lines.place_of(u32(index_of(s)));
+                place.file >= 0 && place.file < i32(_out.lines.names.size()) && place.calls_count == 0)
+            {
+                _statement = u32(index_of(s));
+                break;
+            }
+    }
+    // an inlined call's parameter is its callee's variable, placed at a statement of the callee's body: one standing in
+    // no block of it where there is one, as a body's statements are made after those nested in them
     if (!l.scope_through.empty())
+    {
+        auto found = false;
         for (auto s = isize(0); s < _e.stmts.size(); ++s)
             if (_e.stmts[s].inlined_through == l.scope_through)
             {
-                _statement = u32(s);
-                break;
+                if (!found)
+                    _statement = u32(s);
+                found = true;
+                if (_out.lines.place_of(u32(s)).block < 0)
+                {
+                    _statement = u32(s);
+                    break;
+                }
             }
+    }
     if (_variable_of[position] == k_no_element)
     {
         _variable_of[position] = u32(_out.debug_variables.size());
@@ -733,9 +758,13 @@ void lowering::state(local_id id, value_ref held, bool is_variable, u32 leaf)
 void lowering::describe_named(local_id parameter, local_id named, u32 leaf, int depth)
 {
     // a local legalize split holds its value in its pieces alone, each from its first leaf on
+    // a let held in memory, an array, is the value it stored, as nothing writes it after; a variable a parameter cannot
+    // follow, as its stores before the call and outside the callee would state the parameter where it does not exist
     auto const position = index_of(named);
+    if (_is_variable[position])
+        return state(parameter, _let_values[position], false, leaf);
     if (is_valid(_locals[position]))
-        return state(parameter, _locals[position], _is_variable[position], leaf);
+        return state(parameter, _locals[position], false, leaf);
     if (depth > 8)
         return;
     _describing = true;
@@ -777,8 +806,13 @@ void lowering::describe_read(flat_expr_id id, value_ref value)
     _describing = true;
     auto const type = value_type(_e.at(parameter).type);
     _describing = false;
-    if (is_valid(value) && !is_local(value) && _out.type_of(value) == type)
-        state(parameter, value, false, 0);
+    if (!is_valid(value) || is_local(value) || _out.type_of(value) != type)
+        return;
+    state(parameter, value, false, 0);
+    // a parameter of a call inside the callee that reads this one holds the same value
+    for (auto i = isize(0); i < _e.locals.size(); ++i)
+        if (_e.locals[i].names_local == parameter)
+            state(local_id(i32(i)), value, false, 0);
 }
 
 void lowering::assign(flat_assign const& a)

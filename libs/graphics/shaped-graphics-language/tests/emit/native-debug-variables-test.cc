@@ -32,9 +32,9 @@ constexpr cc::string_view k_unrolled = "struct Boxes:\n"
                                        "    return false\n"
                                        "\n"
                                        "@compute(64) fun cs(@thread_id id: int3){work}:\n"
-                                       "    let b = Boxes(matrices = work.matrices, active = work.active)\n"
+                                       "    let boxes = Boxes(matrices = work.matrices, active = work.active)\n"
                                        "    let p = float3(id.x as float, 0.0, 0.0)\n"
-                                       "    work.values[id.x] = if clipped(b, p) => 1.0 else 0.0\n";
+                                       "    work.values[id.x] = if clipped(boxes, p) => 1.0 else 0.0\n";
 
 /// Each way an inlined call binds a parameter with no let of its own: `x` an argument written at its one read
 /// (EMIT-180), `s` an immutable local of the caller, `k` a literal.
@@ -129,8 +129,8 @@ TEST("sgl native variables - an unrolled loop over a struct parameter's array co
     {
         auto const e = compiled(k_unrolled, target, sgl::emit::debug_info::full);
         REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
-        // the program the writer saw states the caller's `b` from each field's first leaf: the array's 0, the mask's 48
-        CHECK(e.value().text.contains(":b %"));
+        // the program the writer saw states `boxes` from each field's first leaf: the array's 0, the mask's 48
+        CHECK(e.value().text.contains(":boxes %"));
         CHECK(e.value().text.contains(" 48\n"));
     }
     check_unchanged(k_unrolled);
@@ -138,17 +138,79 @@ TEST("sgl native variables - an unrolled loop over a struct parameter's array co
     auto const e = compiled(k_unrolled, sgl::emit::target::hlsl_vulkan, sgl::emit::debug_info::full);
     REQUIRE(e.has_value());
     auto const described = debug_variables_of(e.value().spirv);
-    // the caller's `b`, stated by its fields, each indexed down to its member
-    CHECK(described.statements_of("b") >= 2);
+    // `boxes`, stated by its fields, each indexed down to its member
+    CHECK(described.statements_of("boxes") >= 2);
     auto indexed = 0;
     for (auto const& s : described.statements)
         indexed += s.indexes > 0 ? 1 : 0;
     CHECK(indexed >= 2);
+    // clipped's `b` reads `boxes`, and the unrolled counter `i` is each copy's literal: both are clipped's variables
+    auto const clipped = described.function_named("clipped");
+    REQUIRE(clipped != 0u);
+    auto const* const b = described.named("b");
+    REQUIRE(b != nullptr);
+    CHECK(b->scope == clipped);
+    CHECK(described.statements_of("b") >= 2);
+    CHECK(described.statements_of("i") >= 1);
+}
+
+TEST("sgl native variables - a parameter whose argument is a parameter written at its one read is stated (EMIT-267)")
+{
+    // `p`'s argument is written where inner reads it, so `q`, bound to `p`, takes the value that read gives
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "fun inner(q: float) -> float:\n"
+                                       "    let t = q * 3.0\n"
+                                       "    return t\n"
+                                       "\n"
+                                       "fun outer(p: float) -> float:\n"
+                                       "    let u = inner(p)\n"
+                                       "    return u\n"
+                                       "\n"
+                                       "@compute(1) fun cs(@thread_id id: int3){work}:\n"
+                                       "    work.values[1] = outer(work.values[0] + 1.0)\n";
+    check_unchanged(source);
+    auto const e = compiled(source, sgl::emit::target::hlsl_vulkan, sgl::emit::debug_info::full);
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const described = debug_variables_of(e.value().spirv);
+    CHECK(described.statements_of("p") >= 1);
+    CHECK(described.statements_of("q") >= 1);
+    auto const* const q = described.named("q");
+    REQUIRE(q != nullptr);
+    CHECK(q->scope == described.function_named("inner"));
+}
+
+TEST("sgl native variables - a parameter bound to a let a pass merged into its temporary is stated (EMIT-267)")
+{
+    // `y`'s value is a block's result, whose temporary takes `y`'s place, so `v` reads that temporary
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "fun lifted(a: float) -> float:\n"
+                                       "    let s = a + 1.0\n"
+                                       "    return s * a\n"
+                                       "\n"
+                                       "fun halved(v: float) -> float:\n"
+                                       "    let h = v * 0.5\n"
+                                       "    return h + v\n"
+                                       "\n"
+                                       "@compute(1) fun cs(@thread_id id: int3){work}:\n"
+                                       "    let y = if work.values[0] > 0.0 => lifted(work.values[0]) else 2.0\n"
+                                       "    work.values[1] = halved(y)\n";
+    check_unchanged(source);
+    auto const e = compiled(source, sgl::emit::target::hlsl_vulkan, sgl::emit::debug_info::full);
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const described = debug_variables_of(e.value().spirv);
+    auto const* const v = described.named("v");
+    REQUIRE(v != nullptr);
+    CHECK(v->scope == described.function_named("halved"));
+    CHECK(described.statements_of("v") >= 1);
 }
 
 TEST("sgl native variables - a split struct's array held in memory is declared as its part of the struct (EMIT-267)")
 {
-    // without `@unroll`, `b.matrices[i]` indexes the array at run time, so its piece stays a variable in memory
+    // without `@unroll`, `b.matrices[i]` indexes the array at run time, so `boxes`'s piece stays a variable in memory
     auto source = cc::string(k_unrolled);
     REQUIRE(source.replace_first("    @unroll\n", ""));
     check_unchanged(source);
@@ -156,7 +218,7 @@ TEST("sgl native variables - a split struct's array held in memory is declared a
     auto const e = compiled(source, sgl::emit::target::hlsl_vulkan, sgl::emit::debug_info::full);
     REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
     auto const described = debug_variables_of(e.value().spirv);
-    auto const* const b = described.named("b");
+    auto const* const b = described.named("boxes");
     REQUIRE(b != nullptr);
     auto declared = 0;
     for (auto const& s : described.statements)

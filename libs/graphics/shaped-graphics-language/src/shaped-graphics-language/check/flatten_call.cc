@@ -602,7 +602,10 @@ auto sgl::check::impl::flattener::chain_through(ast::expr_id call, symbol_id cal
     return range;
 }
 
-void sgl::check::impl::flattener::bind_parameter(parameter const& p, flat_expr_id value, bool keeps_constructions)
+void sgl::check::impl::flattener::bind_parameter(parameter const& p,
+                                                 flat_expr_id value,
+                                                 bool keeps_constructions,
+                                                 bool inlined)
 {
     if (!is_valid(value))
     {
@@ -611,9 +614,13 @@ void sgl::check::impl::flattener::bind_parameter(parameter const& p, flat_expr_i
     }
     auto const where = target{.kind = target_kind::parameter, .index = i32(p.field)};
     auto const& x = entry.at(value);
-    if (is_substitutable(value))
+    auto const* const ref = x.node.try_as<flat_local_ref>();
+    if (is_substitutable(value) && inlined)
         current()->bound.push_back(bound_as_written(where, p.name, x.type, value));
-    else if (is_resource_member(value) || (keeps_constructions && is_literal_construction(value)))
+    else if (ref != nullptr && is_substitutable(value))
+        current()->bound.push_back({.where = where, .local = ref->local});
+    else if (is_substitutable(value) || is_resource_member(value)
+             || (keeps_constructions && is_literal_construction(value)))
         current()->bound.push_back({.where = where, .literal = value});
     else
     {

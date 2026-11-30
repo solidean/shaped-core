@@ -327,6 +327,19 @@ TEST("slib - every entry point SGL's DXIL lowers passes the validator with its l
                     .context(cc::format("{} {} at {}", file, entry.entry_point,
                                         level == sgl::emit::debug_info::full ? "full" : "lines"))
                     .dump("validator", refused.value_or(cc::string()));
+                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks every `llvm.dbg.*` a
+                // location
+                if (level != sgl::emit::debug_info::full)
+                    continue;
+                auto const text = compiler.value().disassemble(part_as_program(e.value().dxil, "ILDB"));
+                REQUIRE(text.has_value());
+                auto const& t = text.value();
+                for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+                {
+                    auto const end = t.find('\n', at);
+                    auto const line = cc::string_view(t).subview({.offset = at, .size = (end < 0 ? t.size() : end) - at});
+                    CHECK(line.contains("!dbg !")).context(cc::format("{} {}", file, entry.entry_point)).dump("call", line);
+                }
             }
         }
     }

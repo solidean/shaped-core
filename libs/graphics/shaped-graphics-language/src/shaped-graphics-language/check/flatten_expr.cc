@@ -78,10 +78,9 @@ auto sgl::check::impl::flattener::flatten_expr(ast::expr_id id) -> flat_expr_id
         for (auto const& b : current()->bound)
             if (b.where == where)
             {
-                if (!is_valid(b.literal))
-                    return local_ref(b.local, id);
-                auto const read = again(b.literal, id);
-                entry.exprs[index_of(read)].names = b.described;
+                auto const read = is_valid(b.literal) ? again(b.literal, id) : local_ref(b.local, id);
+                if (is_valid(read) && is_valid(b.described))
+                    entry.exprs[index_of(read)].names = b.described;
                 return read;
             }
         return module_level();
@@ -1141,7 +1140,7 @@ auto sgl::check::impl::flattener::target_call(ast::expr_id id,
         frames.push_back({.function = callee, .file = s.file, .chain = chain});
         for (auto p = isize(0); p < slots.size(); ++p)
             if (slots[p] >= 0)
-                bind_parameter(parameters[p], copies[p], true);
+                bind_parameter(parameters[p], copies[p], true, false);
         bind_defaults(parameters, slots);
         filled = cc::move(current()->bound);
         frames.remove_back();

@@ -772,6 +772,10 @@ struct let_simplifier
         for (auto& x : out.e.exprs)
             if (auto* const ref = x.node.try_as<flat_local_ref>())
                 ref->local = canonical(ref->local);
+        // EMIT-267: a parameter bound to the let names the local that holds its value now
+        for (auto& l : out.e.locals)
+            if (is_valid(l.names_local))
+                l.names_local = canonical(l.names_local);
     }
 
     /// Whether evaluating `id` may have no value at all (EVAL-84, EVAL-90), which a let L2 keeps must still reach.

@@ -268,6 +268,8 @@ private:
     cc::vector<u32> _variable_of;
     /// EMIT-267: the parameters bound to a caller's local not yet stated, which their callee's first statement states.
     cc::vector<check::local_id> _bound_parameters;
+    /// Parallel to `_e.locals`: what an immutable let held in memory stored, which a parameter bound to it holds.
+    cc::vector<value_ref> _let_values;
     /// Parallel to `_e.locals`: the first element of a geometry or tessellation parameter, or `k_no_element`.
     cc::vector<u32> _parameter_elements;
     /// What a `break` and a `continue` reach, innermost last.
