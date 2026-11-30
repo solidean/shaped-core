@@ -1,5 +1,6 @@
 #include "writer.hh"
 
+#include <clean-core/math/bit.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics-language/check/resources.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
@@ -36,6 +37,10 @@ constexpr u32 k_component_i32 = 4;
 constexpr u32 k_psv_uav_with_counter = 9;
 /// `NvShaderExtnStruct`, a record of NVAPI's protocol (EMIT-265).
 constexpr auto k_nvapi_record_bytes = u32(check::k_nvapi_record_bytes);
+/// Where `ResourceProperties`' first word states a structured buffer's base alignment, as its `log2`.
+constexpr u32 k_align_log2_shift = 8;
+/// `NvShaderExtnStruct`'s base alignment as that word states it: a structure of 32-bit words.
+constexpr u32 k_nvapi_align_log2 = 2;
 
 /// What a binding is to DXIL, per `global_kind`; the row of a new kind is what adds it.
 struct resource_rule
@@ -155,6 +160,7 @@ void writer::declare_handles()
         auto size = u32(0);
         auto stride = u32(0);
         auto component = u32(0);
+        auto align_log2 = u32(0);
         switch (global.kind)
         {
         case global_kind::inline_constants:
@@ -170,11 +176,18 @@ void writer::declare_handles()
             word1 = size;
             break;
         case global_kind::buffer:
+        {
             kind = k_kind_structured_buffer;
-            stride = u32(_p.at(_p.members[held.first_member].type).stride);
+            auto const& elements = _p.at(_p.members[held.first_member].type);
+            stride = u32(elements.stride);
             word1 = stride;
+            // as DXC states it: a structure's or a matrix's widest scalar, and nothing of a scalar or a vector
+            auto const element_kind = _p.at(elements.element).kind;
+            if (element_kind == type_kind::structure || element_kind == type_kind::matrix)
+                align_log2 = u32(cc::count_trailing_zeroes(widest_scalar(elements.element)));
             _uses.structured = true;
             break;
+        }
         case global_kind::bytes:
             kind = k_kind_raw_buffer;
             _uses.structured = true;
@@ -213,9 +226,10 @@ void writer::declare_handles()
             uav_count = range == 0xffffffffu ? range : uav_count + range;
             _uses.many_uavs = _uses.many_uavs || uav_count > k_uavs_of_every_device;
         }
-        // bits 0 to 7 the kind, bit 12 a UAV, bit 14 globally coherent, bit 15 a sampler that compares
-        auto const word0 = kind | (cls == 1 ? 1u << 12 : 0u) | (global.is_coherent ? 1u << 14 : 0u)
-                         | (global.is_comparison ? 1u << 15 : 0u);
+        // bits 0 to 7 the kind, 8 to 11 a structured buffer's base alignment's log2,
+        // bit 12 a UAV, bit 14 globally coherent, bit 15 a sampler that compares
+        auto const word0 = kind | (align_log2 << k_align_log2_shift) | (cls == 1 ? 1u << 12 : 0u)
+                         | (global.is_coherent ? 1u << 14 : 0u) | (global.is_comparison ? 1u << 15 : 0u);
         _handles[g] = {.is_array = is_array,
                        .lower = lower,
                        .upper = upper,
@@ -255,13 +269,14 @@ void writer::declare_handles()
     {
         auto const space = u32(check::k_nvapi_space);
         auto const lower = u32(check::k_nvapi_register);
-        auto entry = handle_entry{.lower = lower,
-                                  .upper = lower,
-                                  .space = space,
-                                  .cls = 1,
-                                  // bit 15 of a UAV is its counter
-                                  .word0 = k_kind_structured_buffer | (1u << 12) | (1u << 15),
-                                  .word1 = k_nvapi_record_bytes};
+        auto entry = handle_entry{
+            .lower = lower,
+            .upper = lower,
+            .space = space,
+            .cls = 1,
+            // bit 15 of a UAV is its counter
+            .word0 = k_kind_structured_buffer | (k_nvapi_align_log2 << k_align_log2_shift) | (1u << 12) | (1u << 15),
+            .word1 = k_nvapi_record_bytes};
         if (is_library())
         {
             entry.variable_type = handle_type();
@@ -349,6 +364,33 @@ u32 writer::memory_size(type_ref t, i32 matrix_stride)
     }
     default:
         return info.width / 8;
+    }
+}
+
+u32 writer::widest_scalar(type_ref t)
+{
+    auto const& info = _p.at(t);
+    switch (info.kind)
+    {
+    case type_kind::bool_:
+        return 4;
+    case type_kind::int_:
+    case type_kind::float_:
+        return u32(info.width) / 8;
+    case type_kind::vector:
+    case type_kind::matrix:
+    case type_kind::array:
+    case type_kind::runtime_array:
+        return widest_scalar(info.element);
+    case type_kind::structure:
+    {
+        auto widest = u32(1);
+        for (auto m = u32(0); m < info.member_count; ++m)
+            widest = cc::max(widest, widest_scalar(_p.members[info.first_member + m].type));
+        return widest;
+    }
+    default:
+        return 1;
     }
 }
 

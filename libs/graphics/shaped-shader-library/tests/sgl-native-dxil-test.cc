@@ -1720,3 +1720,40 @@ TEST("slib - SGL's DXIL splits a local array of structs a column per field and l
     CHECK(lines_with(whole, "alloca [16 x float]") == 2).dump("dxil", whole);
     CHECK(lines_with(whole, "alloca [8 x float]") == 3).dump("dxil", whole);
 }
+
+TEST("slib - SGL's DXIL of structured buffers stating their base alignment passes the validator")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    constexpr cc::string_view source = "require shader_f16, shader_f64, binding_arrays\n"
+                                       "struct wide:\n"
+                                       "    d: double4\n"
+                                       "    h: half4\n"
+                                       "    v: float4\n"
+                                       "binding pass:\n"
+                                       "    items: buffer[wide]\n"
+                                       "    written: mut buffer[wide]\n"
+                                       "    shelf: buffer[wide][2]\n"
+                                       "    raw: bytes\n"
+                                       "    sink: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun aligned(@thread_id id: int3){pass}:\n"
+                                       "    let i = id.x\n"
+                                       "    let w = pass.items[i]\n"
+                                       "    let m = pass.written[i]\n"
+                                       "    let s = pass.shelf[nonuniform (i % 2)][i]\n"
+                                       "    let r = pass.raw.load4(16u)\n"
+                                       "    pass.sink[i] = float(w.d.y + w.d.z) + float(w.h.w) + m.v.z\n"
+                                       "        + float(m.d.w) + s.v.w + float(r.w)\n"
+                                       "    let one = wide(d = double4(1.0), h = half4(1.0), v = float4(1.0))\n"
+                                       "    pass.written[i + 1] = one\n";
+    auto const e = written(source, "aligned");
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const refused = compiler.value().validate(e.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+    auto const text = compiler.value().disassemble(e.value().dxil);
+    REQUIRE(text.has_value());
+    // the structure's widest scalar a double: 3 << 8 beside the kind
+    CHECK(text.value().contains("%dx.types.ResourceProperties { i32 780, i32 64 }")).dump("dxil", text.value());
+}

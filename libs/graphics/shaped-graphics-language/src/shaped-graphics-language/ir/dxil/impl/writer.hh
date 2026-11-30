@@ -476,6 +476,8 @@ private:
     void declare_handles();
     [[nodiscard]] u32 constant_block_size(type_ref block);
     [[nodiscard]] u32 memory_size(type_ref t, i32 matrix_stride);
+    /// The bytes of the widest scalar `t` holds, a `bool` being 4 in GPU memory.
+    [[nodiscard]] u32 widest_scalar(type_ref t);
     [[nodiscard]] ll_value handle_of(value_ref global);
     /// The handle of the resource `p` stands in.
     [[nodiscard]] ll_value handle_at(place const& p);
