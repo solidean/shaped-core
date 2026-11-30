@@ -64,6 +64,10 @@ struct S
     int& get_value() { return value; }
 };
 
+[[nodiscard]] int doubled(int x)
+{
+    return 2 * x;
+}
 } // namespace
 
 // =========================================================================================================
@@ -106,6 +110,14 @@ TEST("unique_function - construction from stateless lambda")
 
         CHECK(f(1, 2, 3) == 6);
     }
+}
+
+TEST("unique_function - construction from a function names it, held as a pointer, as from a pointer to it")
+{
+    auto const named = cc::unique_function<int(int)>(doubled);
+    auto const pointed = cc::unique_function<int(int)>(&doubled);
+    CHECK(named(4) == 8);
+    CHECK(pointed(4) == 8);
 }
 
 TEST("unique_function - construction from lambda with captures")
