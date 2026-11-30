@@ -31,9 +31,11 @@ Apple's Metal driver on an M4 shows no shift and keeps the blend linear at every
 Other NVIDIA generations, drivers and operating systems are assumed to behave the same until measured otherwise.
 The driver's own texture-filtering settings (the NVIDIA control panel's trilinear and anisotropic optimizations) may change both curves.
 
-A max_anisotropy of 3 is not applied as 3 once the footprint is more anisotropic than that.
-NVIDIA and AMD apply it as 2 on both APIs, so a 4:1 footprint reads log2(3/2) levels coarser than specified; the M4 applies it as 4, reading log2(3/4) finer.
-sg does not unify this yet, and 6x and 12x are unmeasured.
+A max_anisotropy that is not a power of two is not always applied as set once the footprint is more anisotropic than that.
+NVIDIA and AMD apply 3 as 2 on both APIs, so a 4:1 footprint reads log2(3/2) levels coarser than specified; the M4 applies it as 4, reading log2(3/4) finer.
+AMD rounds 6 and 12 down to 4 and 8 on both APIs too, and the M4 rounds them up to 8 and 16.
+NVIDIA applies 6 and 12 as about 5.9 and 11.8, a few hundredths of a level off.
+2, 4, 8 and 16 are applied as set everywhere; sg does not unify the others yet.
 
 ## What sg does
 
