@@ -585,6 +585,8 @@ if(SC_BUILD_TESTS)
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
+        tests/emit/native-debug-support.hh
+        tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc
         tests/emit/spirv-emit-test.cc
         tests/ir/branch-ir-test.cc

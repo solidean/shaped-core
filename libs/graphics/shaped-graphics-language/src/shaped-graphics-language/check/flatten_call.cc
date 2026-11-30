@@ -611,11 +611,9 @@ void sgl::check::impl::flattener::bind_parameter(parameter const& p, flat_expr_i
     }
     auto const where = target{.kind = target_kind::parameter, .index = i32(p.field)};
     auto const& x = entry.at(value);
-    auto const* const ref = x.node.try_as<flat_local_ref>();
-    if (ref != nullptr && is_substitutable(value))
-        current()->bound.push_back({.where = where, .local = ref->local});
-    else if (is_substitutable(value) || is_resource_member(value)
-             || (keeps_constructions && is_literal_construction(value)))
+    if (is_substitutable(value))
+        current()->bound.push_back(bound_as_written(where, p.name, x.type, value));
+    else if (is_resource_member(value) || (keeps_constructions && is_literal_construction(value)))
         current()->bound.push_back({.where = where, .literal = value});
     else
     {
@@ -739,11 +737,8 @@ auto sgl::check::impl::flattener::inline_bound(ast::expr_id call,
             continue;
         }
         auto const& x = entry.at(argument);
-        auto const* const ref = x.node.try_as<flat_local_ref>();
-        if (ref != nullptr && is_substitutable(argument))
-            bound.push_back({.where = where, .local = ref->local});
-        else if (is_substitutable(argument))
-            bound.push_back({.where = where, .literal = argument});
+        if (is_substitutable(argument))
+            bound.push_back(bound_as_written(where, parameters[i].name, x.type, argument));
         // CHK-324: a resource stands wherever the parameter is named, since no target holds one in a local
         else if (auto const stand_in = resource_stand_in(argument); is_valid(stand_in))
             bound.push_back({.where = where, .literal = stand_in});
@@ -889,6 +884,8 @@ void sgl::check::impl::flattener::substitute_single_use(local_id local)
         return;
 
     entry.exprs[index_of(uses[0])].node = entry.at(value).node;
+    // EMIT-267: the parameter the let held is that read's value now
+    entry.exprs[index_of(uses[0])].names = local;
     block.remove_at(at);
 }
 

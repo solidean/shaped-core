@@ -562,12 +562,16 @@ private:
         /// program's own constants what they are without it; `none` for a value the program computes.
         value_ref constant = value_ref::none;
         u32 constant_leaf = 0;
-        /// An `llvm.dbg.declare` of the variable's memory, which names the variable whole.
+        /// An `llvm.dbg.declare` of the variable's memory, which names the variable from `leaf` on, `declared_leaves` of
+        /// them: all of them, or the piece of it a split local holds.
         bool is_declare = false;
+        u32 declared_leaves = 0;
     };
     cc::vector<debug_key> _debug_keys;
     /// Parallel to `_p.types`: each one's `DIType` once made, plus one; 0 before.
     cc::vector<u32> _debug_types;
+    /// The `DIFile` of the entry point's body, which a class type names (EMIT-267).
+    u32 _debug_type_file = 0;
     module_builder _m;
     module_summary _summary;
     cc::string _failure;

@@ -161,13 +161,19 @@ private:
     /// EMIT-267: states that the source's local `id` holds `held`, a value, or is the IR local `held` where
     /// `is_variable`; nothing where the compile asked for no variables or the source wrote no such local.
     void describe(check::local_id id, value_ref held, bool is_variable);
+    /// `describe` of the variable the source wrote as `id`, from its leaf `leaf` on.
+    void state(check::local_id id, value_ref held, bool is_variable, u32 leaf);
+    /// EMIT-267: states that the bound parameter `parameter` holds what its caller's local `named` holds, from `leaf` on.
+    void describe_named(check::local_id parameter, check::local_id named, u32 leaf, int depth);
+    /// The bound parameters whose callee's body starts at statement `id`, each stated once.
+    void describe_bound_parameters(check::flat_stmt_id id);
+    /// EMIT-267: states that the parameter the read `id` names holds `value`, what the read gave.
+    void describe_read(check::flat_expr_id id, value_ref value);
     void assign(check::flat_assign const& a);
     void assign_swizzle(check::flat_member const& place_of_it, flat_expr_id value);
 
     // ---- lower_memory.cc: types, and where values live
     [[nodiscard]] type_ref intern(type const& t);
-    /// `t` and every type it is made of are a program's own, no longer for a debugger alone (EMIT-267).
-    void make_real(type_ref t);
     [[nodiscard]] type_ref scalar_type(check::value_kind kind);
     [[nodiscard]] type_ref vector_type(type_ref element, u32 lanes);
     [[nodiscard]] type_ref pointer_type(type_ref element, storage space);
@@ -260,6 +266,8 @@ private:
     cc::vector<bool> _is_variable;
     /// Parallel to `_e.locals`: its position in `program::debug_variables`, or `k_no_element` before it is described.
     cc::vector<u32> _variable_of;
+    /// EMIT-267: the parameters bound to a caller's local not yet stated, which their callee's first statement states.
+    cc::vector<check::local_id> _bound_parameters;
     /// Parallel to `_e.locals`: the first element of a geometry or tessellation parameter, or `k_no_element`.
     cc::vector<u32> _parameter_elements;
     /// What a `break` and a `continue` reach, innermost last.
@@ -279,6 +287,8 @@ private:
 
     /// Parallel to `_m.types`.
     cc::vector<type_ref> _value_types;
+    /// Parallel to `_m.types`: a type made for a debug variable alone, where the program has none of it (EMIT-267).
+    cc::vector<type_ref> _debug_value_types;
     /// Types made while this is set are for a debug variable alone (EMIT-267).
     bool _describing = false;
     struct memory_entry

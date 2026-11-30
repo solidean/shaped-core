@@ -17,10 +17,15 @@ lowering::lowering(emit::impl::plan const& plan, program& out) : _plan(plan), _m
 
     _out.stage = _e.entry_stage;
     _value_types.resize_to_filled(_m.types.size(), type_ref::none);
+    _debug_value_types.resize_to_filled(_m.types.size(), type_ref::none);
     _constant_slots.resize_to_filled(256, 0u);
     _locals.resize_to_filled(_e.locals.size(), value_ref::none);
     _is_variable.resize_to_filled(_e.locals.size(), false);
     _variable_of.resize_to_filled(_e.locals.size(), k_no_element);
+    if (_out.describes_variables)
+        for (auto i = isize(0); i < _e.locals.size(); ++i)
+            if (is_valid(_e.locals[i].names_local) && !_e.locals[i].scope_through.empty())
+                _bound_parameters.push_back(local_id(i32(i)));
     _parameter_elements.resize_to_filled(_e.locals.size(), k_no_element);
     _block_globals.resize_to_filled(plan.group_blocks.size(), value_ref::none);
     _resource_globals.resize_to_filled(plan.resources.size(), value_ref::none);
@@ -390,6 +395,8 @@ void lowering::statement(flat_stmt_id id)
 {
     auto const& s = _e.at(id);
     _statement = u32(index_of(id));
+    if (!_bound_parameters.empty())
+        describe_bound_parameters(id);
     s.node.visit(
         [&](flat_let const& let) { declare(let.local, let.value, _e.at(let.local).is_mut); }, [&](flat_var const& var)
         { declare(var.local, var.value, true); }, [&](flat_assign const& a) { assign(a); }, [&](flat_print const&)
@@ -681,14 +688,17 @@ void lowering::describe(local_id id, value_ref held, bool is_variable)
         auto const whole = _e.at(id).piece_of;
         leaf += first_leaf_of(_out, value_type(_e.at(whole).type), _e.at(id).piece_member);
         id = whole;
-        is_variable = false;
     }
+    _describing = false;
+    state(id, held, is_variable, leaf);
+}
+
+void lowering::state(local_id id, value_ref held, bool is_variable, u32 leaf)
+{
     auto const& l = _e.at(id);
     if (l.source_name.empty())
-    {
-        _describing = false;
         return;
-    }
+    _describing = true;
     auto const position = index_of(id);
     // an entry point's parameter is described ahead of every statement, and takes the body's first for its place, as a
     // debugger needs a line and a scope to show it in
@@ -714,12 +724,61 @@ void lowering::describe(local_id id, value_ref held, bool is_variable)
     }
     _out.debug_variables[_variable_of[position]].is_mutable |= is_variable;
     _describing = false;
+    // a piece held in a variable, an array a split let holds among them, declares that variable from its first leaf on
     u32 const operands[] = {_variable_of[position], u32(held), leaf};
-    if (is_variable)
-        add(op::debug_declare, type_ref::none, cc::span<u32 const>(operands, 2));
-    else
-        add(op::debug_value, type_ref::none, cc::span<u32 const>(operands, 3));
+    add(is_variable ? op::debug_declare : op::debug_value, type_ref::none, operands);
     _statement = statement;
+}
+
+void lowering::describe_named(local_id parameter, local_id named, u32 leaf, int depth)
+{
+    // a local legalize split holds its value in its pieces alone, each from its first leaf on
+    auto const position = index_of(named);
+    if (is_valid(_locals[position]))
+        return state(parameter, _locals[position], _is_variable[position], leaf);
+    if (depth > 8)
+        return;
+    _describing = true;
+    auto const whole = value_type(_e.at(named).type);
+    _describing = false;
+    for (auto i = isize(0); i < _e.locals.size(); ++i)
+        if (_e.locals[i].piece_of == named)
+        {
+            _describing = true;
+            auto const first = first_leaf_of(_out, whole, _e.locals[i].piece_member);
+            _describing = false;
+            describe_named(parameter, local_id(i32(i)), leaf + first, depth + 1);
+        }
+}
+
+void lowering::describe_bound_parameters(flat_stmt_id id)
+{
+    // EMIT-267: a parameter that reads its caller's local is stated with that local's value where the callee's body starts
+    auto const& through = _e.at(id).inlined_through;
+    if (through.empty())
+        return;
+    for (auto k = isize(0); k < _bound_parameters.size();)
+    {
+        auto const parameter = _bound_parameters[k];
+        if (_e.at(parameter).scope_through != through)
+        {
+            ++k;
+            continue;
+        }
+        describe_named(parameter, _e.at(parameter).names_local, 0, 0);
+        _bound_parameters.remove_at(k);
+    }
+}
+
+void lowering::describe_read(flat_expr_id id, value_ref value)
+{
+    // a read a pass rewrote into another value of another type is no value of the parameter
+    auto const parameter = _e.at(id).names;
+    _describing = true;
+    auto const type = value_type(_e.at(parameter).type);
+    _describing = false;
+    if (is_valid(value) && !is_local(value) && _out.type_of(value) == type)
+        state(parameter, value, false, 0);
 }
 
 void lowering::assign(flat_assign const& a)

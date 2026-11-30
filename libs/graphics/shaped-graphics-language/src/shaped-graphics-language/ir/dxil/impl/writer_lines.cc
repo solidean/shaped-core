@@ -173,6 +173,7 @@ void writer::write_debug_info()
     // EMIT-267: each variable a value is stated of, in the scope of the function that declares it
     if (!_debug_keys.empty())
     {
+        _debug_type_file = files[entry_file];
         auto variables = cc::vector<u32>::create_filled(_p.debug_variables.size(), 0u);
         auto parameters = u64(0);
         u64 const whole_fields[] = {0};
@@ -206,6 +207,16 @@ void writer::write_debug_info()
             if (!key.is_declare && offsets.size() > 1 && key.leaf < offsets.size())
             {
                 u64 const fields[] = {0, k_dw_op_bit_piece, offsets[key.leaf], sizes[key.leaf]};
+                expression = _m.md_record(k_di_expression, fields);
+            }
+            // a declaration of a piece names the bits of the leaves it holds
+            auto const declared_end = u64(key.leaf) + key.declared_leaves;
+            if (key.is_declare && declared_end <= u64(offsets.size()) && key.declared_leaves < offsets.size())
+            {
+                auto bits = u64(0);
+                for (auto k = key.leaf; k < declared_end; ++k)
+                    bits += sizes[k];
+                u64 const fields[] = {0, k_dw_op_bit_piece, offsets[key.leaf], bits};
                 expression = _m.md_record(k_di_expression, fields);
             }
             values.push_back({.variable = variables[key.variable], .expression = expression});
@@ -270,7 +281,10 @@ void writer::declare(instruction const& i)
     auto const pointer = memory.columns[0];
     locate(i);
     _m.debug_declare(pointer, u32(_debug_keys.size()));
-    _debug_keys.push_back({.variable = _p.operands_of(i)[0], .is_declare = true});
+    _debug_keys.push_back({.variable = _p.operands_of(i)[0],
+                           .leaf = _p.operands_of(i)[2],
+                           .is_declare = true,
+                           .declared_leaves = leaves_of(_p.at(_p.locals[index_of(local)].type).element)});
 }
 
 void writer::describe(instruction const& i)
@@ -344,10 +358,13 @@ u32 writer::debug_type(type_ref t)
         u64 const fields[] = {0, k_dw_tag_member, _m.md_string(name), 0, 0, 0, base, size, 32, offset, 0, 0};
         return _m.md_record(k_di_derived_type, fields);
     };
+    // LLVM's verifier asks a file of a class, which a vector and a matrix are, as DXC writes them; they take the entry
+    // point's, which declares no line of them
     auto const composite = [&](u64 tag, cc::string_view name, u32 base, cc::span<u32 const> elements)
     {
+        auto const file = tag == k_dw_tag_class_type ? u64(_debug_type_file) : 0u;
         u64 const fields[]
-            = {0, tag, _m.md_string(name), 0, 0, 0, base, bits, 32, 0, 0, _m.md_node(elements), 0, 0, 0, 0};
+            = {0, tag, _m.md_string(name), file, 0, 0, base, bits, 32, 0, 0, _m.md_node(elements), 0, 0, 0, 0};
         return _m.md_record(k_di_composite_type, fields);
     };
     auto const scalar_name = [&](sgl::ir::type const& scalar) -> cc::string

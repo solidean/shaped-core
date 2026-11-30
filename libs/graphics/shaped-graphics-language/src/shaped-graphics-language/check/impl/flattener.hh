@@ -190,6 +190,8 @@ struct flattener
         local_id local = local_id::none;
         /// A parameter whose argument is a literal: the literal stands wherever the parameter is read.
         flat_expr_id literal = flat_expr_id::none;
+        /// The parameter a read of `literal` names for a debugger (EMIT-267); none for a binding of no such parameter.
+        local_id described = local_id::none;
         /// A parameter of function type: a position in `closures`, the function a call of the parameter inlines.
         i32 closure = -1;
     };
@@ -336,6 +338,12 @@ struct flattener
 
     /// `written` is the name of the declaration the local stands for, empty for one this pass introduces (EMIT-267).
     local_id add_local(local_kind kind, cc::string_view desired, type_id type, cc::string_view written = {});
+    /// EMIT-267: a parameter `written` that an inlined call bound to no let of its own, which only a debugger lists.
+    /// It takes no name of the mint, since no target ever writes it.
+    local_id add_described_parameter(cc::string_view written, type_id type, local_id names_local = local_id::none);
+    /// `bound` for a parameter `p` of `type` whose argument stands wherever the body reads it, `value` an immutable local's
+    /// read or a literal; the binding names the parameter for a debugger (EMIT-267).
+    [[nodiscard]] bound_name bound_as_written(target where, cc::string_view written, type_id type, flat_expr_id value);
 
     /// The names of `entry.labels`, which are unique among the labels alone.
     name_mint label_names;

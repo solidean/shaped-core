@@ -330,5 +330,7 @@ value_ref lowering::expr(flat_expr_id id)
         [&](flat_or const& o) { result = short_circuit(o.lhs, o.rhs, false); },
         [&](flat_block const&) { unsupported("a block in a core tree"); },
         [&](flat_by_target const&) { unsupported("a trace's two forms in a core tree"); });
+    if (_out.describes_variables && check::is_valid(x.names))
+        describe_read(id, result);
     return result;
 }

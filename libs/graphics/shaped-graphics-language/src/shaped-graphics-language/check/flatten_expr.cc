@@ -77,7 +77,13 @@ auto sgl::check::impl::flattener::flatten_expr(ast::expr_id id) -> flat_expr_id
     {
         for (auto const& b : current()->bound)
             if (b.where == where)
-                return is_valid(b.literal) ? again(b.literal, id) : local_ref(b.local, id);
+            {
+                if (!is_valid(b.literal))
+                    return local_ref(b.local, id);
+                auto const read = again(b.literal, id);
+                entry.exprs[index_of(read)].names = b.described;
+                return read;
+            }
         return module_level();
     }
     if (auto const* const m = e.node.try_as<ast::member>())

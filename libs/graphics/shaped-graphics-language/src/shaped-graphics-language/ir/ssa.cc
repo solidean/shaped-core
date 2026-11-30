@@ -173,17 +173,18 @@ private:
             }
     }
 
-    /// EMIT-267: the variable each promoted local is declared as, wherever its declaration stands; a promoted local's
-    /// declaration goes, and each store into it states the value instead.
+    /// EMIT-267: the variables each promoted local is declared as, wherever their declarations stand; a promoted local's
+    /// declarations go, and each store into it states the value instead.
     void find_declared()
     {
-        _declared_as.resize_to_filled(_p.locals.size(), k_not_slot);
+        _declared_as.resize_to_defaulted(_p.locals.size());
         for (auto const& inst : _p.instructions)
             if (inst.code == op::debug_declare)
             {
-                auto const local = value_ref(_p.operands_of(inst)[1]);
+                auto const operands = _p.operands_of(inst);
+                auto const local = value_ref(operands[1]);
                 if (is_local(local) && _local_slots[index_of(local)] != k_not_slot)
-                    _declared_as[index_of(local)] = _p.operands_of(inst)[0];
+                    _declared_as[index_of(local)].push_back({.variable = operands[0], .leaf = operands[2]});
             }
     }
 
@@ -530,11 +531,12 @@ private:
                     auto const value = translated(operands[1]);
                     write_whole(type, value, slot);
                     // EMIT-267: the variable holds what was stored, from the leaf the store reached on
-                    if (local != k_not_slot && _declared_as[local] != k_not_slot)
-                    {
-                        u32 const described[] = {_declared_as[local], u32(value), first - _local_slots[local]};
-                        (void)emit(op::debug_value, type_ref::none, described);
-                    }
+                    if (local != k_not_slot)
+                        for (auto const& d : _declared_as[local])
+                        {
+                            u32 const described[] = {d.variable, u32(value), d.leaf + first - _local_slots[local]};
+                            (void)emit(op::debug_value, type_ref::none, described);
+                        }
                 }
                 return;
             }
@@ -616,14 +618,15 @@ private:
             if (!is_valid(_phis[i].replaced_by))
                 phi_order[cursor[isize(_phis[i].block)]++] = u32(i);
 
-        auto const is_described = [&](phi_node const& phi) { return _declared_as[_slot_locals[phi.slot]] != k_not_slot; };
+        auto const descriptions_of
+            = [&](phi_node const& phi) { return u32(_declared_as[_slot_locals[phi.slot]].size()); };
         auto at = u32(0);
         for (auto const b : order)
         {
             for (auto k = first_phi[isize(b)]; k < first_phi[isize(b)] + phis_by_block[isize(b)]; ++k)
                 phi_place[phi_order[k]] = at++;
             for (auto k = first_phi[isize(b)]; k < first_phi[isize(b)] + phis_by_block[isize(b)]; ++k)
-                at += is_described(_phis[phi_order[k]]) ? 1 : 0;
+                at += descriptions_of(_phis[phi_order[k]]);
             for (auto i = _new_first[isize(b)]; i < _new_first[isize(b)] + _new_count[isize(b)]; ++i)
                 body_place[i] = at++;
         }
@@ -672,16 +675,17 @@ private:
             for (auto k = first_phi[isize(b)]; k < first_phi[isize(b)] + phis_by_block[isize(b)]; ++k)
             {
                 auto const& phi = _phis[phi_order[k]];
-                if (!is_described(phi))
-                    continue;
                 auto const local = _slot_locals[phi.slot];
-                auto const first = u32(operands.size());
-                operands.push_back(_declared_as[local]);
-                operands.push_back(phi_place[phi_order[k]]);
-                operands.push_back(phi.slot - _local_slots[local]);
-                auto const at_line = _new_count[isize(b)] > 0 ? _body[_new_first[isize(b)]].statement : 0xffffffffu;
-                instructions.push_back(
-                    {.code = op::debug_value, .type = type_ref::none, .first = first, .count = 3, .statement = at_line});
+                for (auto const& d : _declared_as[local])
+                {
+                    auto const first = u32(operands.size());
+                    operands.push_back(d.variable);
+                    operands.push_back(phi_place[phi_order[k]]);
+                    operands.push_back(d.leaf + phi.slot - _local_slots[local]);
+                    auto const at_line = _new_count[isize(b)] > 0 ? _body[_new_first[isize(b)]].statement : 0xffffffffu;
+                    instructions.push_back(
+                        {.code = op::debug_value, .type = type_ref::none, .first = first, .count = 3, .statement = at_line});
+                }
             }
             for (auto i = _new_first[isize(b)]; i < _new_first[isize(b)] + _new_count[isize(b)]; ++i)
             {
@@ -749,8 +753,14 @@ private:
     cc::vector<type_ref> _chain_types;
     /// Parallel to `_p.instructions`: the promoted local a chain reaches into.
     cc::vector<u32> _chain_locals;
-    /// Parallel to `_p.locals`: the debug variable a promoted local is declared as, or `k_not_slot` (EMIT-267).
-    cc::vector<u32> _declared_as;
+    /// A debug variable a promoted local is declared as, from that variable's leaf `leaf` on (EMIT-267).
+    struct declaration
+    {
+        u32 variable = 0;
+        u32 leaf = 0;
+    };
+    /// Parallel to `_p.locals`: the variables a promoted local is declared as, none for most.
+    cc::vector<cc::vector<declaration>> _declared_as;
 
     cc::vector<u32> _pred_first;
     cc::vector<u32> _pred_count;
