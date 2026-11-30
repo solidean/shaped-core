@@ -8,6 +8,17 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-295
+
+NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.
+SGL adds that flag to every query over a `.triangles` structure (EMIT-276), so every such raygen meets it without asking.
+D3D12 ORs a query's constant flags with its trace's, so the flag means the same among the trace's alone, and with it there the driver keeps the value.
+That was measured on the bug entry's repro (its `SKIP_IN_TRACE` variant), sg's GPU test of the shape, and a project's hybrid trace, whose GPU time it left unchanged.
+It holds for every dx12 query, on every vendor and driver, rather than as narrowly as the evidence.
+The meaning is the same either way, so a narrower rule would only add a device switch that a fixed driver then has to retire.
+The constant flags are only what a driver may specialize on (EMIT-159), and this one flag is what costs the value.
+A fixed driver lets the flag go back, which is why the rule names itself a workaround rather than a choice.
+
 ## EMIT-293
 
 SGL's DXIL held every variable as one array of scalars, so a local `Vertex[8]` of sixteen floats was one `[128 x float]`.

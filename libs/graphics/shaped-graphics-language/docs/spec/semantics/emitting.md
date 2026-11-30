@@ -600,7 +600,7 @@ fn main_ps(p: pixel_input) -> target_ {
   So `float` then `float4` takes 20 bytes, the size the entry's metadata and `PSV0` both state, and a mesh stage reads it with `getMeshPayload`.
 * **EMIT-243** An inline trace of a native route holds one query, which its target's text would hold, and reads it by the operations that text compiles to.
   On SPIR-V the query is an `OpVariable` of `Function` at the top of the body, however deep it begins.
-  On DXIL it is one `dx.op.allocateRayQuery` where it begins, with the flags every trace of it states.
+  On DXIL it is one `dx.op.allocateRayQuery` where it begins, with the flags every trace of it states but `skip_procedural`, which EMIT-295 leaves to the trace.
   A read of a query gives a value and goes where nothing uses it, but it neither moves nor merges, since each is valid only in the state the query is in where it stands.
   A row of a hit's transform is taken from the whole transform, which SPIR-V hands over by column and DXIL by row and column.
   An `affine3` is a value of three rows, and GPU memory holds one as EMIT-259 writes it.
@@ -778,6 +778,11 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   A local given a constant and never assigned again is that constant, which is how a mixed world's trace hands its flags on.
   The template is ORed with the trace's own flags, so naming them there changes nothing but what a driver may specialize on.
   Forced opaque, the native form only steps the query to its end, since the target commits every candidate itself and none is left to decide.
+* **EMIT-295** On dx12 a query's constant flags leave out `skip_procedural`, which its trace's flags state, on both routes ([why](why/emitting.md#emit-295)).
+  HLSL's `RayQuery` template drops it, and DXIL's `dx.op.allocateRayQuery` or `allocateRayQuery2` states every other constant flag and `rayQuery_TraceRayInline` the skip.
+  It is a **workaround** for NVIDIA's D3D12 driver up to 610.88 (32.0.16.1088), to be undone once a fixed driver is out.
+  [nvidia-d3d12-ray-query-loop-value-lost](../../../../../../docs/bugs-external/nvidia-d3d12-ray-query-loop-value-lost/readme.md) reproduces it.
+  SPIR-V has no constant flags of a query, so vulkan's template keeps the skip and its SPIR-V is unchanged.
 * **EMIT-184** An HLSL compile for a device with `opacity_micromap` writes every `RayQuery` with `RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS`, so its traces see the micromaps their BLASes hold.
   The entry point then states the feature, which no program names, and is compiled at Shader Model 6.9.
   vulkan sees micromaps without the flag, so it writes the flag only on a query whose flags force 2 states or are no constant, since DXC takes a forced ray only beside it.
