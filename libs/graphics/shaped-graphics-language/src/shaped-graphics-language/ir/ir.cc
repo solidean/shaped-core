@@ -427,7 +427,7 @@ cc::string sgl::ir::dump(program const& p)
                     auto const& v = p.debug_variables[operands[k]];
                     out.appendf("v{}:{}", operands[k], p.name_at(v.name_first, v.name_size));
                 }
-                else if (k == 2 && instruction.code == op::debug_value)
+                else if (k == 2 && is_debug(instruction.code))
                     out.appendf("{}", operands[k]);
                 else
                     append_value(out, p, value_ref(operands[k]));

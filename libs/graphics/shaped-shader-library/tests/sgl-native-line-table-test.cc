@@ -201,6 +201,92 @@ TEST("slib - SGL's DXIL with its variables passes the validator, and DXC reads e
     CHECK(declared.value().contains("name: \"table\""));
 }
 
+TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // `x` is written at its one read, `s` reads the caller's local and `k` is a literal: none has a let of its own
+    auto const parameters = sgl::compile_to_text({.source = "binding work:\n"
+                                                            "    values: mut buffer[float]\n"
+                                                            "    count: uint\n"
+                                                            "\n"
+                                                            "fun lifted(x: float) -> float:\n"
+                                                            "    let doubled = x * 2.0\n"
+                                                            "    return doubled + 1.0\n"
+                                                            "\n"
+                                                            "fun scaled(s: float, k: float) -> float:\n"
+                                                            "    let r = s * k\n"
+                                                            "    return r + s\n"
+                                                            "\n"
+                                                            "@compute(64) fun cs(@thread_id id: int3){work}:\n"
+                                                            "    let start = work.values[id.x]\n"
+                                                            "    let mut total = start\n"
+                                                            "    for step in 0 ..< (work.count as int):\n"
+                                                            "        total = total + lifted(step as float)\n"
+                                                            "    work.values[id.x] = total + scaled(start, 3.0)\n",
+                                                  .source_name = "parameters.sgl",
+                                                  .entry_point = "cs",
+                                                  .target = sgl::emit::target::hlsl_dx12,
+                                                  .native = sgl::emit::native_route::require,
+                                                  .native_debug_info = sgl::emit::debug_info::full});
+    REQUIRE(parameters.has_value()).dump("error", parameters.has_error() ? parameters.error() : cc::string());
+    auto const refused = compiler.value().validate(parameters.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+    auto const text = compiler.value().disassemble(part_as_program(parameters.value().dxil, "ILDB"));
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error().to_string() : cc::string());
+    auto const& t = text.value();
+    for (auto const name : {"x", "s", "k", "doubled", "r", "start", "total", "step"})
+        CHECK(t.contains(cc::format("!DILocalVariable(tag: DW_TAG_auto_variable, name: \"{}\"", name))).context(name);
+    CHECK(t.contains("!DILocalVariable(tag: DW_TAG_arg_variable, name: \"id\""));
+    // LLVM's verifier, which D3D12's debug layer runs, asks a file of every class type: `id`'s int3 is one
+    auto classes = 0;
+    for (auto at = t.find("DW_TAG_class_type"); at >= 0; at = t.find("DW_TAG_class_type", at + 1))
+    {
+        auto const end = t.find('\n', at);
+        auto const line = cc::string_view(t).subview({.offset = at, .size = (end < 0 ? t.size() : end) - at});
+        CHECK(line.contains("file: !")).dump("type", line);
+        ++classes;
+    }
+    CHECK(classes > 0);
+
+    // a struct split into its fields, whose array an unrolled loop indexes, compiles and states each field
+    auto const unrolled
+        = sgl::compile_to_text({.source = "struct Boxes:\n"
+                                          "    matrices: mat4[3]\n"
+                                          "    active: float4\n"
+                                          "\n"
+                                          "binding work:\n"
+                                          "    matrices: mat4[3]\n"
+                                          "    active: float4\n"
+                                          "    values: mut buffer[float]\n"
+                                          "\n"
+                                          "fun clipped(b: Boxes, p: float3) -> bool:\n"
+                                          "    @unroll\n"
+                                          "    for i in 0 ..< 3:\n"
+                                          "        if b.active[i] != 0.0:\n"
+                                          "            let q = b.matrices[i] * float4(p.x, p.y, p.z, 1.0)\n"
+                                          "            if abs(q.x) < 0.5:\n"
+                                          "                return true\n"
+                                          "    return false\n"
+                                          "\n"
+                                          "@compute(64) fun cs(@thread_id id: int3){work}:\n"
+                                          "    let b = Boxes(matrices = work.matrices, active = work.active)\n"
+                                          "    let p = float3(id.x as float, 0.0, 0.0)\n"
+                                          "    work.values[id.x] = if clipped(b, p) => 1.0 else 0.0\n",
+                                .source_name = "unrolled.sgl",
+                                .entry_point = "cs",
+                                .target = sgl::emit::target::hlsl_dx12,
+                                .native = sgl::emit::native_route::require,
+                                .native_debug_info = sgl::emit::debug_info::full});
+    REQUIRE(unrolled.has_value()).dump("error", unrolled.has_error() ? unrolled.error() : cc::string());
+    CHECK(!compiler.value().validate(unrolled.value().dxil).has_value());
+    auto const fields = compiler.value().disassemble(part_as_program(unrolled.value().dxil, "ILDB"));
+    REQUIRE(fields.has_value());
+    CHECK(fields.value().contains("name: \"b\""));
+    CHECK(fields.value().contains("name: \"Boxes\""));
+}
+
 TEST("slib - every entry point SGL's DXIL lowers passes the validator with its line table")
 {
     auto compiler = ssc::dxc::compiler::create();
@@ -241,6 +327,19 @@ TEST("slib - every entry point SGL's DXIL lowers passes the validator with its l
                     .context(cc::format("{} {} at {}", file, entry.entry_point,
                                         level == sgl::emit::debug_info::full ? "full" : "lines"))
                     .dump("validator", refused.value_or(cc::string()));
+                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks every `llvm.dbg.*` a
+                // location
+                if (level != sgl::emit::debug_info::full)
+                    continue;
+                auto const text = compiler.value().disassemble(part_as_program(e.value().dxil, "ILDB"));
+                REQUIRE(text.has_value());
+                auto const& t = text.value();
+                for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+                {
+                    auto const end = t.find('\n', at);
+                    auto const line = cc::string_view(t).subview({.offset = at, .size = (end < 0 ? t.size() : end) - at});
+                    CHECK(line.contains("!dbg !")).context(cc::format("{} {}", file, entry.entry_point)).dump("call", line);
+                }
             }
         }
     }

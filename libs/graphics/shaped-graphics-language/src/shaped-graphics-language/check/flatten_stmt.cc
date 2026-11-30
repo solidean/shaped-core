@@ -397,8 +397,11 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
     auto const index_from = ast::is_valid(loop.variable) ? loop.variable : loop.iterable;
     // every read of the variable is the literal of the copy being written, which a copy rebinds
     auto const slot = current()->bound.size();
+    // EMIT-267: each copy's literal is a read of the counter the source wrote, which a debugger lists
     if (n != nullptr)
-        current()->bound.push_back({.where = {.kind = target_kind::local, .index = i32(id)}});
+        current()->bound.push_back(
+            {.where = {.kind = target_kind::local, .index = i32(id)},
+             .described = walk.has_value() ? local_id::none : add_described_local(c.text_of(file(), n->where), type)});
     // what a copy binds is its own: a lookup takes the first binding of a name, so the next copy must not see it
     auto const bound_before_body = current()->bound.size();
 

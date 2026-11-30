@@ -784,9 +784,12 @@ private:
         case shape::leaves:
             return;
         case shape::debug:
-            need_count(operands, i.code == op::debug_value ? 3 : 2);
+            need_count(operands, 3);
             if (!_failure.empty())
                 return;
+            // a local is a place, which only a declaration names; a value stated of one names nothing once it is promoted
+            if (i.code == op::debug_value && is_local(value_ref(operands[1])))
+                return wrong("states a variable's value as a local");
             // `state_constant_tables` may have made the local a table, which holds the variable as well
             if (i.code == op::debug_declare && is_valid(value_ref(operands[1])) && !is_local(value_ref(operands[1]))
                 && !is_global(value_ref(operands[1])))

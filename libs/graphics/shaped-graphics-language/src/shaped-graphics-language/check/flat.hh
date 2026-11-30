@@ -215,6 +215,10 @@ struct sgl::check::flat_local
     /// rather than the call's where its binding stands (EMIT-267); empty for any other local.
     /// A range of `call_sites`, which every pass keeps as it is, where a statement of the body may be rewritten.
     ast::range_of<call_site> scope_through;
+    /// A parameter an inlined call bound to an immutable local of its caller, which the body reads wherever it names the
+    /// parameter: that local, whose value a debugger shows under the parameter's name (EMIT-267).
+    /// No statement declares such a local, and nothing reads it; none for any other local.
+    local_id names_local = local_id::none;
     type_id type = type_id::none;
     bool is_mut = false;
     /// The prelude's `undefined()`: never assigned, and handed on and stored as a value whose content means nothing.
@@ -473,6 +477,10 @@ struct sgl::check::flat_expr
     origin from;
     /// A range of `flat_entry_point::call_sites`; empty for a node of the entry point's own body.
     ast::range_of<call_site> inlined_through;
+    /// A read of a parameter an inlined call bound to no let of its own, its literal argument or the argument written at
+    /// its one read (EMIT-180): that parameter, whose value a debugger shows the read's as (EMIT-267).
+    /// None for any other node, and nothing but the debug info reads it.
+    local_id names = local_id::none;
 
     cc::variant<flat_invalid,
                 flat_literal,

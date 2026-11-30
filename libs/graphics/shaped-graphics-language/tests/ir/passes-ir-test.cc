@@ -110,7 +110,7 @@ TEST("sgl ir construct_ssa - a described variable takes the value its arms meet 
     b.p.debug_variables.push_back({.type = b.float_type});
     b.blocks(4);
     b.open(0);
-    b.add(op::debug_declare, b.void_type, {0, u32(x)});
+    b.add(op::debug_declare, b.void_type, {0, u32(x), 0});
     b.select_merge(0, 3);
     b.branch_if(b.yes, 1, 2);
     b.open(1);

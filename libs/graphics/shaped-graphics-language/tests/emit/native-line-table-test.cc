@@ -1,3 +1,5 @@
+#include "native-debug-support.hh"
+
 #include <clean-core/algorithm/sort.hh>
 #include <clean-core/record/log.hh>
 #include <clean-core/streams/file_stream.hh>
@@ -8,6 +10,7 @@
 #include <filesystem>
 
 using namespace cc::primitive_defines;
+using namespace sgl_test::native;
 
 // EMIT-257: the line table the native routes write when asked, and what they write when not.
 // DXC's validator and disassembly read the DXIL half in slib's tests, which link DXC.
@@ -28,17 +31,6 @@ constexpr cc::string_view k_lines = "binding work:\n"                           
                                     "    let x = work.values[0]\n"                      // 11
                                     "    work.values[1] = clamped(x)\n";                // 12
 
-constexpr u32 k_op_source_continued = 2;
-constexpr u32 k_op_source = 3;
-constexpr u32 k_op_string = 7;
-constexpr u32 k_op_line = 8;
-constexpr u32 k_op_ext_inst_import = 11;
-constexpr u32 k_op_ext_inst = 12;
-constexpr u32 k_op_type_int = 21;
-constexpr u32 k_op_constant = 43;
-constexpr u32 k_op_no_line = 317;
-constexpr u32 k_op_fmul = 133;
-
 [[nodiscard]] sgl::emitted_source compiled(cc::string_view source,
                                            cc::string_view entry,
                                            sgl::emit::target target,
@@ -53,89 +45,6 @@ constexpr u32 k_op_fmul = 133;
          .native_debug_info = line_table ? sgl::emit::debug_info::lines : sgl::emit::debug_info::none});
     REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
     return cc::move(e.value());
-}
-
-[[nodiscard]] bool is_debug_line(u32 opcode)
-{
-    return opcode == k_op_source_continued || opcode == k_op_source || opcode == k_op_string || opcode == k_op_line
-        || opcode == k_op_no_line;
-}
-
-/// The id of the module's `NonSemantic.Shader.DebugInfo.100` import, or 0.
-[[nodiscard]] u32 debug_set_of(cc::span<u32 const> words)
-{
-    for (auto at = isize(5); at < words.size();)
-    {
-        auto const count = isize(words[at] >> 16);
-        if (count == 0)
-            break;
-        if ((words[at] & 0xffffu) == k_op_ext_inst_import
-            && cc::string_view(reinterpret_cast<char const*>(&words[at + 2])).starts_with("NonSemantic.Shader.DebugInfo"))
-            return words[at + 1];
-        at += count;
-    }
-    return 0;
-}
-
-/// The module's instructions after its header, with the debug ones left out.
-/// The debug info's ids come after every other (EMIT-267), so what takes an id from its import on is the debug info's.
-[[nodiscard]] cc::vector<u32> without_lines(cc::span<u32 const> words)
-{
-    auto const set = debug_set_of(words);
-    auto const is_debug_info = [&](isize at)
-    {
-        auto const opcode = words[at] & 0xffffu;
-        if (set == 0)
-            return false;
-        if (opcode == k_op_ext_inst_import || opcode == k_op_type_int)
-            return words[at + 1] >= set;
-        return (opcode == k_op_ext_inst || opcode == k_op_constant) && words[at + 2] >= set;
-    };
-    auto kept = cc::vector<u32>();
-    for (auto at = isize(5); at < words.size();)
-    {
-        auto const count = isize(words[at] >> 16);
-        if (count == 0)
-            break;
-        if (!is_debug_line(words[at] & 0xffffu) && !is_debug_info(at))
-            for (auto k = isize(0); k < count && at + k < words.size(); ++k)
-                kept.push_back(words[at + k]);
-        at += count;
-    }
-    return kept;
-}
-
-/// A DXBC container's part `name`, or nothing.
-[[nodiscard]] cc::vector<byte> part_of(cc::span<byte const> container, cc::string_view name)
-{
-    auto const u32_at = [&](isize at)
-    {
-        return u32(container[at]) | u32(container[at + 1]) << 8 | u32(container[at + 2]) << 16
-             | u32(container[at + 3]) << 24;
-    };
-    if (container.size() < 32)
-        return {};
-    auto const count = u32_at(28);
-    for (auto k = u32(0); k < count; ++k)
-    {
-        auto const at = isize(u32_at(32 + 4 * isize(k)));
-        auto const is_it = container[at] == byte(name[0]) && container[at + 1] == byte(name[1])
-                        && container[at + 2] == byte(name[2]) && container[at + 3] == byte(name[3]);
-        if (is_it)
-            return cc::vector<byte>::create_copy_of(container.subspan({.offset = at + 8, .size = isize(u32_at(at + 4))}));
-    }
-    return {};
-}
-
-template <class T>
-[[nodiscard]] bool same(cc::span<T const> a, cc::span<T const> b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (auto i = isize(0); i < a.size(); ++i)
-        if (a[i] != b[i])
-            return false;
-    return true;
 }
 
 [[nodiscard]] cc::vector<cc::string> sources_under(cc::string_view root)
