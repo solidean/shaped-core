@@ -1167,6 +1167,9 @@ So `macos-arm-llvm-sanitize-thread` clears the base preset's `-lc++abi` link fla
 - `--watchdog SECS` (on `test`) — after SECS with no test starting or finishing, the binary reports the hung run itself and exits with code 4.
   The report names the running tests and any test that is awaiting on no thread, then outstanding tracked work, every thread's stack and open scopes, and last where the recording was written.
   It defaults to half of each binary's own timeout, so the report lands before the timeout kills the binary; `0` turns it off, and a run under a debugger never arms it.
+- **Every binary with a timeout also gets a `--deadline` a little short of it** (`deadline_of` in `lib/pipeline/test.py`), through the build server as well.
+  A run still making progress when it reaches it reports as a hung one does, with its own headline, and exits with code 4, before the timeout kills it.
+  That is what reports a binary the build server times out, which kills it without asking the crash handler first.
 - `symbolize --obj FILE [input]` — resolve a wasm stack's module offsets to functions and lines, against the build's DWARF sidecar.
   The sidecar is opt-in: [SC_WASM_DEBUG_SIDECARS](../platforms.md#wasm-debug-sidecars-sc_wasm_debug_sidecars).
 - `--merged-xml-report FILE` / `--no-xml-reports` (on `test`) — merge per-binary XML into one file, or skip XML entirely.

@@ -119,6 +119,9 @@ struct nx::test_schedule_config
     // 0 turns it off.
     // A test run gets it; an app, command, example or benchmark does not, and neither does a run under a debugger.
     double watchdog_secs = 60.0;
+    /// how long the run may take before the watchdog reports it as it would a hung one, every stack and the recording; 0 for no deadline.
+    /// A runner that kills the run past a timeout of its own passes one a little short of it, so the run says where it was.
+    double deadline_secs = 0.0;
 
     // --stop-after SECS: no test starts once the run has taken this long; the tests already running finish.
     // A test not started is skipped, saying why, so the run reports what it covered and its cost has a ceiling.

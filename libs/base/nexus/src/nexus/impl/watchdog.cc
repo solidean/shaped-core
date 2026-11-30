@@ -30,7 +30,11 @@ constexpr double poll_secs = 1.0;
 struct nx::impl::run_watchdog::state
 {
     double quiet_secs = 0;
-    void (*report)(double quiet_secs) = nullptr;
+    double deadline_secs = 0;
+    /// when the watchdog was made, on the steady clock, which the deadline counts from; and whether it fired for it
+    double started_secs = 0;
+    bool deadline_reported = false;
+    void (*report)(watchdog_reason reason, double secs) = nullptr;
 
     /// The heartbeat last seen, and when it was last seen to change, on the steady clock.
     struct progress
@@ -52,11 +56,14 @@ void nx::impl::watchdog_heartbeat()
     g_heartbeat.fetch_add(1, cc::memory_order_relaxed);
 }
 
-void nx::impl::report_hung_run(double quiet_secs)
+void nx::impl::report_hung_run(watchdog_reason reason, double secs)
 {
-    char buffer[128] = {};
+    char buffer[160] = {};
     auto const written
-        = cc::format_to(cc::span<char>(buffer), "no test has started or finished for {:.1f} s", quiet_secs);
+        = reason == watchdog_reason::deadline
+            ? cc::format_to(cc::span<char>(buffer),
+                            "the run has taken {:.1f} s, its deadline, which its runner kills it past", secs)
+            : cc::format_to(cc::span<char>(buffer), "no test has started or finished for {:.1f} s", secs);
 
     std::fputs("\n===================== hung run =====================\n", stderr);
     std::fputs("[nexus watchdog] ", stderr);
@@ -68,14 +75,17 @@ void nx::impl::report_hung_run(double quiet_secs)
     std::fputs("this is a stepped wasm run, so the run was waiting rather than spinning\n", stderr);
 #endif
 
+    auto const why = reason == watchdog_reason::deadline ? "run deadline reached" : "no test progress";
+
     // What work is still outstanding, which for a hang that is a WAIT is usually the whole answer.
-    cc::report_async_backlogs("no test progress");
+    cc::report_async_backlogs(why);
 
     // The running tests, every thread's stack, then every thread's open scopes.
     // report_stacks prints all three — the first through nexus's own crash-context hook — and runs the other hooks too,
     // one of which writes a constrained dump to the installed path.
     // An ASYNC_TEST that awaits forever holds no thread, so "running test: <none>" there is the usual shape of this report.
-    cc::report_all_thread_stacks("[nexus watchdog] no test progress");
+    cc::report_all_thread_stacks(reason == watchdog_reason::deadline ? "[nexus watchdog] run deadline reached"
+                                                                     : "[nexus watchdog] no test progress");
 
     // **The recording last**, so it replaces the constrained dump the hooks above just wrote.
     // Quiescent where the consumer yields, which closes the chunk-recycling race; a consumer that does not yield in
@@ -106,13 +116,17 @@ void nx::impl::report_hung_run(double quiet_secs)
     std::_Exit(4);
 }
 
-nx::impl::run_watchdog::run_watchdog(double quiet_secs, void (*report)(double quiet_secs))
+nx::impl::run_watchdog::run_watchdog(double quiet_secs,
+                                     double deadline_secs,
+                                     void (*report)(watchdog_reason reason, double secs))
 {
-    if (quiet_secs <= 0)
+    if (quiet_secs <= 0 && deadline_secs <= 0)
         return;
 
     _state = cc::make_unique<state>();
     _state->quiet_secs = quiet_secs;
+    _state->deadline_secs = deadline_secs;
+    _state->started_secs = cc::current_time_steady_secs();
     _state->report = report != nullptr ? report : &report_hung_run;
     _state->last.lock(
         [](state::progress& p)
@@ -128,7 +142,11 @@ nx::impl::run_watchdog::run_watchdog(double quiet_secs, void (*report)(double qu
         {
             cc::set_current_thread_name("nexus watchdog");
 
-            auto const poll_interval = cc::min(poll_secs, _state->quiet_secs);
+            // as often as the shorter of the two budgets asks, and never less than a poll a second
+            auto poll_interval = poll_secs;
+            for (auto const budget : {_state->quiet_secs, _state->deadline_secs})
+                if (budget > 0)
+                    poll_interval = cc::min(poll_interval, budget);
             while (!_state->stop.wait_for(_state->wake, poll_interval, [](bool const& stop) { return stop; }))
                 poll();
         });
@@ -153,6 +171,17 @@ void nx::impl::run_watchdog::poll()
         return;
 
     auto const now = cc::current_time_steady_secs();
+
+    // the deadline first: a run still making progress reaches it too, and gets its report while it can still write one
+    if (_state->deadline_secs > 0 && !_state->deadline_reported && now - _state->started_secs >= _state->deadline_secs)
+    {
+        _state->deadline_reported = true;
+        _state->report(watchdog_reason::deadline, now - _state->started_secs);
+        return;
+    }
+    if (_state->quiet_secs <= 0)
+        return;
+
     auto const beat = g_heartbeat.load(cc::memory_order_relaxed);
 
     auto quiet = 0.0;
@@ -176,5 +205,5 @@ void nx::impl::run_watchdog::poll()
         });
 
     if (due)
-        _state->report(quiet);
+        _state->report(watchdog_reason::quiet, quiet);
 }

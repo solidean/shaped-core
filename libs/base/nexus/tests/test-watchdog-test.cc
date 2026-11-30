@@ -13,17 +13,21 @@
 namespace
 {
 cc::mutex<int> g_reports = cc::mutex<int>(0);
+cc::mutex<int> g_deadlines = cc::mutex<int>(0);
 
-void count_report(double)
+void count_report(nx::impl::watchdog_reason reason, double)
 {
-    g_reports.lock([](int& n) { ++n; });
+    if (reason == nx::impl::watchdog_reason::deadline)
+        g_deadlines.lock([](int& n) { ++n; });
+    else
+        g_reports.lock([](int& n) { ++n; });
 }
 } // namespace
 
 TEST("watchdog - reports a run that stops making progress, and keeps reporting", exclusive())
 {
     g_reports.lock([](int& n) { n = 0; });
-    auto watchdog = nx::impl::run_watchdog(0.01, &count_report);
+    auto watchdog = nx::impl::run_watchdog(0.01, 0.0, &count_report);
 
     // Driven by poll() as well as by its own thread, because under wasm there is no thread: the host loop polls.
     // Polling beside a watching thread is harmless, so this one loop covers both.
@@ -40,8 +44,27 @@ TEST("watchdog - reports a run that stops making progress, and keeps reporting",
 TEST("watchdog - a zero budget watches nothing", exclusive())
 {
     // No thread is started, so the destructor has nothing to join: this returning at all is the check.
-    auto const watchdog = nx::impl::run_watchdog(0.0, &count_report);
+    auto const watchdog = nx::impl::run_watchdog(0.0, 0.0, &count_report);
     SUCCEED();
+}
+
+TEST("watchdog - reports a run reaching its deadline, however steadily it makes progress, and once", exclusive())
+{
+    g_deadlines.lock([](int& n) { n = 0; });
+    auto watchdog = nx::impl::run_watchdog(0.0, 0.01, &count_report);
+
+    // a heartbeat on every poll, so only the deadline can fire; waits on the report, the bound keeping a broken one from hanging
+    auto const given_up = cc::current_time_steady_secs() + 60.0;
+    while (g_deadlines.lock([](int const& n) { return n; }) < 1 && cc::current_time_steady_secs() < given_up)
+    {
+        nx::impl::watchdog_heartbeat();
+        watchdog.poll();
+        cc::this_thread_sleep_secs(0.005);
+    }
+    // and not again, polled further past it
+    for (auto i = 0; i < 4; ++i)
+        watchdog.poll();
+    CHECK(g_deadlines.lock([](int const& n) { return n; }) == 1);
 }
 
 // The end-to-end paths, which no automatic run may take: neither returns, and the report ends the process.
@@ -50,6 +73,8 @@ TEST("watchdog - a zero budget watches nothing", exclusive())
 // Drive one by hand with a short budget to read the report the watchdog actually prints:
 //
 //     uv run dev.py test "watchdog - a waiting test is reported" --watchdog 2
+//
+// The deadline's report is the same with its own headline: `-- --deadline 2` in place of `--watchdog 2`.
 //
 // They are tests rather than a doc paragraph because the report is the deliverable, and the only way to check that
 // what it prints is worth reading is to read it.
