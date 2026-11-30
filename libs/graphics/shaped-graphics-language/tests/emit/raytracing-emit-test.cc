@@ -87,14 +87,14 @@ binding frame:
 )");
     // EMIT-159: the template is ORed with the trace's own flags, so naming the constant ones there changes nothing but what a driver may specialize on
     auto const opaque = text_of_entry(source, "opaque", target::hlsl_dx12);
-    CHECK(opaque.contains("    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;\n"));
+    // EMIT-295: dx12 leaves skip_procedural to the trace's flags, a WORKAROUND for an NVIDIA driver defect
+    CHECK(opaque.contains("    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;\n"));
     // every candidate is opaque, so the query is only stepped to its end
     CHECK(opaque.contains("    while (q.Proceed())\n    {\n        continue;\n    }\n"));
     CHECK(!opaque.contains("CandidateType"));
 
     auto const culled = text_of_entry(source, "culled", target::hlsl_dx12);
-    CHECK(culled.contains("    RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> "
-                          "q;\n"));
+    CHECK(culled.contains("    RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;\n"));
     // a comparison, which the `if` around it parenthesizes once
     CHECK(culled.contains("if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)\n"));
 

@@ -351,7 +351,9 @@ TEST("slib - a query on a device with opacity micromaps says so on both routes, 
     CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
     auto const text = compiler.value().disassemble(on_dx12.value().dxil);
     REQUIRE(text.has_value());
-    CHECK(text.value().contains("@dx.op.allocateRayQuery2(i32 258, i32 1536, i32 1)"));
+    // EMIT-295: skip_procedural (512) is the trace's flag on dx12, a WORKAROUND for an NVIDIA driver defect
+    CHECK(text.value().contains("@dx.op.allocateRayQuery2(i32 258, i32 1024, i32 1)"));
+    CHECK(text.value().contains(", i32 1536, i32 255, ")).dump("text", text.value());
     CHECK(text.value().contains("!\"cs\", i32 6, i32 9"));
 
     auto const on_vulkan = sgl::compile_to_text({.source = source,
