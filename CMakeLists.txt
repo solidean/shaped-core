@@ -364,6 +364,9 @@ sc_add_library(shaped-rendering)
 sc_add_library(shaped-xr)
 sc_add_library(shaped-viewer)
 
+# shaped-animation (sanim): skeletons, clips, poses and CPU skinning, over typed-geometry and babel's glTF reader.
+sc_add_library(shaped-animation)
+
 # shaped-graphics-language (sgl): the SGL compiler, linter and language server. The syntactic half is over clean-core
 # alone, so it sits beside the graphics stack rather than on it.
 sc_add_library(shaped-graphics-language)
