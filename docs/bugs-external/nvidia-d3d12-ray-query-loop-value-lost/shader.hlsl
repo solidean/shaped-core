@@ -7,6 +7,7 @@
 // Compiled as is, the nearest t comes out 0 on the affected driver; the candidate count is right.
 // Variants (each one change, each correct on the same driver):
 //   -DNO_SKIP_PROCEDURAL  RAY_FLAG_NONE in place of RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES in the query's flags
+//   -DSKIP_IN_TRACE       the skip in TraceRayInline's run-time flags, none in the query's (SGL's workaround)
 //   -DNO_TRACERAY         no TraceRay after the loop
 //   -DCOMMITTED           the loop commits each candidate; the nearest t is read after the loop (CommittedRayT)
 RaytracingAccelerationStructure scene : register(t0);
@@ -23,10 +24,15 @@ void miss(inout Payload p)
     p.value = 2.0;
 }
 
-#ifdef NO_SKIP_PROCEDURAL
+#if defined(NO_SKIP_PROCEDURAL)
 #define QUERY_FLAGS RAY_FLAG_NONE
+#define TRACE_FLAGS RAY_FLAG_NONE
+#elif defined(SKIP_IN_TRACE)
+#define QUERY_FLAGS RAY_FLAG_NONE
+#define TRACE_FLAGS RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES
 #else
 #define QUERY_FLAGS RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES
+#define TRACE_FLAGS RAY_FLAG_NONE
 #endif
 
 [shader("raygeneration")]
@@ -40,7 +46,7 @@ void raygen()
     ray.TMax = 2.0;
 
     RayQuery<QUERY_FLAGS> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, 0xff, ray);
+    q.TraceRayInline(scene, TRACE_FLAGS, 0xff, ray);
     uint n = 0;
     float nearestT = 1.0e30;
     while (q.Proceed())

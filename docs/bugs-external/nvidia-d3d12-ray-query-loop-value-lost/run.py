@@ -37,6 +37,7 @@ VARIANTS = (
     ("candidate loop, then TraceRay", []),
     ("the same at -Od", ["-Od"]),
     ("no skip-procedural flag", ["-D", "NO_SKIP_PROCEDURAL"]),
+    ("skip-procedural in the trace's", ["-D", "SKIP_IN_TRACE"]),
     ("no TraceRay after the loop", ["-D", "NO_TRACERAY"]),
     ("committed, CommittedRayT after", ["-D", "COMMITTED"]),
 )

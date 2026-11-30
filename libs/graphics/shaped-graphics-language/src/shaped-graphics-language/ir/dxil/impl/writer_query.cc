@@ -32,6 +32,28 @@ constexpr query_read_rule k_query_reads[] = {
     // cluster_id: none before Shader Model 6.10, which `ray_query_read` refuses ahead of reading this
     {dx_op::ray_query_committed_status, dx_op::ray_query_committed_status},
 };
+
+/// `ray_flags.skip_procedural`, which a query states as a trace's flag rather than its constant one (EMIT-295).
+/// WORKAROUND for an NVIDIA D3D12 driver defect, up to driver 610.88 (32.0.16.1088):
+/// with the flag among `allocateRayQuery`'s constant flags, a raygen that traces after a candidate loop loses a value
+/// the loop carries out (docs/bugs-external/nvidia-d3d12-ray-query-loop-value-lost).
+/// D3D12 ORs the two, so the trace's flag means the same; restore the constant flag once a fixed driver is out.
+constexpr u32 k_skip_procedural = 512;
+
+/// The constant flags `begin`, an `op::ray_query_begin`, states.
+u32 begun_flags(program const& p, instruction const& begin)
+{
+    auto const flags = value_ref(p.operands_of(begin)[0]);
+    return is_constant(flags) ? p.constants[index_of(flags)].low : 0;
+}
+
+/// The constant flags of the query `query` traces, 0 where it is no `ray_query_begin`.
+u32 traced_flags(program const& p, value_ref query)
+{
+    if (!is_operation(query) || p.instructions[index_of(query)].code != op::ray_query_begin)
+        return 0;
+    return begun_flags(p, p.instructions[index_of(query)]);
+}
 } // namespace
 
 void writer::ray_query_read(u32 index, instruction const& i)
@@ -84,24 +106,30 @@ void writer::ray_query_op(u32 index, instruction const& i)
     case op::ray_query_begin:
     {
         _uses.ray_query = true;
+        // WORKAROUND: the skip of boxes goes to the trace's flags (`k_skip_procedural`)
+        auto const flags = _m.constant_i32(begun_flags(_p, i) & ~k_skip_procedural);
         if (_p.sees_micromaps)
         {
             constexpr u32 k_allow_opacity_micromaps = 1;
             ll_value const args[]
-                = {number(dx_op::allocate_ray_query_2), at(0), _m.constant_i32(k_allow_opacity_micromaps)};
+                = {number(dx_op::allocate_ray_query_2), flags, _m.constant_i32(k_allow_opacity_micromaps)};
             return define_one(index, call(dx_op::allocate_ray_query_2, _m.void_type(), args));
         }
-        ll_value const args[] = {number(dx_op::allocate_ray_query), at(0)};
+        ll_value const args[] = {number(dx_op::allocate_ray_query), flags};
         return define_one(index, call(dx_op::allocate_ray_query, _m.void_type(), args));
     }
     case op::ray_query_trace:
     {
         auto const origin = value_ref(operands[2]);
         auto const direction = value_ref(operands[3]);
+        // WORKAROUND: the skip of boxes the query's constant flags left out (`k_skip_procedural`), usually there already
+        auto flags = at(6);
+        if ((traced_flags(_p, value_ref(operands[0])) & k_skip_procedural) != 0)
+            flags = _m.binary(binary_op::bit_or, flags, _m.constant_i32(k_skip_procedural));
         ll_value const args[] = {number(dx_op::ray_query_trace_inline),
                                  at(0),
                                  at(1),
-                                 at(6),
+                                 flags,
                                  at(7),
                                  leaf_at(origin, 0),
                                  leaf_at(origin, 1),

@@ -403,6 +403,7 @@ Guidance, not invariants — use judgment.
   **No deliberate waiting:** wait for a condition, never for a duration, and test a timeout by injecting a clock.
   An expensive test narrows itself for the default run under `nx::is_thorough()` — [test-runtime](libs/base/nexus/docs/test-runtime.md).
   It narrows further under `nx::is_smoke()`, which `check --all-presets` passes to every preset but its default.
+  **A timeout flake is resolved by testing the same things with smaller numbers and fewer cases**, and by the low-hanging performance the test exposes, not by a longer timeout.
 * **Codify non-obvious edge cases as tests.** A test that pins a subtle invariant is nearly as valuable as one that catches a bug.
 
 ---
