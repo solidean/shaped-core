@@ -761,7 +761,7 @@ struct expr_lowering
 
         auto const body = lower_loop_body(label, f.body);
         out.from = from;
-        into.push_back(out.for_(label, f.index, lowered[0], lowered[1], body));
+        into.push_back(out.for_(label, f.index, lowered[0], lowered[1], body, f.is_inclusive, f.counts_values));
     }
 };
 } // namespace

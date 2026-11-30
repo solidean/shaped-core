@@ -466,7 +466,9 @@ auto differentiator::run_again(cc::span<flat_stmt_id const> statements) -> cc::v
                                   .index = index,
                                   .first = clone(n->first),
                                   .end = clone(n->end),
-                                  .body = body});
+                                  .body = body,
+                                  .is_inclusive = n->is_inclusive,
+                                  .counts_values = n->counts_values});
                 }
                 else
                     return (void)failed("a loop too long to keep whole, whose segments run again, holding what it "

@@ -332,7 +332,11 @@ auto differentiator::lower_stmt(flat_stmt_id id) -> void
                                     .index = n->index,
                                     .first = n->first,
                                     .end = n->end,
-                                    .body = f.add_list(lowered(n->body))});
+                                    .body = f.add_list(lowered(n->body)),
+                                    .is_inclusive = n->is_inclusive,
+                                    .counts_values = n->counts_values,
+                                    .range_first = n->range_first,
+                                    .range_last = n->range_last});
     if (auto const* const n = s.node.try_as<flat_case>())
     {
         auto result = *n;

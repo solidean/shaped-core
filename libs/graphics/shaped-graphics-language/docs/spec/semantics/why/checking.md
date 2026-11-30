@@ -128,8 +128,8 @@ Two blocks beside each other share nothing, so the same name in both is fine: th
 
 ## CHK-115
 
-`..=` would be `end + 1` in the flat tree's `for`, which wraps where `end` is the last `int`.
-A rule that is wrong for one value is no rule, so the closed range waits for a flat `for` that can say it.
+The two ranges are the loops a shader writes, and each says what its variable is by its values (EVAL-56, EVAL-101), so neither is written in terms of the other.
+`..=` is no `..<` one past its last value: that value does not exist where the last is the largest `int`.
 
 ## CHK-116
 

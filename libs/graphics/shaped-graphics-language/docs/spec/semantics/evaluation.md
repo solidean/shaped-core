@@ -220,15 +220,20 @@ fun graded(a: float) -> float:
   Its second read of the place goes through the index EVAL-14 evaluated, and evaluates nothing again.
 * **EVAL-55** An `if` / `else if` / `else` chain is an `if` whose `else` holds the rest of the chain.
 * **EVAL-56** `while`, `for … in first ..< end` and `loop:` are the loops of the same names; `break` is `leave $loop` and `continue` is `continue $loop`, of the innermost loop.
-* **EVAL-101** `for … in first ..= last` runs over `first` to `last`, `last` included, each bound evaluated once, `first` before `last`.
-  It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would wrap and run none.
-  With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
+* **EVAL-101** A range `first ..= last` holds each `int` from `first` to `last` in increasing order, both included, and `first` must not be past `last` ([why](why/evaluation.md#eval-101)).
+  That holds in every form a `for` runs over it, a walk (EVAL-102) and a loop with `@max_iterations` (EVAL-147) included.
+  A run that reaches a range whose `first` is past its `last` has no behaviour past it.
+  In `for x in first ..= last`, `x` is each value of the range, one iteration per value.
+  Each bound is evaluated once, `first` before `last`.
+  So `int.min ..= int.max` runs once for each of the 2^32 `int`s, and `last ..= last` once.
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.
+  A walk of `first ..= last` is over a range of EVAL-101, so `(a ..= b).reversed` has no behaviour where `a` is past `b`.
 * **EVAL-147** A loop with `@max_iterations(n)` (CHK-528) is `for $l k in 0 ..< n` whose body starts by leaving `$l` once the loop is done.
   For a `while` that is `if not c { leave $l }`, so its condition is evaluated before every iteration and never an n+1-th time.
   For a `for` over bounds that are no constants, both are evaluated once into locals, and the variable is `first + k`.
   Its body leaves once `first + k` reaches `end`, or for `..=` once the last value was `last`, so no value past it is computed.
+  Over `..=` the range is one of EVAL-101, so its `first` is not past its `last`.
   A `continue` reaches the next `k`, and with it the test.
   It is a `for` of a fresh `k` over `0 ..< count`, whose variable is `start + k * step`; the bounds are evaluated once, `first` before `last`.
 * **EVAL-57** A `loop:` that is a value is `block $loop_value { loop $loop { … } }`, and its `break value` is `leave $loop_value value`.
@@ -268,6 +273,7 @@ fun graded(a: float) -> float:
 * **EVAL-85** An operation that has no value for its operands, by EVAL-84 and its like, is the status `program-error`, which names the operation ([why](why/evaluation.md#eval-84)).
 * **EVAL-90** An index outside `0 ..< length` of an array, or past the end of a buffer, is the status `program-error` as well.
   No target agrees on what one does, and a correct program has none, so no target pays to define it ([why](why/evaluation.md#eval-84)).
+* **EVAL-150** A `for` that reaches `first ..= last` with `first` past `last` is the status `program-error` as well (EVAL-101).
 * **EVAL-91** A square literal evaluates its elements in the order written, and so does a construction.
 * **EVAL-97** A load or store of `bytes` at an offset that is no multiple of 4, or reaching a word past the end of the memory, is the status `program-error`.
   No target agrees on a word that straddles two, and EVAL-90 already says why none defines one past the end.

@@ -334,6 +334,63 @@ struct guarder
         return out.block_expr(label, x.type, stmts);
     }
 
+    /// A fresh copy of `id`, a literal or a read of an immutable local, as a walk's or a bounded loop's range holds.
+    flat_expr_id copied(flat_expr_id id)
+    {
+        auto x = out.e.at(id);
+        out.e.exprs.push_back(cc::move(x));
+        return flat_expr_id(out.e.exprs.size() - 1);
+    }
+
+    /// `loop`, a `for` over `first ..= last` in any form, as a test of the range and the loop where it holds (EVAL-101).
+    /// Where `first` is past `last` the invocation ends, or reports and ends, as a guard's does; `define` and a deferring
+    /// guard skip the loop instead, so it runs no iteration (LEGAL-68).
+    /// A plain inclusive loop's range is its own bounds, each bound once; a walk's or a bounded loop's is the one it
+    /// carries, which no target writes.
+    flat_stmt_id guard_inclusive_for(flat_stmt const& s, flat_for const& loop)
+    {
+        out.from = s.from;
+        out.inlined_through = s.inlined_through;
+        auto stmts = stmt_list();
+        auto guarded = s;
+        auto& g = *guarded.node.try_as<flat_for>();
+        auto const range = [&](flat_expr_id first, flat_expr_id last) { return cc::pair(first, last); };
+        auto read = range(flat_expr_id::none, flat_expr_id::none);
+        auto shown = range(flat_expr_id::none, flat_expr_id::none);
+        if (is_known(out.e, loop.range_first) && is_known(out.e, loop.range_last))
+        {
+            read = range(copied(loop.range_first), copied(loop.range_last));
+            shown = range(copied(loop.range_first), copied(loop.range_last));
+            g.range_first = flat_expr_id::none;
+            g.range_last = flat_expr_id::none;
+        }
+        else
+        {
+            // both bounds once, first before last, in the immutable locals a target's loop may read again (LEGAL-7)
+            auto const first = out.add_local(local_kind::temporary, "first", out.e.at(loop.first).type);
+            stmts.push_back(out.let(first, loop.first));
+            auto const last = out.add_local(local_kind::temporary, "last", out.e.at(loop.end).type);
+            stmts.push_back(out.let(last, loop.end));
+            read = range(out.local(first), out.local(last));
+            shown = range(out.local(first), out.local(last));
+            g.first = out.local(first);
+            g.end = out.local(last);
+        }
+        auto const int_shape = shape{.width = 1, .element = builtins::k_int};
+        auto const bad = compare("less", int_shape, read.second, read.first);
+        flat_expr_id const values[] = {shown.first, shown.second};
+        auto pieces = cc::vector<cc::string>{cc::string("`"), cc::string(" ..= "),
+                                             cc::string("` has its first value past its last")};
+        out.e.stmts.push_back(cc::move(guarded));
+        flat_stmt_id const runs[] = {flat_stmt_id(out.e.stmts.size() - 1)};
+        // `define` only skips the loop, which is the test negated
+        if (defines)
+            stmts.push_back(out.if_(out.not_(bad), runs));
+        else
+            stmts.push_back(out.if_(bad, failed(cc::move(pieces), values, {}), runs));
+        return out.block(out.add_label("guard"), stmts);
+    }
+
     /// The call of `nonuniform i` or `uniform i`, where `index` is one; a mark is read only where it indexes (CHK-300).
     [[nodiscard]] flat_call const* mark_of(flat_expr_id index) const
     {
@@ -1804,6 +1861,8 @@ struct guarder
             value(n->first);
             value(n->end);
             n->body = left_once_aborted(n->label, body(n->body, depth, changed), changed);
+            if (guards && (n->is_inclusive || is_known(out.e, n->range_first)))
+                return guard_inclusive_for(copy, *n);
         }
         else if (auto* const n = copy.node.try_as<flat_once>())
             n->body = body(n->body, depth, changed);

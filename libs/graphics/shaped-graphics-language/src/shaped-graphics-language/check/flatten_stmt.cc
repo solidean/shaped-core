@@ -330,7 +330,9 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
                                                        ast::stmt_id id,
                                                        ast::for_stmt const& loop,
                                                        flat_expr_id first,
-                                                       flat_expr_id end)
+                                                       flat_expr_id end,
+                                                       bool is_inclusive,
+                                                       bool counts_values)
 {
     if (!is_valid(first) || !is_valid(end))
     {
@@ -354,7 +356,7 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
                                   "as a loop too",
                                   c.text_of(around.file, around.where)),
              .site = innermost_call()});
-        return flatten_fallen_back_for(from, id, loop, first, end);
+        return flatten_fallen_back_for(from, id, loop, first, end, is_inclusive, counts_values);
     }
     if (!low.has_value() || !high.has_value())
     {
@@ -437,11 +439,13 @@ void sgl::check::impl::flattener::flatten_fallen_back_for(origin from,
                                                           ast::stmt_id id,
                                                           ast::for_stmt const& loop,
                                                           flat_expr_id first,
-                                                          flat_expr_id end)
+                                                          flat_expr_id end,
+                                                          bool is_inclusive,
+                                                          bool counts_values)
 {
     auto const around = looped_around;
     looped_around = looped_unroll{.file = file(), .where = c.span_of(file(), loop.iterable)};
-    flatten_looped_for(from, id, loop, first, end);
+    flatten_looped_for(from, id, loop, first, end, is_inclusive, counts_values);
     looped_around = around;
 }
 
@@ -464,15 +468,23 @@ void sgl::check::impl::flattener::flatten_looped_for(origin from,
                                                      ast::stmt_id id,
                                                      ast::for_stmt const& loop,
                                                      flat_expr_id first,
-                                                     flat_expr_id end)
+                                                     flat_expr_id end,
+                                                     bool is_inclusive,
+                                                     bool counts_values)
 {
     auto const guard = pending_guard;
     pending_guard = {};
-    if (!guard.has_value())
+    auto const range = pending_range;
+    pending_range = {};
+    if (!guard.has_value() && !is_inclusive)
         if (auto const bound = max_iterations_of(id); bound.has_value() && is_valid(first) && is_valid(end))
         {
             if (!constant_int(first).has_value() || !constant_int(end).has_value())
+            {
+                // a walk's range goes with the loop that counts its values
+                pending_range = range;
                 return flatten_bounded_for(from, id, loop, first, end, false, bound.value());
+            }
             end = within_max_iterations(id, first, end, loop.iterable);
         }
     auto const* const n = ast::is_valid(loop.variable) ? ast().at(loop.variable).node.try_as<ast::name>() : nullptr;
@@ -513,7 +525,15 @@ void sgl::check::impl::flattener::flatten_looped_for(origin from,
         body = add_list(block);
         block = cc::move(outer);
     }
-    add_stmt(from, flat_for{.label = label, .index = index, .first = first, .end = end, .body = body});
+    add_stmt(from, flat_for{.label = label,
+                            .index = index,
+                            .first = first,
+                            .end = end,
+                            .body = body,
+                            .is_inclusive = is_inclusive,
+                            .counts_values = counts_values,
+                            .range_first = range.has_value() ? range.value().first : flat_expr_id::none,
+                            .range_last = range.has_value() ? range.value().last : flat_expr_id::none});
 }
 
 auto sgl::check::impl::flattener::max_iterations_of(ast::stmt_id id) -> cc::optional<i32>
@@ -563,6 +583,10 @@ void sgl::check::impl::flattener::flatten_bounded_for(origin from,
     add_stmt(from, flat_let{.local = guard.end, .value = end});
     pending_guard = guard;
     auto const literal = [&](i32 v) { return add_expr(type, where, flat_int_literal{.value = v}); };
+    // EVAL-101: the range's first is not past its last, which the loop carries for the checks alone
+    if (is_inclusive && !pending_range.has_value())
+        pending_range = counted_range{.first = is_valid(guard.first) ? local_ref(guard.first, where) : literal(0),
+                                      .last = local_ref(guard.end, where)};
     flatten_looped_for(from, id, loop, literal(0), literal(bound));
 }
 
@@ -580,17 +604,12 @@ auto sgl::check::impl::flattener::range_continues(range_guard const& guard, loca
     { return is_valid(guard.first) ? op("+", local_ref(guard.first, where), offset) : offset; };
     if (!guard.is_inclusive)
         return op("<", value(local_ref(k, where)), local_ref(guard.end, where));
-    // the first value where the range holds one, then each while the last was below `last`, so a range up to the
-    // largest int runs whole and no value past `last` is computed
-    auto const b = bool_type();
-    auto const starts = add_expr(b, where,
-                                 flat_and{.lhs = op("==", local_ref(k, where), literal(0)),
-                                          .rhs = op("<=", value(literal(0)), local_ref(guard.end, where))});
-    auto const goes_on = add_expr(
-        b, where,
-        flat_and{.lhs = op(">", local_ref(k, where), literal(0)),
-                 .rhs = op("<", value(op("-", local_ref(k, where), literal(1))), local_ref(guard.end, where))});
-    return add_expr(b, where, flat_or{.lhs = starts, .rhs = goes_on});
+    // the first value, then each while the one before was not `last`: the range holds one (EVAL-101), and one up to
+    // the largest int computes no value past it
+    return add_expr(
+        bool_type(), where,
+        flat_or{.lhs = op("==", local_ref(k, where), literal(0)),
+                .rhs = op("!=", value(op("-", local_ref(k, where), literal(1))), local_ref(guard.end, where))});
 }
 
 void sgl::check::impl::flattener::flatten_bounded_while(origin from, ast::while_stmt const& loop, i32 bound)
@@ -628,69 +647,48 @@ void sgl::check::impl::flattener::flatten_inclusive_for(origin from,
         mark_failed();
         return;
     }
-    auto const int_type = entry.at(first).type;
-    auto const unrolls = is_unrolled(id);
-    if (auto const high = constant_int(last); high.has_value() && high.value() < 2147483647)
+    auto const low = constant_int(first);
+    auto const high = constant_int(last);
+    // CHK-578: constant bounds whose first value is past the last, which no run reaches with any behaviour
+    if (low.has_value() && high.has_value() && low.value() > high.value())
     {
-        auto const end = add_expr(int_type, loop.iterable, flat_int_literal{.value = high.value() + 1});
-        if (unrolls)
-            return flatten_unrolled_for(from, id, loop, first, end);
-        return flatten_looped_for(from, id, loop, first, end);
-    }
-    if (auto const bound = max_iterations_of(id); bound.has_value())
-        return flatten_bounded_for(from, id, loop, first, last, true, bound.value());
-    type_id const ints[] = {int_type, int_type};
-    auto const at_most = c.find_operator(file(), "<=", ints);
-    auto const equals = c.find_operator(file(), "==", ints);
-    auto const plus = c.find_operator(file(), "+", ints);
-    if (!is_valid(at_most) || !is_valid(equals) || !is_valid(plus))
-    {
+        unroll_reports.push_back({.kind = diagnostic_kind::empty_inclusive_range,
+                                  .file = file(),
+                                  .where = c.span_of(file(), loop.iterable),
+                                  .detail = cc::format("a for over `first ..= last` takes each int from first to last, "
+                                                       "so first must not be past last, and {} is past {}",
+                                                       low.value(), high.value()),
+                                  .site = innermost_call()});
         mark_failed();
+        meets_error = true;
         return;
     }
-    auto const where = loop.iterable;
-    // both bounds once, first before last, as a `for` evaluates them
-    auto const low = add_local(local_kind::temporary, "first", int_type);
-    add_stmt(from, flat_let{.local = low, .value = first});
-    auto const high = add_local(local_kind::temporary, "last", int_type);
-    add_stmt(from, flat_let{.local = high, .value = last});
-
-    auto const outer = cc::move(block);
-    block = {};
-    auto const* const n = ast::is_valid(loop.variable) ? ast().at(loop.variable).node.try_as<ast::name>() : nullptr;
-    auto const index = add_local(local_kind::var, n != nullptr ? c.text_of(file(), n->where) : cc::string_view("i"),
-                                 int_type, n != nullptr ? c.text_of(file(), n->where) : cc::string_view());
-    add_stmt(from, flat_var{.local = index, .value = local_ref(low, where)});
-    current()->bound.push_back({.where = {.kind = target_kind::local, .index = i32(id)}, .local = index});
-
-    auto const label = add_label("for");
-    entry.labels[index_of(label)].is_rolled = is_rolled(id);
-    auto const iteration = add_label("iteration");
-    auto const is_test_loop = is_test && is_root_frame();
-    if (is_test_loop)
-        test_loops.push_back(index);
-    current()->loops.push_back({.loop = label, .continue_block = iteration});
-    auto const body = flatten_body(loop.body);
-    current()->loops.remove_back();
-    if (is_test_loop)
-        test_loops.remove_back();
-
-    auto const around = cc::move(block);
-    block = {};
-    add_stmt(from, flat_block{.label = iteration, .body = body});
-    flat_expr_id const reached[] = {local_ref(index, where), local_ref(high, where)};
-    flat_stmt_id const leave[] = {make_stmt(from, flat_leave{.target = label})};
-    add_stmt(from, flat_if{.condition = builtin_call(where, equals, reached), .then_body = add_list(leave)});
-    flat_expr_id const next[] = {local_ref(index, where), add_expr(int_type, where, flat_int_literal{.value = 1})};
-    add_stmt(from, flat_assign{.place = local_ref(index, where), .value = builtin_call(where, plus, next)});
-    auto const steps = add_list(block);
-    block = cc::move(around);
-    add_stmt(from, flat_loop{.label = label, .body = steps});
-
-    auto const runs = add_list(block);
-    block = cc::move(outer);
-    flat_expr_id const ordered[] = {local_ref(low, where), local_ref(high, where)};
-    add_stmt(from, flat_if{.condition = builtin_call(where, at_most, ordered), .then_body = runs});
+    auto const max_iterations = max_iterations_of(id);
+    auto const type = entry.at(first).type;
+    auto const literal = [&](i32 v) { return add_expr(type, loop.iterable, flat_int_literal{.value = v}); };
+    // constant bounds, the last below the largest int, are the `..<` range one past it, as @unroll writes it
+    if (high.has_value() && high.value() < 2147483647 && low.has_value())
+    {
+        if (is_unrolled(id))
+            return flatten_unrolled_for(from, id, loop, first, literal(high.value() + 1));
+        return flatten_looped_for(from, id, loop, first, literal(high.value() + 1));
+    }
+    if (is_unrolled(id))
+    {
+        // CHK-389: a bound that is no constant is refused, or inside a loop that fell back, is the loop
+        if (!low.has_value() || !high.has_value())
+            return flatten_unrolled_for(from, id, loop, first, last, true);
+        // up to the largest int, as the values of a walk from `first`, which no `last + 1` needs
+        if (auto const count = i64(high.value()) - i64(low.value()) + 1; count <= 2147483647)
+        {
+            pending_walk = walk_mapping{.start = first, .step = 1};
+            return flatten_unrolled_for(from, id, loop, literal(0), literal(i32(count)));
+        }
+        return fall_back_inclusive(from, id, loop, first, last, false, "range");
+    }
+    if (max_iterations.has_value())
+        return flatten_bounded_for(from, id, loop, first, last, true, max_iterations.value());
+    flatten_looped_for(from, id, loop, first, last, true);
 }
 
 auto sgl::check::impl::flattener::take_walk() -> cc::optional<walk_mapping>
@@ -764,9 +762,9 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
     first = held(first, "first");
     last = held(last, "last");
     auto const is_inclusive = sgl::is_valid(r.op) && c.text_of(file(), c.file_of(file()).at(r.op).where) == "..=";
-    auto count
-        = held(op("-", is_inclusive ? op("+", again(last, where), literal(1)) : again(last, where), again(first, where)),
-               "count");
+    if (is_inclusive)
+        return flatten_inclusive_walk(from, id, loop, walk, first, last);
+    auto count = held(op("-", again(last, where), again(first, where)), "count");
     auto start = first;
     auto step = 1;
     for (auto const s : walk.steps)
@@ -793,6 +791,139 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
     if (is_unrolled(id))
         return flatten_unrolled_for(from, id, loop, literal(0), count);
     flatten_looped_for(from, id, loop, literal(0), count);
+}
+
+void sgl::check::impl::flattener::flatten_inclusive_walk(origin from,
+                                                         ast::stmt_id id,
+                                                         ast::for_stmt const& loop,
+                                                         checker::range_walk const& walk,
+                                                         flat_expr_id first,
+                                                         flat_expr_id last)
+{
+    auto const where = loop.iterable;
+    auto const type = entry.at(first).type;
+    type_id const ints[] = {type, type};
+    auto const literal = [&](i32 v) { return add_expr(type, where, flat_int_literal{.value = v}); };
+    auto const held = [&](flat_expr_id value, cc::string_view name)
+    {
+        if (constant_int(value).has_value())
+            return value;
+        auto const local = add_local(local_kind::temporary, name, type);
+        add_stmt(from, flat_let{.local = local, .value = value});
+        return local_ref(local, where);
+    };
+    auto const op = [&](cc::string_view spelling, flat_expr_id a, flat_expr_id b)
+    {
+        auto const x = constant_int(a);
+        auto const y = constant_int(b);
+        if (x.has_value() && y.has_value())
+        {
+            auto const l = i64(x.value());
+            auto const m = i64(y.value());
+            auto const v = spelling == "+" ? l + m : spelling == "-" ? l - m : spelling == "*" ? l * m : l / m;
+            return literal(i32(u32(u64(v))));
+        }
+        flat_expr_id const operands[] = {a, b};
+        return builtin_call(where, c.find_operator(file(), spelling, ints), operands);
+    };
+    auto const low = constant_int(first);
+    auto const high = constant_int(last);
+    // CHK-578: a walk of constant bounds whose first is past the last
+    if (low.has_value() && high.has_value() && low.value() > high.value())
+    {
+        unroll_reports.push_back({.kind = diagnostic_kind::empty_inclusive_range,
+                                  .file = file(),
+                                  .where = c.span_of(file(), where),
+                                  .detail = cc::format("a walk of `first ..= last` takes its values from first to "
+                                                       "last, "
+                                                       "so first must not be past last, and {} is past {}",
+                                                       low.value(), high.value()),
+                                  .site = innermost_call()});
+        mark_failed();
+        meets_error = true;
+        return;
+    }
+    // The range holds a value (EVAL-101), so the walk is counted by the index of its last value, which needs no value
+    // past `last`, no rounding up, and no test of an empty range: `last - first`, a step of `by` dividing it.
+    auto span = held(op("-", again(last, where), again(first, where)), "span");
+    auto start = first;
+    auto step = 1;
+    for (auto const s : walk.steps)
+    {
+        if (!ast::is_valid(s))
+        {
+            // the last value first: `start + span * step`
+            start = held(op("+", again(start, where), op("*", again(span, where), literal(step))), "start");
+            step = -step;
+            continue;
+        }
+        auto const by = constant_int(flatten_expr(s));
+        if (!by.has_value() || by.value() < 1)
+        {
+            mark_failed();
+            return;
+        }
+        // the span is a `uint`, up to 2^32 - 1, so it is divided as one; the quotient of a step of 2 or more fits an int
+        if (by.value() > 1)
+        {
+            if (auto const known = constant_int(span); known.has_value())
+                span = literal(i32(u32(known.value()) / u32(by.value())));
+            else
+                span = held(
+                    call_named("reinterpret_as_int",
+                               compared("/", converted(again(span, where), c.prelude_type(builtins::k_uint), where),
+                                        uint_literal(u32(by.value()), where), where),
+                               where),
+                    "span");
+        }
+        step *= by.value();
+    }
+    pending_walk = walk_mapping{.start = start, .step = step};
+    // the range goes with the loop for the checks alone, which no target writes; constant bounds were judged above
+    auto const range = counted_range{.first = again(first, where), .last = again(last, where)};
+    if (is_unrolled(id))
+    {
+        auto const known = constant_int(span);
+        if (!known.has_value())
+        {
+            pending_range = range;
+            return flatten_unrolled_for(from, id, loop, literal(0), span, true, true);
+        }
+        // past the largest int as an int, the values are more than any unrolled loop writes
+        if (known.value() < 0 || known.value() == 2147483647)
+        {
+            return fall_back_inclusive(from, id, loop, literal(0), span, true, "walk");
+        }
+        return flatten_unrolled_for(from, id, loop, literal(0), literal(known.value() + 1));
+    }
+    if (auto const bound = max_iterations_of(id); bound.has_value())
+    {
+        // the bounded loop's own test, which takes the values up to the span read as a `uint`
+        pending_range = range;
+        return flatten_bounded_for(from, id, loop, literal(0), span, true, bound.value());
+    }
+    if (!low.has_value() || !high.has_value())
+        pending_range = range;
+    flatten_looped_for(from, id, loop, literal(0), span, true, true);
+}
+
+void sgl::check::impl::flattener::fall_back_inclusive(origin from,
+                                                      ast::stmt_id id,
+                                                      ast::for_stmt const& loop,
+                                                      flat_expr_id first,
+                                                      flat_expr_id last,
+                                                      bool counts_values,
+                                                      cc::string_view what)
+{
+    unroll_reports.push_back({.kind = diagnostic_kind::unroll_too_long,
+                              .file = file(),
+                              .where = c.span_of(file(), loop.iterable),
+                              .detail = cc::format("an unrolled for writes its body at most {} times, and this {} "
+                                                   "takes "
+                                                   "more values than an int counts, so it is written as a loop",
+                                                   k_max_unrolled, what),
+                              .site = innermost_call()});
+    flatten_fallen_back_for(from, id, loop, first, last, true, counts_values);
 }
 
 void sgl::check::impl::flattener::flatten_for(origin from, ast::stmt_id id, ast::for_stmt const& loop)

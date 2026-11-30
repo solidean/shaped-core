@@ -69,7 +69,11 @@ auto differentiator::hoist_declarations(cc::span<flat_stmt_id const> statements)
                                          .index = loop->index,
                                          .first = loop->first,
                                          .end = loop->end,
-                                         .body = body});
+                                         .body = body,
+                                         .is_inclusive = loop->is_inclusive,
+                                         .counts_values = loop->counts_values,
+                                         .range_first = loop->range_first,
+                                         .range_last = loop->range_last});
                 }
                 else if (s.node.is<flat_loop>() || s.node.is<flat_while>() || s.node.is<flat_for>())
                     failed("a loop whose bounds are no constants and that states no @max_iterations(n), which only a "
@@ -157,7 +161,11 @@ auto differentiator::continues_as_leaves(cc::span<flat_stmt_id const> statements
                                          .index = n->index,
                                          .first = n->first,
                                          .end = n->end,
-                                         .body = inside(n->body)});
+                                         .body = inside(n->body),
+                                         .is_inclusive = n->is_inclusive,
+                                         .counts_values = n->counts_values,
+                                         .range_first = n->range_first,
+                                         .range_last = n->range_last});
                 else if (auto const* const n = s.node.try_as<flat_case>())
                 {
                     auto result = *n;
@@ -218,7 +226,8 @@ auto differentiator::constant_bounds(flat_for const& n) const -> cc::optional<lo
 {
     auto const first = f.constant_int(n.first);
     auto const end = f.constant_int(n.end);
-    if (!first.has_value() || !end.has_value())
+    // an inclusive loop is only ever one over a bound no constant, or up to the largest int, which no tape holds
+    if (n.is_inclusive || !first.has_value() || !end.has_value())
         return {};
     return loop_bounds{.first = first.value(), .count = end.value() > first.value() ? end.value() - first.value() : 0};
 }
@@ -469,9 +478,15 @@ auto differentiator::straighten_into(cc::span<flat_stmt_id const> statements, is
                     });
                 checkpointed[i32(n->label)] = cc::move(loop);
             }
-            restate(
-                id,
-                flat_for{.label = n->label, .index = n->index, .first = n->first, .end = n->end, .body = f.add_list(body)});
+            restate(id, flat_for{.label = n->label,
+                                 .index = n->index,
+                                 .first = n->first,
+                                 .end = n->end,
+                                 .body = f.add_list(body),
+                                 .is_inclusive = n->is_inclusive,
+                                 .counts_values = n->counts_values,
+                                 .range_first = n->range_first,
+                                 .range_last = n->range_last});
         }
         else
             f.block.push_back(id);

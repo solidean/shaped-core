@@ -68,7 +68,7 @@ fun count_through(first: int, last: int) -> int:
     return count
 
 test count_through(1, 3) == 3
-test count_through(3, 1) == 0
+test count_through(4, 4) == 1
 test count_through(2147483645, 2147483647) == 3
 test count_through(0, 2147483647) == 10
 
@@ -83,6 +83,31 @@ fun last_of(end: int) -> int:
 
 test last_of(10) == 7
 test last_of(2) == 0
+
+// a walk of `..=`, the first n of its values
+fun first_three_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut seen = 0
+    @max_iterations(3)
+    for i in (a ..= b).reversed:
+        seen = seen * 10 + i
+    return seen
+
+test first_three_down(1, 9) == 987
+test first_three_down(2, 3) == 32
+
+// a walk over more values than the largest int counts still takes its first n
+fun last_of_three_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut seen = 0
+    @max_iterations(3)
+    for i in (a ..= b).reversed:
+        seen = i
+    return seen
+
+test last_of_three_down(-2000000000, 2000000000) == 1999999998
 
 // constant bounds are lowered to the stated n, unrolled or not
 test:

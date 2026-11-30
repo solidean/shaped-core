@@ -104,3 +104,11 @@ Failing every other attempt rather than only the first exercises the retry each 
 A source call rather than an expression of the flat tree is what counts, so a helper inlined in two places shares one count.
 Its missing retry still fails, wherever it first meets `expected`, and how often a helper is inlined never changes a test's verdict.
 Random failures would find more orderings, at the price of a test that passes on one run and fails on the next.
+
+## EVAL-101
+
+A range that may be empty must be tested before its first iteration as well as after each, since its last value is no `int` the loop can step past and then compare.
+A loop that tests once per iteration needs the bound it compares to: `first ..< last + 1` has none where `last` is the largest `int`, and a second test costs every iteration of every loop.
+Requiring `first` not past `last` lets each target write the range as one loop with one test, on its back edge, after the body.
+The whole `int` range is then no case of its own: its test is reached for the first time after 2^32 iterations.
+A program whose range can be empty says so where it means it, with an `if` around the loop or with `..<`.

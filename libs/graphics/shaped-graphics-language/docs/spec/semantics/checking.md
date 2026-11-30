@@ -2000,8 +2000,8 @@ hit_group textured for path_rays:
   `value` is of the type of `place`, or it is `type-mismatch`.
 * **CHK-113** `place op= value` is `place = place op value`: the operator resolves by CHK-70 to CHK-73, and its result is of the type of `place`.
 * **CHK-114** The condition of an `if` and of a `while` is a `bool`, or it is `type-mismatch`.
-* **CHK-115** `for name in first ..< end` runs over `int`: both bounds are `int`, and `name` is an immutable `int` local of the body.
-  A type on the variable is `int`; a range that is not `..<`, and anything else behind `in`, is `unsupported-yet`, but a query's `candidates` (CHK-555) ([why](why/checking.md#chk-115)).
+* **CHK-115** `for name in first ..< end` and `for name in first ..= last` run over `int`: both bounds are `int`, and `name` is an immutable `int` local of the body.
+  A type on the variable is `int`; anything else behind `in` is `unsupported-yet`, but a walk (CHK-415) and a query's `candidates` (CHK-555) ([why](why/checking.md#chk-115)).
 * **CHK-116** `and`, `or` and `not` are the language's own: their operands are `bool` and so is their value, and no function declares them ([why](why/checking.md#chk-116)).
 * **CHK-117** In a comparison chain each operator resolves over its two neighbours by CHK-70 to CHK-73 and gives a `bool`, and the chain is a `bool`.
 * **CHK-118** A `loop:` that is a statement is left by `break`, and one that is a value by `break value`.
@@ -2033,6 +2033,21 @@ hit_group textured for path_rays:
 * **CHK-414** `@unroll(false)` on a `for` asks the target to keep it a loop, and changes nothing of what it means: a hint, never a promise.
   HLSL writes `[loop]` ahead of it, SGL's own DXIL and SPIR-V state it as EMIT-291 says, and MSL and WGSL have no spelling for it, so there it is nothing.
   Every other argument of `@unroll` is `unsupported-yet`, a count among them.
+* **CHK-578** A `for` over a range `first ..= last` whose bounds are constants and whose `first` is past its `last` is the normal error `empty-inclusive-range` (EVAL-101).
+  So is a walk of one, and one under `@max_iterations`.
+  The bounds are judged as constants are (CHK-310), on the flat tree of each entry point and each test, so a literal argument and an unrolled copy's index count.
+
+```sgl sketch
+fun total_over(first: int, last: int) -> int:
+    let mut total = 0
+    for i in first ..= last:
+        total += i
+    return total
+
+@expect(error = "empty-inclusive-range")
+test total_over(4, 1) == 0
+```
+
 * **CHK-415** A `for` runs over an int range, or over a walk of one ([EVAL-102](evaluation.md#from-the-source)): `.reversed` and `.by(step)` after the range, in any number and order.
   A step is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   There is no float range: an int range and a conversion keep the number of iterations exact.
@@ -2311,6 +2326,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `literal-needs-type` | CHK-257, CHK-313 |
 | `shift-out-of-range` | CHK-270, CHK-452 |
 | `constant-without-value` | CHK-311 |
+| `empty-inclusive-range` | CHK-578 |
 | `constant-not-representable` | CHK-312, CHK-396 |
 | `missing-sampler` | CHK-279 |
 | `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553 |

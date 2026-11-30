@@ -604,6 +604,9 @@ struct sgl::check::flat_while
 
 /// `for index in first ..< end`: both bounds are evaluated ONCE, `first` before `end`, before the first iteration.
 /// `index` is an `int` local of kind `index`, which holds a fresh value in every iteration.
+/// With `is_inclusive` it is `for index in first ..= end` instead (EVAL-101), `end` being the last value: a do-while
+/// that runs the body at `first`, then leaves where `index` was `end` and otherwise steps it by one, wrapping.
+/// The test is on the back edge, so a `continue` reaches it; `first` past `end` has no behaviour, and no test guards it.
 struct sgl::check::flat_for
 {
     label_id label = label_id::none;
@@ -611,6 +614,17 @@ struct sgl::check::flat_for
     flat_expr_id first = flat_expr_id::none;
     flat_expr_id end = flat_expr_id::none;
     ast::range_of<flat_stmt_id> body;
+    bool is_inclusive = false;
+    /// An inclusive loop that counts the values of a walk, `0 ..= end` with `end` the index of its last value, read as a
+    /// `uint`: a walk holds up to 2^32 values, so its count is never empty, and the range it walks is what is checked.
+    bool counts_values = false;
+    /// The range `range_first ..= range_last` a walk or a loop under `@max_iterations` runs over, where the loop's own
+    /// bounds count its values instead; none for any other loop.
+    /// Each is a literal or a read of an immutable local.
+    /// Its `first` must not be past its `last` (EVAL-101), which the interpreter and the robustness profiles check, and
+    /// nothing else reads: no target writes them, and the core form holds none.
+    flat_expr_id range_first = flat_expr_id::none;
+    flat_expr_id range_last = flat_expr_id::none;
 
     constexpr bool operator==(flat_for const&) const = default;
 };

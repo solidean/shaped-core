@@ -1780,6 +1780,33 @@ struct machine
         return site.stops ? fail(run_status::assertion_failed, "an assert was false") : flow();
     }
 
+    /// EVAL-101: `for index in first ..= last` takes each int from `first` to `last`, both included, in increasing
+    /// order; one whose `first` is past its `last` has no behaviour, so the run is the program's error (EVAL-85).
+    /// A walk's counting loop, `counts_values`, reads `last` as a `uint` and is never empty: its range was checked.
+    flow inclusive_for(flat_for const& loop, i32 first, i32 last, bool counts_values)
+    {
+        if (!counts_values && first > last)
+            return fail(run_status::program_error,
+                        cc::format("the range {} ..= {} has its first value past its last", first, last));
+        for (auto index = first;; index = i32(u32(index) + 1u))
+        {
+            if (!burn())
+                return {.kind = flow_kind::failed};
+            auto v = value();
+            v.leaves.push_back(scalar::of(index));
+            if (auto const f = store(loop.index, cc::move(v)); !f.is_normal())
+                return f;
+            auto const f = run_body(loop.body);
+            auto const next = after_iteration(f, loop.label);
+            if (next == after::stop)
+                return {};
+            if (next == after::propagate)
+                return f;
+            if (index == last)
+                return {};
+        }
+    }
+
     flow run(flat_stmt_id id)
     {
         if (!is_known(e, id))
@@ -1918,6 +1945,24 @@ struct machine
                 = [](value const& v) { return v.leaves.size() == 1 && v.leaves[0].kind == value_kind::scalar_int; };
             if (!is_int(first) || !is_int(end))
                 return type_error("a `for` whose bounds are no int");
+            // EVAL-150: the `..=` range a walk or a bounded loop counts the values of has its first not past its last
+            if (is_known(e, loop->range_first) && is_known(e, loop->range_last))
+            {
+                auto low = value();
+                auto high = value();
+                if (auto const f = eval(loop->range_first, low); !f.is_normal())
+                    return f;
+                if (auto const f = eval(loop->range_last, high); !f.is_normal())
+                    return f;
+                if (!is_int(low) || !is_int(high))
+                    return type_error("a `for` over a range whose bounds are no int");
+                if (low.leaves[0].as_int() > high.leaves[0].as_int())
+                    return fail(run_status::program_error, cc::format("the range {} ..= {} has its first value past "
+                                                                      "its last",
+                                                                      low.leaves[0].as_int(), high.leaves[0].as_int()));
+            }
+            if (loop->is_inclusive)
+                return inclusive_for(*loop, first.leaves[0].as_int(), end.leaves[0].as_int(), loop->counts_values);
             for (auto index = first.leaves[0].as_int(); index < end.leaves[0].as_int(); ++index)
             {
                 if (!burn())

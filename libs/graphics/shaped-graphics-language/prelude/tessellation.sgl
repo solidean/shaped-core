@@ -487,15 +487,17 @@
         tessellation_put_triangle(w, mut s, outside, outside + 1, inside, at)
         at += 3
         outside += 1
-    for i in first ..= last:
-        if final_point_positions()[i] < inside_half:
-            tessellation_put_triangle(w, mut s, inside, outside, inside + 1, at)
-            at += 3
-            inside += 1
-        if final_point_positions()[i] < outside_half:
-            tessellation_put_triangle(w, mut s, outside, outside + 1, inside, at)
-            at += 3
-            outside += 1
+    // two halves of 0 or 1 points walk no entry of the table: their range is 1 ..= 0 (EVAL-101)
+    if first <= last:
+        for i in first ..= last:
+            if final_point_positions()[i] < inside_half:
+                tessellation_put_triangle(w, mut s, inside, outside, inside + 1, at)
+                at += 3
+                inside += 1
+            if final_point_positions()[i] < outside_half:
+                tessellation_put_triangle(w, mut s, outside, outside + 1, inside, at)
+                at += 3
+                outside += 1
     if inside_odd != outside_odd or inside_odd:
         if inside_odd == outside_odd:
             // a quad in the middle

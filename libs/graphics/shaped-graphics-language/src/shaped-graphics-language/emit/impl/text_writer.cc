@@ -1687,6 +1687,38 @@ struct writer
         close();
     }
 
+    /// EVAL-101: `for i in first ..= last` as a do-while, its test on the back edge, where a `continue` reaches it.
+    /// The test reads the value before its step, so a range ending at the largest int never compares one past it.
+    /// HLSL and MSL step a signed int, which DXC and clang mark as never wrapping: the step past the largest int is only
+    /// taken where the loop leaves, and nothing reads what it gives.
+    void inclusive_for(flat_for const& f)
+    {
+        auto const index = cc::string_view(p.locals[index_of(f.index)]);
+        auto const first = expr(f.first).text;
+        auto const last = wrapped(expr(f.end), level::additive);
+        // the plan names each local of a function apart, so the index needs no block of its own
+        if (d.is_c_like())
+        {
+            line(cc::format("int {} = {};", index, first));
+            hint_rolled(f.label);
+            open("do");
+            body(f.body);
+            close(cc::format(" while ({}++ != {});", index, last));
+        }
+        else
+        {
+            line(cc::format("var {}: i32 = {};", index, first));
+            open("loop");
+            body(f.body);
+            // `break if` ends the continuing block, so the test reads the stepped value back, wrapping as WGSL's i32 does
+            open("continuing");
+            line(cc::format("{}++;", index));
+            line(cc::format("break if {} - 1 == {};", index, last));
+            close();
+            close();
+        }
+    }
+
     void once(flat_once const& s)
     {
         if (d.is_c_like())
@@ -1869,6 +1901,8 @@ struct writer
             [&](flat_while const& w) { loop_while(w); },
             [&](flat_for const& f)
             {
+                if (f.is_inclusive)
+                    return inclusive_for(f);
                 auto const first = expr(f.first).text;
                 auto const end = wrapped(expr(f.end), level::additive);
                 auto head = cc::string();

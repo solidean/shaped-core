@@ -500,8 +500,10 @@ void lowering::for_(flat_for const& s)
     add(op::store, type_ref::none, {counter, first});
     describe(s.index, counter, true);
 
+    // EVAL-101: `..=` is a do-while, its test on the back edge: the body runs at `first`, and the loop leaves where
+    // the value was `end`, its last, so one ending at the largest int needs no value past it
     auto const header = new_block();
-    auto const test = new_block();
+    auto const test = s.is_inclusive ? block_ref::none : new_block();
     auto const body = new_block();
     auto const next = new_block();
     auto const merge = new_block();
@@ -510,11 +512,15 @@ void lowering::for_(flat_for const& s)
     open_block(header);
     set_merge(merge_kind::loop, merge, next);
     hint_loop(s.label);
-    branch(test);
-
-    open_block(test);
-    auto const at = add(op::load, _int, {counter});
-    branch_if(add(op::slt, _bool, {at, end}), body, merge);
+    if (s.is_inclusive)
+        branch(body);
+    else
+    {
+        branch(test);
+        open_block(test);
+        auto const at = add(op::load, _int, {counter});
+        branch_if(add(op::slt, _bool, {at, end}), body, merge);
+    }
 
     _breaks.push_back(merge);
     _continues.push_back(next);
@@ -528,7 +534,10 @@ void lowering::for_(flat_for const& s)
     open_block(next);
     auto const before = add(op::load, _int, {counter});
     add(op::store, type_ref::none, {counter, add(op::iadd, _int, {before, int_constant(1)})});
-    branch(header);
+    if (s.is_inclusive)
+        branch_if(add(op::ieq, _bool, {before, end}), merge, header);
+    else
+        branch(header);
     open_block(merge);
 }
 
