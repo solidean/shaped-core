@@ -341,7 +341,7 @@ def test_tests_run_through_the_server_marked_served_or_ran(f: TestFixture) -> No
     assert all(r["returncode"] == 0 for r in records), records
     assert records[0]["build_server"]["cached"] is True and records[1]["build_server"]["cached"] is False, records
     assert records[0]["junit"]["tests"] == 2, "the JUnit report beside the binary is read as from a plain run"
-    assert f.calls() == [f"test {f.dir} a b --json --timeout 60 -- --watchdog 30 --thorough"], f.calls()
+    assert f.calls() == [f"test {f.dir} a b --json --timeout 60 -- --watchdog 30 --deadline 55 --thorough"], f.calls()
     assert "--seed 7" in " ".join(records[0]["command"]), "the record's command reproduces the run, seed and all"
 
 
@@ -372,7 +372,7 @@ def test_a_timeout_and_a_missing_binary_fail_as_in_a_plain_run(f: TestFixture) -
 def test_a_binary_whose_filter_selected_nothing_is_skipped(f: TestFixture) -> None:
     records, _ = f.run(test_name="foo")
     assert [r["name"] for r in records] == ["b"], records
-    assert f.calls()[0].endswith("-- foo --watchdog 30"), f.calls()
+    assert f.calls()[0].endswith("-- foo --watchdog 30 --deadline 55"), f.calls()
 
 
 def test_each_unavailable_code_from_test_falls_back() -> None:
@@ -404,8 +404,8 @@ def test_binaries_of_another_timeout_go_in_a_request_of_their_own(f: TestFixture
     records, _ = f.run(extra_args=["--jobs", "4"], rerun=True)
     assert len(records) == 2
     assert f.calls() == [
-        f"test {f.dir} a --json --timeout 60 --threads 4 --rerun -- --watchdog 30",
-        f"test {f.dir} long --json --timeout 300 --threads 4 --rerun -- --watchdog 150",
+        f"test {f.dir} a --json --timeout 60 --threads 4 --rerun -- --watchdog 30 --deadline 55",
+        f"test {f.dir} long --json --timeout 300 --threads 4 --rerun -- --watchdog 150 --deadline 295",
     ], f.calls()
 
 
@@ -415,7 +415,7 @@ def test_background_test_runs_are_asked_for_only_when_the_project_says_so(f: Tes
     assert "--speculate" not in f.calls()[0], f.calls()
     f.session.speculative_tests = True
     f.run()
-    assert f.calls()[1] == f"test {f.dir} a --json --timeout 60 --speculate -- --watchdog 30", f.calls()
+    assert f.calls()[1] == f"test {f.dir} a --json --timeout 60 --speculate -- --watchdog 30 --deadline 55", f.calls()
     s = bs.session(bs.BuildServer(client=Path(sys.executable), speculative_tests=True), flag=True, environ={})
     assert s is not None and s.speculative_tests
 
