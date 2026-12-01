@@ -515,7 +515,8 @@ void report_other_thread_stacks() noexcept
     auto const snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snapshot == INVALID_HANDLE_VALUE)
     {
-        std::fputs("\n<could not enumerate threads>\n", stderr);
+        // the error tells a process out of memory, ERROR_NOT_ENOUGH_MEMORY, from one whose heap is broken
+        std::fprintf(stderr, "\n<could not enumerate threads: error %lu>\n", GetLastError());
         return;
     }
     if (!with_symbols([&] { walk_other_threads(snapshot, 0); }))
@@ -542,6 +543,7 @@ void write_minidump(DWORD thread, EXCEPTION_POINTERS* info) noexcept
     auto const type = static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo
                                                  | MiniDumpWithUnloadedModules);
     auto written = false;
+    auto error = DWORD(0);
     // DbgHelp again, so behind its guard: a thread frozen inside it would hang the dump
     auto const ran = cc::impl::with_dbghelp_if_free(
         [&]
@@ -549,13 +551,16 @@ void write_minidump(DWORD thread, EXCEPTION_POINTERS* info) noexcept
             written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type,
                                         info != nullptr ? &exception : nullptr, nullptr, nullptr)
                    != FALSE;
+            // an HRESULT, read before anything else can overwrite it
+            error = written ? 0 : GetLastError();
         });
     CloseHandle(file);
     if (written)
         std::fprintf(stderr, "minidump kept: %s\n", path);
+    else if (ran)
+        std::fprintf(stderr, "minidump not written: MiniDumpWriteDump failed with 0x%08lx\n", error);
     else
-        std::fprintf(stderr, "minidump not written: %s\n",
-                     ran ? "MiniDumpWriteDump failed" : "another thread is inside DbgHelp");
+        std::fputs("minidump not written: another thread is inside DbgHelp\n", stderr);
     std::fflush(stderr);
 }
 
