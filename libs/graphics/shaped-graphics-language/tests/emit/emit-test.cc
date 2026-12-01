@@ -123,7 +123,7 @@ TEST("sgl emit - mat4 of four columns is HLSL's constructor of four rows, transp
                                    "    let m = mat4(c, c, c, c)\n"
                                    "    return { color = m * c }\n");
 
-    CHECK(text_of(source, target::hlsl_dx12).contains("    const float4x4 m = transpose(float4x4(c, c, c, c));\n"));
+    CHECK(text_of(source, target::hlsl_dx12).contains("    const column_major float4x4 m = transpose(float4x4(c, c, c, c));\n"));
     CHECK(text_of(source, target::wgsl).contains("    let m: mat4x4f = mat4x4f(c, c, c, c);\n"));
     CHECK(text_of(source, target::msl).contains("    const float4x4 m = float4x4(c, c, c, c);\n"));
 }

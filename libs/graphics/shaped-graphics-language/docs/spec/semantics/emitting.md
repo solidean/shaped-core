@@ -392,7 +392,11 @@ binding affine:
 ## Matrices
 
 * **EMIT-42** A matrix is column-major, and a vector stands to its right.
-* **EMIT-43** HLSL declares every matrix member `column_major` and writes a product `mul(a, b)`; WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
+* **EMIT-43** HLSL states the order of every matrix it declares, and writes a product `mul(a, b)`; WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix ([why](why/emitting.md#emit-43)).
+  A `mat2`, `mat3` and `mat4` are `column_major`, in whatever HLSL type holds them (EMIT-168, EMIT-175), and an `affine3` is `row_major float3x4` (EMIT-259).
+  That holds of a struct's member, packed or not and in memory or not, a memory form's field, a local, and a variable of workgroup memory.
+  So the text means the same under DXC's `-Zpr` and `-Zpc` and any `#pragma pack_matrix` (EMIT-4).
+  A helper's parameter is a value no memory holds, and is written without one.
 * **EMIT-44** `transform_position(m, p)` is the product of `m` and the four-vector `(p, 1.0)`.
 * **EMIT-45** `transform_direction(m, v)` is the `xyz` of the product of `m` and `(v, 0.0)`.
 * **EMIT-166** `m * h` of a `mat4` and an `hpos4` is their product, an `hpos4`, so a chain of projective matrices keeps the type a position took on its first.

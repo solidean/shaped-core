@@ -812,7 +812,7 @@ TEST("sgl emit layout - a packed element's array strides by its element's scalar
     CHECK(msl.contains("    array<packed_float3, 3> dirs;\n    array<packed_float4, 2> colors;\n"));
     CHECK(msl.contains("float3(work_items[id.x].dirs[id.x % 3])"));
     // a structured buffer is tight already
-    CHECK(text_of(source, target::hlsl_dx12).contains("    float3 dirs[3];\n    float4 colors[2];\n    float2x2 turn;\n"));
+    CHECK(text_of(source, target::hlsl_dx12).contains("    float3 dirs[3];\n    float4 colors[2];\n    column_major float2x2 turn;\n"));
 }
 
 TEST("sgl emit layout - a mat2 is 16 bytes, which a constant block starts on a row and HLSL holds there as a float4")
@@ -839,7 +839,7 @@ TEST("sgl emit layout - a mat2 is 16 bytes, which a constant block starts on a r
     // EMIT-175: HLSL's constant buffer starts each matrix column on a row, so the block holds the two as one float4
     auto const hlsl = text_of(source, target::hlsl_dx12);
     CHECK(hlsl.contains("    float4 turn;\n"));
-    CHECK(hlsl.contains("    float2x2 turn;\n    float tag;\n"));
+    CHECK(hlsl.contains("    column_major float2x2 turn;\n    float tag;\n"));
     CHECK(hlsl.contains("mul(sgl_narrow_mat2(spin.turn), t.turn)"));
     CHECK(hlsl.contains("float2x2 sgl_narrow_mat2(float4 m)\n{\n    return float2x2(m.x, m.z, m.y, m.w);\n}\n"));
     // MSL aligns a float2x2 to 8, so a padding field keeps it on its row

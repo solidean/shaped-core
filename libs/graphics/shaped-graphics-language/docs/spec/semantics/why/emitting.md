@@ -127,6 +127,16 @@ An offset on every member makes SPIR-V agree with the one layout the host fills,
 A nested struct states its own members' offsets on its declaration, which is the one struct every use of it shares (EMIT-114).
 dx12 gets no attribute, since DXC warns about a `vk::` attribute it ignores there.
 
+## EMIT-43
+
+EMIT-4 had the order on every `mat4`, `mat3` and memory form's matrix, but an `affine3` carried `row_major` only in a struct that natural layout placed.
+Under `@padding(.none)` its `float3x4` was bare, so DXC's default read a packed buffer's three rows as four columns of three, the same 48 bytes in the wrong order, and nothing reported it.
+A project compiling the text with `-Zpr` met it as the opposite: its `affine3` right, which only a flag the text never names made so.
+A struct's `mat2` outside a constant block was bare too, a `float2x2` that `-Zpr` transposes.
+Stating the order on every declaration closes both, and costs a word where it changes nothing.
+A local and a variable of workgroup memory take it as well, though DXC holds a local as a value whatever its order, so a reader never has to know which declarations a flag could reach.
+A helper's parameter is the one place left without: it is the value of a call the text itself writes, and no memory holds it.
+
 ## EMIT-46
 
 A shader debugger and a capture tool show the target text and never the SGL source.

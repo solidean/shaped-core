@@ -603,6 +603,7 @@ if(SC_BUILD_TESTS)
         tests/ir/tables-ir-test.cc
         tests/ir/verify-ir-test.cc
         tests/emit/matrix-arithmetic-emit-test.cc
+        tests/emit/matrix-order-emit-test.cc
         tests/emit/line-mapping-emit-test.cc
         tests/emit/debug-emit-test.cc
         tests/emit/vertex-pipeline-atomics-emit-test.cc

@@ -168,22 +168,36 @@ public:
         out.appendf("for (int {} = {}; {} < {}; ++{})", index, first, index, end, index);
     }
 
+    /// EMIT-43: every matrix declaration states its order, so no `-Zpr` and no `#pragma pack_matrix` can turn one
+    /// around: SGL's matrices are their columns, and an affine3 its rows (CHK-518), which HLSL's `float3x4` holds as rows.
+    [[nodiscard]] static cc::string_view matrix_qualifier(cc::string_view type)
+    {
+        if (type == "float4x4" || type == "float4x3" || type == "float3x3" || type == "float2x2")
+            return "column_major ";
+        if (type == "float3x4")
+            return "row_major ";
+        return {};
+    }
+
     void write_local(cc::string& out, local_declaration const& local) const override
     {
+        auto const order = matrix_qualifier(local.type);
         if (local.value.empty() && local.is_zeroed)
-            out.appendf("{} {}{} = ({}{})0;", local.type, local.name, local.dimensions, local.type, local.dimensions);
+            out.appendf("{}{} {}{} = ({}{})0;", order, local.type, local.name, local.dimensions, local.type,
+                        local.dimensions);
         else if (local.value.empty())
-            out.appendf("{} {}{};", local.type, local.name, local.dimensions);
+            out.appendf("{}{} {}{};", order, local.type, local.name, local.dimensions);
         else
-            out.appendf("{}{} {}{} = {};", local.is_mut ? "" : "const ", local.type, local.name, local.dimensions,
-                        local.value);
+            out.appendf("{}{}{} {}{} = {};", local.is_mut ? "" : "const ", order, local.type, local.name,
+                        local.dimensions, local.value);
     }
 
     void write_eval(cc::string& out, cc::string_view value) const override { out.appendf("{};", value); }
 
     void write_workgroup(cc::string& out, planned_workgroup const& w, plan const& p) const override
     {
-        out.appendf("groupshared {} {}{};\n", type_text(p, *this, w.type), w.name, array_dimensions(p, w.type));
+        auto const type = type_text(p, *this, w.type);
+        out.appendf("groupshared {}{} {}{};\n", matrix_qualifier(type), type, w.name, array_dimensions(p, w.type));
     }
 
     /// `: read(…) : write(…)` for `a`; a field nobody reads or writes is still the caller's, since HLSL qualifies each.
@@ -239,12 +253,7 @@ public:
                         : is_vector_mat2                                         ? cc::string("float4")
                         : !widened_vector.empty() ? widened_vector
                                                   : cc::string(type_text(p, *this, member.type));
-        // Stated on every matrix, so no `-Zpr` and no `#pragma pack_matrix` can turn one around.
-        if (type == "float4x4" || type == "float4x3" || type == "float3x3")
-            out += "column_major ";
-        // CHK-518: an affine3 is its rows, which HLSL's `float3x4` holds as rows
-        if (in_memory && type == "float3x4")
-            out += "row_major ";
+        out += matrix_qualifier(type);
         // EMIT-209: a per-triangle value is flat, and the pixel stage's SPIR-V input says it comes per primitive
         if (owner != nullptr && owner->role == struct_role::primitive_link && p.e.entry_stage == stage::pixel)
         {
@@ -384,13 +393,7 @@ public:
             out += k_indent;
             if (_is_vulkan)
                 out.appendf("[[vk::offset({})]] ", f.offset);
-            auto const is_matrix
-                = f.type == "float4x4" || f.type == "float4x3" || f.type == "float3x3" || f.type == "float2x2";
-            if (is_matrix)
-                out += "column_major ";
-            // CHK-518: an affine3 is its rows
-            if (f.type == "float3x4")
-                out += "row_major ";
+            out += matrix_qualifier(f.type);
             out.appendf("{} {}{};\n", f.type, f.name, f.count > 0 ? cc::format("[{}]", f.count) : cc::string());
         }
         out += "};\n\n";
