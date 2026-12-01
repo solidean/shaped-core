@@ -69,6 +69,7 @@ because movement wants position while a ctrl+Z-style shortcut wants the letter.
 Text is separate: `text_event` delivers committed UTF-8 after `window::start_text_input()`, which is the only thing that handles IME composition, dead keys and paste correctly —
 never rebuild text from key events.
 `window::set_relative_mouse_mode()` captures the cursor for an FPS-style camera.
+Releasing it leaves the cursor wherever the platform last kept it, so a UI that wants it somewhere moves it with `window::warp_mouse()`.
 
 The pointer's shape and the system clipboard hang off `window_system` rather than a window, because both are process-global:
 `set_cursor(cursor_shape)` / `set_cursor_visible(bool)`, and `clipboard_text()` / `set_clipboard_text(sv)`.

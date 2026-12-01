@@ -192,6 +192,11 @@ public:
 
     [[nodiscard]] bool is_relative_mouse_mode() const { return _is_relative_mouse_mode; }
 
+    /// Move the cursor to `pixel`, in the pixels mouse_move_event::cursor_pos reports, from the client area's top left.
+    /// Leaving relative mouse mode puts the cursor back wherever the platform last kept it, so a UI shown on release warps it after.
+    /// The move arrives as a mouse_move_event, as a hand's would.
+    void warp_mouse(tg::pos2f pixel);
+
     /// Begin delivering text_events for this window, and let the platform's IME and on-screen keyboard engage.
     /// Off until asked for, because while it is on the OS may swallow keystrokes to compose a character.
     /// Turn it on around a focused text field, not for the whole app.

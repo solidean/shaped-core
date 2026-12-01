@@ -259,6 +259,13 @@ void window::set_relative_mouse_mode(bool enabled)
     _is_relative_mouse_mode = enabled;
 }
 
+void window::warp_mouse(tg::pos2f pixel)
+{
+    _system->assert_owning_thread();
+    // SDL warps in logical points, cursor_pos reports pixels
+    SDL_WarpMouseInWindow(as_sdl(_native_window), pixel[0] / _pixel_density, pixel[1] / _pixel_density);
+}
+
 void window::start_text_input()
 {
     _system->assert_owning_thread();
