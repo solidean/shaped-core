@@ -354,7 +354,7 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
                                   "as a loop too",
                                   c.text_of(around.file, around.where)),
              .site = innermost_call()});
-        return flatten_fallen_back_for(from, id, loop, first, end);
+        return flatten_fallen_back_for(loop, [&] { flatten_looped_for(from, id, loop, first, end); });
     }
     if (!low.has_value() || !high.has_value())
     {
@@ -370,6 +370,20 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
     }
     // in 64 bits, since a range may hold more values than an int counts
     auto const count = cc::max(i64(0), i64(high.value()) - i64(low.value()));
+    unroll_copies(from, id, loop, low.value(), count, entry.at(first).type,
+                  [&] { flatten_looped_for(from, id, loop, first, end); });
+}
+
+void sgl::check::impl::flattener::unroll_copies(origin from,
+                                                ast::stmt_id id,
+                                                ast::for_stmt const& loop,
+                                                i32 low,
+                                                i64 count,
+                                                type_id type,
+                                                cc::function_ref<void()> as_loop)
+{
+    auto const range_file = file();
+    auto const range_where = c.span_of(range_file, loop.iterable);
     // the copies around it are at most k_max_unrolled, so this cannot overflow either
     auto const copies = count * unrolled_copies;
     if (copies > k_max_unrolled)
@@ -388,11 +402,10 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
                                   .where = range_where,
                                   .detail = detail,
                                   .site = innermost_call()});
-        return flatten_fallen_back_for(from, id, loop, first, end);
+        return flatten_fallen_back_for(loop, as_loop);
     }
 
     auto const walk = take_walk();
-    auto const type = entry.at(first).type;
     auto const* const n = ast::is_valid(loop.variable) ? ast().at(loop.variable).node.try_as<ast::name>() : nullptr;
     auto const index_from = ast::is_valid(loop.variable) ? loop.variable : loop.iterable;
     // every read of the variable is the literal of the copy being written, which a copy rebinds
@@ -414,7 +427,7 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
     {
         if (n != nullptr)
         {
-            auto const k = add_expr(type, index_from, flat_int_literal{.value = i32(i64(low.value()) + i)});
+            auto const k = add_expr(type, index_from, flat_int_literal{.value = i32(i64(low) + i)});
             current()->bound[slot].literal = walk.has_value() ? walked(walk.value(), k, index_from) : k;
         }
         auto const copy = add_label("unrolled_index");
@@ -436,16 +449,275 @@ void sgl::check::impl::flattener::flatten_unrolled_for(origin from,
     add_stmt(from, flat_block{.label = label, .body = written});
 }
 
-void sgl::check::impl::flattener::flatten_fallen_back_for(origin from,
-                                                          ast::stmt_id id,
-                                                          ast::for_stmt const& loop,
-                                                          flat_expr_id first,
-                                                          flat_expr_id end)
+void sgl::check::impl::flattener::flatten_fallen_back_for(ast::for_stmt const& loop, cc::function_ref<void()> as_loop)
 {
     auto const around = looped_around;
     looped_around = looped_unroll{.file = file(), .where = c.span_of(file(), loop.iterable)};
-    flatten_looped_for(from, id, loop, first, end);
+    as_loop();
     looped_around = around;
+}
+
+void sgl::check::impl::flattener::flatten_partial_for(origin from,
+                                                      ast::stmt_id id,
+                                                      ast::for_stmt const& loop,
+                                                      flat_expr_id first,
+                                                      flat_expr_id end,
+                                                      bool is_inclusive,
+                                                      i32 n,
+                                                      cc::function_ref<void()> as_loop)
+{
+    if (!is_valid(first) || !is_valid(end))
+    {
+        mark_failed();
+        return;
+    }
+    auto const where = loop.iterable;
+    auto const type = entry.at(first).type;
+    auto const bound = max_iterations_of(id);
+    auto const low = constant_int(first);
+    auto const high = constant_int(end);
+    // the number of values where both bounds are constants, in 64 bits, since a range may hold more than an int counts
+    auto count = cc::optional<i64>();
+    if (low.has_value() && high.has_value())
+    {
+        auto values = cc::max(i64(0), i64(high.value()) - i64(low.value()) + (is_inclusive ? 1 : 0));
+        if (bound.has_value())
+            values = cc::min(values, i64(bound.value()));
+        count = values;
+    }
+    // CHK-578: a range of constants holding no more than n values is CHK-389's copies
+    if (count.has_value() && count.value() <= n)
+        return unroll_copies(from, id, loop, low.value(), count.value(), type, as_loop);
+    // CHK-578: the body is written n + 1 times, which CHK-389's limit counts as that many copies
+    auto const copies = (i64(n) + 1) * unrolled_copies;
+    if (copies > k_max_unrolled)
+    {
+        auto const detail
+            = unrolled_copies == 1
+                ? cc::format("an unrolled for writes its body at most {} times, and unrolling by {} writes it {} "
+                             "times, so it is written as a loop",
+                             k_max_unrolled, n, n + 1)
+                : cc::format("an unrolled for writes its body at most {} times, counted once per copy of the "
+                             "unrolled loops around it, and unrolling by {} inside {} copies would write {}, so it "
+                             "is written as a loop",
+                             k_max_unrolled, n, unrolled_copies, copies);
+        unroll_reports.push_back({.kind = diagnostic_kind::unroll_too_long,
+                                  .file = file(),
+                                  .where = c.span_of(file(), where),
+                                  .detail = detail,
+                                  .site = innermost_call()});
+        return flatten_fallen_back_for(loop, as_loop);
+    }
+
+    auto const walk = take_walk();
+    auto const uint_type = c.prelude_type(builtins::k_uint);
+    auto const literal = [&](i64 v) { return add_expr(type, where, flat_int_literal{.value = i32(v)}); };
+    auto const op = [&](cc::string_view spelling, flat_expr_id a, flat_expr_id b)
+    {
+        type_id const types[] = {entry.at(a).type, entry.at(b).type};
+        flat_expr_id const operands[] = {a, b};
+        return builtin_call(where, c.find_operator(file(), spelling, types), operands);
+    };
+    // `base + k * scale + offset`, the constant parts folded with int's wrapping, which keeps every value in the range
+    // exact (EVAL-6)
+    auto const value_at = [&](flat_expr_id base, local_id k, i64 scale, i64 offset)
+    {
+        auto const constant = constant_int(base);
+        auto const folded = i64(i32(u32(u64((constant.has_value() ? constant.value() : 0) + offset))));
+        auto result = constant.has_value() ? flat_expr_id::none : again(base, where);
+        if (is_valid(k))
+        {
+            auto const scaled = scale == 1 ? local_ref(k, where) : op("*", local_ref(k, where), literal(scale));
+            result = is_valid(result) ? op("+", result, scaled) : scaled;
+        }
+        if (!is_valid(result))
+            return literal(folded);
+        return folded == 0 ? result : op("+", result, literal(folded));
+    };
+
+    // each copy binds the variable to a `let` of its own, which a lookup finds as the loop's index
+    auto const* const name = ast::is_valid(loop.variable) ? ast().at(loop.variable).node.try_as<ast::name>() : nullptr;
+    auto const slot = current()->bound.size();
+    if (name != nullptr)
+        current()->bound.push_back({.where = {.kind = target_kind::local, .index = i32(id)}});
+    auto const bound_before_body = current()->bound.size();
+    auto const label = add_label("unrolled");
+    auto const is_test_loop = is_test && is_root_frame();
+    auto const copies_around = unrolled_copies;
+    // `continue` leaves the copy it stands in, and `break` the block around both loops
+    auto const write_copy = [&](flat_expr_id value)
+    {
+        auto const copy = add_label("unrolled_index");
+        auto const around = cc::move(block);
+        block = {};
+        auto variable = local_id::none;
+        if (name != nullptr)
+        {
+            auto const written = c.text_of(file(), name->where);
+            variable = add_local(local_kind::let, written, type, written);
+            add_stmt(from, flat_let{.local = variable, .value = value});
+            current()->bound[slot].local = variable;
+        }
+        if (is_test_loop && is_valid(variable))
+            test_loops.push_back(variable);
+        current()->loops.push_back({.loop = label, .continue_block = copy});
+        auto const body = flatten_body(loop.body);
+        current()->loops.remove_back();
+        if (is_test_loop && is_valid(variable))
+            test_loops.remove_back();
+        current()->bound.resize_down_to(bound_before_body);
+        for (auto const s : entry.at(body))
+            block.push_back(s);
+        auto const statements = add_list(block);
+        block = cc::move(around);
+        add_stmt(from, flat_block{.label = copy, .body = statements});
+    };
+
+    // what `write` adds, as a list of its own
+    auto const collected = [&](auto&& write)
+    {
+        auto const around = cc::move(block);
+        block = {};
+        write();
+        auto const list = add_list(block);
+        block = cc::move(around);
+        return list;
+    };
+
+    // the values run from `start`, `stride` apart: a walk's from its first value, by its step (EVAL-102)
+    auto const stride = walk.has_value() ? i64(walk.value().step) : i64(1);
+    if (count.has_value() && count.value() / n <= 2147483647)
+    {
+        // constant bounds: `for k in 0 ..< main` and `for k in 0 ..< rest`, so a derivative walks both back (DIFF-21)
+        auto const start = walk.has_value() ? walk.value().start : first;
+        auto const main = count.value() / n;
+        auto const rest = count.value() % n;
+        unrolled_copies = copies;
+        auto const written = collected(
+            [&]
+            {
+                auto const index = add_local(local_kind::index, "k", type);
+                auto const trip = collected(
+                    [&]
+                    {
+                        for (auto j = i64(0); j < n; ++j)
+                            write_copy(value_at(start, index, n * stride, j * stride));
+                    });
+                add_stmt(from, flat_for{.label = add_label("trips"),
+                                        .index = index,
+                                        .first = literal(0),
+                                        .end = literal(main),
+                                        .body = trip});
+                if (rest == 0)
+                    return;
+                auto const tail_index = add_local(local_kind::index, "k", type);
+                auto const tail = collected([&] { write_copy(value_at(start, tail_index, stride, main * n * stride)); });
+                add_stmt(from, flat_for{.label = add_label("rest"),
+                                        .index = tail_index,
+                                        .first = literal(0),
+                                        .end = literal(rest),
+                                        .body = tail});
+            });
+        unrolled_copies = copies_around;
+        add_stmt(from, flat_block{.label = label, .body = written});
+        return;
+    }
+
+    // bounds that are no constants: both evaluated once, first before end, each held unless it is a constant or an
+    // immutable local, and a constant held where the other is one too, so no difference of two constants is folded
+    // where it would not fit an int (CHK-312)
+    auto const both_constant = low.has_value() && high.has_value();
+    auto const held = [&](flat_expr_id value, cc::string_view local_name)
+    {
+        if (!both_constant && is_substitutable(value))
+            return value;
+        auto const local = add_local(local_kind::temporary, local_name, type);
+        add_stmt(from, flat_let{.local = local, .value = value});
+        return local_ref(local, where);
+    };
+    auto const ulit = [&](i64 v) { return uint_literal(u32(v), where); };
+    auto const uheld = [&](flat_expr_id value, cc::string_view local_name)
+    {
+        auto const local = add_local(local_kind::temporary, local_name, uint_type);
+        add_stmt(from, flat_let{.local = local, .value = value});
+        return local_ref(local, where);
+    };
+    auto const range_first = held(first, "first");
+    auto const range_end = held(end, is_inclusive ? "last" : "end");
+    auto const start = walk.has_value() ? walk.value().start : range_first;
+    // the range runs none where it is empty, so the difference below is its number of values, less one for `..=`
+    auto const runs = op(is_inclusive ? "<=" : "<", again(range_first, where), again(range_end, where));
+    auto const guarded = collected(
+        [&]
+        {
+            // the difference, in uint: the int one wraps, and its bits are the exact difference of two ordered ints
+            auto const is_from_zero = low.has_value() && low.value() == 0 && !both_constant;
+            auto const difference
+                = is_from_zero ? again(range_end, where) : op("-", again(range_end, where), again(range_first, where));
+            auto const span = uheld(converted(difference, uint_type, where), "span");
+            auto main = flat_expr_id::none;
+            auto rest = flat_expr_id::none;
+            if (bound.has_value() || !is_inclusive)
+            {
+                // `..<` runs `span` values, and `..=` `span + 1`, which a stated bound keeps from passing an int (CHK-528)
+                auto values = span;
+                if (bound.has_value())
+                {
+                    type_id const uints[] = {uint_type, uint_type};
+                    flat_expr_id const limited[]
+                        = {again(span, where), ulit(is_inclusive ? bound.value() - 1 : bound.value())};
+                    values = builtin_call(where, prelude_function("min", uints), limited);
+                    if (is_inclusive)
+                        values = op("+", values, ulit(1));
+                    values = uheld(values, "count");
+                }
+                main = uheld(op("/", again(values, where), ulit(n)), "main");
+                rest = uheld(op("%", again(values, where), ulit(n)), "rest");
+            }
+            else
+            {
+                // `span + 1` values without forming it, which for the whole int range does not fit a uint:
+                // `tail` is the last trip's share, from 1 to n, so a share of n is one more trip of the main loop
+                auto const tail = uheld(op("+", op("%", again(span, where), ulit(n)), ulit(1)), "tail");
+                auto const whole = op("/", again(span, where), ulit(n));
+                main = uheld(op("+", whole, op("/", again(tail, where), ulit(n))), "main");
+                rest = uheld(op("%", again(tail, where), ulit(n)), "rest");
+            }
+            unrolled_copies = copies;
+            auto const loops = collected(
+                [&]
+                {
+                    // `at` is the first value of the trip being run, and each loop counts its trips in uint, since
+                    // n = 2 over the whole int range runs 2^31 of them
+                    auto const at = add_local(local_kind::var, "at", type);
+                    add_stmt(from, flat_var{.local = at, .value = again(start, where)});
+                    auto const trips = [&](cc::string_view counter_name, flat_expr_id limit, i64 per_trip)
+                    {
+                        auto const counter = add_local(local_kind::var, counter_name, uint_type);
+                        add_stmt(from, flat_var{.local = counter, .value = ulit(0)});
+                        auto const body = collected(
+                            [&]
+                            {
+                                for (auto j = i64(0); j < per_trip; ++j)
+                                    write_copy(j == 0 ? local_ref(at, where)
+                                                      : op("+", local_ref(at, where), literal(j * stride)));
+                                add_stmt(from, flat_assign{
+                                                   .place = local_ref(at, where),
+                                                   .value = op("+", local_ref(at, where), literal(per_trip * stride))});
+                                add_stmt(from, flat_assign{.place = local_ref(counter, where),
+                                                           .value = op("+", local_ref(counter, where), ulit(1))});
+                            });
+                        add_stmt(from, flat_while{.label = add_label(counter_name),
+                                                  .condition = op("<", local_ref(counter, where), again(limit, where)),
+                                                  .body = body});
+                    };
+                    trips("trip", main, n);
+                    trips("left", rest, 1);
+                });
+            unrolled_copies = copies_around;
+            add_stmt(from, flat_block{.label = label, .body = loops});
+        });
+    add_stmt(from, flat_if{.condition = runs, .then_body = guarded});
 }
 
 auto sgl::check::impl::flattener::is_rolled(ast::stmt_id id) const -> bool
@@ -461,6 +733,21 @@ auto sgl::check::impl::flattener::is_rolled(ast::stmt_id id) const -> bool
 auto sgl::check::impl::flattener::is_unrolled(ast::stmt_id id) const -> bool
 {
     return c.find_attribute(file(), ast().at(id).attributes, "unroll") != nullptr && !is_rolled(id);
+}
+
+auto sgl::check::impl::flattener::unroll_count(ast::stmt_id id) -> cc::optional<i32>
+{
+    auto const* const a = c.find_attribute(file(), ast().at(id).attributes, "unroll");
+    if (a == nullptr || is_rolled(id))
+        return {};
+    auto const arguments = ast().at(a->arguments);
+    if (arguments.size() != 1 || !ast::is_valid(arguments[0].value))
+        return {};
+    // the check pass refused any count but an int constant of at least 2 (CHK-578)
+    auto const n = constant_int(flatten_expr(arguments[0].value));
+    if (!n.has_value() || n.value() < 2)
+        return {};
+    return n;
 }
 
 void sgl::check::impl::flattener::flatten_looped_for(origin from,
@@ -633,13 +920,30 @@ void sgl::check::impl::flattener::flatten_inclusive_for(origin from,
     }
     auto const int_type = entry.at(first).type;
     auto const unrolls = is_unrolled(id);
+    auto const count = unroll_count(id);
     if (auto const high = constant_int(last); high.has_value() && high.value() < 2147483647)
     {
         auto const end = add_expr(int_type, loop.iterable, flat_int_literal{.value = high.value() + 1});
+        if (count.has_value())
+            return flatten_partial_for(from, id, loop, first, end, false, count.value(),
+                                       [&] { flatten_looped_for(from, id, loop, first, end); });
         if (unrolls)
             return flatten_unrolled_for(from, id, loop, first, end);
         return flatten_looped_for(from, id, loop, first, end);
     }
+    if (count.has_value())
+        return flatten_partial_for(from, id, loop, first, last, true, count.value(),
+                                   [&] { flatten_inclusive_loop(from, id, loop, first, last); });
+    flatten_inclusive_loop(from, id, loop, first, last);
+}
+
+void sgl::check::impl::flattener::flatten_inclusive_loop(origin from,
+                                                         ast::stmt_id id,
+                                                         ast::for_stmt const& loop,
+                                                         flat_expr_id first,
+                                                         flat_expr_id last)
+{
+    auto const int_type = entry.at(first).type;
     if (auto const bound = max_iterations_of(id); bound.has_value())
         return flatten_bounded_for(from, id, loop, first, last, true, bound.value());
     type_id const ints[] = {int_type, int_type};
@@ -793,6 +1097,9 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
         step *= by.value();
     }
     pending_walk = walk_mapping{.start = start, .step = step};
+    if (auto const n = unroll_count(id); n.has_value())
+        return flatten_partial_for(from, id, loop, literal(0), count, false, n.value(),
+                                   [&] { flatten_looped_for(from, id, loop, literal(0), count); });
     if (is_unrolled(id))
         return flatten_unrolled_for(from, id, loop, literal(0), count);
     flatten_looped_for(from, id, loop, literal(0), count);
@@ -816,6 +1123,9 @@ void sgl::check::impl::flattener::flatten_for(origin from, ast::stmt_id id, ast:
     auto const end = flatten_expr(r->last);
     if (sgl::is_valid(r->op) && c.text_of(file(), c.file_of(file()).at(r->op).where) == "..=")
         return flatten_inclusive_for(from, id, loop, first, end);
+    if (auto const n = unroll_count(id); n.has_value())
+        return flatten_partial_for(from, id, loop, first, end, false, n.value(),
+                                   [&] { flatten_looped_for(from, id, loop, first, end); });
     if (is_unrolled(id))
         return flatten_unrolled_for(from, id, loop, first, end);
     flatten_looped_for(from, id, loop, first, end);

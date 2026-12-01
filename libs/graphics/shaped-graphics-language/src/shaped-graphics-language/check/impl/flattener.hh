@@ -925,18 +925,40 @@ struct flattener
     /// A range whose copies would pass the limit is the loop it would be without the attribute, and a warning says so.
     void flatten_unrolled_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, flat_expr_id first, flat_expr_id end);
 
-    /// An unrolled `for` written as a loop, which the unrolled `for`s inside it see.
-    void flatten_fallen_back_for(origin from,
-                                 ast::stmt_id id,
-                                 ast::for_stmt const& loop,
-                                 flat_expr_id first,
-                                 flat_expr_id end);
+    /// CHK-389's copies of the body for the `count` values from `low`, in a block, or `as_loop` where they would pass
+    /// the limit; a walk pending for the loop maps each value.
+    void unroll_copies(origin from,
+                       ast::stmt_id id,
+                       ast::for_stmt const& loop,
+                       i32 low,
+                       i64 count,
+                       type_id type,
+                       cc::function_ref<void()> as_loop);
+
+    /// An unrolled `for` written as a loop by `as_loop`, which the unrolled `for`s inside it see.
+    void flatten_fallen_back_for(ast::for_stmt const& loop, cc::function_ref<void()> as_loop);
+
+    /// CHK-578: `@unroll(n) for i in a ..< b`, or `a ..= b` where `is_inclusive`: a loop running n copies of the body per
+    /// trip, then one running a copy per value left, both in one block that a `break` leaves.
+    /// A range of constants holding no more than n values is CHK-389's copies, and a loop whose n + 1 copies would pass
+    /// CHK-389's limit is `as_loop`, the loop it would be without the attribute, and a warning says so.
+    void flatten_partial_for(origin from,
+                             ast::stmt_id id,
+                             ast::for_stmt const& loop,
+                             flat_expr_id first,
+                             flat_expr_id end,
+                             bool is_inclusive,
+                             i32 n,
+                             cc::function_ref<void()> as_loop);
 
     /// `@unroll(false)` on the loop `id`, which stays a loop and asks its target to keep it one (CHK-414).
     [[nodiscard]] bool is_rolled(ast::stmt_id id) const;
 
-    /// `@unroll` on the loop `id`, written without `false` (CHK-389).
+    /// `@unroll` on the loop `id`, written without `false` (CHK-389), a count among them.
     [[nodiscard]] bool is_unrolled(ast::stmt_id id) const;
+
+    /// The n of `@unroll(n)` on the loop `id` (CHK-578), none for any other form of the attribute and without one.
+    [[nodiscard]] cc::optional<i32> unroll_count(ast::stmt_id id);
 
     /// `for i in a ..< b` as a loop of the flat tree, whose bounds `first` and `end` are flattened already.
     void flatten_looped_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, flat_expr_id first, flat_expr_id end);
@@ -973,6 +995,13 @@ struct flattener
                                ast::for_stmt const& loop,
                                flat_expr_id first,
                                flat_expr_id last);
+
+    /// `for i in a ..= b` whose `b` is no constant below the largest int, written as a loop.
+    void flatten_inclusive_loop(origin from,
+                                ast::stmt_id id,
+                                ast::for_stmt const& loop,
+                                flat_expr_id first,
+                                flat_expr_id last);
 
     /// The walk set for the `for` being flattened, which no `for` inside its body sees.
     [[nodiscard]] cc::optional<walk_mapping> take_walk();

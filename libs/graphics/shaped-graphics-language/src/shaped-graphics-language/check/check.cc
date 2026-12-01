@@ -1077,21 +1077,13 @@ void checker::judge_attributes(i32 file,
                 report(diagnostic_kind::invalid_attribute_arguments, file, a.name,
                        "@shadowable takes `false` or `true`, as in @shadowable(false)");
         }
-        // CHK-389: a count asks for partial unrolling
-        // CHK-414: `false` asks for the loop to stay one
-        else if (sgl::is_valid(a.list) && name == "unroll")
-        {
-            auto const arguments = ast_of(file).at(a.arguments);
-            auto const is_false = arguments.size() == 1 && ast::is_valid(arguments[0].value) && arguments[0].name.empty()
-                               && text_of(file, span_of(file, arguments[0].value)) == "false";
-            if (!is_false)
-                unsupported(file, span_of(file, a.list), "@unroll with arguments, which would unroll a loop in part");
-        }
-        else if (sgl::is_valid(a.list) && name != "operator" && name != "compute" && name != "preferred_subgroup_size"
-                 && name != "float" && name != "stream" && name != "bits" && name != "stages" && name != "shadowable"
-                 && name != "expect" && name != "allow" && name != "interpolate" && name != "format" && name != "depth"
-                 && name != "sampler" && name != "geometry" && name != "tessellation_control" && name != "mesh"
-                 && name != "task" && name != "padding" && name != "swizzle" && name != "forward" && name != "backward"
+        // CHK-414: `false` asks for the loop to stay one, CHK-578: a count unrolls it in part; check_stmt judges both
+        else if (sgl::is_valid(a.list) && name != "unroll" && name != "operator" && name != "compute"
+                 && name != "preferred_subgroup_size" && name != "float" && name != "stream" && name != "bits"
+                 && name != "stages" && name != "shadowable" && name != "expect" && name != "allow"
+                 && name != "interpolate" && name != "format" && name != "depth" && name != "sampler"
+                 && name != "geometry" && name != "tessellation_control" && name != "mesh" && name != "task"
+                 && name != "padding" && name != "swizzle" && name != "forward" && name != "backward"
                  && name != "gradient" && name != "tangent" && name != "max_iterations" && name != "indexed"
                  && name != "when" && name != "cases" && name != "tag")
             report(diagnostic_kind::invalid_attribute_arguments, file, span_of(file, a.list),

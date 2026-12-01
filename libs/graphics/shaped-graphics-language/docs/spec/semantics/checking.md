@@ -2029,10 +2029,22 @@ hit_group textured for path_rays:
   That is `unroll-too-long` as well, and its detail names the outer loop.
   Outside an unrolled loop that stays a loop, a bound that is no constant stays `invalid-constant-argument`.
   On any statement but a `for` the attribute is `unsupported-yet`, by CHK-39.
-  So are arguments, such as the count of `@unroll(4)`, which would unroll the loop in part.
+  Its one argument is CHK-414's `false` or CHK-578's count.
 * **CHK-414** `@unroll(false)` on a `for` asks the target to keep it a loop, and changes nothing of what it means: a hint, never a promise.
   HLSL writes `[loop]` ahead of it, SGL's own DXIL and SPIR-V state it as EMIT-291 says, and MSL and WGSL have no spelling for it, so there it is nothing.
-  Every other argument of `@unroll` is `unsupported-yet`, a count among them.
+  A count is CHK-578's, and any other argument of `@unroll` is CHK-578's `invalid-constant-argument`.
+* **CHK-578** `@unroll(n)` on a `for` writes a loop that runs n copies of its body per trip, then a loop that runs one copy per value left ([why](why/checking.md#chk-578)).
+  The loop means what it means without the attribute: only the shape a target is given changes, and no target's text holds an unroll hint.
+  Of a range holding `count` values, the first loop runs `count / n` trips and the second `count % n`, each copy taking the next value in order.
+  The bounds need not be constants, and are evaluated once, `first` before `last`; an empty range runs neither loop.
+  The count is exact for every range, a range ending at the largest `int` and the whole `int` range of EVAL-101 among them.
+  A walk (CHK-415) runs its values in its order, a copy stepping by its step, and `@max_iterations(m)` (CHK-528) runs at most the first m values.
+  In each copy the variable is that copy's value, which is no constant, as it is in the loop, so no rule judges it as one.
+  `continue` leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops.
+  Where both bounds are constants and the range holds no more than n values, it is CHK-389's `@unroll`, which writes a copy per value.
+  `n` is an int constant of at least 2, a literal or a `const`, and anything else is `invalid-constant-argument`.
+  The body is written n + 1 times, and counts as that many copies toward CHK-389's limit, once per copy of every unrolled loop around it.
+  A loop that would write more is the warning `unroll-too-long`, and stays an ordinary loop, while the unrolled loops around it still unroll.
 * **CHK-415** A `for` runs over an int range, or over a walk of one ([EVAL-102](evaluation.md#from-the-source)): `.reversed` and `.by(step)` after the range, in any number and order.
   A step is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   There is no float range: an int range and a conversion keep the number of iterations exact.
@@ -2041,7 +2053,7 @@ hit_group textured for path_rays:
   So a derivative walking the loop back sees the loop that ran, and keeps it on a tape of n slots ([autodiff](../incubator/autodiff.md)).
   `n` is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   Over constant bounds it lowers the end to `first + n` where the range holds more, `@unroll` included.
-  With `@unroll` the bounds must still be constants, as CHK-389 says.
+  With `@unroll` the bounds must still be constants, as CHK-389 says, and with `@unroll(n)` they need not be (CHK-578).
   On any other statement the attribute is `unsupported-yet`, by CHK-39, a `loop:` among them: `@max_iterations(n) while true:` says the same.
 * **CHK-375** An `if` with an `else` stands where a value is expected ([AST-154](../syntax/ast.md#if-and-else)), and runs the branch its condition takes and no other ([why](why/checking.md#chk-375)).
   Its condition is a `bool` by CHK-114, and its branches are judged as the arms of a `case` expression are, by CHK-164 to CHK-168: each produces a value of its one type or exits.
@@ -2313,7 +2325,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `constant-without-value` | CHK-311 |
 | `constant-not-representable` | CHK-312, CHK-396 |
 | `missing-sampler` | CHK-279 |
-| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553 |
+| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553, CHK-578 |
 | `non-uniform-control-flow` | CHK-282, CHK-298, CHK-374, CHK-377, CHK-379, CHK-431 |
 | `non-uniform-index` | CHK-300, CHK-401 |
 | `needless-nonuniform` | CHK-300, CHK-401 |
@@ -2322,7 +2334,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `uniform-index-varies` | CHK-400, CHK-401 |
 | `non-uniform-per-draw` | CHK-393 |
 | `invalid-option` | CHK-354 |
-| `unroll-too-long` | CHK-389 |
+| `unroll-too-long` | CHK-389, CHK-578 |
 | `invalid-target-text` | CHK-427, CHK-428, CHK-432, CHK-522, CHK-529 |
 
 ## Open

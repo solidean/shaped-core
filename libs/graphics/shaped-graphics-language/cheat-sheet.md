@@ -653,6 +653,9 @@ for i in 0 ..< taps: ...                 // nothing of it runs as a loop, no tex
                                          // past 256 copies, a nest's counted together, it stays a loop: WARNING unroll-too-long
                                          // ...and so does an inner one whose bound reads its index, under the same warning
                                          // a rule judging a constant judges each index: `1u << (i as uint)` past 31 is refused
+@unroll(4)                               // on a `for`: a loop of 4 copies per trip, then one of a copy per value left (CHK-578)
+for y in -reach ..= reach: ...           //   bounds of any int, the meaning unchanged, no hint; n an int const of at least 2
+                                         // n + 1 copies count toward the 256; constants of no more than n values: @unroll
 @max_iterations(64)                      // on a `while` or a `for`: ends it after 64 iterations at the latest, in every compile
 while t < far: ...                       //   (CHK-528); a bound kept, not a promise, so bwd_diff walks it back over a tape
 

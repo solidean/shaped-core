@@ -513,3 +513,175 @@ TEST("sgl emit - @unroll(false) on an inclusive range's loop, a walk, a bounded 
     if (!validates)
         SKIP("no spirv-val on the path");
 }
+
+namespace
+{
+/// The dilate pass of a depth of field: a bound read at run time, unrolled by 4 (CHK-578).
+constexpr cc::string_view k_partial = "binding io:\n"
+                                      "    source: buffer[float]\n"
+                                      "    size: buffer[int]\n"
+                                      "    target: mut buffer[float]\n"
+                                      "\n"
+                                      "@compute(64) fun dilate(@thread_id id: int3){io}:\n"
+                                      "    let reach = io.size[0]\n"
+                                      "    let mut widest = 0.0\n"
+                                      "    @unroll(4)\n"
+                                      "    for y in -reach ..= reach:\n"
+                                      "        widest = max(widest, io.source[id.x + y])\n"
+                                      "    io.target[id.x] = widest\n";
+
+/// A compute stage summing the values `range` names, its loop unrolled by `n`.
+cc::string partial_source(cc::string_view range, int n)
+{
+    return cc::format("binding io:\n"
+                      "    source: buffer[float]\n"
+                      "    size: buffer[int]\n"
+                      "    target: mut buffer[float]\n"
+                      "\n"
+                      "@compute(64) fun row(@thread_id id: int3){{io}}:\n"
+                      "    let a = io.size[0]\n"
+                      "    let b = io.size[1]\n"
+                      "    let mut total = 0.0\n"
+                      "    @unroll({})\n"
+                      "    for i in {}:\n"
+                      "        total += io.source[i]\n"
+                      "    io.target[id.x] = total\n",
+                      n, range);
+}
+} // namespace
+
+TEST("sgl emit - @unroll(n) is a loop of n copies per trip, then a loop of one per value left, with no hint (CHK-578)")
+{
+    auto const hlsl = text_of(k_partial, target::hlsl_dx12);
+    // both bounds once, and nothing runs where the range is empty
+    CHECK(hlsl.contains("    const int first = -reach;\n"
+                        "    if (first <= reach)\n"))
+        .dump("text", hlsl);
+    // the trips and the values left, from the difference in uint, never forming its successor
+    CHECK(hlsl.contains("        const uint span = uint(reach - first);\n"
+                        "        const uint tail = span % 4u + 1u;\n"
+                        "        const uint main = span / 4u + tail / 4u;\n"
+                        "        const uint rest = tail % 4u;\n"))
+        .dump("text", hlsl);
+    // four copies per trip, each binding the variable, then one per value left
+    CHECK(hlsl.contains("        while (trip < main)\n"
+                        "        {\n"
+                        "            const int y = at;\n"
+                        "            widest = max(widest, io_source[id.x + y]);\n"
+                        "            const int y_1 = at + 1;\n"))
+        .dump("text", hlsl);
+    CHECK(hlsl.contains("            const int y_3 = at + 3;\n"));
+    CHECK(hlsl.contains("            at = at + 4;\n"
+                        "            trip = trip + 1u;\n"));
+    CHECK(hlsl.contains("        while (left < rest)\n"
+                        "        {\n"
+                        "            const int y_4 = at;\n"));
+    CHECK(occurrences(hlsl, "widest = max(") == 5);
+
+    for (auto const t : sgl::emit::all_targets())
+    {
+        auto const text = text_of(k_partial, t);
+        CHECK(!text.contains("[unroll"));
+        CHECK(!text.contains("[loop]"));
+        CHECK(!text.contains("#pragma unroll"));
+        CHECK(occurrences(text, "widest = max(") == 5).dump("text", text);
+    }
+
+    // SGL's own SPIR-V asks nothing of either loop, and its DXIL heads neither with a hint
+    auto const spirv = native_of(k_partial, "dilate", target::hlsl_vulkan);
+    REQUIRE(spirv.has_value()).dump("error", spirv.has_error() ? spirv.error() : cc::string());
+    auto const controls = loop_controls(spirv.value().spirv);
+    REQUIRE(controls.size() == 2);
+    CHECK(controls[0] == k_none);
+    CHECK(controls[1] == k_none);
+    if (has_spirv_val())
+        CHECK(spirv_val_takes(spirv.value().spirv, "dilate"));
+    auto const dxil = native_of(k_partial, "dilate", target::hlsl_dx12);
+    REQUIRE(dxil.has_value()).dump("error", dxil.has_error() ? dxil.error() : cc::string());
+    REQUIRE(!dxil.value().dxil.empty());
+    CHECK(!dxil.value().text.contains(" rolled\n"));
+}
+
+TEST("sgl emit - @unroll(n) counts the whole int range's 2^32 values exactly, by any n")
+{
+    // a `..=` holds `span + 1` values, 2^32 for the whole range, which no uint holds: `tail` is the last trip's share,
+    // from 1 to n, and a share of n is one more trip
+    auto const hlsl = text_of(partial_source("a ..= b", 2), target::hlsl_dx12);
+    CHECK(hlsl.contains("const uint tail = span % 2u + 1u;\n")).dump("text", hlsl);
+    CHECK(hlsl.contains("const uint main = span / 2u + tail / 2u;\n"));
+    CHECK(hlsl.contains("const uint rest = tail % 2u;\n"));
+    // the same arithmetic in 32 bits, against the count in 64, over the whole range and its neighbours
+    for (u64 const values : {u64(1) << 32, (u64(1) << 32) - 1, (u64(1) << 31) + 1, u64(1), u64(7)})
+        for (auto n = u32(2); n <= 256; ++n)
+        {
+            auto const span = u32(values - 1);
+            auto const tail = span % n + 1u;
+            auto const main = span / n + tail / n;
+            auto const rest = tail % n;
+            CHECK(u64(main) * n + rest == values).dump("n", n).dump("values", values);
+            CHECK(rest < n);
+        }
+
+    // a `..<` runs `span` values, which a uint holds
+    auto const below = text_of(partial_source("a ..< b", 3), target::hlsl_dx12);
+    CHECK(below.contains("    if (a < b)\n")).dump("text", below);
+    CHECK(below.contains("const uint span = uint(b - a);\n"));
+    CHECK(below.contains("const uint main = span / 3u;\n"));
+    CHECK(below.contains("const uint rest = span % 3u;\n"));
+}
+
+TEST("sgl emit - @unroll(n) over constants is a for of whole trips and a for of the values left")
+{
+    // 10 values by 4: 2 trips of 4 copies, and 2 values left
+    auto const hlsl = text_of(partial_source("0 ..< 10", 4), target::hlsl_dx12);
+    CHECK(occurrences(hlsl, "for (") == 2).dump("text", hlsl);
+    CHECK(occurrences(hlsl, "total = total + io_source[") == 5).dump("text", hlsl);
+    CHECK(!hlsl.contains("while ("));
+    // a count of whole trips leaves no loop of values left
+    auto const whole = text_of(partial_source("0 ..< 12", 4), target::hlsl_dx12);
+    CHECK(occurrences(whole, "for (") == 1).dump("text", whole);
+    CHECK(occurrences(whole, "total = total + io_source[") == 4).dump("text", whole);
+    // no more values than n are CHK-389's copies, of literal indices
+    auto const copies = text_of(partial_source("0 ..< 3", 4), target::hlsl_dx12);
+    CHECK(!copies.contains("for (")).dump("text", copies);
+    CHECK(copies.contains("io_source[2]"));
+}
+
+TEST("sgl emit - @unroll(n) whose n + 1 copies pass the limit is an ordinary loop, which the warning says")
+{
+    for (auto const t : sgl::emit::all_targets())
+    {
+        auto const row = check_sources(read_prelude(), partial_source("a ..< b", 256));
+        CHECK(reports_of(row)
+              == "unroll-too-long user:[a ..< b] an unrolled for writes its body at most 256 times, and unrolling "
+                 "by 256 writes it 257 times, so it is written as a loop\n");
+        auto const looped = sgl::emit::emit(row.module, 0, t);
+        CHECK(sgl::emit::dump_errors(looped) == "");
+        CHECK(occurrences(looped.text, "total = total + io_source[") == 1).dump("text", looped.text);
+        CHECK(!looped.text.contains("while ("));
+
+        // by 255 is 256 copies, every one the limit allows
+        CHECK(occurrences(text_of(partial_source("a ..< b", 255), t), "total = total + io_source[") == 256);
+    }
+
+    // inside 65 unrolled values, by 3 would write 260
+    constexpr cc::string_view nested = "binding io:\n"
+                                       "    source: buffer[float]\n"
+                                       "    size: buffer[int]\n"
+                                       "    target: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun grid(@thread_id id: int3){io}:\n"
+                                       "    let b = io.size[0]\n"
+                                       "    let mut total = 0.0\n"
+                                       "    @unroll\n"
+                                       "    for row in 0 ..< 65:\n"
+                                       "        @unroll(3)\n"
+                                       "        for column in 0 ..< b:\n"
+                                       "            total += io.source[row * 64 + column]\n"
+                                       "    io.target[id.x] = total\n";
+    auto const grid = check_sources(read_prelude(), nested);
+    CHECK(reports_of(grid)
+          == "unroll-too-long user:[0 ..< b] an unrolled for writes its body at most 256 times, counted once per copy "
+             "of the unrolled loops around it, and unrolling by 3 inside 65 copies would write 260, so it is written "
+             "as a loop\n");
+}

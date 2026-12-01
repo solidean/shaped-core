@@ -222,7 +222,7 @@ fun graded(a: float) -> float:
 * **EVAL-56** `while`, `for … in first ..< end` and `loop:` are the loops of the same names; `break` is `leave $loop` and `continue` is `continue $loop`, of the innermost loop.
 * **EVAL-101** `for … in first ..= last` runs over `first` to `last`, `last` included, each bound evaluated once, `first` before `last`.
   It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would wrap and run none.
-  With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
+  With `last` a constant below the largest `int` it is that `..<` range, `@unroll` and `@unroll(n)` included (CHK-389, CHK-578).
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.
 * **EVAL-147** A loop with `@max_iterations(n)` (CHK-528) is `for $l k in 0 ..< n` whose body starts by leaving `$l` once the loop is done.
