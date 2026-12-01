@@ -1,0 +1,312 @@
+#!/usr/bin/env -S uv run
+# /// script
+# requires-python = ">=3.14"
+# ///
+
+"""Self-test for tools/dev/lib/core/visual_studio.py — finding Visual Studio, and the Windows SDK its environment must hold.
+
+Every case mocks the subprocess and builds the install trees it names in a temporary directory, so it runs on any OS.
+The vswhere JSON and the `set` dumps follow captured output, with the install roots replaced by the temporary ones.
+
+    uv run tools/dev/msvc-env-self-test.py [-v]
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import traceback
+import types
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from tools.dev.lib.core import visual_studio as vs  # noqa: E402
+
+VERBOSE = "-v" in sys.argv
+
+_ROOT_VARS = ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "VSCMD_DEBUG")
+
+
+def _instance(path: Path, *, product: str, version: str, display: str, prerelease: bool = False) -> dict:
+    """One instance as `vswhere -format json` writes it, trimmed to the fields that matter plus a few that do not."""
+    return {
+        "instanceId": "0f4b7a1c",
+        "installDate": "2025-11-12T09:41:03Z",
+        "installationName": f"VisualStudio/{version}",
+        "installationPath": str(path),
+        "installationVersion": version,
+        "productId": f"Microsoft.VisualStudio.Product.{product}",
+        "productPath": str(path / "Common7" / "IDE" / "devenv.exe"),
+        "isComplete": True,
+        "isLaunchable": True,
+        "isPrerelease": prerelease,
+        "isRebootRequired": False,
+        "displayName": display,
+        "catalog": {"productDisplayVersion": version, "productLineVersion": "2022"},
+    }
+
+
+def _install(path: Path, toolsets: tuple[str, ...] = ("14.44.35207",)) -> Path:
+    """An install tree with VsDevCmd.bat and the MSVC toolset folders."""
+    (path / "Common7" / "Tools").mkdir(parents=True)
+    (path / "Common7" / "Tools" / "VsDevCmd.bat").write_text("@echo off\n", encoding="utf-8")
+    for t in toolsets:
+        (path / "VC" / "Tools" / "MSVC" / t).mkdir(parents=True)
+    return path
+
+
+@contextlib.contextmanager
+def _machine(base: Path, instances: list[dict] | None) -> Iterator[list[list[str]]]:
+    """Program Files roots under `base`, with vswhere answering `instances`, or absent where None; yields vswhere's argv per call."""
+    pf, pf86 = base / "Program Files", base / "Program Files (x86)"
+    pf.mkdir(exist_ok=True)
+    pf86.mkdir(exist_ok=True)
+    if instances is not None:
+        (pf86 / "Microsoft Visual Studio" / "Installer").mkdir(parents=True, exist_ok=True)
+        (pf86 / "Microsoft Visual Studio" / "Installer" / "vswhere.exe").write_bytes(b"")
+    calls: list[list[str]] = []
+
+    def run(argv, **_):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(instances), stderr="")
+
+    saved_env = {k: os.environ.get(k) for k in _ROOT_VARS}
+    saved_sub = vs.subprocess
+    try:
+        for k in _ROOT_VARS:
+            os.environ.pop(k, None)
+        os.environ["ProgramFiles"], os.environ["ProgramFiles(x86)"] = str(pf), str(pf86)
+        vs.subprocess = types.SimpleNamespace(run=run)
+        yield calls
+    finally:
+        vs.subprocess = saved_sub
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+# ---------------------------------------------------------------------------
+# Finding Visual Studio
+
+def test_every_vswhere_query_asks_for_every_product(base: Path) -> None:
+    with _machine(base, []) as calls:
+        vs.query_instances(requires_cpp=True)
+        vs.query_instances(requires_cpp=False)
+    for argv in calls:
+        i = argv.index("-products")
+        assert argv[i + 1] == "*", argv
+    assert calls[0][calls[0].index("-requires") + 1:] == [*vs.CPP_TOOLS_COMPONENTS, "-requiresAny"], calls[0]
+    assert "-requires" not in calls[1], "listing shows instances without C++ too, with no toolsets"
+
+
+def test_a_build_tools_only_install_is_found(base: Path) -> None:
+    bt = _install(base / "Program Files (x86)" / "Microsoft Visual Studio" / "2022" / "BuildTools")
+    found = [_instance(bt, product="BuildTools", version="17.14.36518.9", display="Visual Studio Build Tools 2022")]
+    with _machine(base, found):
+        assert vs.find_vsdevcmd() == bt / "Common7" / "Tools" / "VsDevCmd.bat"
+        assert vs.find_vsdevcmd("14.44") == bt / "Common7" / "Tools" / "VsDevCmd.bat"
+        assert vs.find_vsdevcmd("14.51") is None, "a pinned toolset no instance has"
+
+
+def test_the_newest_of_an_ide_and_build_tools_is_the_latest(base: Path) -> None:
+    ide = _install(base / "Program Files" / "Microsoft Visual Studio" / "18" / "Community", ("14.51.36231",))
+    bt = _install(base / "Program Files (x86)" / "Microsoft Visual Studio" / "2022" / "BuildTools", ("14.44.35207",))
+    found = [
+        _instance(bt, product="BuildTools", version="17.14.36518.9", display="Visual Studio Build Tools 2022"),
+        _instance(ide, product="Community", version="18.0.11205.157", display="Visual Studio Community 2026"),
+    ]
+    assert vs.latest_instance(found) == ide
+    assert vs.instance_with_toolset(found, "14.44") == bt, "a pinned toolset finds the instance that has it"
+    assert vs.instance_with_toolset(found, "14.51") == ide
+
+
+def test_a_release_is_preferred_over_a_newer_prerelease(base: Path) -> None:
+    rel = _install(base / "Program Files" / "Microsoft Visual Studio" / "2022" / "Community", ("14.44.35207",))
+    pre = _install(base / "Program Files" / "Microsoft Visual Studio" / "18" / "Insiders", ("14.51.36231", "14.44.35207"))
+    release = _instance(rel, product="Community", version="17.14.36518.9", display="Visual Studio Community 2022")
+    preview = _instance(pre, product="Community", version="18.1.11312.151", display="Visual Studio Community 2026 Insiders",
+                        prerelease=True)
+    assert vs.latest_instance([preview, release]) == rel
+    assert vs.latest_instance([preview]) == pre, "a prerelease alone is still found"
+    assert vs.instance_with_toolset([preview, release], "14.44") == rel, "both have it, and the release wins"
+    assert vs.instance_with_toolset([preview, release], "14.51") == pre, "only the prerelease has it"
+    assert vs.latest_instance([dict(release, isComplete=False)]) is None, "an incomplete install is not used"
+
+
+def test_without_vswhere_the_fallback_finds_build_tools_under_program_files_x86(base: Path) -> None:
+    bt = _install(base / "Program Files (x86)" / "Microsoft Visual Studio" / "2022" / "BuildTools")
+    with _machine(base, None) as calls:
+        assert vs.find_vsdevcmd() == bt / "Common7" / "Tools" / "VsDevCmd.bat"
+        candidates = vs.fallback_vsdevcmd_candidates()
+    assert calls == [], "no vswhere, no call"
+    roots = {c.parents[5] for c in candidates}
+    assert roots == {base / "Program Files", base / "Program Files (x86)"}, roots
+    assert {c.parents[2].name for c in candidates} == {"Enterprise", "Professional", "Community", "BuildTools"}
+    assert {c.parents[3].name for c in candidates} == {"18", "2022"}
+
+
+def test_the_fallback_guesses_no_root_the_environment_does_not_name(base: Path) -> None:
+    with _machine(base, None):
+        for k in _ROOT_VARS:
+            os.environ.pop(k, None)
+        assert vs.fallback_vsdevcmd_candidates() == []
+        assert vs.vswhere_path() is None
+
+
+# ---------------------------------------------------------------------------
+# The Windows SDK in the developer environment
+
+def _kits(base: Path) -> tuple[Path, Path]:
+    """A Windows Kits 10 tree with SDK 10.0.26100.0's um\\x64 and ucrt\\x64, and the .NET SDK's um\\x64 without kernel32.lib."""
+    kits = base / "Windows Kits" / "10"
+    um = kits / "Lib" / "10.0.26100.0" / "um" / "x64"
+    um.mkdir(parents=True)
+    (um / "kernel32.lib").write_bytes(b"")
+    (kits / "Lib" / "10.0.26100.0" / "ucrt" / "x64").mkdir(parents=True)
+    (base / "Windows Kits" / "NETFXSDK" / "4.8" / "lib" / "um" / "x64").mkdir(parents=True)
+    return kits, um
+
+
+def _dump(base: Path, *, sdk: bool) -> str:
+    """`set` after VsDevCmd.bat -arch=x64, as captured with and without the Windows SDK, trimmed to the variables that matter."""
+    vc = base / "BuildTools" / "VC" / "Tools" / "MSVC" / "14.44.35207"
+    kits = base / "Windows Kits" / "10"
+    lib = [f"{vc}\\lib\\x64", f"{base}\\Windows Kits\\NETFXSDK\\4.8\\lib\\um\\x64", f"{kits}\\lib\\10.0.26100.0\\ucrt\\x64"]
+    lines = [
+        "ALLUSERSPROFILE=C:\\ProgramData",
+        f"ExtensionSdkDir={base}\\Microsoft SDKs\\Windows Kits\\10\\ExtensionSDKs",
+        "Framework40Version=v4.0",
+        f"UniversalCRTSdkDir={kits}\\",
+        "UCRTVersion=10.0.26100.0",
+        f"VCToolsInstallDir={vc}\\",
+        "VSCMD_ARG_TGT_ARCH=x64",
+        "VSCMD_VER=17.14.13",
+    ]
+    if sdk:
+        # vsdevcmd joins WindowsSdkDir, which ends in a separator, with another, so the um entry carries doubled ones.
+        lib.append(f"{kits}\\\\lib\\10.0.26100.0\\\\um\\x64")
+        lines += [f"WindowsSdkDir={kits}\\", "WindowsSDKLibVersion=10.0.26100.0\\", "WindowsSDKVersion=10.0.26100.0\\"]
+    else:
+        lines += ["WindowsSDKVersion=\\"]
+    lines.append("LIB=" + ";".join(lib) + ";")
+    return "\n".join(sorted(lines)) + "\n"
+
+
+def _native(dump: str) -> str:
+    """`dump` with this OS's separator, so its paths name the temporary tree off Windows too."""
+    return dump.replace("\\", os.sep)
+
+
+def _parse(dump: str) -> dict[str, str]:
+    return dict(line.partition("=")[::2] for line in _native(dump).splitlines())
+
+
+def test_a_dump_with_the_sdk_has_it(base: Path) -> None:
+    _kits(base)
+    env = _parse(_dump(base, sdk=True))
+    assert vs.windows_sdk_lib_dir(env, "x64") is not None
+    assert vs.windows_sdk_lib_dir(env, "amd64") is not None, "vcvars' other spelling of x64"
+    assert vs.windows_sdk_lib_dir(env, "arm64") is None, "no arm64 libraries in this tree"
+    assert vs.windows_sdk_lib_dir({k.upper(): v for k, v in env.items()}, "x64") is not None, "names match without case"
+
+
+def test_a_dump_without_the_sdk_has_none(base: Path) -> None:
+    _kits(base)
+    env = _parse(_dump(base, sdk=False))
+    assert vs.windows_sdk_lib_dir(env, "x64") is None, "the .NET SDK's um\\x64 holds no kernel32.lib"
+    with_dir = _parse(_dump(base, sdk=True))
+    with_dir.pop("WindowsSdkDir")
+    assert vs.windows_sdk_lib_dir(with_dir, "x64") is None, "WindowsSdkDir must be set too"
+
+
+def _fake_vsdevcmd(base: Path, answers: list[str | None]) -> tuple[Callable, list[dict | None]]:
+    """A subprocess.run giving each `set` dump of `answers` in turn, None as a failed vsdevcmd; records each call's env."""
+    envs: list[dict | None] = []
+
+    def run(cmd, **kw):
+        envs.append(kw.get("env"))
+        answer = answers[len(envs) - 1]
+        if answer is None:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=_native(answer), stderr="")
+
+    return run, envs
+
+
+@contextlib.contextmanager
+def _vsdevcmd_answering(base: Path, answers: list[str | None]) -> Iterator[list[dict | None]]:
+    run, envs = _fake_vsdevcmd(base, answers)
+    saved_sub, saved_debug = vs.subprocess, os.environ.pop("VSCMD_DEBUG", None)
+    vs.subprocess = types.SimpleNamespace(run=run)
+    try:
+        yield envs
+    finally:
+        vs.subprocess = saved_sub
+        if saved_debug is not None:
+            os.environ["VSCMD_DEBUG"] = saved_debug
+
+
+def test_an_environment_with_the_sdk_is_used_as_it_is(base: Path) -> None:
+    _kits(base)
+    with _vsdevcmd_answering(base, [_dump(base, sdk=True)]) as envs:
+        env = vs.load_developer_env(base / "VsDevCmd.bat", "-arch=x64", "x64")
+    assert env is not None and len(envs) == 1 and envs[0] is None, "one quiet call, in the ambient environment"
+
+
+def test_an_environment_without_the_sdk_is_retried_once_in_debug_mode(base: Path) -> None:
+    _kits(base)
+    debug_dump = _dump(base, sdk=True) + "VSCMD_DEBUG=3\n"
+    with _vsdevcmd_answering(base, [_dump(base, sdk=False), debug_dump]) as envs:
+        env = vs.load_developer_env(base / "VsDevCmd.bat", "-arch=x64", "x64")
+    assert len(envs) == 2 and envs[1] is not None and envs[1]["VSCMD_DEBUG"] == "3", envs
+    assert env is not None and vs.windows_sdk_lib_dir(env, "x64") is not None
+    assert "VSCMD_DEBUG" not in env, "the retry's switch does not leak into the builds"
+
+
+def test_an_environment_without_the_sdk_either_way_fails_clearly(base: Path) -> None:
+    _kits(base)
+    with _vsdevcmd_answering(base, [_dump(base, sdk=False), _dump(base, sdk=False)]) as envs:
+        try:
+            vs.load_developer_env(base / "VsDevCmd.bat", "-arch=x64", "x64")
+        except vs.MsvcEnvError as e:
+            message = str(e)
+        else:
+            raise AssertionError("no error raised")
+    assert len(envs) == 2, envs
+    assert "no Windows SDK" in message and "kernel32.lib" in message and "Windows SDK" in message.splitlines()[-1], message
+
+
+def test_a_failing_vsdevcmd_is_not_retried(base: Path) -> None:
+    with _vsdevcmd_answering(base, [None]) as envs:
+        assert vs.load_developer_env(base / "VsDevCmd.bat", "-arch=x64", "x64") is None
+    assert len(envs) == 1
+
+
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    tests = [v for k, v in globals().items() if k.startswith("test_")]
+    failures = 0
+    for t in tests:
+        with tempfile.TemporaryDirectory(prefix="msvc-env-self-test-") as tmp:
+            try:
+                t(Path(tmp).resolve())
+                if VERBOSE:
+                    print(f"ok   {t.__name__}")
+            except Exception as e:  # noqa: BLE001 — a self-test reports every failure rather than stopping at the first
+                failures += 1
+                print(f"FAIL {t.__name__}: {type(e).__name__}: {e}" + (f"\n{traceback.format_exc()}" if VERBOSE else ""))
+    print(f"msvc-env-self-test: {len(tests) - failures} of {len(tests)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

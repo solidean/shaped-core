@@ -776,7 +776,10 @@ private:
         // Reverse cross-queue sync vs a pending readback: one Wait per download timeline this window's copies owe.
         // The acyclicity guard in candidate_for covers it as it covers the token above.
         for (auto const& w : _open_download_waits)
+        {
+            sg::impl::before_forward_wait(w.group->forward_waits, w.value);
             _sys._copy_queue->Wait(w.group->fence.Get(), w.value);
+        }
 
         ID3D12CommandList* lists[] = {_list.Get()};
         _sys._copy_queue->ExecuteCommandLists(1, lists);
@@ -798,6 +801,7 @@ private:
             HRESULT const hcf = _sys._copy_queue->Signal(f.group->fence.Get(), f.value);
             CC_ASSERT(SUCCEEDED(hcf), "ID3D12CommandQueue::Signal (completion) failed");
             f.group->last_signaled = f.value;
+            sg::impl::note_signal_submitted(f.group->forward_waits, f.value);
         }
 
         _sys._scheduler.on_window_submitted(_window_async_bytes, _window_stream_bytes);

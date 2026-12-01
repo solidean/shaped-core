@@ -10,8 +10,8 @@
 #include <clean-core/string/print.hh>
 #include <clean-core/string/string_view.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
-#include <shaped-graphics/backends/vulkan/vulkan_forward_waits.hh>
 #include <shaped-graphics/context/gpu_selector.hh>
+#include <shaped-graphics/context/impl/forward_waits.hh>
 #include <shaped-graphics/context/native_debug_info.hh>
 
 
@@ -692,7 +692,7 @@ cc::vector<adapter_info> enumerate_vulkan_adapters()
     auto out = cc::vector<adapter_info>();
     auto const created = [&]
     {
-        device_driver_barrier const barrier; // see vulkan_forward_waits.hh
+        sg::impl::device_driver_barrier const barrier; // see context/impl/forward_waits.hh
         return vkCreateInstance(&instance_info, nullptr, &instance);
     }();
     if (created != VK_SUCCESS)
@@ -815,7 +815,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     VkInstance instance = VK_NULL_HANDLE;
     auto const instance_created = [&]
     {
-        device_driver_barrier const barrier; // see vulkan_forward_waits.hh
+        sg::impl::device_driver_barrier const barrier; // see context/impl/forward_waits.hh
         return config.create_instance ? config.create_instance(instance_info, instance)
                                       : vkCreateInstance(&instance_info, nullptr, &instance);
     }();
@@ -882,7 +882,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
             vkDestroySemaphore(device, epoch_timeline, nullptr);
         if (device != VK_NULL_HANDLE)
         {
-            backend::vulkan::device_driver_barrier const barrier;
+            sg::impl::device_driver_barrier const barrier;
             vkDestroyDevice(device, nullptr);
         }
         destroy_debug_messenger(instance, messenger);
@@ -1350,7 +1350,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
 
     auto const created = [&]
     {
-        backend::vulkan::device_driver_barrier const barrier; // see vulkan_forward_waits.hh
+        sg::impl::device_driver_barrier const barrier; // see context/impl/forward_waits.hh
         if (config.create_device)
             return config.create_device(best_device, device_info, device);
         return vkCreateDevice(best_device, &device_info, nullptr, &device);

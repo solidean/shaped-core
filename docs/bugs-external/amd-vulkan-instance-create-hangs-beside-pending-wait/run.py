@@ -9,10 +9,11 @@ Standalone: no shaped-core imports, no dev.py.
 It builds repro.cc with clang-cl against the Vulkan SDK, runs the three controls, then the case that hangs.
 Windows only, since the driver is AMD's Windows one.
 
-    uv run run.py [--device N] [--vulkan-sdk <dir>]
+    uv run run.py [--device N] [--vulkan-sdk <dir>] [--cross]
 
 `--device` is the physical device in the loader's order; by default the first AMD one reporting Vulkan 1.4 or newer.
 `--vulkan-sdk` defaults to $VULKAN_SDK, then to the newest `~/tools/vulkan-sdk/<version>`.
+`--cross` runs cross-api/repro.cc's matrix instead: a wait in one API, a creation in the other, on the same adapter.
 
 **A hang leaves a process the OS cannot terminate until the next reboot**, holding its executable open.
 So every run is a fresh copy of the executable, and this script never waits on a child past its deadline.
@@ -42,6 +43,16 @@ RUNS = [
     ("the case: a wait with work behind it, and a second instance", [], True),
 ]
 
+# The cross-API matrix: the D3D12 wait against a Vulkan instance is the case, and every other run must finish.
+CROSS_RUNS = [
+    ("control: a vulkan wait alone", ["--wait", "vk", "--create", "none"], False),
+    ("control: a d3d12 wait alone", ["--wait", "dx", "--create", "none"], False),
+    ("control: a d3d12 wait with no work behind it, a vulkan instance", ["--wait", "dx", "--create", "vk-instance", "--no-work"], False),
+    ("a vulkan wait with work, a d3d12 device", ["--wait", "vk", "--create", "dx-device"], False),
+    ("a d3d12 wait with work, a vulkan device", ["--wait", "dx", "--create", "vk-device"], False),
+    ("the case: a d3d12 wait with work, a vulkan instance", ["--wait", "dx", "--create", "vk-instance"], True),
+]
+
 
 def find_vulkan(given: str | None) -> Path | None:
     candidates = [given, os.environ.get("VULKAN_SDK")]
@@ -54,13 +65,13 @@ def find_vulkan(given: str | None) -> Path | None:
     return None
 
 
-def build(workdir: Path, sdk: Path) -> Path | None:
-    exe = workdir / "repro.exe"
+def build(workdir: Path, sdk: Path, source: Path, name: str) -> Path | None:
+    exe = workdir / f"{name}.exe"
     if not shutil.which("clang-cl"):
         print("no clang-cl on PATH", file=sys.stderr)
         return None
-    cmd = ["clang-cl", "/O2", "/std:c++20", "/EHsc", "/MD", "/nologo", f"/I{sdk / 'Include'}", str(HERE / "repro.cc"),
-           f"/Fe:{exe}", f"/Fo:{workdir / 'repro.obj'}", "/link", str(sdk / "Lib" / "vulkan-1.lib")]
+    cmd = ["clang-cl", "/O2", "/std:c++20", "/EHsc", "/MD", "/nologo", f"/I{sdk / 'Include'}", str(source),
+           f"/Fe:{exe}", f"/Fo:{workdir / (name + '.obj')}", "/link", str(sdk / "Lib" / "vulkan-1.lib")]
     out = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir)
     if out.returncode != 0 or not exe.is_file():
         print(out.stdout)
@@ -103,6 +114,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", type=int)
     parser.add_argument("--vulkan-sdk")
+    parser.add_argument("--cross", action="store_true")
     options = parser.parse_args()
     if sys.platform != "win32":
         print("the affected driver is AMD's Windows one")
@@ -114,16 +126,17 @@ def main() -> int:
     # one stable directory rather than a fresh temporary one, so reruns leave no litter
     workdir = Path(tempfile.gettempdir()) / "amd-vulkan-instance-create-repro"
     workdir.mkdir(exist_ok=True)
-    exe = build(workdir, sdk)
-    if exe is None:
+    listing = build(workdir, sdk, HERE / "repro.cc", "repro")
+    exe = build(workdir, sdk, HERE / "cross-api" / "repro.cc", "cross") if options.cross else listing
+    if listing is None or exe is None:
         return 2
-    device = options.device if options.device is not None else pick_device(exe)
+    device = options.device if options.device is not None else pick_device(listing)
     if device is None:
         print("no AMD device reporting Vulkan 1.4; pass --device N")
         return 2
 
     results = {}
-    for label, args, is_case in RUNS:
+    for label, args, is_case in CROSS_RUNS if options.cross else RUNS:
         print(f"{label}:")
         results[label] = (run(exe, ["--device", str(device), *args], deadline_s=25), is_case)
         if not is_case and results[label][0] != "ok":
@@ -132,7 +145,8 @@ def main() -> int:
 
     case = next(result for result, is_case in results.values() if is_case)
     if case == "hung":
-        print("REPRODUCED: vkCreateInstance deadlocks against a pending wait-before-signal with work behind it")
+        print("REPRODUCED: vkCreateInstance deadlocks against a pending wait-before-signal with work behind it"
+              + (", a D3D12 queue's included" if options.cross else ""))
         return 1
     if case == "ok":
         print("not reproduced: the second instance was created beside the pending wait")

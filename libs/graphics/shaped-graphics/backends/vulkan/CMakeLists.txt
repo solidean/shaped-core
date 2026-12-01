@@ -12,7 +12,6 @@ add_library(shaped-graphics-vulkan
     src/shaped-graphics/backends/vulkan/vulkan_descriptor_heap.cc
     src/shaped-graphics/backends/vulkan/vulkan_epoch.cc
     src/shaped-graphics/backends/vulkan/vulkan_completion_group.cc
-    src/shaped-graphics/backends/vulkan/vulkan_forward_waits.cc
     src/shaped-graphics/backends/vulkan/vulkan_query.cc
     src/shaped-graphics/backends/vulkan/vulkan_driver_statistics.cc
     src/shaped-graphics/backends/vulkan/vulkan_command_list.queries.cc
@@ -59,7 +58,6 @@ target_sources(shaped-graphics-vulkan
     src/shaped-graphics/backends/vulkan/vulkan_descriptor_functions.hh
     src/shaped-graphics/backends/vulkan/vulkan_descriptor_heap.hh
     src/shaped-graphics/backends/vulkan/vulkan_epoch.hh
-    src/shaped-graphics/backends/vulkan/vulkan_forward_waits.hh
     src/shaped-graphics/backends/vulkan/vulkan_command_list.hh
     src/shaped-graphics/backends/vulkan/vulkan_barrier.hh
     src/shaped-graphics/backends/vulkan/vulkan_binding_group_layout.hh

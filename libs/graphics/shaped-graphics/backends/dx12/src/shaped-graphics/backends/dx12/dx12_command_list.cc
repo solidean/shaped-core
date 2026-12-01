@@ -1027,13 +1027,19 @@ sg::submission_token dx12_context::submit_dx12_command_list(std::unique_ptr<dx12
             // resource's upload timeline before executing, so the copy is visible.
             // One Wait per timeline: over-waiting on a higher value is safe.
             for (auto const& w : cmd->_required_copy_waits)
+            {
+                sg::impl::before_forward_wait(w.group->forward_waits, w.value);
                 _queue->Wait(w.group->fence.Get(), w.value);
+            }
 
             // Symmetric reverse sync: if this list WRITES a resource an async readback is still reading, wait on that
             // resource's download timeline first.
             // The write then never overwrites bytes the read consumes.
             for (auto const& w : cmd->_required_download_waits)
+            {
+                sg::impl::before_forward_wait(w.group->forward_waits, w.value);
                 _queue->Wait(w.group->fence.Get(), w.value);
+            }
 
             // The pre-list first, so its entry transitions have run before anything the list itself recorded.
             //

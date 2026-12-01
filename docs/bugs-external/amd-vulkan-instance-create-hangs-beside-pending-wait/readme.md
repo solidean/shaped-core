@@ -1,6 +1,6 @@
 # AMD Vulkan: vkCreateInstance deadlocks against a pending wait-before-signal with work behind it
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in shaped-graphics; measured on 2026-12-01.
+**Status:** open, reproduced standalone with Vulkan and D3D12 waits, not yet filed upstream, worked around in shaped-graphics; measured on 2026-12-01.
 **Affects:** an AMD Radeon iGPU (RDNA 2), AMD's proprietary Vulkan driver 2.0.353 (2026.04.17), Windows 11.
 **Found by:** `sg vulkan - a device create waits for a stream a submitted list is waiting on`, the first time a run was moved onto the iGPU with `SC_GPU`.
 
@@ -40,6 +40,25 @@ So the bug needs exactly two things:
 
 The validation layer, a host thread blocked in `vkWaitSemaphores`, and the wait sitting on a transfer-only queue were tried without work behind the wait, and change nothing there.
 
+## It crosses from D3D12 to Vulkan
+
+[cross-api/repro.cc](cross-api/repro.cc) puts the wait in one API and the creation in the other, on the same adapter, matched by LUID.
+The D3D12 wait is `ID3D12CommandQueue::Wait` on a fence, with one `CopyBufferRegion` behind it, released by a second queue's `Signal`.
+
+| wait in | with work | the other thread creates | result |
+|---|---|---|---|
+| Vulkan | no | a D3D12 device | ok |
+| D3D12 | no | a Vulkan instance | ok |
+| D3D12 | no | a Vulkan device | ok |
+| Vulkan | yes | a D3D12 device | ok |
+| D3D12 | yes | a Vulkan device | ok |
+| D3D12 | yes, on the Intel Arc B580 | a Vulkan instance | ok |
+| **D3D12** | **yes** | **a Vulkan instance** | **HUNG**: no instance, and the D3D12 `Signal` never returns |
+
+So the D3D12 wait counts exactly as a Vulkan one does, and only `vkCreateInstance` is the call that hangs.
+D3D12 device creation beside either wait is fine, which matches NVIDIA's entry, where `D3D12CreateDevice` waited for nothing either.
+A D3D12 device beside a D3D12 wait cannot be posed in one process, since a D3D12 device is a per-adapter singleton.
+
 ## Why it is not our bug
 
 `repro.cc` uses nothing beyond the Vulkan loader, and every step is legal Vulkan.
@@ -51,6 +70,7 @@ The same program on Intel's driver, and on this driver with the signal submitted
     uv run run.py [--device N] [--vulkan-sdk <dir>]
 
 It builds `repro.cc` with clang-cl into one stable directory under the temp folder, runs the three controls, then the case.
+`--cross` runs the cross-API table above instead, with the D3D12 wait against a Vulkan instance as its case.
 `--device` is the physical device in the loader's order; by default the first AMD one reporting Vulkan 1.4 or newer.
 On the machine above that is the iGPU under its current driver, rather than the RX 580's older driver, which lists the iGPU a second time.
 It exits 1 when the case hangs and every control finishes, and 0 when the case finishes.
@@ -58,16 +78,18 @@ It exits 1 when the case hangs and every control finishes, and 0 when the case f
 
 ## What we do about it
 
-**sg's vulkan backend creates its instances inside its `device_driver_barrier`**, which already kept device creation and teardown clear of NVIDIA's deadlock.
-The barrier holds new wait-before-signal back and waits until every queued one is matched by a submitted signal, which is the state the table shows safe.
-[vulkan_forward_waits.hh](../../../libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_forward_waits.hh) explains it.
-`create_vulkan_context` and `enumerate_vulkan_adapters` take it around their instance creation.
-The barrier applies on every vendor, since no vendor is known before an instance exists, and it costs nothing while no wait is pending.
-The test that found it runs again on the iGPU, and passes.
+**sg keeps its instance creation inside its `device_driver_barrier`, and the barrier counts both backends' waits.**
+[context/impl/forward_waits.hh](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/impl/forward_waits.hh) explains it.
+It already kept vulkan's device creation and teardown clear of NVIDIA's deadlock, and moved from the vulkan backend into sg's core for this one.
+Each completion timeline, dx12's and vulkan's alike, records the waits queued on it ahead of their signals and the signals once queued.
+The barrier holds new such waits back and waits until every queued one is matched, which is the state both tables show safe.
+`create_vulkan_context` and `enumerate_vulkan_adapters` take it around their instance creation, on every vendor, since no vendor is known before an instance exists.
+It costs nothing while no wait is pending.
+Two tests hold it: `sg vulkan - a device create waits for a stream a submitted list is waiting on`, and `sg - a vulkan context created beside a dx12 list waiting on a stream waits for the stream`.
+Both hung on the iGPU before the change, and pass on it after.
 
-What it does not cover: a process's own `vkCreateInstance` outside sg beside sg's pending waits, and the cross-API cases.
-A D3D12 device created beside the pending wait, and an instance created beside a D3D12 queue's wait, were not measured.
-Neither was the RX 580 under its older driver.
+What it does not cover: a `vkCreateInstance` of a process's own beside sg's pending waits, and sg's waits beside another library's.
+The RX 580 under its older driver was not measured.
 
 ## Draft upstream report
 
@@ -78,6 +100,7 @@ Not posted.
 > **System:** AMD Radeon iGPU (RDNA 2), Vulkan driver 2.0.353 (Adrenalin 2026.04.17), Windows 11 (10.0.26300).
 >
 > **Problem:** device A queues a `vkQueueSubmit` that waits on a timeline semaphore value not yet signalled, with one command buffer.
+> A D3D12 queue's `Wait` on an unsignalled fence, with a command list behind it, does the same.
 > Another thread then calls `vkCreateInstance`, which never returns, inside a `D3DKMTEscape` under `amdvlk64.dll`.
 > The `vkQueueSubmit` that would signal the value, from a second queue of device A, never returns either, so the process deadlocks and cannot be terminated.
 > Without the command buffer, or with the signal submitted before the instance is created, everything finishes in milliseconds.

@@ -4,6 +4,7 @@
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/backends/dx12/dx12_common.hh>
 #include <shaped-graphics/backends/dx12/fwd.hh>
+#include <shaped-graphics/context/impl/forward_waits.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/transfer/impl/upload_contexts.hh>
 
@@ -42,6 +43,9 @@ struct sg::backend::dx12::dx12_completion_group
     /// Exact rather than conservative: a list needs a handle to touch the resource, so once the last one is gone no
     /// new reader can appear, and every reader there is has stamped this already.
     std::atomic<u64> awaited_value = 0;
+
+    /// Which of this timeline's values are waited on before their signal is queued; see context/impl/forward_waits.hh.
+    sg::impl::forward_wait_state forward_waits;
 
     /// The context of each pending async upload on this timeline, which the resource releases with its last handle
     /// where no list waits on the upload; see sg::impl::upload_contexts.

@@ -11,14 +11,14 @@
 #include <clean-core/thread/thread.hh>
 #include <nexus/async-test.hh>
 #include <shaped-graphics/all.hh>
-#include <shaped-graphics/backends/vulkan/vulkan_forward_waits.hh>
+#include <shaped-graphics/context/impl/forward_waits.hh>
 #include <shaped-graphics/transfer/stream_source.hh>
 
 #include <atomic>
 
 using namespace cc::primitive_defines;
 
-// device_driver_barrier keeps vkCreateDevice clear of queued wait-before-signal — see vulkan_forward_waits.hh.
+// device_driver_barrier keeps vkCreateDevice clear of queued wait-before-signal — see context/impl/forward_waits.hh.
 // A stream fed by caller code is the one signal the barrier cannot hurry, so it waits for the source.
 
 namespace
@@ -92,7 +92,7 @@ ASYNC_TEST("sg vulkan - a device create waits for a stream a submitted list is w
         auto cmd = ctx->create_command_list();
         auto const readback = cmd->download.bytes_from_buffer(buf, 0, 256);
         ctx->submit_command_list(cc::move(cmd));
-        REQUIRE(sg::backend::vulkan::pending_forward_wait_timelines() > 0);
+        REQUIRE(sg::impl::pending_forward_wait_timelines() > 0);
 
         auto created = std::atomic<bool>(false);
         auto finished = std::atomic<bool>(false);
@@ -105,7 +105,7 @@ ASYNC_TEST("sg vulkan - a device create waits for a stream a submitted list is w
             });
 
         // Waits for the creating thread to reach its barrier, which it cannot leave while the source withholds its bytes.
-        while (sg::backend::vulkan::device_driver_barriers_up() == 0 && !finished.load(std::memory_order_acquire))
+        while (sg::impl::device_driver_barriers_up() == 0 && !finished.load(std::memory_order_acquire))
             cc::this_thread_yield();
         CHECK(!finished.load(std::memory_order_acquire));
 

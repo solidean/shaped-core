@@ -85,7 +85,7 @@ Since it runs in every backend's sweep, the `--thorough`-only vulkan never-block
 ## The workaround in shaped-core
 
 It follows the rule NVIDIA gives for wait-before-signal elsewhere (below): nothing may delay a signaller.
-[vulkan_forward_waits.hh](../../../libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_forward_waits.hh) holds it, in the Vulkan backend.
+[context/impl/forward_waits.hh](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/impl/forward_waits.hh) holds it, in the Vulkan backend.
 
 - Every completion timeline records the highest value any submission waits on and the highest value whose signal has been submitted.
   A timeline where the first is ahead has a pending wait-before-signal, and a process-wide count keeps how many do.

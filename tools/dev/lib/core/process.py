@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import console, fail_fast, profile, stall_report, ui
+from . import console, fail_fast, profile, stall_report, ui, visual_studio
 from .layout import DRIVER_ROOT
 from .logs import capture_line, step_log_paths
 from .models import Preset, StepResult
@@ -49,45 +49,6 @@ def configure_mirroring(*, mirror_test_output: bool = False) -> None:
 # MSVC environment setup (Windows only)
 # ---------------------------------------------------------------------------
 
-def _find_vsdevcmd(toolset: str | None = None) -> str | None:
-    """Locate VsDevCmd.bat via vswhere or well-known paths.
-
-    With `toolset` set — a bare version like "14.51", not a path — pick the instance whose VC\\Tools\\MSVC actually has that toolset, prerelease included.
-    Without one, use the latest instance, then fall back to the known VS 2022 install paths.
-    """
-    if toolset is not None and not ("/" in toolset or "\\" in toolset):
-        # Function-local: keeps msvc env setup off core's import path (toolchain sits above core).
-        from ..toolchain.toolset import find_msvc_instance
-
-        inst = find_msvc_instance(toolset)
-        if inst is None:
-            return None
-        candidate = inst / "Common7" / "Tools" / "VsDevCmd.bat"
-        return str(candidate) if candidate.is_file() else None
-
-    vswhere = (
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-        / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
-    )
-    if vswhere.is_file():
-        result = subprocess.run(
-            [str(vswhere), "-latest", "-property", "installationPath"],
-            capture_output=True, text=True, errors="replace",  # vswhere writes in the console's code page
-        )
-        if result.returncode == 0:
-            candidate = Path(result.stdout.strip()) / "Common7" / "Tools" / "VsDevCmd.bat"
-            if candidate.is_file():
-                return str(candidate)
-
-    for edition in ("Community", "Professional", "Enterprise"):
-        candidate = Path(
-            rf"C:\Program Files\Microsoft Visual Studio\2022\{edition}\Common7\Tools\VsDevCmd.bat"
-        )
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def msvc_env(toolset: str | None = None, arch: str = "x64") -> dict[str, str] | None:
     """Return an environment dict with MSVC tools on PATH, or None if not needed.
 
@@ -96,6 +57,7 @@ def msvc_env(toolset: str | None = None, arch: str = "x64") -> dict[str, str] | 
     With one pinned, the ambient cl is ignored: the matching Visual Studio instance is located and `-vcvars_ver=<toolset>` selects that exact toolset.
     A path-valued toolset never reaches here — it is the clang/gcc compiler-override path's.
     `arch` selects the vcvars target architecture, so an arm64 preset gets the arm64 toolchain.
+    Raises visual_studio.MsvcEnvError when the environment comes without a Windows SDK, rather than leaving configure to fail on kernel32.lib.
     """
     if platform.system() != "Windows":
         return None
@@ -108,25 +70,14 @@ def msvc_env(toolset: str | None = None, arch: str = "x64") -> dict[str, str] | 
         except FileNotFoundError:
             pass
 
-    vsdevcmd = _find_vsdevcmd(toolset)
+    pinned = toolset if toolset and not ("/" in toolset or "\\" in toolset) else None
+    vsdevcmd = visual_studio.find_vsdevcmd(pinned)
     if vsdevcmd is None:
         ui.write_line(console.yellow("WARNING: Could not find VsDevCmd.bat. MSVC builds may fail."))
         return None
 
-    vcvars_ver = f" -vcvars_ver={toolset}" if toolset and not ("/" in toolset or "\\" in toolset) else ""
-    result = subprocess.run(
-        f'cmd /c "call \"{vsdevcmd}\" -arch={arch}{vcvars_ver} >nul 2>&1 && set"',
-        capture_output=True, text=True, errors="replace", shell=True,  # `set` writes in the console's code page
-    )
-    if result.returncode != 0:
-        return None
-
-    env: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        if "=" in line:
-            k, _, v = line.partition("=")
-            env[k] = v
-    return env
+    vcvars_ver = f" -vcvars_ver={pinned}" if pinned else ""
+    return visual_studio.load_developer_env(vsdevcmd, f"-arch={arch}{vcvars_ver}", arch)
 
 
 # ---------------------------------------------------------------------------

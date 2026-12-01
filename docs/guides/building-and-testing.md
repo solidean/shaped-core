@@ -726,7 +726,9 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
 7. It pushes the submodules first, so every pointer names a commit its remote has, then this repository.
    Before that push it checks every submodule pointer the new commits record, merges included, and refuses one no remote branch of its submodule holds:
    pushed, it would break every pull and clone that recurses into submodules, for everyone.
-   A rejected push means `origin/<branch>` moved during the gate, so it merges again and reruns the static gates on top of what came in; three rounds, then it stops and says the branch is busy.
+   A push refused as no fast-forward means `origin/<branch>` moved during the gate, so it merges again and reruns the static gates on top of what came in.
+   Three such rounds, and it stops and says the branch is busy.
+   Any other refusal — a protected branch, a declined server hook, a missing permission, an unreachable remote — stops at once with git's own output, since no merge answers it.
    The tests do not rerun: they passed on this change, and what came in was gated by whoever pushed it.
 
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
