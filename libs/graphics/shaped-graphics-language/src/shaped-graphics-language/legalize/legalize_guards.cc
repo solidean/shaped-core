@@ -201,7 +201,7 @@ struct guarder
         return out.construct(type, lanes);
     }
 
-    /// Whether a divisor is a literal that can never fail: no zero, and no -1 under an int.
+    /// Whether a divisor is a literal that can never fail: no zero, and no -1 under an int or a short.
     [[nodiscard]] bool is_safe_divisor(flat_expr_id divisor, shape const& dividend) const
     {
         if (auto const* const wide = out.e.at(divisor).node.try_as<flat_wide_literal>())
@@ -209,7 +209,7 @@ struct guarder
         auto const* const literal = out.e.at(divisor).node.try_as<flat_int_literal>();
         if (literal == nullptr || literal->value == 0)
             return false;
-        return literal->is_unsigned || literal->value != -1 || dividend.element != "int";
+        return literal->is_unsigned || literal->value != -1 || (dividend.element != "int" && dividend.element != "short");
     }
 
     /// A safe value a deferring guard assigns to one of the operands it bound.
@@ -269,7 +269,7 @@ struct guarder
     }
 
     /// `call`, an integer `/` or `%`, as a block that ends the invocation where its divisor is zero, or where it divides
-    /// the most negative int by -1 (EVAL-84); `id` itself where it can never fail.
+    /// the most negative int, short or long by -1 (EVAL-84); `id` itself where it can never fail.
     flat_expr_id guard_division(flat_expr_id id)
     {
         auto const x = out.e.at(id);
@@ -295,17 +295,20 @@ struct guarder
         stmts.push_back(out.let(a, dividend));
         auto const b = pinned("divisor", divisor, stmts);
 
-        // a lane fails where its divisor is zero, or where an int's is -1 and its dividend the most negative int
+        // a lane fails where its divisor is zero, or where a signed one's is -1 and its dividend its most negative value;
+        // a short's lane is read as an int (`lane_of`), so its lowest but one is an int literal
         auto const width = a_shape.width > b_shape.width ? a_shape.width : b_shape.width;
         auto bad = flat_expr_id::none;
         for (auto i = 0; i < width; ++i)
         {
             auto const b_lane = lane_of(b, b_shape, b_shape.lanes.empty() ? 0 : i);
             auto lane_bad = compare("equal", b_shape, b_lane, literal_for(b_shape, 0));
-            if (a_shape.element == "int" || a_shape.element == "long")
+            if (is_signed(a_shape))
             {
                 auto const a_lane = lane_of(a, a_shape, a_shape.lanes.empty() ? 0 : i);
-                auto const lowest_but_one = a_shape.element == "int" ? i64(-2147483647) : -i64((u64(1) << 63) - 1);
+                auto const lowest_but_one = a_shape.element == "int"   ? i64(-2147483647)
+                                          : a_shape.element == "short" ? i64(-32767)
+                                                                       : -i64((u64(1) << 63) - 1);
                 auto const overflows
                     = out.and_(compare("equal", b_shape, lane_of(b, b_shape, b_shape.lanes.empty() ? 0 : i),
                                        literal_for(b_shape, -1)),

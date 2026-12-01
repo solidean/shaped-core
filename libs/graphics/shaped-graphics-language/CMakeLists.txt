@@ -547,6 +547,7 @@ if(SC_BUILD_TESTS)
         tests/legalize/differential-test.cc
         tests/legalize/legalize-rules-test.cc
         tests/legalize/guard-test.cc
+        tests/legalize/short-long-division-guard-test.cc
         tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
         tests/legalize/selected-array-test.cc

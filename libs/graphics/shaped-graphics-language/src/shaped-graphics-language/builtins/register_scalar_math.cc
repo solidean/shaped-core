@@ -241,10 +241,10 @@ void sgl::builtins::register_scalar_math(registry& r)
         add_operator(r, "*", named("multiply"), type, type, type, multiply_int, written("*", write_narrow<2>));
         constant_rule(is_int ? product_unrepresentable : short_product_unrepresentable);
         add_operator(r, "/", named("divide"), type, type, type, divide_integers, written("/", write_narrow<3>),
-                     integer_division_undefined);
+                     is_int ? integer_division_undefined : short_division_undefined);
         constant_rule(nullptr, judged_operand::divisor);
         add_operator(r, "%", named("remainder"), type, type, type, remainder_integers, written("%", write_narrow<4>),
-                     integer_division_undefined);
+                     is_int ? integer_division_undefined : short_division_undefined);
         constant_rule(nullptr, judged_operand::divisor);
         add_operator(r, "+", named("add"), type, type, type, add_int, written("+", write_narrow<0>));
         constant_rule(is_int ? sum_unrepresentable : short_sum_unrepresentable);

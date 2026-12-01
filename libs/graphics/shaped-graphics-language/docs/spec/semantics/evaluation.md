@@ -26,6 +26,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
   An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
   A `short` sum, difference, product, negation, `abs` or left shift outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
+  Its `/` and `%` have no value where EVAL-84 says so: a zero divisor, and the most negative short divided by -1.
   So `+`, `-`, `*`, `/` and `sqrt` of halves are exactly binary16's own, and a builtin of several steps, such as `mix` or `dot`, rounds once where a GPU may round each step.
   At `.fast` and `.specials`, the levels that may contract, a GPU may skip a half's rounding and carry a float's precision instead, an operation's and a conversion's alike.
   Apple's compiler does under Metal's fast math, and Mesa and NVIDIA's vulkan driver take `(x as half) as float` for `x`.
@@ -83,7 +84,8 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   It is defined for every argument: a matrix two of whose columns are equal gives 0, and an element that is a NaN or an infinity gives what float arithmetic makes of it.
   A target rounds each of its products and sums, and the interpreter computes in f64 and rounds to float at the end, so the two agree exactly where every step is exact, as with small integers.
 * **EVAL-89** A `discard` ends the run with no result, as the status `discarded`: nothing after it runs, and nothing it would have printed or stored after it happens.
-* **EVAL-84** An integer `/` or `%` by zero, and the most negative `int` divided by `-1`, have no value: a run that reaches one has no behaviour past it ([why](why/evaluation.md#eval-84)).
+* **EVAL-84** An integer `/` or `%` by zero, and the most negative `int`, `short` or `long` divided by `-1`, have no value ([why](why/evaluation.md#eval-84)).
+  A run that reaches one has no behaviour past it.
 * **EVAL-150** A signed integer overflow has no value, as EVAL-84's operations have none ([why](why/evaluation.md#eval-150)).
   That is a sum, a difference, a product, a negation, an `abs` or a left shift of an `int`, a `short` or a `long` whose exact value its type does not hold, componentwise over their vectors.
   A left shift's exact value is `x` times 2 to the count, the count being the low bits EVAL-86 and EVAL-104 use.

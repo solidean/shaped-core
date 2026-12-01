@@ -198,6 +198,19 @@ cc::string_view impl::integer_division_undefined(cc::span<scalar const> in)
     return {};
 }
 
+cc::string_view impl::short_division_undefined(cc::span<scalar const> in)
+{
+    auto const width = in.size() / 2;
+    for (auto i = isize(0); i < width; ++i)
+    {
+        if (in[width + i].bits == 0)
+            return "an integer divided by zero";
+        if (in[i].kind == value_kind::scalar_int && in[i].as_int() == -32768 && in[width + i].as_int() == -1)
+            return "the most negative short divided by -1";
+    }
+    return {};
+}
+
 namespace
 {
 enum class arithmetic : u8

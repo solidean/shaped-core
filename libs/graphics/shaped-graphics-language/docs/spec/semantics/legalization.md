@@ -38,6 +38,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   The tree then prints nothing; it is the one way it may behave otherwise than its input, and only when the caller asked.
 * **LEGAL-65** (G1) Asked to, legalization first guards each operation that may have no value: the robustness profile `abort`, `report` or `define` (LEGAL-68).
   That is an integer `/` or `%` whose divisor is no literal that cannot fail (EVAL-84), and an array index that is no literal (EVAL-90).
+  A divisor fails where it is zero, and where it is -1 beside the most negative `int`, `short` or `long`, componentwise over their vectors.
   A binding array's own index is one, whatever element it names, a mark staying on the index: by its `N`, or where it is unbounded by CHK-491's length.
   The guard is a block in the operation's place that binds the operands, tests them, and only then runs the operation, so every later rule keeps its order and its short circuits.
   A failed test ends the invocation as an `assert` of LEGAL-64 does, and `report` first prints the operation and its operands as that `assert`'s message.
@@ -65,7 +66,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   A barrier, a derivative and a subgroup operation are never skipped, since every invocation must reach them.
   An atomic whose result a `let` binds runs only where the flag is clear, and the `let` is 0 where it is set.
 * **LEGAL-68** (G1) The profile `define` runs each guard of LEGAL-65 and LEGAL-66 without ending anything: a failed test replaces the operand by its safe value, and the operation runs on it.
-  A divisor of 1, so `x / 0` is `x`, `x % 0` is 0 and `INT_MIN / -1` is `INT_MIN`, which are WGSL's values; an index or an offset of 0.
+  A divisor of 1, so `x / 0` is `x`, `x % 0` is 0 and `INT_MIN / -1` is `INT_MIN`, which are WGSL's values, the most negative short and long alike; an index or an offset of 0.
   A maths builtin of EVAL-87 runs on the operands its deferred guard gives: `pow` on a base of 1, `asin` and `acos` on 0, `atan2` on an `x` of 1.
   `smoothstep` runs on the edges 0 and 1, and `clamp` on a `high` of `low`.
   A `for` over a range `first ..= last` whose `first` is past its `last` runs no iteration, in every form, both loops of `@unroll(n)` included.

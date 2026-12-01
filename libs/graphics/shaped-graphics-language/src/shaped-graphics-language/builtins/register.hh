@@ -91,6 +91,8 @@ void divide_integers(cc::span<check::scalar const> in, cc::vector<check::scalar>
 void remainder_integers(cc::span<check::scalar const> in, cc::vector<check::scalar>& out);
 /// A zero divisor, and the one quotient that overflows `int`: the values no target agrees on.
 [[nodiscard]] cc::string_view integer_division_undefined(cc::span<check::scalar const> in);
+/// The same of a short, whose operands arrive widened to ints (`scalar::widened`): the most negative short by -1.
+[[nodiscard]] cc::string_view short_division_undefined(cc::span<check::scalar const> in);
 
 /// What CHK-312 refuses where every operand is constant, componentwise: what WGSL refuses of an int and a uint, and the
 /// same of a long and a ulong, whose signed overflow has no value (EVAL-150).

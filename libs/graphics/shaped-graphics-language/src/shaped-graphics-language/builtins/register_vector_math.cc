@@ -455,9 +455,11 @@ void sgl::builtins::register_vector_math(registry& r)
         constant_rule(type, difference_unrepresentable, short_difference_unrepresentable);
         add_infix(r, "*", named("multiply", type), type, type, type, multiply_bits);
         constant_rule(type, product_unrepresentable, short_product_unrepresentable);
-        add_infix(r, "/", named("divide", type), type, type, type, divide_integers, integer_division_undefined);
+        // EVAL-84: the most negative short by -1 is a short's, which arrives widened
+        auto const division_undefined = type.starts_with("short") ? short_division_undefined : integer_division_undefined;
+        add_infix(r, "/", named("divide", type), type, type, type, divide_integers, division_undefined);
         r.functions.back().judged_last = judged_operand::divisor;
-        add_infix(r, "%", named("remainder", type), type, type, type, remainder_integers, integer_division_undefined);
+        add_infix(r, "%", named("remainder", type), type, type, type, remainder_integers, division_undefined);
         r.functions.back().judged_last = judged_operand::divisor;
     }
 
@@ -513,14 +515,20 @@ void sgl::builtins::register_vector_math(registry& r)
             spread_infix("/", "divide", type, element, left,
                          left ? spread_evaluate<divide_integers, true> : spread_evaluate<divide_integers, false>,
                          infix("/"));
-            r.functions.back().undefined_when = left ? spread_check<integer_division_undefined, true>
-                                                     : spread_check<integer_division_undefined, false>;
+            r.functions.back().undefined_when = type.starts_with("short")
+                                                  ? (left ? spread_check<short_division_undefined, true>
+                                                          : spread_check<short_division_undefined, false>)
+                                                  : (left ? spread_check<integer_division_undefined, true>
+                                                          : spread_check<integer_division_undefined, false>);
             r.functions.back().judged_last = judged_operand::divisor;
             spread_infix("%", "remainder", type, element, left,
                          left ? spread_evaluate<remainder_integers, true> : spread_evaluate<remainder_integers, false>,
                          infix("%"));
-            r.functions.back().undefined_when = left ? spread_check<integer_division_undefined, true>
-                                                     : spread_check<integer_division_undefined, false>;
+            r.functions.back().undefined_when = type.starts_with("short")
+                                                  ? (left ? spread_check<short_division_undefined, true>
+                                                          : spread_check<short_division_undefined, false>)
+                                                  : (left ? spread_check<integer_division_undefined, true>
+                                                          : spread_check<integer_division_undefined, false>);
             r.functions.back().judged_last = judged_operand::divisor;
         }
     }
