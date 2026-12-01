@@ -676,10 +676,10 @@ void sgl::check::impl::flattener::flatten_inclusive_for(origin from,
     auto const index = add_local(local_kind::var, name, int_type,
                                  !walk.has_value() && n != nullptr ? c.text_of(file(), n->where) : cc::string_view());
     add_stmt(from, flat_var{.local = index, .value = again(low, where)});
-    current()->bound.push_back({.where = {.kind = target_kind::local, .index = i32(id)},
-                                .local = index,
-                                .literal = walk.has_value() ? walked(walk.value(), local_ref(index, where), where)
-                                                            : flat_expr_id::none});
+    current()->bound.push_back(
+        {.where = {.kind = target_kind::local, .index = i32(id)},
+         .local = index,
+         .literal = walk.has_value() ? walked(walk.value(), local_ref(index, where), where) : flat_expr_id::none});
 
     auto const label = add_label("for");
     entry.labels[index_of(label)].is_rolled = is_rolled(id);
@@ -900,11 +900,10 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
         {
             // the last value first: `start + span * step`, in uint
             auto const magnitude_bits = u32(u64(step < 0 ? -step : step));
-            auto const moved = magnitude_bits == 1 ? again(span, where)
-                                                   : uop("*", again(span, where), ulit(magnitude_bits));
-            start = held(uop(step < 0 ? "-" : "+", entry.at(start).type == uint_type ? again(start, where)
-                                                                                      : as_uint(start),
-                             moved),
+            auto const moved
+                = magnitude_bits == 1 ? again(span, where) : uop("*", again(span, where), ulit(magnitude_bits));
+            start = held(uop(step < 0 ? "-" : "+",
+                             entry.at(start).type == uint_type ? again(start, where) : as_uint(start), moved),
                          "start");
             step = -step;
             continue;
@@ -948,14 +947,13 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
     if (is_unrolled(id) && entry.at(count).type == uint_type && constant_bits(count).has_value())
     {
         // a constant count no int holds is far past the copy limit (CHK-389)
-        unroll_reports.push_back(
-            {.kind = diagnostic_kind::unroll_too_long,
-             .file = file(),
-             .where = c.span_of(file(), where),
-             .detail = cc::format("an unrolled for writes its body at most {} times, and this walk takes {}, so it "
-                                  "is written as a loop",
-                                  k_max_unrolled, constant_bits(count).value()),
-             .site = innermost_call()});
+        unroll_reports.push_back({.kind = diagnostic_kind::unroll_too_long,
+                                  .file = file(),
+                                  .where = c.span_of(file(), where),
+                                  .detail = cc::format("an unrolled for writes its body at most {} times, and this "
+                                                       "walk takes {}, so it is written as a loop",
+                                                       k_max_unrolled, constant_bits(count).value()),
+                                  .site = innermost_call()});
         return flatten_fallen_back_for(from, id, loop, zero, count);
     }
     if (is_unrolled(id))

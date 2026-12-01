@@ -113,4 +113,5 @@ The difference of two ints is exact in `uint`, once the range is known to hold a
 `span / step + 1` is the count without forming `span + 1`, which for the whole int range does not fit a `uint`.
 A walk of step 1 needs no count at all: its range's own `for` runs `k`, which takes every value up to the largest int as `..=` does.
 In reverse its variable is `first + last - k`, so its loop is the range's, and a reverse walk of the whole int range runs every value too.
-The loop costs what it did: the test of the bounds is one compare at the loop's entry, and each iteration runs the same operations, in `uint` where it ran in `int`, SPIR-V's bitcast between the two beside them.
+The loop costs what it did: the test of the bounds is one compare at the loop's entry.
+Each iteration runs the same operations, in `uint` where it ran in `int`, SPIR-V's bitcast between the two beside them.

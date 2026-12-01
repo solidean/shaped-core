@@ -1915,8 +1915,8 @@ struct machine
             if (auto const f = eval(loop->end, end); !f.is_normal())
                 return f;
             // a walk counts its values in uint (CHK-415), every other `for` in int
-            auto const is_of = [](value const& v, value_kind kind)
-            { return v.leaves.size() == 1 && v.leaves[0].kind == kind; };
+            auto const is_of
+                = [](value const& v, value_kind kind) { return v.leaves.size() == 1 && v.leaves[0].kind == kind; };
             auto const is_uint = is_of(first, value_kind::scalar_uint) && is_of(end, value_kind::scalar_uint);
             if (!is_uint && (!is_of(first, value_kind::scalar_int) || !is_of(end, value_kind::scalar_int)))
                 return type_error("a `for` whose bounds are no int and no uint");
