@@ -322,6 +322,10 @@ def main() -> None:
     try:
         with dev.profile.span(args.command, type="invocation", extra={"argv": sys.argv[1:]}):
             commands[args.command].run(args, ctx)
+    except dev.MsvcEnvError as e:
+        # Raised wherever a command first needs the MSVC environment, which no single command owns.
+        dev.ui.shutdown()
+        ctx.die(str(e))
     finally:
         # Before atexit, so an escaping traceback is printed below the region rather than into it.
         dev.ui.shutdown()

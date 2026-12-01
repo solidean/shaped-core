@@ -17,6 +17,7 @@ from pathlib import Path
 from . import clangd, graphics, jsruntime, known_issues, network
 from .llvm_tools import find_tool, resolve_tool
 from ..core.models import Preset
+from ..core.visual_studio import MsvcEnvError
 from ..core.process import (
     default_emsdk_root,
     emsdk_env,
@@ -220,7 +221,10 @@ def _compiler_check(root: Path, preset: Preset, cxx: str | None, error: str | No
             if inst is None:
                 return ("compiler", False, f"MSVC toolset {preset.toolset} not found in any VS install")
             return ("compiler", True, f"MSVC toolset {preset.toolset}  [{inst}]")
-        env = msvc_env(preset.toolset, preset.arch)
+        try:
+            env = msvc_env(preset.toolset, preset.arch)
+        except MsvcEnvError as e:
+            return ("compiler", False, str(e))
         ok = env is not None or shutil.which("cl") is not None or shutil.which("clang-cl") is not None
         return ("compiler", ok, "MSVC env reachable" if ok else "no MSVC/clang-cl compiler found")
 
@@ -460,11 +464,15 @@ def doctor(
             if sdk is not None:
                 checks.append(sdk)
     elif platform.system() == "Windows":
-        env = msvc_env()
-        # None means either cl.exe already on PATH (fine) or not found.
-        compiler_ok = env is not None or shutil.which("cl") is not None or shutil.which("clang-cl") is not None
-        checks.append(("compiler", compiler_ok,
-                       "MSVC env reachable" if compiler_ok else "no MSVC/clang-cl compiler found"))
+        try:
+            env = msvc_env()
+        except MsvcEnvError as e:
+            checks.append(("compiler", False, str(e)))
+        else:
+            # None means either cl.exe already on PATH (fine) or not found.
+            compiler_ok = env is not None or shutil.which("cl") is not None or shutil.which("clang-cl") is not None
+            checks.append(("compiler", compiler_ok,
+                           "MSVC env reachable" if compiler_ok else "no MSVC/clang-cl compiler found"))
     else:
         cxx = shutil.which("clang++") or shutil.which("g++")
         checks.append(("compiler", cxx is not None, cxx or "no clang++/g++ on PATH"))
