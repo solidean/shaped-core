@@ -84,7 +84,8 @@ sg::backend::vulkan::device_driver_barrier::device_driver_barrier()
     auto const nothing_pending = [](tracker const& t) { return t.pending_timelines == 0; };
     if (!waits.state.wait_for(waits.changed, slow_barrier_secs, nothing_pending))
     {
-        CC_LOG_WARNING("creating or destroying a Vulkan device has waited {:g} s for pending wait-before-signal to be "
+        CC_LOG_WARNING("creating a Vulkan instance, or creating or destroying a device, has waited {:g} s for pending "
+                       "wait-before-signal to be "
                        "matched by their signals — usually a stream whose source has not delivered its last bytes, "
                        "which a submitted command list waits on",
                        slow_barrier_secs);

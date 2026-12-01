@@ -53,6 +53,8 @@ These rules bind every GPU test in the repo — sg's two tiers, and the librarie
 - **`SC_GPU` moves a whole run onto one GPU**, on dx12 and vulkan alike: `SC_GPU=amd uv run dev.py test` runs every hardware driver on the AMD one.
   `intel`, `amd` and `nvidia` match by vendor, and anything else is a case-insensitive substring of the adapter's name, as `B580`.
   A selector that matches nothing fails each context rather than falling back, so a run never reports results from a GPU it did not ask for.
+  A matching adapter below sg's floor is passed over for the next one that matches, as `amd` passes an RX 580 for a Radeon iGPU.
+  A selector that matches only such adapters fails, naming what the first one lacks.
   It narrows the hardware search only: WARP, `SC_DX12_ADAPTER`'s hiding, and an adapter chosen in code are untouched by it.
   Every context logs at info which adapter and driver it runs on, so a run's log says which GPU it reached.
 - **A test passes on any adapter.**

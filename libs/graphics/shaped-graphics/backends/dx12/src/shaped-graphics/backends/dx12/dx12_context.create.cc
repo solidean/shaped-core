@@ -43,6 +43,8 @@ struct adapter_search_result
 {
     adapter_search status = adapter_search::none;
     HRESULT device_loss_hr = S_OK;
+    /// Why the first adapter the search skipped for being below sg's floor was skipped; empty where none was.
+    cc::string refusal;
 };
 
 constexpr UINT k_microsoft_vendor_id = 0x1414;
@@ -93,16 +95,26 @@ constexpr UINT k_microsoft_vendor_id = 0x1414;
     return names.empty() ? cc::string("none") : names;
 }
 
+cc::optional<cc::string> check_shader_model(ID3D12Device* device, IDXGIAdapter1* adapter);
+
 /// The first hardware adapter that supports D3D12 and that `selector` asks for (sg::gpu_selector_matches), into `out`.
 /// The discrete GPU comes before an integrated one.
 /// WARP is skipped here, so falling back to it is always the caller's explicit choice.
+///
+/// With `check_floor`, an adapter below sg's shader model is skipped too, and the next one that matches is taken.
+/// That creates a device on each candidate, so it is for context creation alone, after the debug layer is settled.
+/// Without it nothing creates a device, which is what a probe before the first context needs.
 ///
 /// **A device-loss HRESULT stops the search rather than skipping the adapter.**
 /// Treating a reset GPU as "unsuitable" and quietly moving to the next one migrates the whole process to a
 /// different physical device, which nobody asked for and which surfaces much later as something unrelated.
 /// A reset is what `is_device_lost()` exists to report, so it is reported.
-adapter_search_result find_hardware_adapter(IDXGIFactory4* factory, ComPtr<IDXGIAdapter1>& out, cc::string_view selector)
+adapter_search_result find_hardware_adapter(IDXGIFactory4* factory,
+                                            ComPtr<IDXGIAdapter1>& out,
+                                            cc::string_view selector,
+                                            bool check_floor)
 {
+    auto refusal = cc::string();
     for (UINT i = 0; enum_adapter(factory, i, out) != DXGI_ERROR_NOT_FOUND; ++i)
     {
         DXGI_ADAPTER_DESC1 ad = {};
@@ -112,8 +124,25 @@ adapter_search_result find_hardware_adapter(IDXGIFactory4* factory, ComPtr<IDXGI
 
         // A null out-param probes D3D12 support (FL 11_0) without creating a device.
         HRESULT const hr = create_d3d12_device(out.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && !check_floor)
             return {.status = adapter_search::found};
+        if (SUCCEEDED(hr))
+        {
+            ComPtr<ID3D12Device> device;
+            auto const created = create_d3d12_device(out.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+            if (FAILED(created) && is_device_loss_hresult(created))
+            {
+                out = nullptr;
+                return {.status = adapter_search::device_lost, .device_loss_hr = created};
+            }
+            auto const below
+                = SUCCEEDED(created) ? check_shader_model(device.Get(), out.Get()) : cc::optional<cc::string>();
+            if (SUCCEEDED(created) && !below.has_value())
+                return {.status = adapter_search::found};
+            if (below.has_value() && refusal.empty())
+                refusal = below.value();
+            continue;
+        }
 
         if (is_device_loss_hresult(hr))
         {
@@ -122,7 +151,7 @@ adapter_search_result find_hardware_adapter(IDXGIFactory4* factory, ComPtr<IDXGI
         }
     }
     out = nullptr;
-    return {.status = adapter_search::none};
+    return {.status = adapter_search::none, .refusal = cc::move(refusal)};
 }
 
 /// What `SC_DX12_ADAPTER` asks of this process.
@@ -198,6 +227,11 @@ cc::string loaded_warp_identity()
 void log_adapter(sg::adapter_info const& info)
 {
     CC_LOG_INFO("dx12 context on '{}', driver {}", info.name, info.driver_version);
+}
+
+void log_warp_fallback(cc::string_view refusal)
+{
+    CC_LOG_WARNING("dx12 takes WARP: {}", refusal);
 }
 
 void log_no_clusters_and_ptlas(HRESULT hr)
@@ -465,7 +499,7 @@ bool sg::backend::dx12::has_hardware_adapter()
         ComPtr<IDXGIAdapter1> adapter;
         // A reset adapter is still a hardware adapter: answering `false` here would quietly hand the run to
         // WARP, which is the same substitution this function's caller is trying to avoid.
-        return find_hardware_adapter(factory.Get(), adapter, {}).status != adapter_search::none;
+        return find_hardware_adapter(factory.Get(), adapter, {}, false).status != adapter_search::none;
     }();
     return has;
 }
@@ -558,7 +592,7 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     {
         auto const selector = sg::gpu_selector_from_environment();
         auto const search
-            = hardware_hidden ? adapter_search_result{} : find_hardware_adapter(factory.Get(), adapter, selector);
+            = hardware_hidden ? adapter_search_result{} : find_hardware_adapter(factory.Get(), adapter, selector, true);
 
         // Reported rather than worked around: the machine has a GPU that just reset, and creating this context on
         // a different one would hide that behind whatever goes wrong next.
@@ -568,6 +602,14 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
 
         if (choice != dx12_adapter::warp && search.status != adapter_search::found)
         {
+            // Every adapter that matched is below sg's floor: said as it is, since a driver update may be all it takes.
+            if (!search.refusal.empty() && !selector.empty())
+                return cc::error(cc::format("SC_GPU='{}' matches no Direct3D 12 adapter sg can run on: {}", selector,
+                                            search.refusal));
+            if (!search.refusal.empty() && choice == dx12_adapter::hardware)
+                return cc::error(cc::move(search.refusal));
+            if (!search.refusal.empty())
+                log_warp_fallback(search.refusal);
             // Never WARP in its place: a run that asked for one GPU must not report results from another.
             if (!selector.empty() && !hardware_hidden)
                 return cc::error(cc::format("SC_GPU='{}' matches no Direct3D 12 hardware adapter; the hardware "
