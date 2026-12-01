@@ -11,7 +11,8 @@ So an emitter is a printer with opinions about names and addresses, and it trans
 ## EMIT-297
 
 DXC crashes, `llvm::cast<X>() argument of incompatible type`, on a struct copied whole out of a constant buffer between two short circuits and read in the second one's right operand.
-That is plain HLSL, and every DXC release from 1.8 to the 1.10 preview crashes on it at Shader Model 6.6 and above: [the bug's entry](../../../../../../../docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) reduces it.
+That is plain HLSL, and every DXC release from 1.8 to the 1.10 preview crashes on it at Shader Model 6.6 and above.
+[The bug's entry](../../../../../../../docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) reduces it.
 The same entry's matrix shows that `and(a, b)` in the second short circuit's place compiles, and that is what this rule writes.
 It is more than a workaround keyed to that one crash: DXC lowers an HLSL 2021 `&&` to a branch around `b` and a phi after it, and `and` to one instruction over two values.
 Where skipping `b` cannot be observed the two mean the same, so the text states the one without control flow, and DXC's bugs in lowering short circuits have nothing to meet.

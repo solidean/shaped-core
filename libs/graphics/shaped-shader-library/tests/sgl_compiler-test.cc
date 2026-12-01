@@ -441,29 +441,30 @@ namespace
 /// The shape DXC crashes on as `&&` at Shader Model 6.6 and above
 /// (docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes): a struct copied whole out of a constant
 /// block between two short circuits, read in the second one's right operand, which EMIT-297 writes as `and()`.
-constexpr auto k_short_circuit_source = cc::string_view("struct settings_t:\n"
-                                                        "    tint: float4\n"
-                                                        "    mode: int\n"
-                                                        "\n"
-                                                        "binding view:\n"
-                                                        "    settings: settings_t\n"
-                                                        "\n"
-                                                        "struct pixel_input:\n"
-                                                        "    @position position: hpos4\n"
-                                                        "    @interpolate(.flat) kind: int\n"
-                                                        "\n"
-                                                        "@pixel struct target:\n"
-                                                        "    color: float4\n"
-                                                        "\n"
-                                                        "@pixel fun main_ps(p: pixel_input){view} -> target:\n"
-                                                        "    let kind = p.kind\n"
-                                                        "    let selected = kind == 3 or (kind == 8 and p.position.x > 0.5)\n"
-                                                        "    let s = view.settings\n"
-                                                        "    let enabled = selected and s.mode > 0\n"
-                                                        "    let mut c = float3(0.0, 0.0, 0.0)\n"
-                                                        "    if enabled:\n"
-                                                        "        c = s.tint.xyz\n"
-                                                        "    return { color = float4(c.x, c.y, c.z, 1.0) }\n");
+constexpr auto k_short_circuit_source
+    = cc::string_view("struct settings_t:\n"
+                      "    tint: float4\n"
+                      "    mode: int\n"
+                      "\n"
+                      "binding view:\n"
+                      "    settings: settings_t\n"
+                      "\n"
+                      "struct pixel_input:\n"
+                      "    @position position: hpos4\n"
+                      "    @interpolate(.flat) kind: int\n"
+                      "\n"
+                      "@pixel struct target:\n"
+                      "    color: float4\n"
+                      "\n"
+                      "@pixel fun main_ps(p: pixel_input){view} -> target:\n"
+                      "    let kind = p.kind\n"
+                      "    let selected = kind == 3 or (kind == 8 and p.position.x > 0.5)\n"
+                      "    let s = view.settings\n"
+                      "    let enabled = selected and s.mode > 0\n"
+                      "    let mut c = float3(0.0, 0.0, 0.0)\n"
+                      "    if enabled:\n"
+                      "        c = s.tint.xyz\n"
+                      "    return { color = float4(c.x, c.y, c.z, 1.0) }\n");
 } // namespace
 
 ASYNC_TEST("slib sgl compiler - the short circuits DXC crashes on as && compile through every edge",

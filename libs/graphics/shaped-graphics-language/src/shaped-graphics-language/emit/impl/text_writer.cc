@@ -310,8 +310,8 @@ struct writer
         auto const operands_pure = [&]
         {
             auto result = true;
-            check::impl::for_each_operand(p.e, x, [&](flat_expr_id operand)
-                                          { result = result && is_pure_operand(operand, depth + 1); });
+            check::impl::for_each_operand(
+                p.e, x, [&](flat_expr_id operand) { result = result && is_pure_operand(operand, depth + 1); });
             return result;
         };
         if (x.node.is<flat_literal>() || x.node.is<flat_int_literal>() || x.node.is<flat_wide_literal>()
