@@ -28,12 +28,15 @@ A test that overflows passes or fails on the wrapped value, and a shader that ov
 
 ## The checks that could find it
 
+The natural home is a robustness-profile guard (LEGAL-65), beside the guards of a division, an index and the maths builtins: an overflow is one more operation with no value.
+The rest are the interpreter's side of the same rule and the constant side of it.
+
 - **The interpreter**, reporting EVAL-85's `program-error` at a signed `+`, `-` or `*` that overflows, as it reports a division by zero.
   The evaluators are per operation already, so the cost is a branch each.
   But every test that leans on wrapping today then fails, a hash written in `int` among them, and some generated or prelude code may.
   It may want to be a checking profile of the interpreter rather than its default, and which one a test runs is part of the design.
 - **Constant folding**, refusing a constant `short` or `long` that overflows as CHK-312 refuses an `int`, and LEGAL-58 leaving an overflowing fold to the target as it leaves a division by zero.
-- **A robustness profile**, guarding signed arithmetic as LEGAL-65 guards a division.
+- **A robustness-profile guard**, guarding signed arithmetic as LEGAL-65 guards a division, under the profiles that exist (LEGAL-68's `define` included).
   `report` would name the operation and its operands at its `.sgl` line, `abort` end the invocation, and `define` give the wrapped value.
   Arithmetic is far more frequent than division, so a guard on each is a real cost even in a development build, and range facts would have to drop most of them first.
 - **A sanitizer-style checked build**, the same guards as a debug option of its own, separate from the profiles a release keeps.
