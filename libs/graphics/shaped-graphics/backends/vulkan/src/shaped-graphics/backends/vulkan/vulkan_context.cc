@@ -150,6 +150,9 @@ void vulkan_context::shutdown()
     if (_is_shut_down)
         return;
 
+    // before the lock, so the 18 s compile it may still be in never holds every other device's creation
+    _builder_warmup.join();
+
     // The teardown half of the exclusion the creation path takes; see shaped-graphics/context/impl/device_lifecycle.hh.
     // Taken for the whole shutdown rather than around vkDestroyDevice alone: the drain above it submits, and a
     // ray-tracing build starting between the drain and the destroy would reopen the window.

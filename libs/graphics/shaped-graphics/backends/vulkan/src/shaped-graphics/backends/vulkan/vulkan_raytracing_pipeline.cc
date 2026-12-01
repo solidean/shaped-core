@@ -342,6 +342,7 @@ namespace sg::backend::vulkan
 cc::result<vulkan_raytracing_pipeline_handle> vulkan_context::create_vulkan_raytracing_pipeline(
     sg::raytracing_pipeline_description const& desc)
 {
+    warm_up_builder();
     return vulkan_raytracing_pipeline::create(*this, desc);
 }
 } // namespace sg::backend::vulkan

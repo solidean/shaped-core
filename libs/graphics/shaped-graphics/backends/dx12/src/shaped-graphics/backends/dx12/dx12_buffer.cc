@@ -167,6 +167,8 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
     CC_RECORD_ACCUM("sg.buffer.bytes_allocated", cc::rec::unit_bytes, size_in_bytes);
 
     CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
+    if (usage.has(sg::buffer_usage::accel_structure_build_input))
+        warm_up_builder();
 
     ComPtr<ID3D12Resource> resource;
     sg::memory_heap_handle heap_handle; // held by the buffer for a placed resource; null when dedicated

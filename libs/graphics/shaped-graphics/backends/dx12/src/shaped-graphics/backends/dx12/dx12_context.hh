@@ -28,6 +28,7 @@
 #include <shaped-graphics/barrier/command_list_slot.hh>
 #include <shaped-graphics/binding/compiled_shader.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/context/impl/builder_warmup.hh>
 #include <shaped-graphics/context/impl/completion_waiter.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/memory/allocation_info.hh>
@@ -148,6 +149,10 @@ struct sg::backend::dx12::dx12_config
     /// Test-only in intent, like `withhold_binding_arrays`: it is how sv's pulled bound draws run natively.
     bool withhold_primitive_index = false;
 
+    /// Whether the first use of hardware ray tracing compiles the driver's BVH builder on a thread of its own; see sg::builder_warmup.
+    /// The context joins that thread before it shuts down, so a short process that asked for ray tracing waits for the compile there.
+    sg::builder_warmup builder_warmup = sg::builder_warmup::automatic;
+
     /// Capacity of the inline UPLOAD ring buffer, in bytes.
     /// Bounds the per-epoch inline upload volume.
     isize upload_ring_bytes = sg::context_upload_scope::default_inline_budget_bytes;
@@ -210,6 +215,8 @@ public:
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.
     ~dx12_context() override
     {
+        // before the lock: the warm-up holds it shared while it records
+        _builder_warmup.join();
         hold_device_lifecycle_until_destroyed();
         shutdown();
     }
@@ -226,6 +233,9 @@ public:
     }
 
     [[nodiscard]] bool supports_raytracing() const { return _raytracing_tier >= D3D12_RAYTRACING_TIER_1_0; }
+
+    /// Whether this context has started its BVH builder's warm-up (sg::builder_warmup); it never stops being true.
+    [[nodiscard]] bool builder_warmup_started() const { return _builder_warmup.is_started(); }
 
     /// Whether this device supports inline `RayQuery` (DXR tier >= 1.1).
     [[nodiscard]] bool supports_ray_query() const { return _raytracing_tier >= D3D12_RAYTRACING_TIER_1_1; }
@@ -851,6 +861,11 @@ public:
     // Parks a thread (or a pump) on the timelines above for the completion asyncs.
     // Created on the first arm, stopped in shutdown.
     std::unique_ptr<sg::impl::completion_waiter> _completion_waiter;
+
+    // The BVH builder's warm-up (sg::builder_warmup), body in dx12_builder_warmup.cc.
+    // Started by whichever thread first asks for hardware ray tracing, and joined before shutdown.
+    sg::impl::builder_warmup_thread _builder_warmup;
+    void warm_up_builder();
 
     sg::execution_model _execution = sg::execution_model::may_block;
 

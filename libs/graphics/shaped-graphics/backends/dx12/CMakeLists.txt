@@ -4,6 +4,7 @@ project(shaped-graphics-dx12 LANGUAGES CXX)
 # The dx12 backend is its own static library that links the shaped-graphics core.
 # It creates a live D3D12 device, command lists, and GPU buffers, so it links the DirectX 12 libs from the Windows SDK (always present on the Windows path the enclosing CMakeLists gates it to).
 add_library(shaped-graphics-dx12
+    src/shaped-graphics/backends/dx12/dx12_builder_warmup.cc
     src/shaped-graphics/backends/dx12/dx12_context.cc
     src/shaped-graphics/backends/dx12/dx12_gpu_load.cc
     src/shaped-graphics/backends/dx12/dx12_context.create.cc

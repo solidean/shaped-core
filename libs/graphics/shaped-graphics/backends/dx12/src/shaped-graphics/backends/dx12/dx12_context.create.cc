@@ -821,6 +821,8 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     // Bring up the inline transfer ring buffers; each system creates + maps its own heap (colocated
     // with its logic) off the now-populated device.
     ctx->_execution = config.execution;
+    ctx->_builder_warmup.set_wanted(
+        sg::wants_builder_warmup(config.builder_warmup, ctx->metrics.adapter(), ctx->supports_raytracing()));
     ctx->_withhold_binding_arrays = config.withhold_binding_arrays;
     ctx->_withhold_primitive_index = config.withhold_primitive_index;
     ctx->_native_dxil = config.native_dxil;

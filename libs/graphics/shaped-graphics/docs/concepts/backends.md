@@ -48,6 +48,18 @@ It is fetched on request, `uv run extern/agility/fetch-agility.py --accept-licen
 * **A capability is asked through `check_feature_support`**, which passes the SDK version the backend was built against, so nothing reported exceeds what that version knows.
 * **A pipeline blob's key names the runtime**, since each runtime rejects the other's blobs.
 
+## Intel's BVH builder is compiled before the first real build
+
+**Intel's driver compiles its BVH builder at the first acceleration-structure build a process records**, 18 to 28 s on the recording thread, cached per executable name.
+dx12 and vulkan pay it alike, so both contexts warm it up the same way.
+The first sign of a hardware trace starts a thread that records one throwaway BLAS and never submits it: a layout reaching a tlas, a ray-tracing pipeline, a build-input buffer.
+The compile then overlaps the pipeline compiles that come with ray tracing, and the first real build waits only for what is left of it, since the driver does not compile twice.
+
+* **`sg::builder_warmup` decides**, a field of `dx12_config` and `vulkan_config` alike, and `SC_SG_AS_WARMUP=on|off` overrides its `automatic`, which is Intel alone.
+  [context/impl/builder_warmup.hh](../../src/shaped-graphics/context/impl/builder_warmup.hh) holds the decision and the thread; what is recorded is each backend's own.
+* **The context joins the thread before it takes the device lifecycle lock to shut down**, so a short process that asked for ray tracing waits for the compile there.
+* [The external entry](../../../../../docs/bugs-external/intel-d3d12-first-acceleration-structure-build-compiles-per-executable/readme.md) has the reproduction and the timings.
+
 ## Backends carry their own tests
 
 Each backend has its **own `*-test` binary** (`shaped-graphics-dx12-test`), built only where that backend builds.

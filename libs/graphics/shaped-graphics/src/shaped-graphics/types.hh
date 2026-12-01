@@ -26,6 +26,21 @@ enum class sg::native_debug_info
     full,  ///< the lines, and each source variable with its type and scope: a debugger shows their values too
 };
 
+/// Whether a context's first use of hardware ray tracing starts a thread that records, and never runs, one throwaway BLAS build.
+///
+/// Intel's driver compiles its BVH builder at the first build a process records, for about 18 s on that thread, and caches it per executable name.
+/// Recorded early and elsewhere, that compile overlaps the pipeline compiles that come with ray tracing, instead of freezing the thread of the first real build.
+/// It hides the cost, and does not remove it: the first real build waits for whatever is left of it.
+/// docs/bugs-external/intel-d3d12-first-acceleration-structure-build-compiles-per-executable is the measurement, dx12's and vulkan's.
+///
+/// `SC_SG_AS_WARMUP` (`on` or `off`) overrides `automatic` for a whole process; see context/impl/builder_warmup.hh.
+enum class sg::builder_warmup : sg::u8
+{
+    automatic, ///< on an Intel GPU with hardware ray tracing, the one driver measured to need it
+    always,    ///< on any GPU with hardware ray tracing
+    never,
+};
+
 /// How a context may be used across threads — a contract on the caller, whatever the application's own threading.
 ///
 /// Every model leaves the free-threaded surface free: anything returning an async, layouts and samplers may be called from any thread.

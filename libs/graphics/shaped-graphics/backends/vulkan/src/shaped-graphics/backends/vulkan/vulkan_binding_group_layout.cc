@@ -246,6 +246,10 @@ cc::result<vulkan_binding_group_layout_handle> vulkan_context::create_vulkan_bin
     cc::span<sg::binding const> bindings,
     cc::span<sg::named_sampler const> static_samplers)
 {
+    // a layout that reaches a tlas is the earliest sign of a hardware trace
+    for (auto const& b : bindings)
+        if (b.type == sg::binding_type::acceleration_structure && !b.traced_in_software)
+            warm_up_builder();
     return vulkan_binding_group_layout::create(*this, bindings, static_samplers);
 }
 } // namespace sg::backend::vulkan

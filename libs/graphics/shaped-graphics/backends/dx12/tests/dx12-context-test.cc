@@ -234,6 +234,38 @@ TEST("sg dx12 - a context withholding ray tracing reports neither half of it")
     c.drop_command_list(cc::move(probe));
 }
 
+// The warm-up waits for the first sign of a hardware trace, so a process that never traces pays no compile for it.
+// Its thread records on the context's device, so the context must join it before shutting down, debug layer and all.
+TEST("sg dx12 - the BVH builder's warm-up starts at the first build input, and the context joins it")
+{
+    auto const ctx = dx12::make_test_context({.builder_warmup = sg::builder_warmup::always});
+    if (ctx.has_error())
+        SKIP("no dx12 adapter");
+    auto& c = *ctx.value();
+    if (!c.supports_raytracing() || c.metrics.adapter().is_software)
+    {
+        CHECK(!c.builder_warmup_started());
+        SKIP("the warm-up is for a hardware adapter with ray tracing");
+    }
+
+    auto const plain = c.persistent.create_raw_buffer(256, sg::buffer_usage::copy_dst);
+    CHECK(!c.builder_warmup_started());
+    auto const input = c.persistent.create_raw_buffer(
+        256, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    CHECK(c.builder_warmup_started());
+}
+
+TEST("sg dx12 - a context that declines the BVH builder's warm-up never starts it")
+{
+    auto const ctx = dx12::make_test_context({.builder_warmup = sg::builder_warmup::never});
+    if (ctx.has_error())
+        SKIP("no dx12 adapter");
+    auto& c = *ctx.value();
+    auto const input = c.persistent.create_raw_buffer(
+        256, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    CHECK(!c.builder_warmup_started());
+}
+
 // The count is what the context's destructor asserts is zero, since a resource outliving it releases into freed memory.
 ASYNC_INVOCABLE_TEST("sg dx12 - a context counts the textures and buffers alive against it",
                      (dx12::dx12_context_handle const& ctx))

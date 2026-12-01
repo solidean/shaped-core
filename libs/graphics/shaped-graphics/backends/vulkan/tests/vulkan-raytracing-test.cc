@@ -232,3 +232,36 @@ ASYNC_INVOCABLE_TEST("sg vulkan - an empty hit group is a valid record beside th
     // The validation layer is what judges the empty triangles group; the readback says the offset reached record 1.
     CHECK(co_await traces_alternating(ctx, true));
 }
+
+// The warm-up waits for the first sign of a hardware trace, so a process that never traces pays no compile for it.
+// Its thread records on the context's device, so the context must join it before shutting down, validation and all.
+TEST("sg vulkan - the BVH builder's warm-up starts at the first build input, and the context joins it",
+     exclusive("vulkan-device"))
+{
+    auto const ctx
+        = vulkan::test::make_context({.enable_validation_layers = true, .builder_warmup = sg::builder_warmup::always});
+    if (ctx == nullptr)
+        SKIP("no Vulkan device");
+    if (!ctx->is_raytracing_supported() || ctx->metrics.adapter().is_software)
+    {
+        CHECK(!ctx->builder_warmup_started());
+        SKIP("the warm-up is for a hardware device with ray tracing");
+    }
+
+    auto const plain = ctx->persistent.create_raw_buffer(256, sg::buffer_usage::copy_dst);
+    CHECK(!ctx->builder_warmup_started());
+    auto const input = ctx->persistent.create_raw_buffer(
+        256, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    CHECK(ctx->builder_warmup_started());
+}
+
+TEST("sg vulkan - a context that declines the BVH builder's warm-up never starts it", exclusive("vulkan-device"))
+{
+    auto const ctx
+        = vulkan::test::make_context({.enable_validation_layers = true, .builder_warmup = sg::builder_warmup::never});
+    if (ctx == nullptr)
+        SKIP("no Vulkan device");
+    auto const input = ctx->persistent.create_raw_buffer(
+        256, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    CHECK(!ctx->builder_warmup_started());
+}
