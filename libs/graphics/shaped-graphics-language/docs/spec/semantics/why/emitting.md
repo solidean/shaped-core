@@ -8,6 +8,26 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-297
+
+DXC crashes, `llvm::cast<X>() argument of incompatible type`, on a struct copied whole out of a constant buffer between two short circuits and read in the second one's right operand.
+That is plain HLSL, and every DXC release from 1.8 to the 1.10 preview crashes on it at Shader Model 6.6 and above: [the bug's entry](../../../../../../../docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) reduces it.
+The same entry's matrix shows that `and(a, b)` in the second short circuit's place compiles, and that is what this rule writes.
+It is more than a workaround keyed to that one crash: DXC lowers an HLSL 2021 `&&` to a branch around `b` and a phi after it, and `and` to one instruction over two values.
+Where skipping `b` cannot be observed the two mean the same, so the text states the one without control flow, and DXC's bugs in lowering short circuits have nothing to meet.
+
+Pure is what makes skipping unobservable, and it is narrower than LEGAL-19's "no effect".
+LEGAL-19 already writes an `if` for a right operand with an effect, so what reaches the writer has none, but it may still have no value.
+`d != 0 and 100 / d > 1` is the guard idiom, and the division by zero it avoids is a program error (EVAL-84).
+So is an element at an index the left operand bounds (EVAL-90), at a literal index too, since a buffer's length is the host's.
+A derivative or a subgroup operation differs by which invocations reach it, so evaluating it where some would not changes its value for the others.
+A read of workgroup memory may race with a write that the left operand's outcome orders.
+Every one of those keeps `&&`, and the rule errs that way wherever it cannot tell: a call with a target's own body, or of a builtin with no record, is not pure.
+
+HLSL 2021 is DXC's default, and slib's SGL edge passes no `-HV`.
+Under HLSL 2018 `&&` evaluates both operands, which LEGAL-6 keeps from mattering by never leaving an operand with an effect behind one.
+`and` does not exist there, so under 2018 the text refuses to compile rather than mean something else (EMIT-4).
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.

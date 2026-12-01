@@ -563,7 +563,7 @@ TEST("sgl source - break value through a helper: the text")
              "            x = w;\n"
              "            break;\n"
              "        }\n"
-             "        if (w > 100.0 || w < -100.0)\n"
+             "        if (or(w > 100.0, w < -100.0))\n"
              "        {\n"
              "            x = 0.0;\n"
              "            break;\n"

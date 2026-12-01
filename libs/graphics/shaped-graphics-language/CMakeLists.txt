@@ -582,6 +582,7 @@ if(SC_BUILD_TESTS)
         tests/emit/layout-emit-test.cc
         tests/emit/swizzle-emit-test.cc
         tests/emit/vector-emit-test.cc
+        tests/emit/logical-emit-test.cc
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
