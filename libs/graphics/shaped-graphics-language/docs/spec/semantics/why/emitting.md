@@ -8,6 +8,20 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-296
+
+DXC compiles HLSL's signed arithmetic as C's, marks it `nsw`, and lets LLVM fold on it, which EVAL-150 now allows every target (Julius, 2026-12-01).
+SGL's own routes give a driver the same license, so the native routes and the text route through DXC promise a driver the same thing.
+A mark promises what the program's run keeps, so it is only as true as the operation is the program's: an overflow SGL's own lowering made would turn into a miscompile.
+So the mark is set where a program's operator is lowered.
+A pass that moves an operation where it may meet operands the program never gave it drops the mark.
+That is if-conversion, which runs a guarded arm ahead of its branch, and the hoisting of twins to a block that dominates them.
+A multiply by the most negative value becomes a shift that overflows where the product does not, `1 * int.min` against `1 << 31`, so that shift loses its mark too.
+An inclusive range steps its counter on the back edge, ahead of the test SPIR-V's continue construct ends in, so the step past `last` is formed and never read.
+It steps as a `uint`, which DXIL writes as the same `add` with no mark.
+The prelude's stand-ins for an atomic sum compute in `uint`, as the atomic they stand in for wraps.
+DXC marks no left shift, but EVAL-86 gives a signed shift that overflows no value, so SGL's mark costs no program a value it had.
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.

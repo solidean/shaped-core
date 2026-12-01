@@ -366,20 +366,22 @@ value_ref lowering::arithmetic(u32 shape, cc::span<value_ref const> args, type_r
         return add(op::bit_and, _out.type_of(b), {b, splat(mask, _out.type_of(b))});
     };
 
+    // EMIT-296: a signed integer's sum, difference, product, negation and left shift overflow with no value (EVAL-150)
+    auto const no_wrap = !is_float && !is_bool && is_signed ? k_ir_no_signed_wrap : u8(0);
     switch (what)
     {
     case family::add:
-        return add(is_float ? op::fadd : op::iadd, result, {a, b});
+        return add(is_float ? op::fadd : op::iadd, result, {a, b}, 0, no_wrap);
     case family::subtract:
-        return add(is_float ? op::fsub : op::isub, result, {a, b});
+        return add(is_float ? op::fsub : op::isub, result, {a, b}, 0, no_wrap);
     case family::multiply:
-        return add(is_float ? op::fmul : op::imul, result, {a, b});
+        return add(is_float ? op::fmul : op::imul, result, {a, b}, 0, no_wrap);
     case family::divide:
         return add(is_float ? op::fdiv : is_signed ? op::sdiv : op::udiv, result, {a, b});
     case family::remainder:
         return add(is_float ? op::frem : is_signed ? op::srem : op::urem, result, {a, b});
     case family::negate:
-        return add(is_float ? op::fneg : op::ineg, result, {a});
+        return add(is_float ? op::fneg : op::ineg, result, {a}, 0, no_wrap);
     case family::bit_and:
         return add(is_bool ? op::logical_and : op::bit_and, result, {a, b});
     case family::bit_or:
@@ -389,7 +391,7 @@ value_ref lowering::arithmetic(u32 shape, cc::span<value_ref const> args, type_r
     case family::bit_not:
         return add(is_bool ? op::logical_not : op::bit_not, result, {a});
     case family::shift_left:
-        return add(op::shift_left, result, {a, shift_count()});
+        return add(op::shift_left, result, {a, shift_count()}, 0, no_wrap);
     case family::shift_right:
         return add(is_signed ? op::shift_right_arithmetic : op::shift_right_logical, result, {a, shift_count()});
     case family::less:

@@ -192,8 +192,11 @@ TEST("slib - an entry reading its @inline block and the draw's start binds both 
     CHECK(draw_start_size(ours.value()) == 8).dump("ours", ours.value());
     CHECK(ours.value().contains("i32 9, i32 0, i32 1, i32 ")).dump("ours", ours.value());
     CHECK(count_of(ours.value(), "call %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32") >= 2).dump("ours", ours.value());
-    // a negative base vertex arrives as its bits, so the addition must wrap: no flag may make an overflow poison
-    CHECK(!ours.value().contains("add nsw")).dump("ours", ours.value());
+    // a negative base vertex arrives as its bits, so the addition must wrap: no flag may make an overflow poison.
+    // The vertex's and the instance's start are added unmarked; the one `nsw` is the program's own `v + tuning.offset`,
+    // a signed sum it wrote (EMIT-296)
+    CHECK(count_of(ours.value(), "= add i32 ") == 2).dump("ours", ours.value());
+    CHECK(count_of(ours.value(), "= add nsw i32 ") == 1).dump("ours", ours.value());
     CHECK(!ours.value().contains("add nuw")).dump("ours", ours.value());
 
     // the text: DXC builds it at 6.6 and reflects the two blocks at b0 and b1 of space 9

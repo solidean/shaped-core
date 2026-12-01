@@ -20,10 +20,12 @@ A test that overflows passes or fails on the wrapped value, and a shader that ov
 ## What happens today
 
 - The interpreter wraps, two's complement, at 16, 32 and 64 bits alike, which is one of the behaviours an undefined result allows, never a check.
-- A constant `int`, `short` or `long` sum, difference, product, negation, `abs` or left shift outside its type is `constant-not-representable` (CHK-312): WGSL refuses an `int`'s, and a `short`'s and a `long`'s are judged alike.
+- A constant `int`, `short` or `long` sum, difference, product, negation, `abs` or left shift outside its type is `constant-not-representable` (CHK-312).
+  WGSL refuses an `int`'s, and a `short`'s and a `long`'s are judged alike.
 - Legalization's folding (LEGAL-58) folds an `int` to the interpreter's wrapped value, where it leaves EVAL-84's operations with no value to the target.
 - No robustness profile guards it: `report`, `abort` and `define` guard division, indices and the maths builtins (LEGAL-65), not `+`, `-`, `*`, a negation, `abs` or `<<`.
-- The native DXIL and SPIR-V writers mark no `nsw` or `NoSignedWrap`, which is correct either way; they may now, and gain what DXC gains.
+- The native DXIL and SPIR-V writers mark a signed `+`, `-`, `*`, negation and `<<` a program wrote `nsw` and `NoSignedWrap` (EMIT-296), so a driver folds on them as DXC's LLVM does.
+  A guard would have to drop the mark of what it guards, since an overflow under `define` gives the wrapped value.
 
 ## The checks that could find it
 
@@ -47,12 +49,14 @@ The rest are the interpreter's side of the same rule and the constant side of it
   *Provisional: revisit when the checks are designed.*
   It is no spec rule, since no guard exists yet: until one does, nothing defines an overflow under any profile.
 - **`abort` and `report` track a bool, not a branch per operation.**
-  Each signed operation sets an overflow flag from its own arithmetic (an or of the overflow bits, with no branch), and the flag is tested once, ahead of the first side effect: before a write, and maybe before a read.
+  Each signed operation sets an overflow flag from its own arithmetic (an or of the overflow bits, with no branch).
+  The flag is tested once, ahead of the first side effect: before a write, and maybe before a read.
   Where it is set, `abort` ends the invocation and `report` reports, at that point rather than at the operation that overflowed.
   So the cost is the flag's arithmetic per operation and one test per side effect, which range facts can drop further.
   What `report` can name then is the side effect it stopped and the flag, not each operand; whether it keeps the first overflowing operation's site is part of the design.
 
 ## Decided with it
 
-What else is undefined was decided beside this issue (Julius, 2026-12-01): `-x` and `abs(x)` of the most negative value have no value, and neither has a left shift of a signed value whose exact value, `x` times 2 to the count, its type does not hold (EVAL-150, EVAL-86).
+What else is undefined was decided beside this issue (Julius, 2026-12-01): `-x` and `abs(x)` of the most negative value have no value.
+Neither has a left shift of a signed value whose exact value, `x` times 2 to the count, its type does not hold (EVAL-150, EVAL-86).
 The most negative value divided by -1 has no value already (EVAL-84).

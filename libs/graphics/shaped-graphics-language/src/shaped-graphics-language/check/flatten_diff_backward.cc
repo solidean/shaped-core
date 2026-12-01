@@ -492,22 +492,29 @@ auto differentiator::backward_checkpointed(flat_for const& n, checkpointed_loop 
                                       flat_element{.object = ref(loop.saved[k]), .index = ref(segment)});
                 emit(flat_assign{.place = ref(loop.state[k]), .value = slot});
             }
-            // the iteration a step of a segment is, first + segment * size + step, and whether the loop has it
-            auto const iteration_at = [&](flat_expr_id step)
-            { return call("+", integer(loop.first), call("+", call("*", ref(segment), integer(loop.segment)), step)); };
+            // the iteration a step of a segment is, first + segment * size + step, and whether the loop has it: the
+            // index `segment * size + step` is below the segments' whole length, which a tape holds, so an int; the
+            // last segment's steps past the loop's count stand for its last iteration, which they never run, so no
+            // value past the loop's end is formed, which may pass the largest int (EVAL-150)
+            auto const index_at
+                = [&](flat_expr_id step) { return call("+", call("*", ref(segment), integer(loop.segment)), step); };
+            auto const iteration_at = [&](flat_expr_id index)
+            { return call("+", integer(loop.first), call("min", index, integer(loop.count - 1))); };
             auto const stepped = [&](cc::string_view name, bool is_backward)
             {
                 auto const step = f.add_local(local_kind::index, name, f.int_type());
                 auto const body = collect(
                     [&]
                     {
+                        auto const index = f.add_local(local_kind::let, "index", f.int_type());
                         auto const iteration = f.add_local(local_kind::let, f.entry.at(n.index).name, f.int_type());
                         auto const offset = is_backward ? call("-", integer(loop.segment - 1), ref(step)) : ref(step);
-                        emit(flat_let{.local = iteration, .value = iteration_at(offset)});
+                        emit(flat_let{.local = index, .value = index_at(offset)});
+                        emit(flat_let{.local = iteration, .value = iteration_at(ref(index))});
                         substitution[i32(n.index)] = iteration;
                         auto const inside = is_backward ? collect([&] { backward(loop.body); }) : run_again(loop.body);
                         substitution.erase(i32(n.index));
-                        emit(flat_if{.condition = call("<", ref(iteration), integer(loop.first + loop.count)),
+                        emit(flat_if{.condition = call("<", ref(index), integer(loop.count)),
                                      .then_body = f.add_list(inside),
                                      .else_body = f.add_list(cc::span<flat_stmt_id const>())});
                     });

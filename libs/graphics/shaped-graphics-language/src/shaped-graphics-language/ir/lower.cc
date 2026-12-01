@@ -545,11 +545,28 @@ void lowering::for_(flat_for const& s)
     open_block(next);
     auto const before = add(op::load, counted, {counter});
     auto const one = is_uint ? uint_constant(1) : int_constant(1);
-    add(op::store, type_ref::none, {counter, add(op::iadd, counted, {before, one})});
     if (s.is_inclusive)
+    {
+        // `..=` steps before its test on the back edge, which SPIR-V's continue construct ends in, so the last step
+        // passes `last`: one ending at the largest int steps past it, so an int counter steps as a uint, whose sum
+        // wraps and is never marked as never overflowing (EMIT-296), and its value is never read
+        auto stepped = value_ref::none;
+        if (is_uint)
+            stepped = add(op::iadd, counted, {before, one});
+        else
+        {
+            // a `for` counts an int or a walk's uint (CHK-415), 32 bits either way
+            auto const bits = add(op::bitcast, _uint, {before});
+            stepped = add(op::bitcast, counted, {add(op::iadd, _uint, {bits, uint_constant(1)})});
+        }
+        add(op::store, type_ref::none, {counter, stepped});
         branch_if(add(op::ieq, _bool, {before, end}), merge, header);
+    }
     else
+    {
+        add(op::store, type_ref::none, {counter, add(op::iadd, counted, {before, one})});
         branch(header);
+    }
     open_block(merge);
 }
 

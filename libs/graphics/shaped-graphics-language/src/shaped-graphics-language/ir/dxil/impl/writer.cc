@@ -820,7 +820,11 @@ void writer::binary_lanes(u32 index, instruction const& i, binary_op code)
     auto const count = count_of(a);
     auto const type = _m.type_of(leaf_at(a));
     auto const is_float = _m.is_float(type);
-    auto const flags = is_float ? flags_of(i) : u8(0);
+    // EMIT-296: a signed operation a program wrote is `nsw`, as DXC marks HLSL's
+    auto const wraps_never
+        = i.aux == k_ir_no_signed_wrap
+       && (code == binary_op::add || code == binary_op::sub || code == binary_op::mul || code == binary_op::shl);
+    auto const flags = is_float ? flags_of(i) : wraps_never ? int_flags::no_signed_wrap : u8(0);
     if (is_float && code == binary_op::sdiv && _m.bits_of(type) == 64)
         _uses.double_extensions = true;
     _scratch.clear();
@@ -931,7 +935,8 @@ void writer::negate_lanes(u32 index, instruction const& i)
     auto const bits = _m.bits_of(type);
     // LLVM 3.7 has no negation: a float's is -0.0 - x, which keeps the sign of a zero
     auto const zero = is_float ? _m.constant_float(type, negative_zero_bits(bits)) : _m.constant_int(type, 0);
-    auto const flags = is_float ? flags_of(i) : u8(0);
+    // EMIT-296: a signed negation a program wrote is `sub nsw 0, x`, as DXC writes HLSL's
+    auto const flags = is_float ? flags_of(i) : i.aux == k_ir_no_signed_wrap ? int_flags::no_signed_wrap : u8(0);
     _scratch.clear();
     for (auto l = u32(0); l < count_of(a); ++l)
         _scratch.push_back(_m.binary(binary_op::sub, zero, leaf_at(a, l), flags));

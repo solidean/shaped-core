@@ -559,6 +559,7 @@ if(SC_BUILD_TESTS)
         tests/emit/indexed-array-emit-test.cc
         tests/emit/array-emit-test.cc
         tests/emit/unroll-emit-test.cc
+        tests/emit/signed-wrap-emit-test.cc
         tests/emit/primitive-stage-emit-test.cc
         tests/emit/mesh-stage-emit-test.cc
         tests/emit/geometry-polyfill-emit-test.cc

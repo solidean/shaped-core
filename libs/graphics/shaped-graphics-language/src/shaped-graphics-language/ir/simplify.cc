@@ -721,10 +721,14 @@ private:
     }
 
     /// `index`, an integer multiply of `v` by `power`, a power of two, as the shift DXC writes and a driver runs.
-    /// Both wrap alike, signed or not, so the value is the same.
-    void shift_by(u32 index, value_ref v, u64 power)
+    /// Both wrap alike, signed or not, so the value is the same, and so do they overflow a signed type alike, but for a
+    /// `power` that is its sign bit, the most negative value: `x * int.min` holds a value for `x` of 1, and `x << 31`
+    /// none, so that shift is no longer marked as never overflowing (EMIT-296).
+    void shift_by(u32 index, value_ref v, u64 power, u32 width)
     {
         auto& i = _p.instructions[index];
+        if (u32(cc::bit_width(power)) == width && i.aux == k_ir_no_signed_wrap)
+            i.aux = 0;
         i.code = op::shift_left;
         _p.operands[i.first] = u32(v);
         _p.operands[i.first + 1] = u32(constant_of(i.type, u64(cc::bit_width(power) - 1)));
@@ -810,7 +814,7 @@ private:
             if (i.code == op::imul && y == 1)
                 return set_alias(index, a);
             if (i.code == op::imul && (y & (y - 1)) == 0 && y != 0)
-                return shift_by(index, a, y);
+                return shift_by(index, a, y, other_width);
         }
         if (has_a && !has_b && !is_float)
         {
@@ -819,7 +823,7 @@ private:
             if (i.code == op::imul && x == 1)
                 return set_alias(index, b);
             if (i.code == op::imul && (x & (x - 1)) == 0 && x != 0)
-                return shift_by(index, b, x);
+                return shift_by(index, b, x, width);
         }
         if (i.code == op::fmul && has_b && !has_a && is_other_float && other_width == 32 && y == 0x3f800000u)
             return set_alias(index, a);
