@@ -860,7 +860,8 @@ fun shade(k: float) -> float:
   It holds for `int`, `uint`, `short`, `ushort`, `long` and `ulong`: `40000 as ushort` and `0x8000'0000 as long` are literals of their types too.
   Nothing reinterprets bits: a literal `T` does not hold converts from its default type, as any value does.
   So `(1 << 31) as int` stays `literal-not-representable`, `-1 as uint` stays CHK-197's conversion of an `int`, which a constant refuses (CHK-312), and `70000 as ushort` has no conversion.
-  A float literal and a float `T` are not this rule's: `1.5 as int` truncates the `float` 1.5, and `16777217 as float` converts the `int`.
+  A float literal and a float `T` are not this rule's: `1.5 as int` truncates the `float` 1.5.
+  An integer literal converted to a float type converts as before, so `16777217 as float` converts the `int`.
 * **CHK-254** Of two matching candidates, one is **better** when its chain is no longer for any argument and shorter for at least one ([why](why/checking.md#chk-254)).
   The best is better than every other.
   A default costs nothing, so `f(x)` beside `f(x, y = 1)` leaves `f(v)` without a best.
@@ -880,6 +881,9 @@ fun shade(k: float) -> float:
   That is an `int` sum, difference, product, negation, absolute value or left shift outside the `int`s, and a `uint` shifted left past its top bit.
   It is the same of a `short` and a `long`, whose overflow has no value (EVAL-150), though WGSL has neither: one outside the `short`s or the `long`s, and a `ulong` shifted left past its top bit.
   It is also a negative `int` converted to `uint`, and a `float` result that is infinite or NaN that arithmetic or a conversion makes from finite operands: an overflow, `0.0 / 0.0`.
+  So is a constant integer converted to an integer type that does not hold its value, by `as` or by `T(x)` ([why](why/checking.md#chk-312)).
+  `short(-40000)`, `100000 as short`, `int(3000000000u)` and `ushort(-1i16)` are refused, and `short(-32768)` and `uint(5u64)` keep their values.
+  A conversion at run time keeps CHK-197's low bits, as it did.
   A call of constants with `T.nan`, `T.infinity` or one made of them among its operands stands (CHK-563), such as `T.infinity * 2.0` and `min(c, T.infinity)`, and EMIT-287 writes it.
   `T.from_bits` of a constant whose result is non-finite stays refused, so a NaN or an infinity is written by its name.
   A `uint` sum, difference and product wrap, as WGSL folds them, and so do a `ushort`'s and a `ulong`'s.

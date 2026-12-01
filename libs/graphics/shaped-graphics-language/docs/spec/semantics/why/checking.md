@@ -207,6 +207,13 @@ Free conversion with a count of the literals kept at their type broke ties by su
 `f(1, 2, 3)` would then pick the candidate that keeps two literals over one that keeps the third.
 With the step, `f(1)` still picks `f(x: int)` over `f(x: float)`, and a call each candidate wins somewhere is ambiguous.
 
+## CHK-312
+
+A constant integer conversion that changes its value is refused (Julius, 2026-12-01), as `let s: short = -40000` is and as a constant whose arithmetic overflows is.
+A constant holds the value it states, so one whose conversion would lose it states something else than it shows.
+Code that wants the low bits says so: it masks into the type first, `ushort(x & 0xffffu)`, or computes in an unsigned type.
+A conversion at run time keeps the low bits, since no check sees its value (CHK-197).
+
 ## CHK-580
 
 The programmer stated the type at the conversion, so the literal is of it, as Go converts an untyped constant (Julius, 2026-12-01).

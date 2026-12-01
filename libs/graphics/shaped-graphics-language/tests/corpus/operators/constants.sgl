@@ -101,3 +101,40 @@ test (1i64 << 63) == 0i64
 
 @expect(error = "constant-not-representable")
 test (3u64 << 63) == 0u64
+
+// a constant integer converted to an integer type keeps its value, or is refused (CHK-312); one at run time keeps its
+// low bits (CHK-197)
+test:
+    short(-32768) == -32767i16 - 1i16 and ushort(65535u) == 65535u16 and int(2147483647u) == 2147483647
+    int(-5i64) == -5 and uint(5u64) == 5u and long(-1) == -1i64 and short2(int2(1, -2)) == short2(1i16, -2i16)
+
+test:
+    let wide = -40000
+    let top = 3000000000u
+    short(wide) == 25536i16 and int(top) == -1294967296
+    let minus_one = -1i16
+    ushort(minus_one) == 65535u16
+
+@expect(error = "constant-not-representable")
+test short(-40000) == 0i16
+
+@expect(error = "constant-not-representable")
+test (100000 as short) == 0i16
+
+@expect(error = "constant-not-representable")
+test int(3000000000u) == 0
+
+@expect(error = "constant-not-representable")
+test int(5000000000i64) == 0
+
+@expect(error = "constant-not-representable")
+test ushort(-1i16) == 0u16
+
+@expect(error = "constant-not-representable")
+test short(40000u16) == 0i16
+
+@expect(error = "constant-not-representable")
+test (long(-1) as ulong) == 0u64
+
+@expect(error = "constant-not-representable")
+test short2(int2(1, 40000)).x == 1i16

@@ -82,8 +82,11 @@ test:
 test:
     (-1 as long) == -1i64
     (0xffff'ffffu as ulong) == 4294967295u64
-    (5'000'000'003i64 as int) == 705'032'707
-    (-1i64 as ulong) == ~0u64
+    // at run time a conversion between the integers keeps the low bits; a constant keeps its value or is refused (CHK-312)
+    let wide = 5'000'000'003i64
+    let minus_one = -1i64
+    (wide as int) == 705'032'707
+    (minus_one as ulong) == ~0u64
     (2.75f64 as long) == 2i64 and (-2.75f64 as long) == -2i64
     (3i64 as double) == 3.0f64
     (0.1f64 as float) == 0.1

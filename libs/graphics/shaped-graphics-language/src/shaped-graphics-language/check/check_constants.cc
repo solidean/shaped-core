@@ -198,9 +198,14 @@ struct constant_pass
                 }
             if (auto const why = record->unrepresentable_when_constant(in); !why.empty())
             {
+                // a conversion's constant keeps its value or is refused; only one at run time keeps the low bits
+                auto const is_conversion = why.starts_with("an integer converted to");
                 report(id, diagnostic_kind::constant_not_representable,
-                       is_wgsls ? cc::format("is {}, which WGSL refuses in a constant", why)
-                                : cc::format("is {}, which has no value (EVAL-150), so no constant holds it", why));
+                       is_conversion ? cc::format("is {}, whose value a constant keeps; the low bits are a run-time "
+                                                  "conversion's, or a mask's (CHK-197)",
+                                                  why)
+                       : is_wgsls ? cc::format("is {}, which WGSL refuses in a constant", why)
+                                  : cc::format("is {}, which has no value (EVAL-150), so no constant holds it", why));
                 return judged::reported;
             }
         }
