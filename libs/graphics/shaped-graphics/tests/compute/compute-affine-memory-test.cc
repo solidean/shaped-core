@@ -33,7 +33,8 @@ tg::vec3f apply(slib::gpu_affine3 const& a, tg::vec3f p)
 }
 } // namespace
 
-ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a block, a buffer, a struct and a packed one (CHK-518)",
+ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a block, a buffer, a struct and a packed "
+                     "one (CHK-518)",
                      (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);

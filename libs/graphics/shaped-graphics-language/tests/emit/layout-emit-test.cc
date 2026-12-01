@@ -812,7 +812,8 @@ TEST("sgl emit layout - a packed element's array strides by its element's scalar
     CHECK(msl.contains("    array<packed_float3, 3> dirs;\n    array<packed_float4, 2> colors;\n"));
     CHECK(msl.contains("float3(work_items[id.x].dirs[id.x % 3])"));
     // a structured buffer is tight already
-    CHECK(text_of(source, target::hlsl_dx12).contains("    float3 dirs[3];\n    float4 colors[2];\n    column_major float2x2 turn;\n"));
+    CHECK(text_of(source, target::hlsl_dx12)
+              .contains("    float3 dirs[3];\n    float4 colors[2];\n    column_major float2x2 turn;\n"));
 }
 
 TEST("sgl emit layout - a mat2 is 16 bytes, which a constant block starts on a row and HLSL holds there as a float4")

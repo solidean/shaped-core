@@ -392,7 +392,8 @@ binding affine:
 ## Matrices
 
 * **EMIT-42** A matrix is column-major, and a vector stands to its right.
-* **EMIT-43** HLSL states the order of every matrix it declares, and writes a product `mul(a, b)`; WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix ([why](why/emitting.md#emit-43)).
+* **EMIT-43** HLSL states the order of every matrix it declares, and writes a product `mul(a, b)` ([why](why/emitting.md#emit-43)).
+  WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
   A `mat2`, `mat3` and `mat4` are `column_major`, in whatever HLSL type holds them (EMIT-168, EMIT-175), and an `affine3` is `row_major float3x4` (EMIT-259).
   That holds of a struct's member, packed or not and in memory or not, a memory form's field, a local, and a variable of workgroup memory.
   So the text means the same under DXC's `-Zpr` and `-Zpc` and any `#pragma pack_matrix` (EMIT-4).
