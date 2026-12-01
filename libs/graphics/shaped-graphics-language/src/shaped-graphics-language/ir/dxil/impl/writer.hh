@@ -534,7 +534,7 @@ private:
                  cc::function_ref<void(cc::vector<ll_value>&)> tail,
                  isize offsets = 3,
                  value_ref offset = value_ref::none);
-    void discard();
+    void discard(instruction const& i);
     void derivative_lanes(u32 index, instruction const& i);
     /// Which lanes the module's final operations touch, once nothing more can go.
     void read_usage();

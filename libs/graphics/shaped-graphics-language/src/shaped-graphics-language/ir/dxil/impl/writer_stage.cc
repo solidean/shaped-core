@@ -404,9 +404,12 @@ void writer::write_hull_function()
     _m.return_void();
 }
 
-void writer::discard()
+void writer::discard(instruction const& i)
 {
-    ll_value const args[] = {_m.constant_i32(k_dx_ops[isize(dx_op::discard)].number), _m.constant_bool(true)};
+    // EMIT-296: a discard `flatten_branches` gave its branch's condition takes it as the operand DXIL has for one
+    auto const operands = _p.operands_of(i);
+    auto const condition = operands.empty() ? _m.constant_bool(true) : leaf_at(value_ref(operands[0]));
+    ll_value const args[] = {_m.constant_i32(k_dx_ops[isize(dx_op::discard)].number), condition};
     (void)call(dx_op::discard, _m.void_type(), args);
 }
 

@@ -8,6 +8,18 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-296
+
+An alpha test, `if alpha < cutoff => discard`, was a branch around `dx.op.discard(i32 82, i1 true)` in SGL's DXIL, where DXC's `clip` writes `dx.op.discard(i32 82, i1 %c)` and no branch.
+On Quest3D's nature shadow pass, on an RTX 5080 under D3D12, SGL's took 1.578 ms and DXC's 1.418 ms; the same DXIL written flat by hand took 1.419 ms.
+So the branch alone was the difference, and the driver does not fold it away.
+DXIL's discard takes its condition as an operand so that it need not branch, and a discard of `c` is a discard of `true` where `c` holds.
+The pixel is lost and the invocation goes on as a helper in both, so no derivative or later operation sees a difference.
+The text route says the same through `clip`, which DXC already writes flat, and `c ? -1.0 : 1.0` is the spelling it folds to the comparison itself.
+SPIR-V's demote is an instruction with no condition, and DXC's SPIR-V keeps a branch around it whichever way HLSL says it, so vulkan's routes stay as they were.
+An arm with another effect keeps its branch, and so does one with more work than the flattening runs on every path for values alone.
+That trade is already decided, and a discard is no reason to widen it.
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.

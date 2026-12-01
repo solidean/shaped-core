@@ -747,3 +747,55 @@ TEST("sgl target text - an HLSL entry point whose path ends in a discard still e
         CHECK(!plain.value().text.contains("(target)0"));
     }
 }
+
+TEST("sgl target text - HLSL for dx12 writes an if whose one statement is a discard as clip, and no other text does "
+     "(EMIT-296)")
+{
+    constexpr auto source = "struct varyings:\n"
+                            "    @position position: hpos4\n"
+                            "    uv: float2\n"
+                            "\n"
+                            "@pixel fun cut_ps(p: varyings) -> float4:\n"
+                            "    if p.uv.x < 0.5 or p.uv.y > 0.25 => discard\n"
+                            "    return float4(p.uv.x, p.uv.y, 0.0, 1.0)\n"
+                            "\n"
+                            "@pixel fun chained_ps(p: varyings) -> float4:\n"
+                            "    let mut o = float4(1.0)\n"
+                            "    if p.uv.x < 0.25:\n"
+                            "        o = float4(0.5)\n"
+                            "    else if p.uv.y < 0.5:\n"
+                            "        discard\n"
+                            "    return o\n"
+                            "\n"
+                            "@pixel fun kept_ps(p: varyings) -> float4:\n"
+                            "    let mut o = float4(1.0)\n"
+                            "    if p.uv.x < 0.5:\n"
+                            "        discard\n"
+                            "    else:\n"
+                            "        o = float4(0.5)\n"
+                            "    return o\n";
+    auto const text_of = [&](cc::string_view entry, target t)
+    {
+        auto const e = sgl::compile_to_text({.source = source, .entry_point = entry, .target = t});
+        CHECK(e.has_value()).dump("entry", entry).dump("error", e.has_error() ? e.error() : cc::string());
+        return e.has_value() ? e.value().text : cc::string();
+    };
+    // the condition stands whole ahead of `?`, which binds looser than `||`
+    auto const cut = text_of("cut_ps", target::hlsl_dx12);
+    CHECK(cut.contains("    clip(p.uv.x < 0.5 || p.uv.y > 0.25 ? -1.0 : 1.0);\n")).dump("text", cut);
+    CHECK(!cut.contains("discard;")).dump("text", cut);
+    // an `else if` that only discards is the `else`'s one statement
+    auto const chained = text_of("chained_ps", target::hlsl_dx12);
+    CHECK(chained.contains("    else\n    {\n        clip(p.uv.y < 0.5 ? -1.0 : 1.0);\n    }\n")).dump("text", chained);
+    // an `if` with an `else` stays one
+    auto const kept = text_of("kept_ps", target::hlsl_dx12);
+    CHECK(kept.contains("        discard;\n")).dump("text", kept);
+    CHECK(!kept.contains("clip(")).dump("text", kept);
+    for (auto const t : {target::hlsl_vulkan, target::wgsl, target::msl})
+        for (auto const entry : {"cut_ps", "chained_ps"})
+        {
+            auto const other = text_of(entry, t);
+            CHECK(!other.contains("clip(")).dump("entry", entry).dump("text", other);
+            CHECK((other.contains("discard;") || other.contains("discard_fragment();"))).dump("text", other);
+        }
+}

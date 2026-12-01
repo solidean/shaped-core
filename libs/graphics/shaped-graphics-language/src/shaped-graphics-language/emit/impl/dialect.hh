@@ -83,6 +83,11 @@ public:
 
     /// A `discard` as a whole statement: `discard;`, or MSL's `discard_fragment();` (EMIT-117).
     [[nodiscard]] virtual cc::string_view discard_statement() const { return "discard;"; }
+    /// EMIT-296: whether an `if` whose one statement is a `discard` is `conditional_discard`, which the target's
+    /// compiler writes as a discard of the condition with no branch; false where it stays an `if`.
+    [[nodiscard]] virtual bool has_conditional_discard() const { return false; }
+    /// That statement, of `condition` already wrapped for a `?:`.
+    [[nodiscard]] virtual cc::string conditional_discard(cc::string_view /*condition*/) const { return {}; }
 
     /// True where a thread sees its own earlier store to an image only after `img.fence();`, which is MSL (EMIT-151).
     [[nodiscard]] virtual bool fences_image_stores() const { return false; }

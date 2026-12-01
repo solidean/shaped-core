@@ -1639,9 +1639,18 @@ struct writer
             statement(p.e.at(id));
     }
 
+    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which a target may write as one statement.
+    [[nodiscard]] bool discards_alone(flat_if const& s) const
+    {
+        auto const then_body = p.e.at(s.then_body);
+        return p.e.at(s.else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
+    }
+
     /// `is_chained` writes `else if` onto the `if` before it.
     void branch(flat_if const& s, bool is_chained)
     {
+        if (!is_chained && d.has_conditional_discard() && discards_alone(s))
+            return line(d.conditional_discard(wrapped(expr(s.condition), level::logical_or)));
         auto const head = condition_text(is_chained ? "else if" : "if", expr(s.condition).text);
         if (is_chained)
             reopen(head);
@@ -1654,7 +1663,9 @@ struct writer
             return close();
         // `else if` reads better than an `if` nested in an `else`, as long as the condition writes no line of its own
         auto const* const nested = else_body.size() == 1 ? p.e.at(else_body[0]).node.try_as<flat_if>() : nullptr;
-        if (nested != nullptr && !writes_lines(nested->condition))
+        // a discard alone is written whole in the `else`, where the target writes it as one statement (EMIT-296)
+        if (nested != nullptr && !writes_lines(nested->condition)
+            && !(d.has_conditional_discard() && discards_alone(*nested)))
             return branch(*nested, true);
         reopen("else");
         body(s.else_body);

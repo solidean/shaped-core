@@ -464,6 +464,12 @@ binding affine:
   On dx12 a pixel stage writing `.greater_equal` or `.less_equal` takes its `@position` as `noperspective centroid`, which DXIL requires of one.
 * **EMIT-117** A `discard` is `discard;` in HLSL and WGSL, and `discard_fragment();` in MSL.
   HLSL's goes on as a helper rather than ending the function, so an entry point with a value whose path may end in one ends in `return (T)0;`, which only such a path reaches, past all its work.
+* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip` ([why](why/emitting.md#emit-296)).
+  SGL's DXIL writes `dx.op.discard(i32 82, i1 %c)` in place of the branch, where the arm holds nothing else but what a branch's flattening already runs on either path.
+  A discard so written in an arm of another such `if` takes the `and` of both conditions, and one on a branch's false way the `not` of its condition.
+  HLSL for dx12 writes an `if` whose one statement is a `discard` as `clip(c ? -1.0 : 1.0);`, which DXC writes as that same operation.
+  An arm with another effect, or an `if` whose `else` has work, keeps its branch, and so do SPIR-V, HLSL for vulkan, WGSL and MSL.
+  The meaning is EMIT-117's either way: DXIL's discard of a condition is its discard of `true` behind a branch on it, and the invocation goes on as a helper after both.
 * **EMIT-289** `@early_depth_test` (CHK-564) is `[earlydepthstencil]` in HLSL and `[[early_fragment_tests]]` on MSL's fragment function, and WGSL writes nothing (CHK-567).
   A native route states it as DXC compiles the attribute: the `ForceEarlyDepthStencil` shader flag on DXIL, and `OpExecutionMode EarlyFragmentTests` on SPIR-V.
 * **EMIT-124** A float `%` is `fmod(a, b)` in MSL, which has no `%` of floats; HLSL's and WGSL's `%` of floats already mean EVAL-83's remainder.

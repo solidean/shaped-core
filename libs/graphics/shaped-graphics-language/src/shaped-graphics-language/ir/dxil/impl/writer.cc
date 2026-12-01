@@ -622,7 +622,7 @@ void writer::operation(u32 index)
     case rule_kind::stage_load:
         return stage_load(index, i);
     case rule_kind::discard:
-        return discard();
+        return discard(i);
     case rule_kind::stream:
     {
         auto const dx = dx_op(rule.data);

@@ -163,6 +163,14 @@ public:
     }
     cc::string_view rolled_loop_hint() const override { return "[loop]"; }
 
+    // EMIT-296: DXC writes `clip` as `dx.op.discard(i1 %c)` with no branch, where it keeps an `if` around `discard`;
+    // DXC's SPIR-V keeps its branch either way, so vulkan's text stays the `if`
+    bool has_conditional_discard() const override { return !_is_vulkan; }
+    cc::string conditional_discard(cc::string_view condition) const override
+    {
+        return cc::format("clip({} ? -1.0 : 1.0);", condition);
+    }
+
     void write_for_head(cc::string& out, cc::string_view index, cc::string_view first, cc::string_view end) const override
     {
         out.appendf("for (int {} = {}; {} < {}; ++{})", index, first, index, end, index);
