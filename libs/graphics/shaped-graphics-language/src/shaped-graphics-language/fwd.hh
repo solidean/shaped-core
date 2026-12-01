@@ -483,6 +483,7 @@ enum class operand : u8;
 enum class control_flow : u8;
 class dominance;
 class marked_walks;
+enum class lane_reads : u8;
 } // namespace sgl::ir
 
 namespace sgl::ir::dxil

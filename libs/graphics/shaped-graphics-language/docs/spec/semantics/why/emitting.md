@@ -8,6 +8,19 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-298
+
+Lowering reads a buffer's element, or a vector of it, whole, and takes its members and lanes apart afterwards.
+So SGL's DXIL asked for every byte of it, and its joining of neighbouring reads then widened a read of one float into four.
+DXC asks only for the lanes its program uses.
+On Quest3D's PBR G-buffer pass on an RTX 5080, Nsight GPU Trace put about 15% of SGL's gap to the HLSL twin in the vertex shaders.
+86% of that was waiting at the first use of read data, where SGL read 16 bytes at each of offsets 252, 128 and 144 and DXC only the 4 the program uses.
+Reading fewer bytes costs less on every vendor, so the rule is no tuning for one, and it changes no value the program reads.
+The narrowing happens before either writer, so SPIR-V gets it too, and DXIL's own joining of neighbouring reads gives back one read of a run of lanes.
+SPIR-V has no such joining and no pointer to a run of lanes, so a load per lane would only add operations for a driver to join again.
+The repository's shaders measured that at up to a third more operations, so SPIR-V reads such a vector whole.
+A variable a debugger shows keeps every lane, since a build that asks for one wants the variable whole rather than the bytes saved.
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.

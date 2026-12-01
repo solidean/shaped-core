@@ -50,6 +50,8 @@ cc::optional<cc::string> sgl::ir::compile_spirv(emit::impl::plan const& plan, pr
     // DXIL's passes, each keeping what a SPIR-V header names: its merge, and a loop's continue target
     simplify(p, control_flow::structured);
     assert_whole(p, control_flow::structured, "simplify");
+    load_used_parts(p, lane_reads::one_alone);
+    assert_whole(p, control_flow::structured, "load_used_parts");
     regroup_lanes(p);
     assert_whole(p, control_flow::structured, "regroup_lanes");
     simplify(p, control_flow::structured);
@@ -83,6 +85,8 @@ cc::optional<cc::string> sgl::ir::compile_dxil(emit::impl::plan const& plan, pro
             flow = control_flow::structured;
     simplify(p, flow);
     assert_whole(p, flow, "simplify");
+    load_used_parts(p, lane_reads::each);
+    assert_whole(p, flow, "load_used_parts");
     share_common_values(p);
     assert_whole(p, flow, "share_common_values");
     hoist_common_values(p);

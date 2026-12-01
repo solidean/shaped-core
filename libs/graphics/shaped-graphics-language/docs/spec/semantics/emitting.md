@@ -665,6 +665,13 @@ fn main_ps(p: pixel_input) -> target_ {
   SPIR-V keeps the variable's own type, as DXC's SPIR-V does, and the driver splits it.
   A loop nested in it, or around it, asks nothing unless it is written so too.
   A loop that asks nothing carries no metadata on DXIL and `None` on SPIR-V, an unrolled one past CHK-389's limit among them.
+* **EMIT-298** A native route reads of a storage buffer's value only the members, elements and lanes the program reads of it ([why](why/emitting.md#emit-298)).
+  A value read only through its parts, and not through all of them, is read part by part where the source reads it: each part it reads, through an access chain of its own, in the order the parts lie.
+  A part every one of whose parts is read is read whole, and so is a value the program reads whole, a value a debugger's variable names (EMIT-267) and a constant block's.
+  DXIL's `rawBufferLoad` asks for the lanes read alone, at the offset of the first, since DXIL joins neighbouring reads into one of up to four lanes, as it joins any.
+  SPIR-V's `OpLoad` gives the member read, and a vector's lane where it is the one lane read; a vector of which more lanes are read is read whole, since no pointer names a run of lanes.
+  A read on one way of a branch is read where the value is, so a narrower read moves nothing past a branch, a barrier or a write.
+  Every part lies in the element the source names, at the address its index gives, so a robustness profile's guard of that index (LEGAL-66) guards each part's read.
 * **EMIT-285** DXIL branches on what a `not` negates, with the branch's two ways swapped, as DXC writes it.
   AMD's D3D12 driver takes the compared value on the wrong side of a branch on a negated equality.
   [amd-d3d12-negated-equality-branch-substitutes-constant](../../../../../../docs/bugs-external/amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) reproduces it.
