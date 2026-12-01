@@ -62,6 +62,7 @@ public:
         _alias = cc::vector<u32>::create_filled(_original, k_none);
         _dropped = cc::vector<bool>::create_filled(_original, false);
         _claimed = cc::vector<bool>::create_filled(_original, false);
+        _view_load = cc::vector<u32>::create_filled(_original, k_none);
         auto changed = false;
         for (auto const& block : _p.blocks)
             for (auto i = block.first; i < block.first + block.count; ++i)
@@ -86,6 +87,19 @@ private:
         u32 path_size = 0;
         type_ref type = type_ref::none;
         u32 value = k_none;
+    };
+    /// A load narrowed this round, which a debug value of one of its views states by its parts: a range of `_stated`.
+    struct narrowed_load
+    {
+        type_ref type = type_ref::none;
+        u32 first = 0;
+        u32 count = 0;
+    };
+    /// What a debug value states of a variable from its leaf on.
+    struct piece
+    {
+        u32 value = 0;
+        u32 leaf = 0;
     };
     /// One path a read asks for: a range of `_paths`.
     struct path
@@ -199,7 +213,6 @@ private:
         _paths.clear();
         _asked.clear();
         _reads.clear();
-        _described.clear();
         auto const is_view = [&](u32 raw)
         {
             if (!is_operation(value_ref(raw)))
@@ -214,14 +227,10 @@ private:
             {
                 auto const& user = _p.instructions[u.user];
                 auto const operands = _p.operands_of(user);
+                // EMIT-267: the debug info never changes the code, so a variable a debugger shows sees the parts
+                // loaded, which `state_pieces` gives it once the load is narrowed
                 if (operand_role(user.code, u.position) == operand::debug)
-                {
-                    // EMIT-267: the debug info never changes the code, so a variable a debugger shows sees the parts
-                    if (user.code != op::debug_value)
-                        return false;
-                    _described.push_back(u.user);
                     continue;
-                }
                 if (user.code == op::copy_logical && v == i)
                     continue;
                 if (_claimed[u.user])
@@ -332,30 +341,110 @@ private:
                 rewrite_extract(r, user, load.type);
             _dropped[r] = _alias[r] != k_none;
         }
-        // each debug value states the parts loaded, each from its leaf on; one not loaded is optimized out
-        for (auto const d : _described)
+        // a debug value of a view states the parts loaded instead, which `state_pieces` finds here
+        auto const narrowed = u32(_narrowed.size());
+        _narrowed.push_back({.type = load.type, .first = u32(_stated.size()), .count = u32(_parts.size())});
+        for (auto const& made : _parts)
         {
-            auto const named = _p.instructions[d];
-            auto const variable = _p.operands[named.first];
-            auto const leaf = _p.operands[named.first + 2];
-            for (auto const& made : _parts)
-            {
-                u32 const stated[] = {variable, made.value,
-                                      leaf + leaf_offset(load.type, path_at_part(made.path_first, made.path_size))};
-                (void)add_ahead(d, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement},
-                                stated);
-            }
-            _dropped[d] = true;
+            auto const first = u32(_stated_paths.size());
+            _stated_paths.push_back_range(
+                cc::span<u32 const>(_part_paths.data() + made.path_first, isize(made.path_size)));
+            _stated.push_back({.path_first = first, .path_size = made.path_size, .type = made.type, .value = made.value});
         }
         // nothing reads the value any more, so neither it nor its copies stay to be narrowed again
         for (auto const v : _views)
+        {
             _dropped[v] = true;
+            _view_load[v] = narrowed;
+        }
         return true;
     }
 
-    [[nodiscard]] cc::span<u32 const> path_at_part(u32 first, u32 size) const
+    /// Where `v` went: what stands for it, through every read replaced by another value.
+    [[nodiscard]] u32 standing_for(u32 v) const
     {
-        return cc::span<u32 const>(_part_paths.data() + first, isize(size));
+        while (v < _original && _alias[v] != k_none)
+            v = _alias[v];
+        return v;
+    }
+
+    /// Whether operand `raw` names an operation that goes, which nothing stands for.
+    [[nodiscard]] bool is_gone(u32 raw) const
+    {
+        if (!is_operation(value_ref(raw)))
+            return false;
+        auto const v = standing_for(index_of(value_ref(raw)));
+        return v < _original && _dropped[v];
+    }
+
+    /// EMIT-267: what stays of the value `raw`, from leaf `leaf` of a variable on, as `_pieces`.
+    /// A value that stays is itself, and a narrowed load's view is each part loaded.
+    /// An extract of a view that nothing runs is each part loaded within what it takes, and a construct nothing runs,
+    /// as a split `let` of the load's members is, is what stays of each of its parts.
+    /// Anything else that goes is optimized out, as a part not loaded is.
+    void state_pieces(u32 raw, u32 leaf)
+    {
+        if (!is_gone(raw))
+        {
+            _pieces.push_back({.value = raw, .leaf = leaf});
+            return;
+        }
+        auto const v = standing_for(index_of(value_ref(raw)));
+        if (_view_load[v] != k_none)
+            return state_parts_within(_narrowed[_view_load[v]], {}, leaf);
+        auto const& inst = _p.instructions[v];
+        auto const operands = _p.operands_of(inst);
+        if (inst.code == op::construct)
+        {
+            for (auto const o : operands)
+            {
+                state_pieces(o, leaf);
+                leaf += _p.leaves_of(_p.type_of(value_ref(o)));
+            }
+            return;
+        }
+        if (inst.code == op::extract && !operands.empty())
+        {
+            // the extracts that go, back to the view, and the path they take from it
+            auto chain = cc::vector<u32>();
+            auto at = v;
+            while (_view_load[at] == k_none)
+            {
+                auto const& e = _p.instructions[at];
+                if (e.code != op::extract || e.count == 0 || !is_gone(_p.operands[e.first]))
+                    return;
+                chain.push_back(at);
+                at = standing_for(index_of(value_ref(_p.operands[e.first])));
+            }
+            auto path = cc::vector<u32>();
+            for (auto k = chain.size(); k-- > 0;)
+            {
+                auto const& e = _p.instructions[chain[k]];
+                path.push_back_range(cc::span<u32 const>(_p.operands.data() + e.first + 1, isize(e.count - 1)));
+            }
+            return state_parts_within(_narrowed[_view_load[at]], path, leaf);
+        }
+    }
+
+    /// Each part `load` loaded within the part at `path`, from leaf `leaf` of a variable on, as `_pieces`.
+    void state_parts_within(narrowed_load const& load, cc::span<u32 const> path, u32 leaf)
+    {
+        auto const within = type_at(load.type, path);
+        for (auto s = load.first; s < load.first + load.count; ++s)
+        {
+            auto const& made = _stated[isize(s)];
+            auto const at = cc::span<u32 const>(_stated_paths.data() + made.path_first, isize(made.path_size));
+            if (at.size() < path.size())
+                continue; // a part holding more than `path`, which no value takes the piece of
+            auto matches = true;
+            for (auto k = isize(0); k < path.size() && matches; ++k)
+                matches = at[k] == path[k];
+            if (matches)
+            {
+                auto const below = at.subspan({.offset = path.size(), .size = at.size() - path.size()});
+                _pieces.push_back({.value = made.value, .leaf = leaf + leaf_offset(within, below)});
+            }
+        }
     }
 
     /// The first leaf of the part at `at` within a value of type `t`, counting the leaves of the parts before it.
@@ -559,26 +648,15 @@ private:
     /// what replaces it.
     void rebuild()
     {
-        auto const total = u32(_p.instructions.size());
-        // each operation's made ones, as one run per position, in the order they were made
-        _ahead_first = cc::vector<u32>::create_filled(_original + 1, 0u);
-        for (auto const& a : _ahead)
-            ++_ahead_first[a.at + 1];
-        for (auto i = u32(0); i < _original; ++i)
-            _ahead_first[i + 1] += _ahead_first[i];
-        auto made = cc::vector<u32>::create_filled(_ahead.size(), 0u);
-        auto cursor = cc::vector<u32>::create_copy_of(cc::span<u32 const>(_ahead_first));
-        for (auto const& a : _ahead)
-            made[cursor[a.at]++] = a.made;
-
-        // an unread operation that read what goes goes too, and so does what reads it in turn
+        // an unread operation that read what goes goes too, and so does what reads it in turn; a debug value is
+        // stated again below instead
         for (auto changed = true; changed;)
         {
             changed = false;
             for (auto const& block : _p.blocks)
                 for (auto i = block.first; i < block.first + block.count; ++i)
                 {
-                    if (_dropped[i])
+                    if (_dropped[i] || is_debug(_p.instructions[i].code))
                         continue;
                     auto const& inst = _p.instructions[i];
                     auto const operands = _p.operands_of(inst);
@@ -597,6 +675,37 @@ private:
                     }
                 }
         }
+
+        // EMIT-267: a debug value of what goes states what stays of it instead, each piece from its leaf on, and what
+        // stays of nothing is optimized out
+        for (auto const& block : _p.blocks)
+            for (auto i = block.first; i < block.first + block.count; ++i)
+            {
+                auto const named = _p.instructions[i];
+                if (named.code != op::debug_value || _dropped[i] || !is_gone(_p.operands[named.first + 1]))
+                    continue;
+                _pieces.clear();
+                state_pieces(_p.operands[named.first + 1], _p.operands[named.first + 2]);
+                for (auto const& s : _pieces)
+                {
+                    u32 const stated[] = {_p.operands[named.first], s.value, s.leaf};
+                    (void)add_ahead(i, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement},
+                                    stated);
+                }
+                _dropped[i] = true;
+            }
+
+        auto const total = u32(_p.instructions.size());
+        // each operation's made ones, as one run per position, in the order they were made
+        _ahead_first = cc::vector<u32>::create_filled(_original + 1, 0u);
+        for (auto const& a : _ahead)
+            ++_ahead_first[a.at + 1];
+        for (auto i = u32(0); i < _original; ++i)
+            _ahead_first[i + 1] += _ahead_first[i];
+        auto made = cc::vector<u32>::create_filled(_ahead.size(), 0u);
+        auto cursor = cc::vector<u32>::create_copy_of(cc::span<u32 const>(_ahead_first));
+        for (auto const& a : _ahead)
+            made[cursor[a.at]++] = a.made;
 
         auto place = cc::vector<u32>::create_filled(total, k_none);
         auto next = u32(0);
@@ -670,13 +779,19 @@ private:
     cc::vector<bool> _claimed;
     /// A narrowed load, its copies and the reads of them something else now stands for, which the tables leave out.
     cc::vector<bool> _dropped;
+    /// Each view of a load narrowed this round: its position in `_narrowed`; none for any other operation.
+    cc::vector<u32> _view_load;
+    cc::vector<narrowed_load> _narrowed;
+    /// The parts of every load narrowed this round, each with its path, a range of `_stated_paths`.
+    cc::vector<part> _stated;
+    cc::vector<u32> _stated_paths;
+    /// One debug value's, reused.
+    cc::vector<piece> _pieces;
     // one load's, reused
     cc::vector<u32> _views;
     cc::vector<u32> _paths;
     cc::vector<path> _asked;
     cc::vector<u32> _reads;
-    /// The debug values that name the load or a copy of it.
-    cc::vector<u32> _described;
     cc::vector<part> _parts;
     cc::vector<u32> _part_paths;
     cc::vector<u32> _prefix;

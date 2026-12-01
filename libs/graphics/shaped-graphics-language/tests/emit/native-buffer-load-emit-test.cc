@@ -498,6 +498,164 @@ TEST("sgl native - a load a debugger's variable names narrows as without debug i
 #endif
 }
 
+namespace
+{
+// EMIT-267 beside EMIT-298: what the variables of a narrowed load are stated by, at which of their leaves
+constexpr auto k_described_parts = R"(struct inner:
+    p: float3
+    q: float
+struct outer:
+    m: float4
+    n: inner
+    w: float[3]
+    k: uint2
+struct placed:
+    a: float
+    t: mat3
+    f: affine3
+binding pass:
+    outers: buffer[outer]
+    matrices: buffer[mat4]
+    placements: buffer[placed]
+    sink: mut buffer[float]
+    inners: mut buffer[inner]
+@compute(64) fun copied(@thread_id id: int3){pass}:
+    let o = pass.outers[id.x]
+    pass.inners[id.x] = o.n
+    pass.sink[id.x] = o.w[1] + float(o.k.y)
+@compute(64) fun again(@thread_id id: int3){pass}:
+    let o = pass.outers[id.x]
+    let w = o.w
+    pass.sink[id.x] = w[1]
+@compute(64) fun matrix(@thread_id id: int3){pass}:
+    let m = pass.matrices[id.x]
+    pass.sink[id.x] = m.column(2).z
+@compute(64) fun matrices_in_struct(@thread_id id: int3){pass}:
+    let s = pass.placements[id.x]
+    pass.sink[id.x] = s.t.column(2).y + s.f.row(1).w
+@compute(64) fun on_branches(@thread_id id: int3){pass}:
+    let o = pass.outers[id.x]
+    let mut x = 0.0
+    if id.x > 3:
+        let v = o.m
+        x = v.y
+    else:
+        x = o.w[2]
+    pass.sink[id.x] = x
+)";
+
+/// The leaves the program `text` states variable `name` at, each `debug_value` once, in the order they stand.
+[[nodiscard]] cc::vector<u32> stated_leaves_of(cc::string_view text, cc::string_view name)
+{
+    auto leaves = cc::vector<u32>();
+    auto const marker = cc::format(":{} ", name);
+    for (auto at = text.find("debug_value v"); at >= 0; at = text.find("debug_value v", at + 1))
+    {
+        auto const end = text.find(cc::string_view("\n"), at);
+        auto const line = text.subview({.offset = at, .size = (end >= 0 ? end : text.size()) - at});
+        if (line.find(cc::string_view(marker)) < 0)
+            continue;
+        // `debug_value v1:o %5 4`: the leaf is the last word
+        auto leaf = u32(0);
+        auto k = line.size();
+        while (k > 0 && line[k - 1] >= '0' && line[k - 1] <= '9')
+            --k;
+        for (; k < line.size(); ++k)
+            leaf = leaf * 10 + u32(line[k] - '0');
+        leaves.push_back(leaf);
+    }
+    return leaves;
+}
+} // namespace
+
+TEST("sgl native - a narrowed load states its variables at their leaves: through a copy into another layout, a load "
+     "narrowed again, a matrix's column and a branch (EMIT-267, EMIT-298)")
+{
+    struct described
+    {
+        cc::string_view entry;
+        cc::string_view variable;
+        cc::vector<u32> leaves;
+    };
+    // `outer`'s leaves: m 0 to 3, n.p 4 to 6, n.q 7, w 8 to 10, k 11 and 12; `placed`'s: a 0, t 1 to 9 a column at a
+    // time, f 10 to 21 a row at a time
+    auto const cases = cc::vector<described>{
+        // `o` names the copy of the load into its value's layout; `n` loaded whole is stated from its first leaf
+        {"copied", "o", {4, 9, 12}},
+        // `w` is read whole first, so its load narrows again in the next round
+        {"again", "o", {9}},
+        {"again", "w", {1}},
+        {"matrix", "m", {10}},
+        {"matrices_in_struct", "s", {8, 17}},
+        {"on_branches", "o", {1, 10}},
+        {"on_branches", "v", {1}},
+    };
+    auto dir = cc::temp_file_path("sgl-load-parts-described");
+    auto ec = std::error_code();
+    std::filesystem::create_directories(dir.c_str_materialize(), ec);
+    for (auto const& c : cases)
+    {
+        for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+        {
+            auto const request = [&](sgl::emit::debug_info level)
+            {
+                return sgl::compile_to_text({.source = k_described_parts,
+                                             .source_name = "described.sgl",
+                                             .entry_point = c.entry,
+                                             .target = t,
+                                             .native = sgl::emit::native_route::require,
+                                             .native_debug_info = level});
+            };
+            auto const none = request(sgl::emit::debug_info::none);
+            auto const full = request(sgl::emit::debug_info::full);
+            REQUIRE(none.has_value()).dump("entry", c.entry).dump("error", none.has_error() ? none.error() : cc::string());
+            REQUIRE(full.has_value()).dump("entry", c.entry).dump("error", full.has_error() ? full.error() : cc::string());
+            auto leaves = stated_leaves_of(full.value().text, c.variable);
+            cc::sort(leaves);
+            CHECK(leaves.size() == c.leaves.size())
+                .dump("entry", c.entry)
+                .dump("variable", c.variable)
+                .dump("program", full.value().text);
+            for (auto k = isize(0); k < leaves.size() && k < c.leaves.size(); ++k)
+                CHECK(leaves[k] == c.leaves[k]).dump("entry", c.entry).dump("variable", c.variable).dump("leaf", k);
+            if (t == target::hlsl_dx12)
+                CHECK(sgl_test::native::same<byte>(sgl_test::native::part_of(full.value().dxil, "DXIL"),
+                                                   sgl_test::native::part_of(none.value().dxil, "DXIL")))
+                    .dump("entry", c.entry);
+            else
+            {
+                CHECK(sgl_test::native::same<u32>(sgl_test::native::without_lines(full.value().spirv),
+                                                  sgl_test::native::without_lines(none.value().spirv)))
+                    .dump("entry", c.entry);
+                auto adapter = cc::file_write_stream_adapter::create(cc::format("{}/{}.spv", dir, c.entry));
+                REQUIRE(adapter.has_value());
+                auto stream = adapter.value().stream();
+                REQUIRE(stream.write(cc::span<u32 const>(full.value().spirv).as_bytes()).has_value());
+                REQUIRE(stream.flush().has_value());
+            }
+        }
+    }
+
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    SKIP("this platform runs no spirv-val, and has no std::system to start one with");
+#else
+#if defined(CC_OS_WINDOWS)
+    auto const has_validator = std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    auto const has_validator = std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+    auto const valid
+        = !has_validator
+       || std::system(cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}\"", dir).c_str_materialize())
+              == 0;
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    if (!has_validator)
+        SKIP("no spirv-val on the path");
+    CHECK(valid);
+#endif
+}
+
 // EMIT-298 beside EMIT-299: a narrowed load gives the same value a whole one's extract did, so the program's signed
 // arithmetic over it keeps its mark, and a pass that runs it ahead of its branch still drops it.
 

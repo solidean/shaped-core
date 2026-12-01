@@ -42,7 +42,9 @@ void remove_unused(program& p);
 /// `construct` of the lanes it takes, keeping its statement and guarantee.
 /// A read nothing that runs reads asks for nothing, and an operation that reads only what goes goes too.
 /// A debug value that names the load or a copy of it states each part loaded instead, from its leaf on, and the parts
-/// not loaded are optimized out (EMIT-267); a constant block's load stays whole, whose row DXIL reads whole anyway.
+/// not loaded are optimized out (EMIT-267); so does one that names an extract or a construct of it that nothing runs,
+/// by the parts loaded within it.
+/// A constant block's load stays whole, whose row DXIL reads whole anyway.
 /// The narrowed load, its copies and each read something else now stands for go, and control flow stays as it stood.
 void load_used_parts(program& p, lane_reads lanes);
 

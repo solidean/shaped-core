@@ -698,7 +698,7 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-298** A native route reads of a storage buffer's value only the members, elements and lanes the program reads of it ([why](why/emitting.md#emit-298)).
   A value read only through its parts, and not through all of them, is read part by part where the source reads it: each part it reads, through an access chain of its own, in the order the parts lie.
   A part every one of whose parts is read is read whole, and so is a value the program reads whole and a constant block's.
-  It narrows at `full` as without debug info: a variable that names the value is stated by the parts read, and a debugger sees the parts not read as optimized out (EMIT-267).
+  It narrows at `full` as without debug info: a variable that names the value, or a part of it, is stated by the parts loaded, and a debugger sees the parts not loaded as optimized out (EMIT-267).
   DXIL's `rawBufferLoad` asks for the lanes read alone, at the offset of the first, since DXIL joins neighbouring reads into one of up to four lanes, as it joins any.
   SPIR-V's `OpLoad` gives the member read, and a vector's lane where it is the one lane read; a vector of which more lanes are read is read whole, since no pointer names a run of lanes.
   A read on one way of a branch is read where the value is, so a narrower read moves nothing past a branch, a barrier or a write.
