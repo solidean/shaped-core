@@ -54,6 +54,7 @@ How it notices is the vendor's question, not one this reproduction can answer.
 
 A new application misses the cache once on every runtime: the first `repro.exe` paid 18.7 s on the system runtime, and 29.8 s on vulkan.
 Rebuilding it, and moving it to another directory, did not miss again, so the driver keys its cache on something like the executable's name rather than its path or contents.
+[intel-d3d12-first-acceleration-structure-build-compiles-per-executable](../intel-d3d12-first-acceleration-structure-build-compiles-per-executable/readme.md) reproduces that miss on its own.
 `run.py` warms it with a first system-runtime process for that reason, and reads its verdict off the second.
 
 ## Why it is not our bug
