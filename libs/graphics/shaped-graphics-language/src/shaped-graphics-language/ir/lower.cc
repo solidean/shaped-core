@@ -780,8 +780,9 @@ void lowering::state(local_id id, value_ref held, bool is_variable, u32 leaf)
     _out.debug_variables[_variable_of[position]].is_mutable |= is_variable;
     _describing = false;
     // a piece held in a variable, an array a split let holds among them, declares that variable from its first leaf on
-    u32 const operands[] = {_variable_of[position], u32(held), leaf};
-    add(is_variable ? op::debug_declare : op::debug_value, type_ref::none, operands);
+    u32 const operands[] = {_variable_of[position], u32(held), leaf, u32(type_ref::none)};
+    add(is_variable ? op::debug_declare : op::debug_value, type_ref::none,
+        cc::span<u32 const>(operands).subspan({.offset = 0, .size = is_variable ? 3 : 4}));
     _statement = statement;
 }
 

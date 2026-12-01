@@ -387,11 +387,16 @@ void module_builder::debug_declare(ll_value pointer, u32 key)
     (void)push(inst_code::debug_declare, _void, args);
 }
 
-void module_builder::set_debug_operand(u32 key, ll_value value)
+void module_builder::set_debug_operands(cc::span<ll_value const> by_key)
 {
     for (auto const& inst : _instructions)
-        if (inst.code == inst_code::debug_value && _args[inst.first + 1] == key)
-            _args[inst.first] = u32(value);
+    {
+        if (inst.code != inst_code::debug_value)
+            continue;
+        auto const key = _args[inst.first + 1];
+        if (key < u32(by_key.size()) && by_key[isize(key)] != ll_value::none)
+            _args[inst.first] = u32(by_key[isize(key)]);
+    }
 }
 
 void module_builder::set_debug_values(cc::vector<debug_value_metadata> values)

@@ -87,6 +87,13 @@ struct layout
     cc::vector<u32> calls_first;
     cc::vector<u32> calls;
 };
+
+/// The leaves of its variable a `debug_value` gives, a value or a part optimized out; one for a part no type names.
+[[nodiscard]] u32 stated_leaves(program const& p, instruction const& debug_value)
+{
+    auto const t = p.stated_type(debug_value);
+    return is_valid(t) ? p.leaves_of(t) : 1u;
+}
 } // namespace
 
 void sgl::ir::recompute_after_calls(program& p)
@@ -226,10 +233,8 @@ void sgl::ir::recompute_after_calls(program& p)
             auto const leaf = operands[2];
             if (is_operation(value) && index_of(value) < original_count && is_lasting[index_of(value)])
                 named_by[index_of(value)].push_back(u32(statements.size()));
-            statements.push_back({.at = i,
-                                  .variable = operands[0],
-                                  .leaf_first = leaf,
-                                  .leaf_end = leaf + (is_valid(value) ? p.leaves_of(p.type_of(value)) : 1u)});
+            statements.push_back(
+                {.at = i, .variable = operands[0], .leaf_first = leaf, .leaf_end = leaf + stated_leaves(p, inst)});
         }
     }
     // who dominates whom, by each filled block's place in the blocks' order, which a dominator stands ahead in
@@ -274,9 +279,8 @@ void sgl::ir::recompute_after_calls(program& p)
             auto const operands = p.operands_of(p.instructions[i]);
             if (operands[0] != st.variable)
                 return false;
-            auto const value = value_ref(operands[1]);
             auto const first = operands[2];
-            auto const end = first + (is_valid(value) ? p.leaves_of(p.type_of(value)) : 1u);
+            auto const end = first + stated_leaves(p, p.instructions[i]);
             return first < st.leaf_end && st.leaf_first < end;
         };
         // a debug value of the variable standing in `block` from position `first` on, and ahead of `end`

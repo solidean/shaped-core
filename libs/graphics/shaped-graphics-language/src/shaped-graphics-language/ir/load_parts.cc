@@ -52,7 +52,9 @@ constexpr auto k_none = 0xffffffffu;
 class narrowing
 {
 public:
-    narrowing(program& p, lane_reads lanes) : _p(p), _lanes(lanes) {}
+    /// `counts` is `description_counts` before the first round, since a round's pieces of one description count as
+    /// one: the next round restates them by the same parts each time they run.
+    narrowing(program& p, lane_reads lanes, cc::span<u32 const> counts) : _p(p), _lanes(lanes), _counts(counts) {}
 
     /// Whether any load was narrowed; one whose parts are loads of composites leaves those to the next round.
     [[nodiscard]] bool run()
@@ -426,6 +428,37 @@ private:
         }
     }
 
+    /// EMIT-267: the parts of a value of type `t`, from leaf `first` of the variable `named` describes on, that no piece
+    /// of `_pieces` gives, each stated optimized out ahead of instruction `at` as the largest part holding none.
+    /// Each is a part of the value's own type, so the program gains no type a writer would declare for it.
+    void state_gaps(u32 at, instruction const& named, type_ref t, u32 first)
+    {
+        auto const end = first + _p.leaves_of(t);
+        auto given = u32(0);
+        for (auto const& s : _pieces)
+        {
+            auto const from = s.leaf;
+            auto const to = s.leaf + _p.leaves_of(_p.type_of(value_ref(s.value)));
+            if (from < end && first < to)
+                given += cc::min(to, end) - cc::max(from, first);
+        }
+        if (given >= end - first)
+            return;
+        if (given == 0 && !_p.at(t).is_debug_only && _p.is_plain_data(t))
+        {
+            u32 const stated[] = {_p.operands[named.first], u32(value_ref::none), first, u32(t)};
+            (void)add_ahead(at, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement}, stated);
+            return;
+        }
+        auto leaf = first;
+        for (auto k = u32(0); k < parts_of(_p, t); ++k)
+        {
+            auto const part = part_of(_p, t, k);
+            state_gaps(at, named, part, leaf);
+            leaf += _p.leaves_of(part);
+        }
+    }
+
     /// Each part `load` loaded within the part at `path`, from leaf `leaf` of a variable on, as `_pieces`.
     void state_parts_within(narrowed_load const& load, cc::span<u32 const> path, u32 leaf)
     {
@@ -684,14 +717,19 @@ private:
                 auto const named = _p.instructions[i];
                 if (named.code != op::debug_value || _dropped[i] || !is_gone(_p.operands[named.first + 1]))
                     continue;
+                auto const variable = _p.operands[named.first];
+                auto const value = _p.operands[named.first + 1];
+                auto const leaf = _p.operands[named.first + 2];
                 _pieces.clear();
-                state_pieces(_p.operands[named.first + 1], _p.operands[named.first + 2]);
+                state_pieces(value, leaf);
                 for (auto const& s : _pieces)
                 {
-                    u32 const stated[] = {_p.operands[named.first], s.value, s.leaf};
+                    u32 const stated[] = {variable, s.value, s.leaf, u32(type_ref::none)};
                     (void)add_ahead(i, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement},
                                     stated);
                 }
+                if (states_undefined(_counts, variable))
+                    state_gaps(i, named, _p.type_of(value_ref(value)), leaf);
                 _dropped[i] = true;
             }
 
@@ -770,6 +808,7 @@ private:
 
     program& _p;
     lane_reads _lanes;
+    cc::span<u32 const> _counts;
     u32 _original = 0;
     cc::vector<u32> _use_first;
     cc::vector<use> _uses;
@@ -800,7 +839,8 @@ private:
 
 void sgl::ir::load_used_parts(program& p, lane_reads lanes)
 {
-    while (narrowing(p, lanes).run())
+    auto const counts = description_counts(p);
+    while (narrowing(p, lanes, counts).run())
     {
     }
 }

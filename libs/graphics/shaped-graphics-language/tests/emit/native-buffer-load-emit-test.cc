@@ -553,7 +553,8 @@ binding pass:
     {
         auto const end = text.find(cc::string_view("\n"), at);
         auto const line = text.subview({.offset = at, .size = (end >= 0 ? end : text.size()) - at});
-        if (line.find(cc::string_view(marker)) < 0)
+        // a part stated optimized out, `debug_value v1:o ? 4 undefined f32`, states no value
+        if (line.find(cc::string_view(marker)) < 0 || line.find(cc::string_view(" undefined ")) >= 0)
             continue;
         // `debug_value v1:o %5 4`: the leaf is the last word
         auto leaf = u32(0);
@@ -653,6 +654,262 @@ TEST("sgl native - a narrowed load states its variables at their leaves: through
     if (!has_validator)
         SKIP("no spirv-val on the path");
     CHECK(valid);
+#endif
+}
+
+// EMIT-267 at a part optimized out: a variable an earlier description gave a value states the part undefined, so a
+// debugger shows no stale value of it, and the code stays that of `none`.
+
+namespace
+{
+constexpr auto k_restated_parts = R"(struct Four:
+    a: float
+    b: float
+    c: float
+    d: float
+binding pass:
+    items: buffer[Four]
+    sink: mut buffer[float]
+@compute(64) fun restated(@thread_id id: int3){pass}:
+    let mut p = pass.items[id.x + 1]
+    pass.sink[id.x] = p.c + p.d
+    p = pass.items[id.x]
+    pass.sink[id.x + 1] = p.a + p.b
+@compute(64) fun once(@thread_id id: int3){pass}:
+    let p = pass.items[id.x]
+    pass.sink[id.x] = p.a + p.b
+@compute(64) fun built(@thread_id id: int3){pass}:
+    let mut p = float2(pass.sink[0], pass.sink[1])
+    pass.sink[2] = p.x + p.y
+    p = float2(pass.sink[3] * 2.0, pass.sink[4])
+    pass.sink[5] = p.y
+)";
+
+/// The leaves the program `text` states variable `name` optimized out at, `debug_value v1:p ? 2 undefined f32`.
+[[nodiscard]] cc::vector<u32> undefined_leaves_of(cc::string_view text, cc::string_view name)
+{
+    auto leaves = cc::vector<u32>();
+    auto const marker = cc::format(":{} ", name);
+    for (auto at = text.find("debug_value v"); at >= 0; at = text.find("debug_value v", at + 1))
+    {
+        auto const end = text.find(cc::string_view("\n"), at);
+        auto const line = text.subview({.offset = at, .size = (end >= 0 ? end : text.size()) - at});
+        auto const undefined = line.find(cc::string_view(" undefined "));
+        if (line.find(cc::string_view(marker)) < 0 || undefined < 0)
+            continue;
+        auto k = undefined;
+        while (k > 0 && line[k - 1] >= '0' && line[k - 1] <= '9')
+            --k;
+        auto leaf = u32(0);
+        for (; k < undefined; ++k)
+            leaf = leaf * 10 + u32(line[k] - '0');
+        leaves.push_back(leaf);
+    }
+    return leaves;
+}
+} // namespace
+
+TEST("sgl native - a part a narrowed load or a dead construct leaves out is stated undefined where an earlier "
+     "description gave the variable a value, which changes no instruction and passes spirv-val (EMIT-267, EMIT-298)")
+{
+    struct described
+    {
+        cc::string_view entry;
+        /// The leaves of `p` stated optimized out: the parts of each load not loaded, the lane of a construct that goes.
+        cc::vector<u32> undefined;
+    };
+    auto const cases = cc::vector<described>{
+        // the first load reads `c` and `d`, the second `a` and `b`: each states the others undefined
+        {"restated", {0, 1, 2, 3}},
+        // one description states the same parts each time it runs, so the parts it leaves out need no record
+        {"once", {}},
+        // `remove_unused` splits the second `float2`, whose `x` nothing reads
+        {"built", {0}},
+    };
+    auto dir = cc::temp_file_path("sgl-load-parts-undefined");
+    auto ec = std::error_code();
+    std::filesystem::create_directories(dir.c_str_materialize(), ec);
+    for (auto const& c : cases)
+    {
+        for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+        {
+            auto const request = [&](sgl::emit::debug_info level)
+            {
+                return sgl::compile_to_text({.source = k_restated_parts,
+                                             .source_name = "restated.sgl",
+                                             .entry_point = c.entry,
+                                             .target = t,
+                                             .native = sgl::emit::native_route::require,
+                                             .native_debug_info = level});
+            };
+            auto const none = request(sgl::emit::debug_info::none);
+            auto const full = request(sgl::emit::debug_info::full);
+            REQUIRE(none.has_value()).dump("entry", c.entry).dump("error", none.has_error() ? none.error() : cc::string());
+            REQUIRE(full.has_value()).dump("entry", c.entry).dump("error", full.has_error() ? full.error() : cc::string());
+            auto leaves = undefined_leaves_of(full.value().text, "p");
+            cc::sort(leaves);
+            CHECK(leaves.size() == c.undefined.size()).dump("entry", c.entry).dump("program", full.value().text);
+            for (auto k = isize(0); k < leaves.size() && k < c.undefined.size(); ++k)
+                CHECK(leaves[k] == c.undefined[k]).dump("entry", c.entry).dump("leaf", k);
+            if (t == target::hlsl_dx12)
+            {
+                CHECK(sgl_test::native::same<byte>(sgl_test::native::part_of(full.value().dxil, "DXIL"),
+                                                   sgl_test::native::part_of(none.value().dxil, "DXIL")))
+                    .dump("entry", c.entry);
+                continue;
+            }
+            // each part an `OpUndef` of its type, indexed down to it, past every id the code takes
+            CHECK(sgl_test::native::same<u32>(sgl_test::native::without_lines(full.value().spirv),
+                                              sgl_test::native::without_lines(none.value().spirv)))
+                .dump("entry", c.entry);
+            auto indexes = sgl_test::native::undefined_indexes_of(full.value().spirv, "p");
+            cc::sort(indexes);
+            CHECK(indexes.size() == c.undefined.size()).dump("entry", c.entry);
+            for (auto k = isize(0); k < indexes.size() && k < c.undefined.size(); ++k)
+                CHECK(indexes[k] == c.undefined[k]).dump("entry", c.entry).dump("index", k);
+            auto adapter = cc::file_write_stream_adapter::create(cc::format("{}/{}.spv", dir, c.entry));
+            REQUIRE(adapter.has_value());
+            auto stream = adapter.value().stream();
+            REQUIRE(stream.write(cc::span<u32 const>(full.value().spirv).as_bytes()).has_value());
+            REQUIRE(stream.flush().has_value());
+        }
+    }
+
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    SKIP("this platform runs no spirv-val, and has no std::system to start one with");
+#else
+#if defined(CC_OS_WINDOWS)
+    auto const has_validator = std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    auto const has_validator = std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+    auto const valid
+        = !has_validator
+       || std::system(cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}\"", dir).c_str_materialize())
+              == 0;
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    if (!has_validator)
+        SKIP("no spirv-val on the path");
+    CHECK(valid);
+#endif
+}
+
+TEST("sgl native - a part stated undefined of a type the code never computes with, or nested in a struct or an array, "
+     "changes no instruction and passes spirv-val (EMIT-267, EMIT-298)")
+{
+    struct described
+    {
+        cc::string_view name;
+        cc::string_view source;
+        /// The leaves of `p` stated optimized out, in order.
+        cc::vector<u32> undefined;
+    };
+    // each first load reads one part of `p` and the second another, so each states the parts it leaves out undefined
+    auto const cases = cc::vector<described>{
+        {"half",
+         "require shader_f16\n"
+         "struct mixed:\n    a: float\n    h: half\n    d: float\n"
+         "binding pass:\n    items: buffer[mixed]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){pass}:\n"
+         "    let mut p = pass.items[id.x + 1]\n    pass.sink[id.x] = p.d\n"
+         "    p = pass.items[id.x]\n    pass.sink[id.x + 1] = p.a\n",
+         {0, 1, 1, 2}},
+        {"double",
+         "require shader_f64\n"
+         "struct mixed:\n    a: float\n    w: double\n    d: float\n"
+         "binding pass:\n    items: buffer[mixed]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){pass}:\n"
+         "    let mut p = pass.items[id.x + 1]\n    pass.sink[id.x] = p.d\n"
+         "    p = pass.items[id.x]\n    pass.sink[id.x + 1] = p.a\n",
+         {0, 1, 1, 2}},
+        {"ushort",
+         "require shader_int16\n"
+         "struct mixed:\n    a: float\n    u: ushort2\n    d: float\n"
+         "binding pass:\n    items: buffer[mixed]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){pass}:\n"
+         "    let mut p = pass.items[id.x + 1]\n    pass.sink[id.x] = p.d\n"
+         "    p = pass.items[id.x]\n    pass.sink[id.x + 1] = p.a\n",
+         {0, 1, 1, 3}},
+        {"nested",
+         "struct inner:\n    x: float\n    y: float\n"
+         "struct outer:\n    a: float\n    i: inner\n    arr: float[3]\n"
+         "binding pass:\n    items: buffer[outer]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){pass}:\n"
+         "    let mut p = pass.items[id.x + 1]\n    pass.sink[id.x] = p.arr[1]\n"
+         "    p = pass.items[id.x]\n    pass.sink[id.x + 1] = p.i.x\n",
+         {0, 0, 1, 2, 3, 3, 5}},
+    };
+    auto dir = cc::temp_file_path("sgl-undefined-types");
+    auto ec = std::error_code();
+    std::filesystem::create_directories(dir.c_str_materialize(), ec);
+    for (auto const& c : cases)
+    {
+        for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+        {
+            auto const request = [&](sgl::emit::debug_info level)
+            {
+                return sgl::compile_to_text({.source = c.source,
+                                             .source_name = "undefined.sgl",
+                                             .entry_point = "run",
+                                             .target = t,
+                                             .native = sgl::emit::native_route::require,
+                                             .native_debug_info = level});
+            };
+            auto const none = request(sgl::emit::debug_info::none);
+            auto const full = request(sgl::emit::debug_info::full);
+            REQUIRE(none.has_value()).dump("case", c.name).dump("error", none.has_error() ? none.error() : cc::string());
+            REQUIRE(full.has_value()).dump("case", c.name).dump("error", full.has_error() ? full.error() : cc::string());
+            auto leaves = undefined_leaves_of(full.value().text, "p");
+            cc::sort(leaves);
+            auto same_leaves = leaves.size() == c.undefined.size();
+            for (auto k = isize(0); k < leaves.size() && same_leaves; ++k)
+                same_leaves = leaves[k] == c.undefined[k];
+            CHECK(same_leaves).dump("case", c.name).dump("program", full.value().text);
+            if (t == target::hlsl_dx12)
+            {
+                CHECK(sgl_test::native::same<byte>(sgl_test::native::part_of(full.value().dxil, "DXIL"),
+                                                   sgl_test::native::part_of(none.value().dxil, "DXIL")))
+                    .dump("case", c.name);
+                continue;
+            }
+            CHECK(sgl_test::native::same<u32>(sgl_test::native::without_lines(full.value().spirv),
+                                              sgl_test::native::without_lines(none.value().spirv)))
+                .dump("case", c.name);
+            auto indexes = sgl_test::native::undefined_indexes_of(full.value().spirv, "p");
+            CHECK(indexes.size() == c.undefined.size()).dump("case", c.name);
+            auto adapter = cc::file_write_stream_adapter::create(cc::format("{}/{}.spv", dir, c.name));
+            REQUIRE(adapter.has_value());
+            auto stream = adapter.value().stream();
+            REQUIRE(stream.write(cc::span<u32 const>(full.value().spirv).as_bytes()).has_value());
+            REQUIRE(stream.flush().has_value());
+        }
+    }
+
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    SKIP("this platform runs no spirv-val, and has no std::system to start one with");
+#else
+#if defined(CC_OS_WINDOWS)
+    auto const has_validator = std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    auto const has_validator = std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+    auto all_valid = true;
+    for (auto const& c : cases)
+    {
+        auto const valid
+            = !has_validator
+           || std::system(cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}/{}.spv\"", dir, c.name)
+                              .c_str_materialize())
+                  == 0;
+        CHECK(valid).dump("case", c.name);
+        all_valid = all_valid && valid;
+    }
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    if (!has_validator)
+        SKIP("no spirv-val on the path");
+    CHECK(all_valid);
 #endif
 }
 

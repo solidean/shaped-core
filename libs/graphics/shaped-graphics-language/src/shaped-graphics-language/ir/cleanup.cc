@@ -190,13 +190,23 @@ void sgl::ir::remove_unused(program& p)
     }
 
     // EMIT-267: a value no operation keeps whole is described by the parts it was built of, each from its leaf on
+    // a part that is gone is optimized out, stated undefined where another description may have given it a value
+    auto const counts = description_counts(p);
+    auto const undefined_part = [&](u32 variable, value_ref gone)
+    {
+        auto const t = p.type_of(gone);
+        return states_undefined(counts, variable) && is_valid(t) && !p.at(t).is_debug_only && p.is_plain_data(t)
+                 ? t
+                 : type_ref::none;
+    };
     struct piece
     {
         u32 value = 0;
         u32 leaf = 0;
+        type_ref undefined = type_ref::none;
     };
     auto pieces = cc::vector<cc::vector<piece>>::create_defaulted(p.instructions.size());
-    auto const split = [&](auto const& self, cc::vector<piece>& into, value_ref v, u32 leaf) -> void
+    auto const split = [&](auto const& self, cc::vector<piece>& into, u32 variable, value_ref v, u32 leaf) -> void
     {
         if (!is_operation(v) || is_live[index_of(v)])
         {
@@ -205,10 +215,14 @@ void sgl::ir::remove_unused(program& p)
         }
         auto const& built = p.instructions[index_of(v)];
         if (built.code != op::construct)
+        {
+            if (auto const t = undefined_part(variable, v); is_valid(t))
+                into.push_back({.value = u32(value_ref::none), .leaf = leaf, .undefined = t});
             return;
+        }
         for (auto const part : p.operands_of(built))
         {
-            self(self, into, value_ref(part), leaf);
+            self(self, into, variable, value_ref(part), leaf);
             leaf += p.leaves_of(p.type_of(value_ref(part)));
         }
     };
@@ -219,7 +233,7 @@ void sgl::ir::remove_unused(program& p)
             continue;
         auto const v = value_ref(p.operands_of(inst)[1]);
         if (is_operation(v) && !is_live[index_of(v)] && p.instructions[index_of(v)].code == op::construct)
-            split(split, pieces[i], v, p.operands_of(inst)[2]);
+            split(split, pieces[i], p.operands_of(inst)[0], v, p.operands_of(inst)[2]);
     }
 
     auto const order = blocks_in_order(p);
@@ -251,12 +265,15 @@ void sgl::ir::remove_unused(program& p)
                 {
                     auto const value
                         = is_operation(value_ref(part.value)) ? place[index_of(value_ref(part.value))] : part.value;
+                    auto const variable = p.operands[inst.first];
                     auto const first = u32(p.operands.size());
-                    p.operands.push_back(p.operands_of(inst)[0]);
+                    p.operands.push_back(variable);
                     p.operands.push_back(value);
                     p.operands.push_back(part.leaf);
+                    p.operands.push_back(u32(part.undefined));
                     auto copy = inst;
                     copy.first = first;
+                    copy.count = 4;
                     kept.push_back(copy);
                 }
                 continue;
@@ -269,7 +286,14 @@ void sgl::ir::remove_unused(program& p)
                     continue;
                 // what a debug operation named is gone, so the variable reads as optimized out from here
                 auto const target = index_of(value_ref(operands[k]));
-                operands[k] = role == operand::debug && !is_live[target] ? u32(value_ref::none) : place[target];
+                if (role == operand::debug && !is_live[target])
+                {
+                    if (inst.code == op::debug_value)
+                        operands[3] = u32(undefined_part(operands[0], value_ref(operands[k])));
+                    operands[k] = u32(value_ref::none);
+                }
+                else
+                    operands[k] = place[target];
             }
             kept.push_back(inst);
         }

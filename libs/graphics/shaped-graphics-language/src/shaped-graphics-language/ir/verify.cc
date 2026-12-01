@@ -792,9 +792,18 @@ private:
         case shape::leaves:
             return;
         case shape::debug:
-            need_count(operands, 3);
+            need_count(operands, i.code == op::debug_value ? 4 : 3);
             if (!_failure.empty())
                 return;
+            // the type of a part optimized out, which a description of a value names none of
+            if (i.code == op::debug_value && is_valid(type_ref(operands[3])))
+            {
+                if (is_valid(value_ref(operands[1])))
+                    return wrong("states a value and a part optimized out at once");
+                if (!is_type(type_ref(operands[3])) || _p.at(type_ref(operands[3])).is_debug_only
+                    || !_p.is_plain_data(type_ref(operands[3])))
+                    return wrong("states a part optimized out of type {}, which holds no plain data", operands[3]);
+            }
             // a local is a place, which only a declaration names; a value stated of one names nothing once it is promoted
             if (i.code == op::debug_value && is_local(value_ref(operands[1])))
                 return wrong("states a variable's value as a local");

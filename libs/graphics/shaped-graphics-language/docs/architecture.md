@@ -239,6 +239,7 @@ At `full` (EMIT-267) lowering writes `debug_value` and `debug_declare` for each 
 Their operand has the role `operand::debug`: a use count reads `value` alone, so no pass decides differently, and a rewrite follows it through `names_a_value`.
 A pass that changes where a value lives restates it: SSA describes the phis it keeps, and `flatten_branches` drops an arm's values of a mutable variable.
 `remove_unused` states a dead construct a description names by its live parts.
+A dead part, or a dead value a description names whole, is stated optimized out by its type, as `load_used_parts` states a part it does not load below.
 A type only a description names is `is_debug_only`, which SPIR-V declares no type for, and the line table's `blocks` give each place its lexical block.
 DXIL writes them in `dxil/impl/writer_lines.cc`, and SPIR-V in `spirv/impl/writer_variables.cc`, whose ids are handles until every other id is taken.
 `ir::simplify` and `ir::flatten_branches` each take a `control_flow`, and keep structured control flow under `structured`.
@@ -246,7 +247,9 @@ There a selection `simplify` decides branches to one side and leaves the other u
 SPIR-V's route runs both so, and `ir::regroup_lanes`, which gathers the phis SSA made per lane back into one phi of the vector.
 Both routes run `ir::load_used_parts` after the first `simplify`, so a read of a buffer reads only the parts of its value something reads (EMIT-298).
 It narrows at `full` too: a `debug_value` of the load, or of an extract or a construct of it that nothing runs, becomes one of each part loaded within it, from its leaf on.
-The parts not loaded are stated by none, which reads as optimized out.
+The parts not loaded are stated optimized out: a `debug_value` of none naming the type of each largest part holding no part loaded.
+Each writer states such a part undefined, DXIL an `undef` per lane and SPIR-V an `OpUndef` only the debug info names.
+Where the variable has no other description it names no type, and the writers state nothing, since nothing stale can show.
 Below them the DXIL module sweeps only what exists once a value is its lanes: `share_common_values`, `merge_buffer_loads` and `remove_unused` of `llvm_passes.cc`.
 [native-parity.md](native-parity.md) is how both routes measure against DXC's, and what is left between them.
 It reads the same `plan` a text target does, so it decides no name and no address, and it hangs off `emit_entry_point` rather than being a target of its own.
