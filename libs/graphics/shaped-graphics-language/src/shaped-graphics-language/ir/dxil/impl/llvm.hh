@@ -279,8 +279,9 @@ public:
     /// Declares `llvm.dbg.value` and `llvm.dbg.declare`, and names what each key of `debug_value` and `debug_declare`
     /// stands for, after `begin_debug_metadata`.
     void set_debug_values(cc::vector<debug_value_metadata> values);
-    /// What the `debug_value` of `key` states, for one added with `none` before the constant it states could be made.
-    void set_debug_operand(u32 key, ll_value value);
+    /// What the `debug_value` of each key states, by key, for one added with `none` before the constant it states could
+    /// be made; a key of `none` here, or past its end, keeps what it states.
+    void set_debug_operands(cc::span<ll_value const> by_key);
 
     // ---- the one function body; blocks are written in the order they are added
     /// Marks where the next function body starts: the blocks added from here on are its own.

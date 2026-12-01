@@ -444,7 +444,7 @@ private:
         }
         if (given >= end - first)
             return;
-        if (given == 0 && !_p.at(t).is_debug_only)
+        if (given == 0 && !_p.at(t).is_debug_only && _p.is_plain_data(t))
         {
             u32 const stated[] = {_p.operands[named.first], u32(value_ref::none), first, u32(t)};
             (void)add_ahead(at, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement}, stated);

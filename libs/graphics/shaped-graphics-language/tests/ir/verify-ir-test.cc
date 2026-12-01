@@ -474,3 +474,40 @@ TEST("sgl ir verify - a discard takes nothing or one bool")
     twice.finish();
     CHECK(refusal_of(twice.p) != "");
 }
+
+// EMIT-267: a description states a value or the type of a part optimized out, never both, and that type is data a
+// writer can state undefined.
+TEST("sgl ir verify - a debug value names a part optimized out only without a value, and of a data type")
+{
+    auto const described = [](auto const& state)
+    {
+        auto b = one_block();
+        b.p.debug_variables.push_back({.type = b.float2_type, .is_mutable = true});
+        state(b);
+        b.finish();
+        return refusal_of(b.p);
+    };
+    CHECK(described([](program_builder& b)
+                    { b.add(op::debug_value, b.void_type, {0, u32(b.one), 0, u32(type_ref::none)}); })
+          == "");
+    CHECK(described([](program_builder& b)
+                    { b.add(op::debug_value, b.void_type, {0, u32(value_ref::none), 1, u32(b.float_type)}); })
+          == "");
+    CHECK(described([](program_builder& b)
+                    { b.add(op::debug_value, b.void_type, {0, u32(value_ref::none), 0, u32(b.float2_type)}); })
+          == "");
+    CHECK(described([](program_builder& b)
+                    { b.add(op::debug_value, b.void_type, {0, u32(b.one), 0, u32(b.float_type)}); })
+              .contains("a value and a part optimized out at once"));
+    for (auto const t : {0, 1})
+    {
+        auto const refusal = described(
+            [&](program_builder& b)
+            {
+                auto const part = t == 0 ? b.void_type : b.float_pointer;
+                b.add(op::debug_value, b.void_type, {0, u32(value_ref::none), 0, u32(part)});
+            });
+        CHECK(refusal.contains("which holds no plain data")).dump("refusal", refusal);
+    }
+    CHECK(described([](program_builder& b) { b.add(op::debug_value, b.void_type, {0, u32(b.one), 0}); }) != "");
+}

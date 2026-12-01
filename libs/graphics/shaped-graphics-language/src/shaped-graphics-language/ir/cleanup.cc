@@ -195,7 +195,9 @@ void sgl::ir::remove_unused(program& p)
     auto const undefined_part = [&](u32 variable, value_ref gone)
     {
         auto const t = p.type_of(gone);
-        return states_undefined(counts, variable) && is_valid(t) && !p.at(t).is_debug_only ? t : type_ref::none;
+        return states_undefined(counts, variable) && is_valid(t) && !p.at(t).is_debug_only && p.is_plain_data(t)
+                 ? t
+                 : type_ref::none;
     };
     struct piece
     {

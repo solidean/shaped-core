@@ -221,18 +221,19 @@ void writer::write_debug_info()
             }
             values.push_back({.variable = variables[key.variable], .expression = expression});
         }
+        // a leaf optimized out is an `undef` of its type, which states no use of the type in the module's flags
+        auto operands = cc::vector<ll_value>::create_filled(_debug_keys.size(), ll_value::none);
         for (auto k = isize(0); k < _debug_keys.size(); ++k)
             if (is_valid(_debug_keys[k].constant))
-                _m.set_debug_operand(u32(k), leaf_at(_debug_keys[k].constant, _debug_keys[k].constant_leaf));
-        // a leaf optimized out is an `undef` of its type, which states no use of the type in the module's flags
-        for (auto k = isize(0); k < _debug_keys.size(); ++k)
-            if (auto const t = _debug_keys[k].undefined; is_valid(t))
+                operands[k] = leaf_at(_debug_keys[k].constant, _debug_keys[k].constant_leaf);
+            else if (auto const t = _debug_keys[k].undefined; is_valid(t))
             {
                 auto const uses = _uses;
                 auto const type = scalar_type(t);
                 _uses = uses;
-                _m.set_debug_operand(u32(k), _m.constant_undef(type));
+                operands[k] = _m.constant_undef(type);
             }
+        _m.set_debug_operands(operands);
         _m.set_debug_values(cc::move(values));
     }
 

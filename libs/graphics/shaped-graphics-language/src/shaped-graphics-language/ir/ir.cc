@@ -279,6 +279,29 @@ sgl::u32 sgl::ir::program::leaves_of(type_ref t) const
     }
 }
 
+bool sgl::ir::program::is_plain_data(type_ref t) const
+{
+    auto const& info = at(t);
+    switch (info.kind)
+    {
+    case type_kind::bool_:
+    case type_kind::int_:
+    case type_kind::float_:
+        return true;
+    case type_kind::vector:
+    case type_kind::matrix:
+    case type_kind::array:
+        return is_plain_data(info.element);
+    case type_kind::structure:
+        for (auto i = u32(0); i < info.member_count; ++i)
+            if (!is_plain_data(members[info.first_member + i].type))
+                return false;
+        return true;
+    default:
+        return false;
+    }
+}
+
 sgl::ir::operand sgl::ir::operand_role(op code, isize at)
 {
     switch (code)

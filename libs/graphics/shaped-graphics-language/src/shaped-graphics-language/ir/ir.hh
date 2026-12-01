@@ -989,6 +989,8 @@ struct sgl::ir::program
     }
     /// The scalars a value of `t` is made of, which a debug value counts its leaves in (EMIT-267).
     [[nodiscard]] u32 leaves_of(type_ref t) const;
+    /// Whether `t` is made of bools, integers and floats alone, the parts a `debug_value` may state optimized out (EMIT-267).
+    [[nodiscard]] bool is_plain_data(type_ref t) const;
     /// The part a `debug_value` gives, a value's type or the type of the part it states optimized out; none for one
     /// optimized out whose part no type names (EMIT-267).
     [[nodiscard]] type_ref stated_type(instruction const& debug_value) const

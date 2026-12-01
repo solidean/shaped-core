@@ -396,6 +396,113 @@ TEST("slib - SGL's DXIL at full states the parts a narrowed load leaves out of a
     }
 }
 
+TEST("slib - SGL's DXIL at full states a part undefined of a type the program computes nothing in, or nested in a "
+     "struct or an array, keeps the program and passes the validator (EMIT-267)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    struct described
+    {
+        cc::string_view name;
+        cc::string_view source;
+        /// How many leaves each `llvm.dbg.value` of an `undef` states: of `float`, of `i32` and of the case's own type.
+        isize floats = 0;
+        isize ints = 0;
+        cc::string_view own = {};
+        isize owns = 0;
+    };
+    // each first load or construct gives `p` a value the second leaves out a part of
+    auto const cases = cc::vector<described>{
+        {"half",
+         "require shader_f16\n"
+         "struct mixed:\n    a: float\n    h: half\n    d: float\n"
+         "binding work:\n    items: buffer[mixed]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = work.items[id.x + 1]\n    work.sink[id.x] = p.d\n"
+         "    p = work.items[id.x]\n    work.sink[id.x + 1] = p.a\n",
+         2, 0, "half undef", 2},
+        {"double",
+         "require shader_f64\n"
+         "struct mixed:\n    a: float\n    w: double\n    d: float\n"
+         "binding work:\n    items: buffer[mixed]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = work.items[id.x + 1]\n    work.sink[id.x] = p.d\n"
+         "    p = work.items[id.x]\n    work.sink[id.x + 1] = p.a\n",
+         2, 0, "double undef", 2},
+        {"nested",
+         "struct inner:\n    x: float\n    y: uint\n"
+         "struct outer:\n    a: float\n    i: inner\n    arr: float[3]\n"
+         "binding work:\n    items: buffer[outer]\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = work.items[id.x + 1]\n    work.sink[id.x] = p.arr[1]\n"
+         "    p = work.items[id.x]\n    work.sink[id.x + 1] = p.i.x\n",
+         // the first states `a`, `i` and `arr`'s other two elements undefined, the second `a`, `i.y` and `arr`
+         8, 2},
+        {"bool",
+         "struct flagged:\n    f: bool\n    x: float\n"
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = flagged(f = work.sink[0] > 1.0, x = work.sink[1])\n"
+         "    if p.f:\n        work.sink[2] = p.x\n"
+         "    p = flagged(f = work.sink[3] > 1.0, x = work.sink[4] * 2.0)\n    work.sink[5] = p.x\n",
+         0, 0, "i1 undef", 1},
+    };
+    for (auto const& c : cases)
+    {
+        auto const request = [&](sgl::emit::debug_info level)
+        {
+            return sgl::compile_to_text({.source = c.source,
+                                         .source_name = "undefined.sgl",
+                                         .entry_point = "run",
+                                         .target = sgl::emit::target::hlsl_dx12,
+                                         .native = sgl::emit::native_route::require,
+                                         .native_debug_info = level});
+        };
+        auto const none = request(sgl::emit::debug_info::none);
+        auto const full = request(sgl::emit::debug_info::full);
+        REQUIRE(none.has_value()).dump("case", c.name);
+        REQUIRE(full.has_value()).dump("case", c.name).dump("error", full.has_error() ? full.error() : cc::string());
+        auto const refused = compiler.value().validate(full.value().dxil);
+        CHECK(!refused.has_value()).dump("case", c.name).dump("validator", refused.value_or(cc::string()));
+
+        auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+        auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+        REQUIRE(program.has_value());
+        REQUIRE(without.has_value());
+        CHECK(program.value() == without.value()).dump("case", c.name);
+
+        auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+        REQUIRE(debug.has_value());
+        auto const& t = debug.value();
+        constexpr auto value_call = cc::string_view("@llvm.dbg.value(metadata ");
+        auto floats = isize(0);
+        auto ints = isize(0);
+        auto owns = isize(0);
+        auto others = isize(0);
+        for (auto at = t.find(value_call); at >= 0; at = t.find(value_call, at + 1))
+        {
+            auto const from = at + value_call.size();
+            auto const end = t.find(cc::string_view(","), from);
+            auto const stated = t.subview({.offset = from, .size = end - from});
+            if (!stated.ends_with(" undef"))
+                continue;
+            if (stated == "float undef")
+                ++floats;
+            else if (stated == "i32 undef")
+                ++ints;
+            else if (!c.own.empty() && stated == c.own)
+                ++owns;
+            else
+                ++others;
+        }
+        CHECK(floats == c.floats).dump("case", c.name).dump("debug", t);
+        CHECK(ints == c.ints).dump("case", c.name).dump("debug", t);
+        CHECK(owns == c.owns).dump("case", c.name).dump("debug", t);
+        CHECK(others == 0).dump("case", c.name).dump("debug", t);
+    }
+}
+
 TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
 {
     auto compiler = ssc::dxc::compiler::create();
