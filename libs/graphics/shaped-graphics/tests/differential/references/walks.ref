@@ -1,4 +1,4 @@
 # The differential reference of walks.sgl: what one machine computed, which every other is held to.
 # Rewritten by `SC_DIFFERENTIAL_REFRESH=1 uv run dev.py test "sg differential - every corpus entry point computes what its committed reference says"`; review the diff like code.
 # wide_walks written on dx12 (NVIDIA GeForce RTX 5080) dxc
-wide_walks output bytes 4096 fnv1a 0x14712b536c5d4cb4
+wide_walks output bytes 4096 fnv1a 0x1ca2b4bebd1bee27

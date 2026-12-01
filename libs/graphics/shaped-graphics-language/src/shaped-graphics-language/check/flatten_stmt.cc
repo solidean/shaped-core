@@ -881,8 +881,8 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
         return flatten_looped_for(from, id, loop, first, last);
     }
 
-    // the range is tested on its signed bounds, and only a range that holds a value is counted: `span` is the number
-    // of its values less one, `last - first` in uint, where the int difference would overflow
+    // `span` is the number of values less one, `last - first` in uint, where the int difference would overflow, and
+    // means something only where the range holds a value: a `..<` range is tested on its signed bounds below
     auto const low = constant_int(first);
     auto const high = constant_int(last);
     auto ordered = cc::optional<bool>();
@@ -927,12 +927,15 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
                              : builtin_call(where, prelude_function("min", uints), limited);
         values = uop("+", least, ulit(1));
     }
+    // an empty `..=` range has no value (EVAL-101), so only a `..<` range is tested at run time
     auto count = flat_expr_id::none;
     if (ordered.has_value())
         count = ordered.value() ? values : ulit(0);
+    else if (is_inclusive)
+        count = values;
     else
     {
-        auto const holds = compared(is_inclusive ? "<=" : "<", again(first, where), again(last, where), where);
+        auto const holds = compared("<", again(first, where), again(last, where), where);
         type_id const types[] = {entry.at(holds).type, uint_type, uint_type};
         flat_expr_id const arguments[] = {holds, values, ulit(0)};
         count = builtin_call(where, prelude_function("select", types), arguments);

@@ -236,11 +236,12 @@ fun graded(a: float) -> float:
   With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.
-  A walk takes those values however far apart its bounds are, and none where its range is empty ([why](why/evaluation.md#eval-102)).
-  So `(-2000000000 ..< 2000000000).by(2)` runs 2,000,000,000 times, and `(2000000000 ..= -2000000000).reversed` none.
+  A walk takes those values however far apart its bounds are ([why](why/evaluation.md#eval-102)).
+  So `(-2000000000 ..< 2000000000).by(2)` runs 2,000,000,000 times, and `(2000000000 ..< -2000000000).reversed` none.
   A walk of step 1 is its range's `for`, in reverse the variable `first + last - k` of a `k` that runs over the range.
   Any other is a `for` of a fresh `k` over `0 ..< count`, whose variable is the walk's `k`-th value.
-  The range is tested on its bounds first, and `count` is then `span / step + 1`, `step` being every `by` multiplied, where `span` is `uint(last) - uint(first)`, less one for `..<`.
+  A `..<` range is tested on its bounds first, and a `..=` range is not, since an empty one has no value.
+  `count` is then `span / step + 1`, `step` being every `by` multiplied, where `span` is `uint(last) - uint(first)`, less one for `..<`.
   It is a `uint`, as `k` is, since a walk may take more values than an int holds; an int where it is a constant one holds.
   The first value of a walk in reverse and the variable are computed in `uint` and converted, wherever an `int` step on the way could overflow.
 * **EVAL-147** A loop with `@max_iterations(n)` (CHK-528) is `for $l k in 0 ..< n` whose body starts by leaving `$l` once the loop is done.

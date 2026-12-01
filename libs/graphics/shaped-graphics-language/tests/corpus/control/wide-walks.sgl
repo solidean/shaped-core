@@ -37,7 +37,6 @@ fun down_from(first: int, last: int) -> int:
     return sum
 
 test down_from(bottom, top) == 0 + 1 + 2 + 3
-test down_from(top, bottom) == 0
 test down_from(top, top) == 0 and down_from(bottom, bottom) == 0
 
 // in reverse up to the smallest int, the last value taken
@@ -100,7 +99,6 @@ fun quarters_down(first: int, last: int) -> int:
     return digits
 
 test quarters_down(bottom, top) == 3210
-test quarters_down(top, bottom) == 0
 test:
     let mut digits = 0
     for i in (bottom ..= top).by(quarter).reversed:
@@ -120,7 +118,6 @@ fun down_by_quarters(first: int, last: int) -> int:
     return count * 10 + (last_seen - (top - quarter - quarter - quarter))
 
 test down_by_quarters(bottom, top) == 40
-test down_by_quarters(top, bottom) == 0
 test:
     let mut count = 0
     let mut first_seen = 0
@@ -166,7 +163,6 @@ fun halves_down(first: int, last: int) -> int:
     return sum
 
 test halves_down(bottom, top) == 0 + 2 + 4
-test halves_down(top, bottom) == 0
 
 // @max_iterations bounds the count, which is then an int
 fun bounded_halves(first: int, last: int) -> int:
@@ -194,7 +190,6 @@ fun bounded_down(first: int, last: int) -> int:
 
 test bounded_down(bottom, top) == top - 2
 test bounded_down(5, 6) == 5
-test bounded_down(6, 5) == 0
 
 // ---- both ends of the ints
 
@@ -233,13 +228,14 @@ test:
         count += 1
     count == 3
 
-// ---- empty walks whose bounds are more than the largest int apart run none
+// ---- empty `..<` walks whose bounds are more than the largest int apart run none
+// (an empty `..=` range has no value, EVAL-101, so no test runs one)
 
 test:
     let mut count = 0
-    for i in (top ..= bottom).by(3):
+    for i in (top ..< bottom).by(3):
         count += 1
-    for i in (top ..= bottom).reversed:
+    for i in (top ..< bottom).reversed:
         count += 1
     for i in (top ..< bottom).by(2).reversed:
         count += 1
@@ -251,9 +247,9 @@ fun empty_walks(first: int, last: int) -> int:
     let a = first
     let b = last
     let mut count = 0
-    for i in (a ..= b).by(3):
+    for i in (a ..< b).by(3):
         count += 1
-    for i in (a ..= b).reversed:
+    for i in (a ..< b).reversed:
         count += 1
     for i in (a ..< b).by(2).reversed:
         count += 1
@@ -263,4 +259,4 @@ fun empty_walks(first: int, last: int) -> int:
 
 test empty_walks(top, bottom) == 0
 test empty_walks(2000000000, -2000000000) == 0
-test empty_walks(3, 3) == 2
+test empty_walks(3, 3) == 0 and empty_walks(3, 4) == 4
