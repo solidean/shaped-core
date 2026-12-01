@@ -55,15 +55,17 @@ SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] =
     ]),
     "dev-selftest-pipeline": ("the build and test pipeline: the build server and ship, a project's prerequisites, benchmarks, failure sites, target discovery", [
         ("tools/dev/build-server-self-test.py", [], ()),
+        ("tools/dev/ship-self-test.py", [], ()),
         ("tools/dev/prereqs-self-test.py", [], ()),
         ("tools/dev/benchmarks-self-test.py", [], ()),
         ("tools/dev/symbolize-self-test.py", [], ()),
         ("tools/dev/targets-self-test.py", [], ()),
     ]),
-    "dev-selftest-toolchain": ("the tools dev.py installs and finds: JS runtimes, Monado, the Android SDK", [
+    "dev-selftest-toolchain": ("the tools dev.py installs and finds: JS runtimes, Monado, the Android SDK, Visual Studio and its Windows SDK", [
         ("tools/dev/jsruntime-self-test.py", [], ("tools/dev/js/*.json",)),
         ("tools/dev/monado-self-test.py", [], ("tools/monado.version",)),
         ("tools/dev/android-sdk-self-test.py", [], ("tools/android-sdk.version",)),
+        ("tools/dev/msvc-env-self-test.py", [], ()),
     ]),
     "dev-selftest-submodules": ("submodule sync, tip and bump, against real repositories", [
         ("tools/dev/submodules-self-test.py", [], ()),

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -438,9 +439,20 @@ def _gate_submodule(ctx: Context, s: lib.Submodule, *, tests: bool) -> None:
         ctx.die(f"ship: {s.path}'s own tests failed; nothing was pushed")
 
 
+# git's status line for a ref the remote refused as no fast-forward, e.g. ` ! [rejected]        main -> main (fetch first)`.
+# A refusal by the server reads ` ! [remote rejected] main -> main (pre-receive hook declined)` instead, and no merge answers it.
+_NON_FAST_FORWARD = re.compile(r"^\s*!\s+\[rejected\]\s+\S+\s+->\s+\S+\s+\((?:fetch first|non-fast-forward)\)\s*$")
+_REFUSED_REF = re.compile(r"^\s*!\s+\[")
+
+
 def _is_rejected(text: str) -> bool:
-    """Whether a failed push failed because the remote moved, which a merge answers, rather than for a reason it does not."""
-    return "fetch first" in text or "non-fast-forward" in text or "rejected" in text
+    """Whether a failed push failed only because the remote moved, which a merge answers.
+
+    Every ref git reports refused must be refused as no fast-forward.
+    A protected branch, a declined hook, a missing permission or an unreachable remote is none of those, and pushing again cannot succeed.
+    """
+    refused = [line for line in text.splitlines() if _REFUSED_REF.match(line)]
+    return bool(refused) and all(_NON_FAST_FORWARD.match(line) for line in refused)
 
 
 def run(args: argparse.Namespace, ctx: Context) -> None:
@@ -506,7 +518,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
             pushed = _git(ctx.root / s.path, "push", "origin", f"HEAD:{s.branch}")
             if pushed.returncode != 0:
                 if not _is_rejected(pushed.stdout + pushed.stderr):
-                    ctx.die(f"ship: pushing {s.path} failed:\n{pushed.stderr.strip()}")
+                    ctx.die(f"ship: pushing {s.path} failed:\n{(pushed.stdout + pushed.stderr).strip()}")
                 moved = s
                 break
             _say(f"pushed {s.path} to origin/{s.branch}")

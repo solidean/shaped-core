@@ -18,7 +18,6 @@ Public API:
 from __future__ import annotations
 
 import dataclasses
-import json
 import os
 import platform
 import re
@@ -27,6 +26,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..core import visual_studio
 from ..core.models import Preset
 from ..project.presets import resolve_cache_variable
 
@@ -142,35 +142,13 @@ def compiler_defines(preset: Preset, root: Path | None = None) -> dict[str, str]
 # msvc: Visual Studio instance selection
 # ---------------------------------------------------------------------------
 
-def _vswhere() -> Path | None:
-    vswhere = (
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-        / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
-    )
-    return vswhere if vswhere.is_file() else None
-
-
 def find_msvc_instance(toolset: str) -> Path | None:
     """Return the install path of a VS instance whose VC\\Tools\\MSVC has `toolset`, or None.
 
     `toolset` matches a toolset folder by prefix, so "14.51" selects "14.51.36231".
-    Searches all instances including prerelease, so VS preview/insiders builds are reachable.
+    Searches every instance of every product, Build Tools and prerelease included, so VS preview/insiders builds are reachable.
     """
-    vswhere = _vswhere()
-    if vswhere is None:
-        return None
-    result = subprocess.run(
-        [str(vswhere), "-prerelease", "-all", "-property", "installationPath"],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        return None
-    for line in result.stdout.splitlines():
-        inst = Path(line.strip())
-        msvc_dir = inst / "VC" / "Tools" / "MSVC"
-        if msvc_dir.is_dir() and any(d.name.startswith(toolset) for d in msvc_dir.iterdir()):
-            return inst
-    return None
+    return visual_studio.instance_with_toolset(visual_studio.query_instances(requires_cpp=True), toolset)
 
 
 def toolset_hint(folder: str) -> str:
@@ -191,21 +169,9 @@ def list_msvc_toolsets() -> list[dict]:
 
     One dict per instance: name, path, prerelease, and `toolsets` — the full version folders, newest first.
     Empty off Windows, or when vswhere is unavailable.
-    Prerelease instances are included, so VS preview and insiders builds show up.
+    Every product is included, Build Tools and prerelease instances too, so VS preview and insiders builds show up.
     """
-    vswhere = _vswhere()
-    if vswhere is None:
-        return []
-    result = subprocess.run(
-        [str(vswhere), "-prerelease", "-all", "-format", "json", "-utf8"],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        return []
-    try:
-        instances = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return []
+    instances = visual_studio.query_instances(requires_cpp=False)
 
     out: list[dict] = []
     for inst in instances:
