@@ -36,6 +36,7 @@
 #include <shaped-graphics/backends/vulkan/vulkan_view_desc.hh>
 #include <shaped-graphics/binding/compiled_shader.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/context/impl/builder_warmup.hh>
 #include <shaped-graphics/context/impl/completion_waiter.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/memory/allocation_info.hh>
@@ -101,6 +102,10 @@ struct sg::backend::vulkan::vulkan_config
     /// It makes sg's own internal waits assert, which is how the suite proves sg and its callers get by awaiting.
     /// The inline rings' back-pressure still parks when a ring is full; issue: feat-sg-never-block-backend-waits lists those waits.
     sg::execution_model execution = sg::execution_model::may_block;
+
+    /// Whether the first use of hardware ray tracing compiles the driver's BVH builder on a thread of its own; see sg::builder_warmup.
+    /// The context joins that thread before it shuts down, so a short process that asked for ray tracing waits for the compile there.
+    sg::builder_warmup builder_warmup = sg::builder_warmup::automatic;
 
     /// Capacity of the staging ring behind cmd.upload, in bytes.
     /// One epoch's inline uploads must fit, since the ring is only reclaimed when an epoch retires.
@@ -279,6 +284,8 @@ public:
     // abort with no diagnostic, at the exact moment the caller's handler was about to run.
     ~vulkan_context() override
     {
+        // before the lock, which the warm-up never waits for: an 18 s compile would hold every other device's creation
+        _builder_warmup.join();
         hold_device_lifecycle_until_destroyed();
         shutdown_no_throw();
     }
@@ -304,6 +311,9 @@ public:
 
     // Set once by create_vulkan_context, before the context is handed out; never changes afterwards.
     void set_raytracing_supported(bool supported) { _raytracing_supported = supported; }
+
+    /// Whether this context has started its BVH builder's warm-up (sg::builder_warmup); it never stops being true.
+    [[nodiscard]] bool builder_warmup_started() const { return _builder_warmup.is_started(); }
 
     /// What every anisotropic sampler's LOD bias gains on this device: `anisotropic_lod_correction` of its adapter, or 0
     /// where `vulkan_config::correct_anisotropic_lod` was off.
@@ -1177,6 +1187,12 @@ public:
     // Parks a thread (or a pump) on the timelines above for the completion asyncs.
     // Created on the first arm, stopped in shutdown.
     std::unique_ptr<sg::impl::completion_waiter> _completion_waiter;
+
+    // The BVH builder's warm-up (sg::builder_warmup), body in vulkan_builder_warmup.cc.
+    // Started by whichever thread first asks for hardware ray tracing, and joined before shutdown.
+    sg::impl::builder_warmup_thread _builder_warmup;
+    void warm_up_builder();
+    void record_throwaway_build() const;
 
     sg::execution_model _execution = sg::execution_model::may_block;
 

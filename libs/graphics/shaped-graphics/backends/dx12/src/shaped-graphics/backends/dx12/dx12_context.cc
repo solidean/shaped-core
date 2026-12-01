@@ -14,7 +14,7 @@ void dx12_context::shutdown()
         return;
 
     // before the lock: the warm-up holds it shared while it records
-    join_builder_warmup();
+    _builder_warmup.join();
     sg::impl::device_lifecycle_hold const lifecycle; // see impl/device_lifecycle.hh
 
     // Release per-context routine instances first: they may cache epoch/allocator-managed resources

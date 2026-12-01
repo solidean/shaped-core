@@ -286,6 +286,10 @@ sg::enumerate_vulkan_adapters()                    // -> cc::vector<adapter_info
 //   vulkan_config { bool capture_driver_representations=false; }   the driver's forms of each pipeline's code too, AMD's ISA among them; implies the statistics
 //   vulkan_config { bool native_spirv=true; }   SGL shaders take SGL's own SPIR-V where it lowers them, DXC's elsewhere; false is the text route; ctx.prefers_native_spirv()
 //   dx12_config { bool native_dxil=true; }     SGL shaders take SGL's own DXIL where it lowers them, DXC's elsewhere; false is the text route; ctx.prefers_native_dxil()
+//   dx12_config / vulkan_config { sg::builder_warmup builder_warmup=automatic; }   (or always / never; SC_SG_AS_WARMUP=on|off overrides automatic)
+//     the first hardware-trace sign (a tlas binding, an RT pipeline, a build-input buffer) records a throwaway BLAS on a thread of
+//     its own, on Intel by default: its driver compiles the BVH builder at a process's first build, ~18 s once per exe name
+//     GOTCHA: the context joins that thread at shutdown, so a short process that asked for ray tracing waits for the compile there
 // created to someone else's spec (an XR runtime's): MOVE-ONLY once a hook is set
 //   vulkan_config { extra_instance_extensions / extra_device_extensions  (cc::vector<cc::string>; a missing one fails creation, naming it)
 //                   create_instance(info, out) / create_device(phys, info, out)  (in place of vkCreate*; the context owns and destroys the result)
@@ -305,11 +309,7 @@ sg::create_webgpu_context(WGPUDevice, webgpu_config = {}) // -> cc::result<conte
 sg::create_dx12_context(dx12_config = {})          // -> cc::result<context_handle>
 // dx12_config { activate_global_debug_layer=false; adapter=hardware (or warp / hardware_or_warp; SC_DX12_ADAPTER=warp hides hardware process-wide, =hardware hides WARP — every Microsoft-vendor adapter, flagged or not —, =none hides both); upload_ring_bytes/download_ring_bytes/async_{upload,download}_window_bytes=16 MiB; descriptor+sampler heap sizing }
 // dx12_config { adapter_luid  (optional<u64>; overrides `adapter`, fails rather than falling back; SC_DX12_ADAPTER still hides it)
-//               minimum_feature_level=11_0  (a runtime may demand more, never less)
-//               builder_warmup=automatic  (or always / never; SC_DX12_AS_WARMUP=on|off overrides automatic) }
-// The first hardware-trace sign (a tlas binding, an RT pipeline, a build-input buffer) records a throwaway BLAS on a thread
-//   of its own, on Intel by default: its driver compiles the BVH builder at a process's first build, ~18 s once per exe name
-//   GOTCHA: the context joins that thread at shutdown, so a short process that asked for ray tracing waits for the compile there
+//               minimum_feature_level=11_0  (a runtime may demand more, never less) }
 sg::enumerate_dx12_adapters()                      // -> cc::vector<adapter_info>; every FL 11_0 adapter, WARP included; pass .luid to adapter_luid
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>  // ONE D3D12 runtime per process, settled by its first use
 dx12::choose_d3d12_runtime(d3d12_runtime::system)  // before any device; wins over SC_DX12_RUNTIME=system|agility; default agility where fetched, system on an Intel GPU

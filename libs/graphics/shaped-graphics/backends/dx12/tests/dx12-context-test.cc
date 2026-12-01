@@ -238,7 +238,7 @@ TEST("sg dx12 - a context withholding ray tracing reports neither half of it")
 // Its thread records on the context's device, so the context must join it before shutting down, debug layer and all.
 TEST("sg dx12 - the BVH builder's warm-up starts at the first build input, and the context joins it")
 {
-    auto const ctx = dx12::make_test_context({.builder_warmup = dx12::dx12_builder_warmup::always});
+    auto const ctx = dx12::make_test_context({.builder_warmup = sg::builder_warmup::always});
     if (ctx.has_error())
         SKIP("no dx12 adapter");
     auto& c = *ctx.value();
@@ -257,7 +257,7 @@ TEST("sg dx12 - the BVH builder's warm-up starts at the first build input, and t
 
 TEST("sg dx12 - a context that declines the BVH builder's warm-up never starts it")
 {
-    auto const ctx = dx12::make_test_context({.builder_warmup = dx12::dx12_builder_warmup::never});
+    auto const ctx = dx12::make_test_context({.builder_warmup = sg::builder_warmup::never});
     if (ctx.has_error())
         SKIP("no dx12 adapter");
     auto& c = *ctx.value();

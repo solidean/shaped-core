@@ -1485,6 +1485,8 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     // The staging ring is part of a usable context rather than something acquired lazily: without it cmd.upload has
     // nowhere to write, so a context that cannot allocate one is not worth handing back.
     ctx->_execution = config.execution;
+    ctx->_builder_warmup.set_wanted(
+        sg::wants_builder_warmup(config.builder_warmup, ctx->metrics.adapter(), raytracing_supported));
     ctx->_native_spirv = config.native_spirv;
     ctx->_native_debug_info = sg::native_debug_info_from_environment(config.native_debug_info);
     if (auto ring = ctx->_upload_inline.initialize(*ctx, config.upload_ring_bytes); ring.has_error())

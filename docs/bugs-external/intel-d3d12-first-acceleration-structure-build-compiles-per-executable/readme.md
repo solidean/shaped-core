@@ -1,6 +1,6 @@
 # Intel: the first acceleration-structure build of each new executable name compiles for 18 s while it is recorded
 
-**Status:** open, reproduced standalone, not yet filed upstream, hidden by a warm-up thread in sg's dx12 backend; measured on 2026-12-01.
+**Status:** open, reproduced standalone, not yet filed upstream, hidden by a warm-up thread in sg's dx12 and vulkan backends; measured on 2026-12-01.
 **Affects:** Intel Arc B580, driver 32.0.101.9150, Windows 11, the system D3D12 runtime; vulkan too.
 **Found by:** another project's CI, where every ray-tracing test binary paid it once and ran past its timeout; confirmed here with `repro.cc`.
 
@@ -81,16 +81,24 @@ REPRODUCED: the first acceleration-structure build compiles for seconds once per
 
 ## What we do about it
 
-**sg's dx12 backend records one throwaway build early, on a thread of its own**, which hides the stall without removing it.
-[dx12_builder_warmup.cc](../../../libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_builder_warmup.cc) holds it.
+**sg's dx12 and vulkan backends record one throwaway build early, on a thread of their own**, which hides the stall without removing it.
+[dx12_builder_warmup.cc](../../../libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_builder_warmup.cc) holds dx12's recording.
+[vulkan_builder_warmup.cc](../../../libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_builder_warmup.cc) holds vulkan's.
 The first sign of a hardware trace starts it once per context: a binding layout reaching a tlas, a ray-tracing pipeline, or a buffer meant as a build input.
-It records a single-triangle BLAS on a list of its own, never executes it, and releases everything; the context joins it before it shuts down.
-`dx12_config::builder_warmup` decides, and `SC_DX12_AS_WARMUP=on|off` overrides its `automatic`, which is Intel's vendor id alone.
+It records a single-triangle BLAS on a list of its own, never submits it, and releases everything; the context joins it before it shuts down.
+`sg::builder_warmup` in either backend's config decides, and `SC_SG_AS_WARMUP=on|off` overrides its `automatic`, which is Intel's vendor id alone.
 
 The driver does not compile twice: a build recorded while the warm-up compiles waits for that compile to finish.
-Measured with `repro.cc` and a warm-up thread, under a new name: the warm-up's build took 17.0 s, and a build recorded 6 s after it started waited 11.0 s.
+Each row is a fresh process under a new name, the real build recorded 6 s after the warm-up started.
 
-The vulkan backend has no warm-up yet.
+| API | warm-up's build | real build's wait | a cold run without the warm-up, just before |
+|---|---|---|---|
+| dx12 | 17.0 s | 11.0 s | — |
+| vulkan | 27.9 s | 21.9 s | 27.6 s |
+| vulkan | 19.0 s | 13.0 s | 18.4 s |
+
+The vulkan compile varies between 18 s and 28 s from one cold process to the next, so its rows pair each warm-up with a cold run beside it.
+The measurements used throwaway variants of `repro.cc` and of the Agility entry's, with a second thread recording on its own list or pool.
 
 ## Draft upstream report
 

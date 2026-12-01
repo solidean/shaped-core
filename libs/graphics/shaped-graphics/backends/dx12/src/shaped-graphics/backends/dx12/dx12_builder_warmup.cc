@@ -4,7 +4,6 @@
 #include <clean-core/common/log.hh>
 #include <clean-core/common/profiling.hh>
 #include <clean-core/common/time.hh>
-#include <clean-core/platform/environment.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>
 #include <shaped-graphics/context/impl/device_lifecycle.hh>
@@ -13,8 +12,6 @@ namespace sg::backend::dx12
 {
 namespace
 {
-constexpr u32 k_intel_vendor_id = 0x8086;
-
 [[nodiscard]] ComPtr<ID3D12Resource> create_warmup_buffer(ID3D12Device* device,
                                                           UINT64 size,
                                                           D3D12_RESOURCE_STATES state,
@@ -118,60 +115,11 @@ void record_throwaway_build(ComPtr<ID3D12Device> const& device, bool marks_struc
     list->Close();
     CC_LOG_DEBUG("the BVH builder's warm-up recorded its build in {:.3f} s", cc::current_time_steady_secs() - start);
 }
-
-/// What `SC_DX12_AS_WARMUP` asks of this process, where it asks anything.
-[[nodiscard]] cc::optional<bool> builder_warmup_from_environment()
-{
-    auto const value = cc::environment_variable("SC_DX12_AS_WARMUP");
-    if (!value.has_value())
-        return {};
-    if (value.value() == "on")
-        return true;
-    if (value.value() == "off")
-        return false;
-    CC_LOG_WARNING("SC_DX12_AS_WARMUP='{}' is ignored: the accepted values are 'on' and 'off'", value.value());
-    return {};
-}
 } // namespace
-
-void dx12_context::settle_builder_warmup(dx12_builder_warmup config)
-{
-    auto const& adapter = metrics.adapter();
-    // Without threads, the warm-up would be the very stall it exists to move.
-    if (!supports_raytracing() || adapter.is_software || !CC_HAS_THREADS)
-        return;
-    switch (config)
-    {
-    case dx12_builder_warmup::always:
-        _builder_warmup_wanted = true;
-        return;
-    case dx12_builder_warmup::never:
-        return;
-    case dx12_builder_warmup::automatic:
-        _builder_warmup_wanted = builder_warmup_from_environment().value_or(adapter.vendor_id == k_intel_vendor_id);
-        return;
-    }
-}
 
 void dx12_context::warm_up_builder()
 {
-    if (!_builder_warmup_wanted || _builder_warmup_started.exchange(true))
-        return;
-    auto device = _device;
-    auto const marks_structures = marks_acceleration_structures();
-    _builder_warmup.lock(
-        [&](cc::native_thread& thread)
-        {
-            thread = cc::native_thread::start([device = cc::move(device), marks_structures]
-                                              { record_throwaway_build(device, marks_structures); },
-                                              {.name = "sg-bvh-warmup"});
-        });
-}
-
-void dx12_context::join_builder_warmup()
-{
-    auto thread = _builder_warmup.lock([](cc::native_thread& t) { return cc::move(t); });
-    if (thread.joinable())
-        thread.join();
+    _builder_warmup.start([device = _device, marks_structures = marks_acceleration_structures()]
+                          { record_throwaway_build(device, marks_structures); });
 }
 } // namespace sg::backend::dx12

@@ -108,6 +108,8 @@ cc::result<vulkan_buffer_handle> vulkan_context::create_vulkan_buffer(isize size
                                                                       VkBufferUsageFlags extra_usage)
 {
     CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
+    if (usage.has(sg::buffer_usage::accel_structure_build_input))
+        warm_up_builder();
 
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;

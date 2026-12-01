@@ -44,6 +44,7 @@ add_library(shaped-graphics
     src/shaped-graphics/binding/bindless_array.cc
     src/shaped-graphics/context/pipeline_cache.cc
     src/shaped-graphics/context/cold_caches.cc
+    src/shaped-graphics/context/impl/builder_warmup.cc
     src/shaped-graphics/context/native_debug_info.cc
     src/shaped-graphics/context/gpu_selector.cc
     src/shaped-graphics/context/known_issues.cc

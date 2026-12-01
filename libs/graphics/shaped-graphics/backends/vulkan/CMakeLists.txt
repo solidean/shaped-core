@@ -4,6 +4,7 @@ project(shaped-graphics-vulkan LANGUAGES CXX)
 # The vulkan backend is its own static library over the shaped-graphics core.
 # The enclosing CMakeLists only adds this subdirectory when find_package(Vulkan) succeeds, so Vulkan::Vulkan is guaranteed available here.
 add_library(shaped-graphics-vulkan
+    src/shaped-graphics/backends/vulkan/vulkan_builder_warmup.cc
     src/shaped-graphics/backends/vulkan/vulkan_context.cc
     src/shaped-graphics/backends/vulkan/vulkan_context.create.cc
     src/shaped-graphics/backends/vulkan/vulkan_download_inline.cc
