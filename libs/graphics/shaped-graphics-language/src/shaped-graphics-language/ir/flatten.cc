@@ -17,7 +17,10 @@ constexpr int k_most_flatten_rounds = 16;
 class flattener
 {
 public:
-    flattener(program& p, control_flow flow) : _p(p), _structured(flow == control_flow::structured) {}
+    flattener(program& p, control_flow flow, discard_form discards)
+      : _p(p), _structured(flow == control_flow::structured), _conditional_discards(discards == discard_form::conditional)
+    {
+    }
 
     void run()
     {
@@ -280,6 +283,79 @@ private:
         return true;
     }
 
+    /// EMIT-296: the one `discard` of `b`'s body, where a target writes a discard with its condition, the body holds
+    /// nothing else with an effect and the rest is as small as `body_is_small` asks; nothing otherwise.
+    [[nodiscard]] u32 lone_discard(isize b) const
+    {
+        if (!_conditional_discards)
+            return k_nothing;
+        auto found = k_nothing;
+        auto cost = u32(0);
+        for (auto i = _head[b]; i != _tail[b]; i = _next[i])
+        {
+            auto const& inst = _p.instructions[i];
+            if (is_debug(inst.code))
+                continue;
+            if (inst.code == op::discard && found == k_nothing)
+            {
+                found = i;
+                continue;
+            }
+            if (inst.code == op::phi || !may_speculate(inst.code))
+                return k_nothing;
+            cost += cost_of(inst);
+            if (cost > k_most_speculated)
+                return k_nothing;
+        }
+        return found;
+    }
+
+    /// A new operation ahead of `at` in `b`, which keeps the statement and guarantee of `at`.
+    [[nodiscard]] u32 insert_before(isize b, u32 at, op code, type_ref type, cc::span<u32 const> operands)
+    {
+        auto const index = u32(_p.instructions.size());
+        auto const first = u32(_p.operands.size());
+        for (auto const v : operands)
+            _p.operands.push_back(v);
+        _p.instructions.push_back({.code = code,
+                                   .guarantee = _p.instructions[at].guarantee,
+                                   .type = type,
+                                   .first = first,
+                                   .count = u32(operands.size()),
+                                   .statement = _p.instructions[at].statement});
+        _next.push_back(at);
+        _previous.push_back(_previous[at]);
+        if (_previous[at] != k_nothing)
+            _next[_previous[at]] = index;
+        else
+            _head[b] = index;
+        _previous[at] = index;
+        _replaced.push_back(k_nothing);
+        return index;
+    }
+
+    /// EMIT-296: the discard at `at`, now in `b`, loses the pixel only where `condition` is `when`, and where its own
+    /// condition, if it has one, holds too.
+    void guard_discard(isize b, u32 at, u32 condition, bool when)
+    {
+        auto const type = _p.type_of(value_ref(current(condition)));
+        auto guard = condition;
+        if (!when)
+        {
+            u32 const operands[] = {condition};
+            guard = insert_before(b, at, op::logical_not, type, operands);
+        }
+        if (_p.instructions[at].count == 1)
+        {
+            u32 const operands[] = {guard, _p.operands[_p.instructions[at].first]};
+            guard = insert_before(b, at, op::logical_and, type, operands);
+        }
+        auto& discard = _p.instructions[at];
+        discard.first = u32(_p.operands.size());
+        discard.count = 1;
+        _p.operands.push_back(guard);
+    }
+
     /// A new `select` at the end of `b`, ahead of its terminator, standing for the phi at `phi_at`.
     [[nodiscard]] u32 select_at_end(isize b, u32 phi_at, u32 condition, u32 yes, u32 no)
     {
@@ -524,9 +600,16 @@ private:
     {
         auto const can_move = [&](u32 side, u32 past)
         { return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past && body_is_small(isize(side)); };
+        // EMIT-296: an arm with no other side, whose one effect is a discard, which then takes the condition
+        auto const can_guard = [&](u32 side, u32 past)
+        {
+            return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past
+                && lone_discard(isize(side)) != k_nothing;
+        };
         auto merge = k_nothing;
         auto is_yes = false;
         auto is_no = false;
+        auto guarded = k_nothing;
         if (can_move(yes, no))
         {
             merge = no;
@@ -544,6 +627,18 @@ private:
             merge = ends_in_branch_to(isize(yes));
             is_yes = true;
             is_no = true;
+        }
+        else if (can_guard(yes, no))
+        {
+            merge = no;
+            is_yes = true;
+            guarded = lone_discard(isize(yes));
+        }
+        else if (can_guard(no, yes))
+        {
+            merge = yes;
+            is_no = true;
+            guarded = lone_discard(isize(no));
         }
         if (merge == k_nothing || i64(merge) == b)
             return outcome::nothing;
@@ -573,6 +668,8 @@ private:
             drop_path_values(isize(no));
             splice_body(isize(no), b);
         }
+        if (guarded != k_nothing)
+            guard_discard(b, guarded, condition, is_yes);
         // each phi of the merge: what either way gave is now one value, from this block
         auto const from_yes = is_yes ? yes : u32(b);
         auto const from_no = is_no ? no : u32(b);
@@ -756,6 +853,7 @@ private:
 
     program& _p;
     bool _structured = false;
+    bool _conditional_discards = false;
     isize _block_count = 0;
     /// Parallel to the blocks, where structured: each one's construct, and how many constructs name it.
     cc::vector<merge_kind> _merges;
@@ -781,12 +879,12 @@ private:
 };
 } // namespace
 
-void sgl::ir::flatten_branches(program& p, control_flow flow)
+void sgl::ir::flatten_branches(program& p, control_flow flow, discard_form discards)
 {
-    flattener(p, flow).run();
+    flattener(p, flow, discards).run();
 }
 
 void sgl::ir::flatten_branches(program& p)
 {
-    flatten_branches(p, control_flow::unstructured);
+    flatten_branches(p, control_flow::unstructured, discard_form::conditional);
 }

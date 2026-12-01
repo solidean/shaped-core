@@ -437,6 +437,8 @@ enum class sgl::ir::op : sgl::u16
     /// `sub` is a `barrier`.
     control_barrier,
     /// A pixel is lost, and the invocation goes on as a helper, so a neighbour's derivatives stay whole: no terminator.
+    /// Operands: none, or a bool that loses the pixel where it is true, which only DXIL's `flatten_branches` writes
+    /// (EMIT-296).
     discard,
     /// A geometry stage appends the output elements as they stand, which leaves them undefined.
     emit_vertex,

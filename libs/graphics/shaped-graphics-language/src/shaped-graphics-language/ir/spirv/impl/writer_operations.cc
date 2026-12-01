@@ -667,6 +667,7 @@ void writer::instruction_of(u32 index)
         return emit(_code, rule.opcode, {pointer, id_of_raw(operands[1])});
     }
     case rule_kind::discard:
+        CC_ASSERT(i.count == 0, "a discard with a condition is DXIL's alone (EMIT-296)");
         require(spv::CapDemoteToHelperInvocation);
         return emit(_code, rule.opcode, {});
     case rule_kind::derivative:

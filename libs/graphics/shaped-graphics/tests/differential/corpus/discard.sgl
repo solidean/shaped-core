@@ -1,0 +1,57 @@
+// differential: setup targets
+// Alpha tests: a discard an `if` alone guards, which D3D12's routes write with no branch (EMIT-296), beside the shapes that keep one.
+// A discarded pixel of the small layer shows the large one behind it, and one of the large layer the clear, so every route keeps or loses the same pixels.
+use diff_targets
+
+fun shaded(p: diff_targets.varyings, alpha: float) -> diff_targets.target:
+    let cell = (p.position.x as int) + 16 * (p.position.y as int)
+    return {
+        srgb = float4(p.uv.x, p.uv.y, alpha, 0.25 + 0.5 * p.layer)
+        hdr = float4(alpha, p.layer, p.uv.x * 4.0, 1.0)
+        packed = float4(p.uv.x, alpha, 1.0 - p.uv.y, p.layer)
+        small = float3(alpha, p.uv.y, p.layer)
+        word = ((cell as uint) * 2654435761u) ^ (p.layer as uint)
+    }
+
+// what the alpha test reads: a hashed value a cell, 0 to 1
+fun alpha_of(p: diff_targets.varyings){diff_targets.io} -> float:
+    let cell = (p.position.x as int) + 16 * (p.position.y as int)
+    return fract(abs(diff_targets.io.input[cell & 255]) * 0.37)
+
+// the nature shadow pass's shape
+@pixel fun alpha_tested_ps(p: diff_targets.varyings){diff_targets.io} -> diff_targets.target:
+    let alpha = alpha_of(p)
+    if alpha < 0.45 => discard
+    return shaded(p, alpha)
+
+@pixel fun compound_ps(p: diff_targets.varyings){diff_targets.io} -> diff_targets.target:
+    let alpha = alpha_of(p)
+    if alpha < 0.3 or p.uv.x > 0.8 => discard
+    return shaded(p, alpha)
+
+// a discard in an `if` in a loop
+@pixel fun nested_ps(p: diff_targets.varyings){diff_targets.io} -> diff_targets.target:
+    let alpha = alpha_of(p)
+    let mut total = 0.0
+    for i in 0 ..< 3:
+        let step = alpha + (i as float) * 0.25
+        if p.uv.y > 0.5:
+            if fract(step) < 0.2 => discard
+        total += step
+    return shaded(p, total * 0.25)
+
+// an `else` with work of its own keeps its branch
+@pixel fun else_ps(p: diff_targets.varyings){diff_targets.io} -> diff_targets.target:
+    let alpha = alpha_of(p)
+    let mut kept = alpha
+    if alpha < 0.45:
+        discard
+    else:
+        kept = alpha * 0.5 + 0.25
+    return shaded(p, kept)
+
+// a discarded pixel goes on as a helper, so its neighbours' derivatives stay whole
+@pixel fun derivative_ps(p: diff_targets.varyings){diff_targets.io} -> diff_targets.target:
+    let alpha = alpha_of(p)
+    if alpha < 0.45 => discard
+    return shaded(p, ddx(p.uv.x) * 8.0 + ddy(p.uv.y) * 8.0)

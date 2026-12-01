@@ -779,8 +779,16 @@ private:
 
         switch (s)
         {
-        case shape::any_result:
         case shape::no_result:
+            // EMIT-296: a discard may take the one bool that decides it
+            if (i.code == op::discard && !operands.empty())
+            {
+                need_count(operands, 1);
+                if (_failure.empty() && kind_of(type_at(operands, 0)) != type_kind::bool_)
+                    mismatch(type_at(operands, 0), "a bool");
+            }
+            return;
+        case shape::any_result:
         case shape::leaves:
             return;
         case shape::debug:

@@ -60,7 +60,7 @@ cc::optional<cc::string> sgl::ir::compile_spirv(emit::impl::plan const& plan, pr
     assert_whole(p, control_flow::structured, "hoist_common_values");
     remove_unused(p);
     assert_whole(p, control_flow::structured, "remove_unused");
-    flatten_branches(p, control_flow::structured);
+    flatten_branches(p, control_flow::structured, discard_form::branched);
     assert_whole(p, control_flow::structured, "flatten_branches");
     chain_sums(p);
     assert_whole(p, control_flow::structured, "chain_sums");
@@ -89,7 +89,8 @@ cc::optional<cc::string> sgl::ir::compile_dxil(emit::impl::plan const& plan, pro
     assert_whole(p, flow, "hoist_common_values");
     remove_unused(p);
     assert_whole(p, flow, "remove_unused");
-    flatten_branches(p, flow);
+    // EMIT-296: a discard a branch alone guards is DXIL's one conditional discard, as DXC writes `clip`
+    flatten_branches(p, flow, discard_form::conditional);
     assert_whole(p, flow, "flatten_branches");
     chain_sums(p);
     assert_whole(p, flow, "chain_sums");

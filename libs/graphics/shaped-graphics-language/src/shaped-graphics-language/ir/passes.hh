@@ -2,6 +2,15 @@
 
 #include <shaped-graphics-language/fwd.hh>
 
+/// How a target writes a discard that a branch alone guards (EMIT-296).
+enum class sgl::ir::discard_form : sgl::u8
+{
+    /// Behind its branch: SPIR-V's demote, and the other routes'.
+    branched,
+    /// One operation with the branch's condition for its operand, and no branch: DXIL's.
+    conditional,
+};
+
 /// What runs on a program between `construct_ssa` and a writer, each pass in its own right.
 ///
 /// Every one takes a program in SSA form and leaves one, and each operation that stays keeps its statement and its
@@ -46,9 +55,11 @@ void hoist_common_values(program& p);
 /// too, so SPIR-V's merge and continue targets still hold.
 /// It folds only a selection whose arms head nothing, joins a block only into one no construct names, and threads no
 /// edge; a phi of a pointer or a handle keeps its branch, since logical addressing selects neither.
-void flatten_branches(program& p, control_flow flow);
+/// `conditional` folds an arm with no other side whose one effect is a `discard` too, into a discard that takes the
+/// branch's condition as its operand: DXIL's `dx.op.discard(i1 %c)` (EMIT-296).
+void flatten_branches(program& p, control_flow flow, discard_form discards);
 
-/// `flatten_branches` for DXIL, `unstructured`.
+/// `flatten_branches` for DXIL, `unstructured` and `conditional`.
 void flatten_branches(program& p);
 
 /// Gathers the phis a `construct` reads lane by lane back into one phi of the vector, where each way in hands over the
