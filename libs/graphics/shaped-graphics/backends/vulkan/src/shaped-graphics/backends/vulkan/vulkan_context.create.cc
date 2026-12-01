@@ -224,12 +224,17 @@ struct selected_physical_device
     u32 queue_family;
 };
 
-// Highest-ranked physical device that exposes a graphics queue and that `selector` asks for (sg::gpu_selector_matches),
-// or nullopt if none qualifies.
+cc::string_view missing_floor_capability(VkPhysicalDevice dev);
+
+// Highest-ranked physical device that exposes a graphics queue, meets sg's floor and that `selector` asks for
+// (sg::gpu_selector_matches), or nullopt if none qualifies.
 // A CPU device ignores the selector, since it is the software fallback rather than a GPU anyone names.
+// A device below the floor is passed over rather than picked and refused, so a better-ranked old GPU never hides a
+// usable one; `refusal` says why the first such device was passed over, and stays empty where none was.
 cc::optional<selected_physical_device> pick_physical_device(VkInstance instance,
                                                             bool prefer_software,
-                                                            cc::string_view selector)
+                                                            cc::string_view selector,
+                                                            cc::string& refusal)
 {
     uint32_t device_count = 0;
     vkEnumeratePhysicalDevices(instance, &device_count, nullptr);
@@ -249,6 +254,12 @@ cc::optional<selected_physical_device> pick_physical_device(VkInstance instance,
         if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU
             && !sg::gpu_selector_matches(selector, props.vendorID, cc::string_view(props.deviceName)))
             continue;
+        if (auto const missing = missing_floor_capability(device); !missing.empty())
+        {
+            if (refusal.empty())
+                refusal = cc::format("'{}' does not support {}", cc::string_view(props.deviceName), missing);
+            continue;
+        }
         int const rank = device_type_rank(props.deviceType, prefer_software);
         if (rank > best_rank)
         {
@@ -497,6 +508,20 @@ cc::string_view missing_required_capability(VkPhysicalDevice dev)
     // a member packed into a nested struct's last row, a vector across a row of a buffer's element, a 12-byte stride.
     if (vk12.scalarBlockLayout != VK_TRUE)
         return "scalarBlockLayout";
+    return {};
+}
+
+// What `dev` lacks of everything sg requires, its required extensions included, or an empty view where it has it all.
+cc::string_view missing_floor_capability(VkPhysicalDevice dev)
+{
+    if (auto const missing = missing_required_capability(dev); !missing.empty())
+        return missing;
+    for (auto const* name : {k_descriptor_buffer_extension, k_robustness2_extension})
+    {
+        char const* const names[] = {name};
+        if (!device_extensions_available(dev, names))
+            return name;
+    }
     return {};
 }
 
@@ -803,12 +828,13 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     auto const explicit_choice = config.choose_physical_device || config.adapter_luid.has_value();
     auto const selector = explicit_choice ? cc::string() : sg::gpu_selector_from_environment();
     auto picked = cc::optional<selected_physical_device>();
+    auto refusal = cc::string();
     if (config.choose_physical_device)
         picked = chosen_physical_device(config.choose_physical_device(instance));
     else if (config.adapter_luid.has_value())
         picked = chosen_physical_device(physical_device_with_luid(instance, config.adapter_luid.value()));
     else
-        picked = pick_physical_device(instance, config.prefer_software_device, selector);
+        picked = pick_physical_device(instance, config.prefer_software_device, selector, refusal);
     if (!picked.has_value())
     {
         auto message
@@ -817,6 +843,10 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
                              "queue")
             : config.adapter_luid.has_value()
                 ? cc::format("no Vulkan device with a graphics queue has the LUID {:x}", config.adapter_luid.value())
+            : !refusal.empty()
+                ? (selector.empty()
+                       ? cc::format("no Vulkan device sg can run on: {}", refusal)
+                       : cc::format("SC_GPU='{}' matches no Vulkan device sg can run on: {}", selector, refusal))
             : selector.empty()
                 ? cc::string("no Vulkan device with a graphics queue found")
                 : cc::format("SC_GPU='{}' matches no Vulkan device with a graphics queue; the devices are: {}",
@@ -852,16 +882,9 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         vkDestroyInstance(instance, nullptr);
     };
 
-    // Refuse a device under the floor, naming what it is missing.
-    if (auto const missing = missing_required_capability(best_device); !missing.empty())
+    // Refuse a device under the floor, naming what it is missing; only a device chosen by the caller can be one.
+    if (auto const missing = missing_floor_capability(best_device); !missing.empty())
         return cc::error(cc::format("selected Vulkan device does not support {}", missing));
-
-    for (auto const* name : {k_descriptor_buffer_extension, k_robustness2_extension})
-    {
-        char const* const names[] = {name};
-        if (!device_extensions_available(best_device, names))
-            return cc::error(cc::format("selected Vulkan device does not support {}", name));
-    }
 
     // Ray tracing is optional above the floor: enable the extensions where the device has them, and record the
     // answer so cmd.raytracing.is_supported() reports the device rather than a hardcoded false.
