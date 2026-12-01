@@ -23,6 +23,19 @@ An inclusive range steps its counter on the back edge, ahead of the test SPIR-V'
 It steps as a `uint`, which DXIL writes as the same `add` with no mark.
 The prelude's stand-ins for an atomic sum compute in `uint`, as the atomic they stand in for wraps.
 
+## EMIT-298
+
+Lowering reads a buffer's element, or a vector of it, whole, and takes its members and lanes apart afterwards.
+So SGL's DXIL asked for every byte of it, and its joining of neighbouring reads then widened a read of one float into four.
+DXC asks only for the lanes its program uses.
+On Quest3D's PBR G-buffer pass on an RTX 5080, Nsight GPU Trace put about 15% of SGL's gap to the HLSL twin in the vertex shaders.
+86% of that was waiting at the first use of read data, where SGL read 16 bytes at each of offsets 252, 128 and 144 and DXC only the 4 the program uses.
+Reading fewer bytes costs less on every vendor, so the rule is no tuning for one, and it changes no value the program reads.
+The narrowing happens before either writer, so SPIR-V gets it too, and DXIL's own joining of neighbouring reads gives back one read of a run of lanes.
+SPIR-V has no such joining and no pointer to a run of lanes, so a load per lane would only add operations for a driver to join again.
+The repository's shaders measured that at up to a third more operations, so SPIR-V reads such a vector whole.
+A variable a debugger shows keeps every lane, since a build that asks for one wants the variable whole rather than the bytes saved.
+
 ## EMIT-297
 
 DXC crashes, `llvm::cast<X>() argument of incompatible type`, on a struct copied whole out of a constant buffer between two short circuits and read in the second one's right operand.

@@ -4,7 +4,13 @@
 #include <babel-data/shader/llvm37.hh>
 #include <babel-data/shader/llvm_bitstream.hh>
 #include <clean-core/algorithm/sort.hh>
+#include <clean-core/platform/file_path.hh>
+#include <clean-core/streams/file_stream.hh>
+#include <clean-core/string/format.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
+
+#include <cstdlib>
+#include <filesystem>
 
 using namespace cc::primitive_defines;
 using sgl::check::feature;
@@ -27,6 +33,8 @@ struct buffer_calls
         i64 mask = 0;
     };
     cc::vector<load> loads;
+    /// The `getDimensions` calls, which read a buffer's length.
+    isize dimensions = 0;
 };
 
 [[nodiscard]] buffer_calls calls_of(cc::span<byte const> bytes)
@@ -66,6 +74,8 @@ struct buffer_calls
                 REQUIRE(aggregate.count == 2);
                 calls.properties.push_back(integer(m.values[m.constant_operands[aggregate.first]]));
             }
+            else if (name == "dx.op.getDimensions")
+                ++calls.dimensions;
             else if (name.starts_with("dx.op.rawBufferLoad."))
             {
                 auto const offset = integer(m.value_of(b, operands[4]));
@@ -79,11 +89,13 @@ struct buffer_calls
 [[nodiscard]] buffer_calls native_calls_of(cc::string_view source,
                                            cc::string_view entry,
                                            sgl::check::feature_set features
-                                           = sgl::check::feature_set(feature::shader_f16, feature::shader_int64))
+                                           = sgl::check::feature_set(feature::shader_f16, feature::shader_int64),
+                                           sgl::check::undefined_guard guard = sgl::check::undefined_guard::none)
 {
     auto const e = sgl::compile_to_text({.source = source,
                                          .entry_point = entry,
                                          .target = target::hlsl_dx12,
+                                         .guards_undefined = guard,
                                          .device_features = features,
                                          .native = sgl::emit::native_route::require});
     REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
@@ -189,4 +201,245 @@ binding frame:
     REQUIRE(calls.properties.size() == expected.size());
     for (auto k = isize(0); k < expected.size(); ++k)
         CHECK(calls.properties[k] == expected[k]).dump("handle", k);
+}
+
+// EMIT-298: a read of a buffer reads only the parts of its value the program reads, as DXC's compile of the HLSL does.
+
+namespace
+{
+constexpr auto k_parts = R"(struct rec:
+    a: float4
+    b: float
+    c: float
+    d: float
+    e: float
+struct inner:
+    p: float3
+    q: float
+struct outer:
+    m: float4
+    n: inner
+    w: float[3]
+    k: uint2
+binding pass:
+    vectors: buffer[float4]
+    items: buffer[rec]
+    outers: buffer[outer]
+    sink: mut buffer[float]
+    sink4: mut buffer[float4]
+    inners: mut buffer[inner]
+@compute(64) fun one(@thread_id id: int3){pass}:
+    pass.sink[id.x] = pass.vectors[id.x].y
+@compute(64) fun two(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    pass.sink[id.x] = v.x + v.y
+@compute(64) fun three(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    pass.sink[id.x] = v.x + v.y + v.z
+@compute(64) fun four(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    pass.sink[id.x] = v.x + v.y + v.z + v.w
+@compute(64) fun apart(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    pass.sink[id.x] = v.x + v.w
+@compute(64) fun swizzled(@thread_id id: int3){pass}:
+    let s = pass.vectors[id.x].zy
+    pass.sink[id.x] = s.x * s.y
+@compute(64) fun swizzled_whole(@thread_id id: int3){pass}:
+    pass.sink4[id.x] = pass.vectors[id.x].wzyx
+@compute(64) fun on_one_branch(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    let mut x = 0.0
+    if id.x > 3:
+        x = v.w
+    pass.sink[id.x] = x
+@compute(64) fun on_each_branch(@thread_id id: int3){pass}:
+    let v = pass.vectors[id.x]
+    let mut x = 0.0
+    if id.x > 3:
+        x = v.y
+    else:
+        x = v.x * 2.0
+    pass.sink[id.x] = x
+@compute(64) fun whole(@thread_id id: int3){pass}:
+    pass.sink4[id.x] = pass.vectors[id.x] * 2.0
+@compute(64) fun members(@thread_id id: int3){pass}:
+    let r = pass.items[id.x]
+    pass.sink[id.x] = r.a.w + r.d
+@compute(64) fun nested(@thread_id id: int3){pass}:
+    let o = pass.outers[id.x]
+    pass.inners[id.x] = o.n
+    pass.sink[id.x] = o.w[1] + float(o.k.y)
+)";
+
+/// A load as `calls_of` reads it: its offset and its mask.
+struct expected_load
+{
+    i64 offset = 0;
+    i64 mask = 0;
+};
+
+struct parts_case
+{
+    cc::string_view entry;
+    cc::vector<expected_load> loads;
+};
+
+[[nodiscard]] cc::vector<parts_case> parts_cases()
+{
+    return {
+        {"one", {{4, 1}}},
+        {"two", {{0, 3}}},
+        {"three", {{0, 7}}},
+        {"four", {{0, 15}}},
+        {"apart", {{0, 1}, {12, 1}}},
+        {"swizzled", {{4, 3}}},
+        {"swizzled_whole", {{0, 15}}},
+        {"on_one_branch", {{12, 1}}},
+        {"on_each_branch", {{0, 3}}},
+        {"whole", {{0, 15}}},
+        {"members", {{12, 1}, {24, 1}}},
+        // a struct read whole, copied into its value's layout, an array's element and a vector's lane
+        {"nested", {{16, 15}, {36, 1}, {52, 1}}},
+    };
+}
+
+void check_loads(buffer_calls const& calls, parts_case const& c, cc::string_view guard)
+{
+    REQUIRE(calls.loads.size() == c.loads.size()).dump("entry", c.entry).dump("guard", guard);
+    for (auto k = isize(0); k < c.loads.size(); ++k)
+    {
+        CHECK(calls.loads[k].offset == c.loads[k].offset).dump("entry", c.entry).dump("guard", guard).dump("load", k);
+        CHECK(calls.loads[k].mask == c.loads[k].mask).dump("entry", c.entry).dump("guard", guard).dump("load", k);
+    }
+}
+
+/// The SPIR-V of `entry`, where SGL writes it itself.
+[[nodiscard]] cc::vector<u32> native_spirv_of(cc::string_view source, cc::string_view entry)
+{
+    auto const e = sgl::compile_to_text({.source = source,
+                                         .entry_point = entry,
+                                         .target = target::hlsl_vulkan,
+                                         .native = sgl::emit::native_route::require});
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    REQUIRE(!e.value().spirv.empty());
+    return cc::move(e.value().spirv);
+}
+
+/// How many `OpLoad`s of `module` give a value of four lanes.
+[[nodiscard]] isize four_lane_loads_of(cc::span<u32 const> words)
+{
+    auto fours = cc::vector<u32>();
+    auto count = isize(0);
+    for (auto at = isize(5); at < words.size(); at += isize(words[at] >> 16))
+    {
+        auto const opcode = words[at] & 0xffffu;
+        if (opcode == 23 && words[at + 3] == 4) // OpTypeVector of four
+            fours.push_back(words[at + 1]);
+        if (opcode == 61) // OpLoad
+            for (auto const t : fours)
+                count += words[at + 1] == t ? 1 : 0;
+    }
+    return count;
+}
+} // namespace
+
+TEST("sgl native dxil - a buffer load's mask holds the lanes the program reads, its offset past those it does not")
+{
+    for (auto const& c : parts_cases())
+        check_loads(native_calls_of(k_parts, c.entry), c, "none");
+}
+
+TEST("sgl native dxil - each robustness profile still guards a narrowed load by the buffer's length")
+{
+    // LEGAL-66: the guard tests the element's index, which every part's address reads, so the narrower load stays in
+    // the element the test passed
+    for (auto const guard :
+         {sgl::check::undefined_guard::abort, sgl::check::undefined_guard::report, sgl::check::undefined_guard::define})
+        for (auto const& c : parts_cases())
+        {
+            auto const calls = native_calls_of(k_parts, c.entry, {}, guard);
+            CHECK(calls.dimensions > 0).dump("entry", c.entry).dump("guard", int(guard));
+            check_loads(calls, c, cc::format("{}", int(guard)));
+        }
+}
+
+TEST("sgl native spirv - a buffer load reads only the member or the lone lane the program reads, which spirv-val takes")
+{
+    struct spirv_case
+    {
+        cc::string_view entry;
+        isize four_lane_loads;
+    };
+    // a lane read alone is a scalar load, and a vector of more than one lane read is loaded whole, since SPIR-V has no
+    // pointer to a run of lanes
+    constexpr spirv_case cases[] = {
+        {"one", 0},
+        {"two", 1},
+        {"three", 1},
+        {"four", 1},
+        {"apart", 1},
+        {"swizzled", 1},
+        {"swizzled_whole", 1},
+        {"on_one_branch", 0},
+        {"on_each_branch", 1},
+        {"whole", 1},
+        {"members", 0},
+        {"nested", 0},
+    };
+    auto dir = cc::temp_file_path("sgl-load-parts");
+    auto ec = std::error_code();
+    std::filesystem::create_directories(dir.c_str_materialize(), ec);
+    for (auto const& c : cases)
+    {
+        auto const words = native_spirv_of(k_parts, c.entry);
+        CHECK(four_lane_loads_of(words) == c.four_lane_loads).dump("entry", c.entry);
+        auto const path = cc::format("{}/{}.spv", dir, c.entry);
+        auto adapter = cc::file_write_stream_adapter::create(path);
+        REQUIRE(adapter.has_value());
+        auto stream = adapter.value().stream();
+        REQUIRE(stream.write(cc::span<u32 const>(words).as_bytes()).has_value());
+        REQUIRE(stream.flush().has_value());
+    }
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    SKIP("this platform runs no spirv-val, and has no std::system to start one with");
+#else
+#if defined(CC_OS_WINDOWS)
+    auto const has_validator = std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    auto const has_validator = std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+    auto const valid
+        = !has_validator
+       || std::system(cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}\"", dir).c_str_materialize())
+              == 0;
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    if (!has_validator)
+        SKIP("no spirv-val on the path");
+    CHECK(valid);
+#endif
+}
+
+TEST("sgl native dxil - a load a debugger's variable names stays whole, so the variable shows every lane")
+{
+    // EMIT-267: `full` names `v` by the loaded value itself; `lines` names no variable, and the load narrows
+    auto const masks = [&](sgl::emit::debug_info level)
+    {
+        auto const e = sgl::compile_to_text({.source = k_parts,
+                                             .entry_point = "two",
+                                             .target = target::hlsl_dx12,
+                                             .native = sgl::emit::native_route::require,
+                                             .native_debug_info = level});
+        REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+        return calls_of(e.value().dxil);
+    };
+    auto const full = masks(sgl::emit::debug_info::full);
+    REQUIRE(full.loads.size() == 1);
+    CHECK(full.loads[0].offset == 0);
+    CHECK(full.loads[0].mask == 15);
+    auto const lines = masks(sgl::emit::debug_info::lines);
+    REQUIRE(lines.loads.size() == 1);
+    CHECK(lines.loads[0].offset == 0);
+    CHECK(lines.loads[0].mask == 3);
 }
