@@ -1,0 +1,186 @@
+#!/usr/bin/env -S uv run
+# /// script
+# requires-python = ">=3.14"
+# ///
+
+"""Self-test for tools/dev/cmd/ship.py's reading of a failed push.
+
+Only a remote that moved is answered by merging and gating again; a refusal by the server is final, and ship must stop with git's own words.
+Captured git output pins the classification, and live pushes against local bare repositories check it against the git on this machine.
+
+    uv run tools/dev/ship-self-test.py [-v]
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from tools.dev.cmd import ship  # noqa: E402
+
+VERBOSE = "-v" in sys.argv
+
+# Captured from git 2.56 pushing to a remote that gained a commit the pusher has not fetched.
+FETCH_FIRST = """\
+To C:/tmp/remote.git
+ ! [rejected]        main -> main (fetch first)
+error: failed to push some refs to 'C:/tmp/remote.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally. This is usually caused by another repository pushing to
+hint: the same ref. If you want to integrate the remote changes, use
+hint: 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+"""
+
+# The same after a fetch: the remote's commit is known, and the local branch does not contain it.
+NON_FAST_FORWARD = """\
+To C:/tmp/remote.git
+ ! [rejected]        main -> main (non-fast-forward)
+error: failed to push some refs to 'C:/tmp/remote.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. If you want to integrate the remote changes,
+hint: use 'git pull' before pushing again.
+hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+"""
+
+# GitHub refusing a push to a protected branch: "rejected" appears, and no merge helps.
+HOOK_DECLINED = """\
+remote: error: GH006: Protected branch update failed for refs/heads/main.
+remote: error: Changes must be made through a pull request.
+To github.com:example/repo.git
+ ! [remote rejected]   main -> main (protected branch hook declined)
+error: failed to push some refs to 'github.com:example/repo.git'
+"""
+
+# Captured from git 2.56 against a pre-receive hook that prints one line and exits 1; git pads a `remote:` line with spaces.
+PRE_RECEIVE_DECLINED = """\
+remote: pushes to main are closed        \n\
+To C:/tmp/remote.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'C:/tmp/remote.git'
+"""
+
+AUTH_FAILED = """\
+remote: Permission to example/repo.git denied to someone.
+fatal: unable to access 'https://github.com/example/repo.git/': The requested URL returned error: 403
+"""
+
+UNREACHABLE = """\
+ssh: connect to host github.com port 22: Connection timed out
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+"""
+
+# Two refs, one behind and one refused by the server: the refusal still makes the whole push final.
+MIXED = """\
+To C:/tmp/remote.git
+ ! [rejected]        main -> main (fetch first)
+ ! [remote rejected] release -> release (pre-receive hook declined)
+error: failed to push some refs to 'C:/tmp/remote.git'
+"""
+
+
+def test_a_remote_that_moved_is_merged_and_gated_again() -> None:
+    assert ship._is_rejected(FETCH_FIRST)
+    assert ship._is_rejected(NON_FAST_FORWARD)
+
+
+def test_a_refusal_by_the_server_is_final() -> None:
+    for text in (HOOK_DECLINED, PRE_RECEIVE_DECLINED, AUTH_FAILED, UNREACHABLE, MIXED, ""):
+        assert not ship._is_rejected(text), text
+
+
+def test_a_stale_lease_is_no_moved_remote() -> None:
+    assert not ship._is_rejected(" ! [rejected]        main -> main (stale info)\n")
+
+
+# ---------------------------------------------------------------------------
+# Live pushes, through the same git invocation ship uses
+
+def _git(cwd: Path, *argv: str) -> str:
+    proc = subprocess.run(["git", "-C", str(cwd), *argv], capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 0, f"git {' '.join(argv)}: {proc.stderr}"
+    return proc.stdout
+
+
+def _clone(base: Path, remote: Path, name: str) -> Path:
+    _git(base, "clone", "-q", str(remote), name)
+    repo = base / name
+    _git(repo, "config", "user.name", "T")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "core.autocrlf", "false")
+    return repo
+
+
+def _commit(repo: Path, name: str) -> None:
+    (repo / name).write_text(name + "\n", encoding="utf-8")
+    _git(repo, "add", name)
+    _git(repo, "commit", "-q", "-m", name)
+
+
+def _world(base: Path) -> tuple[Path, Path]:
+    """A bare remote with one commit on main, and a clone of it."""
+    remote = base / "remote.git"
+    _git(base, "init", "-q", "--bare", "-b", "main", str(remote))
+    seed = _clone(base, remote, "seed")
+    _git(seed, "checkout", "-q", "-b", "main")
+    _commit(seed, "c1")
+    _git(seed, "push", "-q", "origin", "main")
+    return remote, _clone(base, remote, "mine")
+
+
+def test_live_a_moved_remote_is_answered_by_a_merge(base: Path) -> None:
+    remote, mine = _world(base)
+    other = _clone(base, remote, "other")
+    _commit(other, "theirs")
+    _git(other, "push", "-q", "origin", "main")
+    _commit(mine, "mine")
+    pushed = ship._git(mine, "push", "origin", "main")
+    assert pushed.returncode != 0 and ship._is_rejected(pushed.stdout + pushed.stderr), pushed.stderr
+    _git(mine, "fetch", "-q", "origin")
+    pushed = ship._git(mine, "push", "origin", "main")
+    assert pushed.returncode != 0 and ship._is_rejected(pushed.stdout + pushed.stderr), pushed.stderr
+
+
+def test_live_a_declining_hook_is_final(base: Path) -> None:
+    remote, mine = _world(base)
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'pushes to main are closed'\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    _commit(mine, "mine")
+    pushed = ship._git(mine, "push", "origin", "main")
+    text = pushed.stdout + pushed.stderr
+    assert pushed.returncode != 0 and "pushes to main are closed" in text, text
+    assert "[remote rejected]" in text and not ship._is_rejected(text), text
+
+
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    tests = [v for k, v in globals().items() if k.startswith("test_")]
+    failures = 0
+    for t in tests:
+        try:
+            if t.__name__.startswith("test_live_"):
+                with tempfile.TemporaryDirectory(prefix="ship-self-test-") as tmp:
+                    t(Path(tmp).resolve())
+            else:
+                t()
+            if VERBOSE:
+                print(f"ok   {t.__name__}")
+        except Exception as e:  # noqa: BLE001 — a self-test reports every failure rather than stopping at the first
+            failures += 1
+            print(f"FAIL {t.__name__}: {type(e).__name__}: {e}" + (f"\n{traceback.format_exc()}" if VERBOSE else ""))
+    print(f"ship-self-test: {len(tests) - failures} of {len(tests)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
