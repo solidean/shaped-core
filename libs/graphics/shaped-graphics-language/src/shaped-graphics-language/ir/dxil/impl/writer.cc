@@ -820,10 +820,9 @@ void writer::binary_lanes(u32 index, instruction const& i, binary_op code)
     auto const count = count_of(a);
     auto const type = _m.type_of(leaf_at(a));
     auto const is_float = _m.is_float(type);
-    // EMIT-299: a signed operation a program wrote is `nsw`, as DXC marks HLSL's
+    // EMIT-299: a signed sum, difference and product a program wrote are `nsw`, as DXC marks HLSL's, and a shift not
     auto const wraps_never
-        = i.aux == k_ir_no_signed_wrap
-       && (code == binary_op::add || code == binary_op::sub || code == binary_op::mul || code == binary_op::shl);
+        = i.aux == k_ir_no_signed_wrap && (code == binary_op::add || code == binary_op::sub || code == binary_op::mul);
     auto const flags = is_float ? flags_of(i) : wraps_never ? int_flags::no_signed_wrap : u8(0);
     if (is_float && code == binary_op::sdiv && _m.bits_of(type) == 64)
         _uses.double_extensions = true;

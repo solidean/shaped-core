@@ -590,8 +590,7 @@ void writer::instruction_of(u32 index)
         emit(_annotations, spv::Decorate, {id, spv::NoContraction});
     // EMIT-299: a signed operation a program wrote never wraps, which SPIR-V 1.4 made a decoration of the core
     if (i.aux == k_ir_no_signed_wrap
-        && (i.code == op::iadd || i.code == op::isub || i.code == op::imul || i.code == op::ineg
-            || i.code == op::shift_left))
+        && (i.code == op::iadd || i.code == op::isub || i.code == op::imul || i.code == op::ineg))
         emit(_annotations, spv::Decorate, {id, spv::NoSignedWrap});
     if (i.aux == k_ir_nonuniform && (i.code == op::access_chain || i.code == op::load || i.code == op::combine_sampler))
         nonuniform(i, id);

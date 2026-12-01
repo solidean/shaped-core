@@ -366,7 +366,8 @@ value_ref lowering::arithmetic(u32 shape, cc::span<value_ref const> args, type_r
         return add(op::bit_and, _out.type_of(b), {b, splat(mask, _out.type_of(b))});
     };
 
-    // EMIT-299: a signed integer's sum, difference, product, negation and left shift overflow with no value (EVAL-150)
+    // EMIT-299: a signed integer's sum, difference, product and negation overflow with no value (EVAL-150); a left
+    // shift's overflow has none either, but it is not marked until the overflow checks can find one
     auto const no_wrap = !is_float && !is_bool && is_signed ? k_ir_no_signed_wrap : u8(0);
     switch (what)
     {
@@ -391,7 +392,7 @@ value_ref lowering::arithmetic(u32 shape, cc::span<value_ref const> args, type_r
     case family::bit_not:
         return add(is_bool ? op::logical_not : op::bit_not, result, {a});
     case family::shift_left:
-        return add(op::shift_left, result, {a, shift_count()}, 0, no_wrap);
+        return add(op::shift_left, result, {a, shift_count()});
     case family::shift_right:
         return add(is_signed ? op::shift_right_arithmetic : op::shift_right_logical, result, {a, shift_count()});
     case family::less:

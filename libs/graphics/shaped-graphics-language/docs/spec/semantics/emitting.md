@@ -657,13 +657,14 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-291** A loop written `@unroll(false)` (CHK-414) reaches both native routes, as HLSL's `[loop]` reaches DXC's ([why](why/emitting.md#emit-291)).
   DXIL attaches `!llvm.loop` to every branch that goes back to the loop's header, a distinct node of the loop's own naming `llvm.loop.unroll.disable`, as DXC's compile of `[loop]` does.
   SPIR-V states `DontUnroll` as the loop control of the loop's `OpLoopMerge`, which SPIR-V 1.0 has.
-* **EMIT-299** A native route marks a signed integer's sum, difference, product, negation and left shift that a program wrote as never overflowing ([why](why/emitting.md#emit-299)).
+* **EMIT-299** A native route marks a signed integer's sum, difference, product and negation that a program wrote as never overflowing ([why](why/emitting.md#emit-299)).
   Its overflow has no value (EVAL-150).
+  A signed left shift's has none either (EVAL-86), but no route marks a shift: that waits for the overflow checks.
   That holds for an `int`, a `short` and a `long`, and their vectors, whoever wrote the operator: the program, a prelude function, or a lowering that writes one.
-  DXIL marks each `nsw`: an `add`, `sub`, `mul` and `shl`, and a negation, which is `sub nsw` from 0, as DXC marks HLSL's `+`, `-`, `*` and unary minus; DXC marks no shift, which SGL does.
-  SPIR-V decorates each `NoSignedWrap`: an `OpIAdd`, `OpISub`, `OpIMul`, `OpSNegate` and `OpShiftLeftLogical`, a decoration of SPIR-V 1.4's core, under the SPIR-V 1.6 SGL writes.
+  DXIL marks each `nsw`: an `add`, `sub` and `mul`, and a negation, which is `sub nsw` from 0, as DXC marks HLSL's `+`, `-`, `*` and unary minus.
+  SPIR-V decorates each `NoSignedWrap`: an `OpIAdd`, `OpISub`, `OpIMul` and `OpSNegate`, a decoration of SPIR-V 1.4's core, under the SPIR-V 1.6 SGL writes.
   An unsigned operation is never marked, nor SGL's own arithmetic that may wrap: an inclusive range's step (EVAL-101), `abs`, the address and lane arithmetic a writer forms.
-  An operation the routes run where the program did not, ahead of the branch that guarded it or once for several, is not marked, nor a multiply by the most negative value written as a shift.
+  An operation the routes run where the program did not, ahead of the branch that guarded it or once for several, is not marked, nor a multiply written as a shift.
   So no operation that the program's run never overflows is marked.
 * **EMIT-293** DXIL holds a variable, workgroup memory or a table holding an array of structs, vectors or matrices as DXC does ([why](why/emitting.md#emit-293)).
   That is one array per scalar field and lane.

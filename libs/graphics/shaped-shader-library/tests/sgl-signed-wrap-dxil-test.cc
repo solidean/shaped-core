@@ -5,8 +5,8 @@
 
 using namespace cc::primitive_defines;
 
-// EMIT-299: SGL's own DXIL marks a signed sum, difference, product, negation and left shift a program wrote `nsw`, as
-// DXC marks HLSL's `+`, `-`, `*` and unary minus; an unsigned operation, an inclusive range's counter and an operation
+// EMIT-299: SGL's own DXIL marks a signed sum, difference, product and negation a program wrote `nsw`, as DXC marks
+// HLSL's `+`, `-`, `*` and unary minus; a shift, an unsigned operation, an inclusive range's counter and an operation
 // a pass runs ahead of its branch carry none.
 // The validator takes it.
 
@@ -84,12 +84,12 @@ struct case_
 };
 
 constexpr cc::string_view k_signed_parts[]
-    = {"= add nsw i32 ", "= sub nsw i32 %", "= mul nsw i32 ", "= sub nsw i32 0, ", "= shl nsw i32 "};
+    = {"= add nsw i32 ", "= sub nsw i32 %", "= mul nsw i32 ", "= sub nsw i32 0, ", "= shl i32 "};
 constexpr isize k_signed_counts[] = {1, 1, 1, 1, 1};
 constexpr cc::string_view k_unsigned_parts[] = {" nsw ", "= add i32 ", "= sub i32 ", "= mul i32 ", "= shl i32 "};
 constexpr isize k_unsigned_counts[] = {0, 1, 1, 1, 1};
 constexpr cc::string_view k_width_parts[]
-    = {"= add nsw i16 ", "= sub nsw i16 0, ", "= mul nsw i64 ", "= sub nsw i64 ", "= shl nsw i64 "};
+    = {"= add nsw i16 ", "= sub nsw i16 0, ", "= mul nsw i64 ", "= sub nsw i64 ", "= shl i64 "};
 constexpr isize k_width_counts[] = {1, 1, 1, 1, 1};
 constexpr cc::string_view k_counter_parts[] = {" nsw ", "= add i32 "};
 constexpr isize k_counter_counts[] = {0, 1};
@@ -101,8 +101,8 @@ constexpr case_ k_cases[] = {
 };
 } // namespace
 
-TEST("slib - SGL's DXIL marks a signed operation a program wrote nsw, and nothing else, and the validator takes it "
-     "(EMIT-299)")
+TEST("slib - SGL's DXIL marks a signed operation a program wrote nsw, but a shift, and nothing else, and the "
+     "validator takes it (EMIT-299)")
 {
     auto compiler = ssc::dxc::compiler::create();
     if (compiler.has_error())
@@ -130,7 +130,7 @@ TEST("slib - SGL's DXIL marks a signed operation a program wrote nsw, and nothin
 #ifdef CC_OS_WINDOWS // DXC compiles DXIL only on Windows, where its reflection is
 TEST("slib - DXC's compile of SGL's text marks the signed sum, difference, product and negation nsw too (EMIT-299)")
 {
-    // DXC marks no left shift, which SGL's DXIL does, since a signed shift's overflow has no value either (EVAL-86)
+    // neither marks a left shift
     auto compiler = ssc::dxc::compiler::create();
     if (compiler.has_error())
         SKIP("no DXC");

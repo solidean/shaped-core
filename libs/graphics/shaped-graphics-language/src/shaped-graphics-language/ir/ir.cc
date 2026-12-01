@@ -419,7 +419,7 @@ cc::string sgl::ir::dump(program const& p)
             // EMIT-299: a signed operation that never overflows, which the native writers mark so
             if (instruction.aux == k_ir_no_signed_wrap
                 && (instruction.code == op::iadd || instruction.code == op::isub || instruction.code == op::imul
-                    || instruction.code == op::ineg || instruction.code == op::shift_left))
+                    || instruction.code == op::ineg))
                 out += " nsw";
             auto const operands = p.operands_of(instruction);
             for (auto k = isize(0); k < operands.size(); ++k)

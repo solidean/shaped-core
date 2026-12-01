@@ -10,10 +10,10 @@
 using namespace sgl_test;
 using sgl::emit::target;
 
-// EMIT-299: SGL's own SPIR-V decorates a signed sum, difference, product, negation and left shift a program wrote
+// EMIT-299: SGL's own SPIR-V decorates a signed sum, difference, product and negation a program wrote
 // `NoSignedWrap`, and its DXIL marks them `nsw` (the program text a native route writes from says ` nsw`; slib's tests
 // read the DXIL itself through DXC). An unsigned operation never is, nor SGL's own arithmetic meant to wrap, nor an
-// operation a pass ran where the program's branch did not.
+// operation a pass ran where the program's branch did not, nor a left shift until the overflow checks exist.
 
 namespace
 {
@@ -102,7 +102,7 @@ struct integer_op
     bool no_signed_wrap = false;
 };
 
-/// The opcodes EMIT-299 decorates: OpSNegate, OpIAdd, OpISub, OpIMul, OpShiftLeftLogical.
+/// The opcodes EMIT-299 decorates, OpSNegate, OpIAdd, OpISub and OpIMul, and OpShiftLeftLogical, which it leaves.
 [[nodiscard]] bool is_marked_kind(u32 opcode)
 {
     return opcode == 126 || opcode == 128 || opcode == 130 || opcode == 132 || opcode == 196;
@@ -227,19 +227,19 @@ struct integer_op
 }
 } // namespace
 
-TEST("sgl emit - SGL's SPIR-V decorates a signed sum, difference, product, negation and left shift NoSignedWrap "
+TEST("sgl emit - SGL's SPIR-V decorates a signed sum, difference, product and negation NoSignedWrap, and no shift "
      "(EMIT-299)")
 {
     auto const ops = spirv_ops_of(k_operations, "signed_ops");
-    CHECK(count_of(ops, 128, 32, true, true) >= 1); // OpIAdd
-    CHECK(count_of(ops, 130, 32, true, true) == 1); // OpISub
-    CHECK(count_of(ops, 132, 32, true, true) == 1); // OpIMul
-    CHECK(count_of(ops, 126, 32, true, true) == 1); // OpSNegate
-    CHECK(count_of(ops, 196, 32, true, true) == 1); // OpShiftLeftLogical
-    // the index `id.x + 1` is a program's int sum too, so marked; no signed operation is left unmarked
+    CHECK(count_of(ops, 128, 32, true, true) >= 1);  // OpIAdd
+    CHECK(count_of(ops, 130, 32, true, true) == 1);  // OpISub
+    CHECK(count_of(ops, 132, 32, true, true) == 1);  // OpIMul
+    CHECK(count_of(ops, 126, 32, true, true) == 1);  // OpSNegate
+    CHECK(count_of(ops, 196, 32, true, false) == 1); // OpShiftLeftLogical, left as DXC leaves it
+    // the index `id.x + 1` is a program's int sum too, so marked; no signed operation but the shift is left unmarked
     for (auto const& o : ops)
     {
-        auto const is_marked_where_signed = !o.is_signed || o.no_signed_wrap;
+        auto const is_marked_where_signed = !o.is_signed || o.no_signed_wrap || o.opcode == 196;
         CHECK(is_marked_where_signed).dump("opcode", o.opcode);
     }
 }
@@ -266,7 +266,7 @@ TEST("sgl emit - a short's and a long's signed operations are decorated as an in
     CHECK(count_of(ops, 126, 16, true, true) == 1);
     CHECK(count_of(ops, 132, 64, true, true) == 1);
     CHECK(count_of(ops, 130, 64, true, true) == 1);
-    CHECK(count_of(ops, 196, 64, true, true) == 1);
+    CHECK(count_of(ops, 196, 64, true, false) == 1);
 }
 
 TEST("sgl emit - an inclusive range's counter steps as a uint, so its last step past the largest int is defined "
@@ -281,21 +281,20 @@ TEST("sgl emit - an inclusive range's counter steps as a uint, so its last step 
     CHECK(occurrences(program, " nsw") == 0).dump("program", program);
 }
 
-TEST("sgl emit - abs is the target's own, and a multiply by the most negative int is a shift no longer marked "
-     "(EMIT-299)")
+TEST("sgl emit - abs is the target's own, and a multiply written as a shift is no longer marked (EMIT-299)")
 {
     auto const absolute = spirv_ops_of(k_internal, "absolute");
     CHECK(count_of(absolute, 126, 32, true, true) == 0);
     auto const absolute_program = dxil_program_of(k_internal, "absolute");
     CHECK(occurrences(absolute_program, "ineg") == 0).dump("program", absolute_program);
 
-    // `a * int.min` holds a value for a of 1 and `a << 31` none, so the shift it becomes is unmarked; `a * 8` keeps it
+    // `a * int.min` and `a * 8` are shifts, which are never marked, so neither keeps the product's mark
     auto const ops = spirv_ops_of(k_internal, "by_most_negative");
-    CHECK(count_of(ops, 196, 32, true, false) == 1);
-    CHECK(count_of(ops, 196, 32, true, true) + count_of(ops, 132, 32, true, true) == 1);
+    CHECK(count_of(ops, 196, 32, true, false) == 2);
+    CHECK(marked(ops) == 0);
     auto const program = dxil_program_of(k_internal, "by_most_negative");
-    CHECK(occurrences(program, "shift_left %") + occurrences(program, "shift_left nsw %") == 2).dump("program", program);
-    CHECK(occurrences(program, "shift_left %") == 1).dump("program", program);
+    CHECK(occurrences(program, "shift_left %") == 2).dump("program", program);
+    CHECK(occurrences(program, " nsw") == 0).dump("program", program);
 }
 
 TEST("sgl emit - a sum a pass runs ahead of the branch that guarded it is no longer marked (EMIT-299)")
@@ -310,14 +309,16 @@ TEST("sgl emit - a sum a pass runs ahead of the branch that guarded it is no lon
     CHECK(marked(ops) == 0);
 }
 
-TEST("sgl emit - the DXIL route's program marks a signed operation nsw and an unsigned one not (EMIT-299)")
+TEST("sgl emit - the DXIL route's program marks a signed operation nsw, but a shift, and an unsigned one not "
+     "(EMIT-299)")
 {
     auto const signed_program = dxil_program_of(k_operations, "signed_ops");
     CHECK(occurrences(signed_program, "iadd nsw %") >= 1).dump("program", signed_program);
     CHECK(occurrences(signed_program, "isub nsw %") == 1).dump("program", signed_program);
     CHECK(occurrences(signed_program, "imul nsw %") == 1).dump("program", signed_program);
     CHECK(occurrences(signed_program, "ineg nsw %") == 1).dump("program", signed_program);
-    CHECK(occurrences(signed_program, "shift_left nsw %") == 1).dump("program", signed_program);
+    CHECK(occurrences(signed_program, "shift_left nsw %") == 0).dump("program", signed_program);
+    CHECK(occurrences(signed_program, ": i32 = shift_left %") == 1).dump("program", signed_program);
     auto const unsigned_program = dxil_program_of(k_operations, "unsigned_ops");
     CHECK(occurrences(unsigned_program, ": u32 = iadd %") == 1).dump("program", unsigned_program);
     CHECK(occurrences(unsigned_program, ": u32 = isub %") == 1).dump("program", unsigned_program);

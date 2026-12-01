@@ -16,11 +16,12 @@ A mark promises what the program's run keeps, so it is only as true as the opera
 So the mark is set where a program's operator is lowered.
 A pass that moves an operation where it may meet operands the program never gave it drops the mark.
 That is if-conversion, which runs a guarded arm ahead of its branch, and the hoisting of twins to a block that dominates them.
-A multiply by the most negative value becomes a shift that overflows where the product does not, `1 * int.min` against `1 << 31`, so that shift loses its mark too.
+No shift is marked (Julius, 2026-12-01), though a signed shift that overflows has no value either.
+Marking shifts gains little, and it would miscompile code that shifts into the sign bit at run time and worked under DXC, which marks no shift, with no check to find it.
+So the mark waits for the overflow checks, and a multiply written as a shift loses its mark with it.
 An inclusive range steps its counter on the back edge, ahead of the test SPIR-V's continue construct ends in, so the step past `last` is formed and never read.
 It steps as a `uint`, which DXIL writes as the same `add` with no mark.
 The prelude's stand-ins for an atomic sum compute in `uint`, as the atomic they stand in for wraps.
-DXC marks no left shift, but EVAL-86 gives a signed shift that overflows no value, so SGL's mark costs no program a value it had.
 
 ## EMIT-295
 
