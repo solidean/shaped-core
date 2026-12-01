@@ -31,3 +31,8 @@ It fails on vulkan's dxc and native routes alike.
 - Whether the `RoundingModeRTE` execution mode for 16-bit floats keeps the driver from folding; on RADV it does not.
 - Whether NVIDIA's vulkan keeps a `NoContraction` `OpFConvert` and a pack and unpack, as Mesa does, so `float_round_trip_workaround` could hold there too (EMIT-282).
 - Since EVAL-96 lets `.fast` and `.specials` keep a half at a float's precision, the fold fails only the precise twin and the GPU-to-GPU tests, which the file's `precise` and `across` lines log.
+
+Measured on 2026-11-30 on an NVIDIA GeForce RTX 5070 Laptop GPU, Vulkan driver 617.14:
+`half_math.sgl` agrees with its reference and with the interpreter, through dxc and native alike, so the `known` line fails the differential tests there.
+Run seed 3678865342884912069 on relwithdebinfo-clang.
+Whether a driver update fixed it everywhere, or this GPU never showed it, is open.

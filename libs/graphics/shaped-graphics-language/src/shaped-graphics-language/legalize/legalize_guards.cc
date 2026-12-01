@@ -347,25 +347,31 @@ struct guarder
     /// guard skip the loop instead, so it runs no iteration (LEGAL-68).
     /// A plain inclusive loop's range is its own bounds, each bound once; a walk's or a bounded loop's is the one it
     /// carries, which no target writes.
-    flat_stmt_id guard_inclusive_for(flat_stmt const& s, flat_for const& loop)
+    /// `s` may also be the block of `@unroll(n)`'s loops over such a range (CHK-578), which carries it the same way and
+    /// is skipped whole.
+    flat_stmt_id guard_inclusive_for(flat_stmt const& s)
     {
         out.from = s.from;
         out.inlined_through = s.inlined_through;
         auto stmts = stmt_list();
         auto guarded = s;
-        auto& g = *guarded.node.try_as<flat_for>();
+        auto* const g = guarded.node.try_as<flat_for>();
+        auto* const b = guarded.node.try_as<flat_block>();
         auto const range = [&](flat_expr_id first, flat_expr_id last) { return cc::pair(first, last); };
         auto read = range(flat_expr_id::none, flat_expr_id::none);
         auto shown = range(flat_expr_id::none, flat_expr_id::none);
-        if (is_known(out.e, loop.range_first) && is_known(out.e, loop.range_last))
+        auto& range_first = g != nullptr ? g->range_first : b->range_first;
+        auto& range_last = g != nullptr ? g->range_last : b->range_last;
+        if (is_known(out.e, range_first) && is_known(out.e, range_last))
         {
-            read = range(copied(loop.range_first), copied(loop.range_last));
-            shown = range(copied(loop.range_first), copied(loop.range_last));
-            g.range_first = flat_expr_id::none;
-            g.range_last = flat_expr_id::none;
+            read = range(copied(range_first), copied(range_last));
+            shown = range(copied(range_first), copied(range_last));
+            range_first = flat_expr_id::none;
+            range_last = flat_expr_id::none;
         }
         else
         {
+            auto const& loop = *g;
             // both bounds once, first before last, in the immutable locals a target's loop may read again (LEGAL-7)
             auto const first = out.add_local(local_kind::temporary, "first", out.e.at(loop.first).type);
             stmts.push_back(out.let(first, loop.first));
@@ -373,8 +379,8 @@ struct guarder
             stmts.push_back(out.let(last, loop.end));
             read = range(out.local(first), out.local(last));
             shown = range(out.local(first), out.local(last));
-            g.first = out.local(first);
-            g.end = out.local(last);
+            g->first = out.local(first);
+            g->end = out.local(last);
         }
         auto const int_shape = shape{.width = 1, .element = builtins::k_int};
         auto const bad = compare("less", int_shape, read.second, read.first);
@@ -1846,7 +1852,11 @@ struct guarder
             n->else_body = body(n->else_body, depth, changed);
         }
         else if (auto* const n = copy.node.try_as<flat_block>())
+        {
             n->body = body(n->body, depth, changed);
+            if (guards && is_known(out.e, n->range_first))
+                return guard_inclusive_for(copy);
+        }
         else if (auto* const n = copy.node.try_as<flat_leave>())
             value(n->value);
         else if (auto* const n = copy.node.try_as<flat_loop>())
@@ -1862,7 +1872,7 @@ struct guarder
             value(n->end);
             n->body = left_once_aborted(n->label, body(n->body, depth, changed), changed);
             if (guards && (n->is_inclusive || is_known(out.e, n->range_first)))
-                return guard_inclusive_for(copy, *n);
+                return guard_inclusive_for(copy);
         }
         else if (auto* const n = copy.node.try_as<flat_once>())
             n->body = body(n->body, depth, changed);

@@ -37,7 +37,7 @@
 //
 // Reading is strict where bytes are at stake and lenient everywhere else.
 // An unknown componentType, a sparse accessor and a non-empty extensionsRequired all fail the read, while
-// unknown members, morph targets and the skin / animation / camera arrays are skipped.
+// unknown members and morph targets are skipped.
 // Skipped is not silent: everything the reader did not implement, could not resolve, or chose to tolerate is
 // recorded in `data::issues`.
 // A successful read with a non-empty issue list is the normal case for a real-world asset.
@@ -107,6 +107,14 @@ enum class babel::gltf::light_index : int
     invalid = -1
 };
 enum class babel::gltf::camera_index : int
+{
+    invalid = -1
+};
+enum class babel::gltf::skin_index : int
+{
+    invalid = -1
+};
+enum class babel::gltf::animation_index : int
 {
     invalid = -1
 };
@@ -214,6 +222,26 @@ enum class babel::gltf::light_type : babel::u8
     directional,
     point,
     spot,
+};
+
+/// How an animation sampler interpolates between its keyframes.
+/// A `cubic_spline` sampler's output holds three values a keyframe: in-tangent, value, out-tangent.
+enum class babel::gltf::interpolation : babel::u8
+{
+    linear,
+    step,
+    cubic_spline,
+};
+
+/// Which property of its node an animation channel drives.
+/// `unknown` is a path the spec does not define, from an extension; the channel keeps its slot and the reader records it.
+enum class babel::gltf::animation_path : babel::u8
+{
+    unknown,
+    translation,
+    rotation,
+    scale,
+    weights,
 };
 
 namespace babel::gltf
@@ -463,6 +491,9 @@ struct babel::gltf::node
     /// The camera this node places, looking down the node's -Z with +Y up.
     camera_index camera = camera_index::invalid;
 
+    /// The skin that deforms this node's mesh; the node's own transform is then ignored for it, as the spec says.
+    skin_index skin = skin_index::invalid;
+
     cc::string name;
 };
 
@@ -472,6 +503,48 @@ struct babel::gltf::scene
     i32 json_node = -1; // its object in data::json, which data::json_of reads
     i32 first_node = 0; // run in data.scene_nodes
     i32 node_count = 0;
+    cc::string name;
+};
+
+/// One `skins` entry: the joints that deform a mesh, a run in data.skin_joints.
+/// A vertex's `JOINTS_n` attribute indexes this run, not the node array.
+struct babel::gltf::skin
+{
+    i32 json_node = -1;  // its object in data::json, which data::json_of reads
+    i32 first_joint = 0; // run in data.skin_joints
+    i32 joint_count = 0;
+    /// A mat4 a joint, mapping the mesh into that joint's space at bind time; invalid means every one is the identity.
+    accessor_index inverse_bind_matrices = accessor_index::invalid;
+    /// The common root of the joints, when the file names one; it carries no meaning for the skinning itself.
+    node_index skeleton = node_index::invalid;
+    cc::string name;
+};
+
+/// One sampler of an animation: keyframe times in seconds (a scalar float accessor) and the values at them.
+struct babel::gltf::animation_sampler
+{
+    accessor_index input = accessor_index::invalid;
+    accessor_index output = accessor_index::invalid;
+    babel::gltf::interpolation interpolation = babel::gltf::interpolation::linear;
+};
+
+/// One channel of an animation: which node's property its sampler drives.
+/// `sampler` counts within the animation's own run of samplers, as the file does.
+struct babel::gltf::animation_channel
+{
+    i32 sampler = 0;
+    node_index node = node_index::invalid; // invalid: the file left the target out, which an extension may fill
+    animation_path path = animation_path::unknown;
+};
+
+/// One `animations` entry: runs of channels and of samplers.
+struct babel::gltf::animation
+{
+    i32 json_node = -1;    // its object in data::json, which data::json_of reads
+    i32 first_channel = 0; // run in data.animation_channels
+    i32 channel_count = 0;
+    i32 first_sampler = 0; // run in data.animation_samplers
+    i32 sampler_count = 0;
     cc::string name;
 };
 
@@ -791,6 +864,13 @@ struct babel::gltf::data
     /// The `cameras` array; a node places one by `node::camera`.
     cc::vector<camera> cameras;
 
+    cc::vector<node_index> skin_joints; // every skin's joints, flattened
+    cc::vector<skin> skins;
+
+    cc::vector<animation_sampler> animation_samplers; // every animation's samplers, flattened
+    cc::vector<animation_channel> animation_channels; // every animation's channels, flattened
+    cc::vector<animation> animations;
+
     // import issues
 public:
     [[nodiscard]] bool has_issues() const { return !issues.empty(); }
@@ -818,6 +898,8 @@ public:
     [[nodiscard]] sampler const* find(sampler_index i) const { return impl_find(samplers, i); }
     [[nodiscard]] light const* find(light_index i) const { return impl_find(lights, i); }
     [[nodiscard]] camera const* find(camera_index i) const { return impl_find(cameras, i); }
+    [[nodiscard]] skin const* find(skin_index i) const { return impl_find(skins, i); }
+    [[nodiscard]] animation const* find(animation_index i) const { return impl_find(animations, i); }
 
     // flattened runs
 public:
@@ -839,6 +921,22 @@ public:
     [[nodiscard]] cc::span<node_index const> nodes_of(scene const& s) const
     {
         return cc::span<node_index const>(scene_nodes).subspan({.offset = isize(s.first_node), .size = isize(s.node_count)});
+    }
+
+    [[nodiscard]] cc::span<node_index const> joints_of(skin const& s) const
+    {
+        return cc::span<node_index const>(skin_joints)
+            .subspan({.offset = isize(s.first_joint), .size = isize(s.joint_count)});
+    }
+    [[nodiscard]] cc::span<animation_channel const> channels_of(animation const& a) const
+    {
+        return cc::span<animation_channel const>(animation_channels)
+            .subspan({.offset = isize(a.first_channel), .size = isize(a.channel_count)});
+    }
+    [[nodiscard]] cc::span<animation_sampler const> samplers_of(animation const& a) const
+    {
+        return cc::span<animation_sampler const>(animation_samplers)
+            .subspan({.offset = isize(a.first_sampler), .size = isize(a.sampler_count)});
     }
 
     /// The accessor behind a named attribute semantic; `invalid` when the primitive has no such attribute.

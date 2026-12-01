@@ -39,6 +39,11 @@ from .eligibility import nexus_filter
 _NO_TESTS_SENTINEL = "did not select any tests"
 
 
+
+def deadline_of(timeout: float) -> float:
+    """The `--deadline` a binary given `timeout` seconds gets: short of it by the time its report takes, the stacks, a minidump and the recording."""
+    return max(timeout * 0.85, timeout - 5.0)
+
 def _selected_no_tests(stderr_log: Path) -> bool:
     try:
         return _NO_TESTS_SENTINEL in stderr_log.read_text(encoding="utf-8", errors="replace")
@@ -405,6 +410,8 @@ def _test_through_server(
             args.append("-v")
         if watchdog_fraction is not None and binary_timeout:
             args += ["--watchdog", f"{binary_timeout * watchdog_fraction:g}"]
+        if binary_timeout:
+            args += ["--deadline", f"{deadline_of(binary_timeout):g}"]
         args += runner_args
         request, started = next(_REQUESTS), time.monotonic()
         results = server.test(
@@ -478,6 +485,8 @@ def test(
     in which case it holds for every binary; None or 0 runs without one.
     `watchdog_fraction` passes each binary a `--watchdog` of that fraction of its own timeout, so the hang report still
     lands before the kill however long a binary was given.
+    A binary with a timeout always gets a `--deadline` a little short of it (`deadline_of`):
+    one still making progress when it runs out reports every stack and its recording itself, rather than being killed with nothing said.
 
     `sample` has each binary sample its threads for the whole run (nexus --sample), keep the recording as
     `<artifact>.ccrec` beside it, and print where the busy time went, which this echoes from the binary's stdout log.
@@ -577,6 +586,8 @@ def test(
                 # Before extra_args, so a --watchdog the caller passed through to the runner still wins.
                 if watchdog_fraction is not None and binary_timeout:
                     cmd += ["--watchdog", f"{binary_timeout * watchdog_fraction:g}"]
+                if binary_timeout:
+                    cmd += ["--deadline", f"{deadline_of(binary_timeout):g}"]
                 sample_path = target.artifact.parent / f"{target.artifact.name}.ccrec"
                 if sample:
                     sample_path.unlink(missing_ok=True)

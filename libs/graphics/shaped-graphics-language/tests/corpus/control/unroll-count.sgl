@@ -1,0 +1,505 @@
+// `@unroll(n)` on a for runs n copies of its body per trip of one loop, then a copy per value left, and means what the
+// loop means without it (CHK-578)
+// A literal argument is a constant once the function is inlined, and a `let` holds none, so each function below is
+// tested over constant bounds and over bounds that are no constants.
+
+// the values in order: each step multiplies what came before, so a value out of order or run twice changes the result
+fun walked_through(a: int, b: int) -> int:
+    let mut total = 0
+    for i in a ..= b:
+        total = total * 3 + i
+    return total
+
+fun unrolled_through(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(4)
+    for i in a ..= b:
+        total = total * 3 + i
+    return total
+
+fun walked_below(a: int, b: int) -> int:
+    let mut total = 0
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+fun unrolled_below(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(4)
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+// from one value to 14 of `..=`, and from none to 13 of `..<`: no trip of the main loop and every remainder from 0 to 3,
+// then whole trips with each remainder
+test:
+    let first = -5
+    for count in 0 ..< 14:
+        let last = first + count - 1
+        unrolled_through(first, last + 1) == walked_through(first, last + 1)
+        unrolled_below(first, last + 1) == walked_below(first, last + 1)
+
+// over constants, more values than n are the same two loops
+test unrolled_through(-5, 8) == walked_through(-5, 8) and unrolled_below(-5, 9) == walked_below(-5, 9)
+test unrolled_through(0, 4) == walked_through(0, 4) and unrolled_below(0, 8) == walked_below(0, 8)
+
+// and no more than n are CHK-389's copies, whose index is each copy's literal
+test unrolled_through(2, 5) == walked_through(2, 5) and unrolled_below(2, 3) == walked_below(2, 3)
+
+// an empty `..<` range runs none, where first is not below end; an empty `..=` range has no value (EVAL-101), which
+// inclusive-range-test.cc tests
+test unrolled_below(3, 3) == 0 and unrolled_below(9, 2) == 0
+test:
+    let a = 4
+    let b = 3
+    unrolled_below(b, b) == 0 and unrolled_below(a + 5, b - 1) == 0
+
+// however far apart its bounds are
+test:
+    let a = 2000000000
+    let b = -2000000000
+    unrolled_below(a, b) == 0
+
+// `continue` leaves the copy it stands in, and the next copy runs
+fun odd_sum(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(3)
+    for i in a ..= b:
+        if i % 2 == 0 => continue
+        total += i
+    return total
+
+test odd_sum(1, 10) == 25 and odd_sum(1, 11) == 36
+test:
+    let a = 1
+    odd_sum(a, 10) == 25 and odd_sum(a, 11) == 36 and odd_sum(a, 12) == 36
+
+// `break` leaves the whole loop, the copies after it and the remainder's loop too, from a trip of either loop
+fun sum_until(a: int, b: int, limit: int) -> int:
+    let mut total = 0
+    @unroll(4)
+    for i in a ..< b:
+        total += i
+        if total > limit => break
+        total += 100
+    return total
+
+fun sum_until_looped(a: int, b: int, limit: int) -> int:
+    let mut total = 0
+    for i in a ..< b:
+        total += i
+        if total > limit => break
+        total += 100
+    return total
+
+test:
+    let a = 0
+    for limit in (0 ..< 1100).by(100):
+        sum_until(a, 10, limit) == sum_until_looped(a, 10, limit)
+
+// a `return` from a copy leaves the function, from the main loop or the remainder's
+fun first_multiple(a: int, b: int, k: int) -> int:
+    @unroll(4)
+    for i in a ..< b:
+        if i % k == 0 => return i
+    return -1
+
+test:
+    let a = 1
+    first_multiple(a, 20, 3) == 3 and first_multiple(a, 20, 18) == 18 and first_multiple(a, 20, 19) == 19
+    first_multiple(a, 20, 21) == -1
+
+// a local of the body is a local of each copy
+fun sum_of_squares(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(2)
+    for i in a ..< b:
+        let square = i * i
+        total += square
+    return total
+
+test:
+    let a = 0
+    sum_of_squares(a, 4) == 14 and sum_of_squares(a, 5) == 30 and sum_of_squares(0, 5) == 30
+
+// a range ending at the largest int runs whole, and counts its values without passing it
+fun count_and_last(a: int, b: int) -> int2:
+    let mut count = 0
+    let mut last = 0
+    @unroll(4)
+    for i in a ..= b:
+        count += 1
+        last = i
+    return int2(count, last)
+
+test:
+    let top = 2147483647
+    for back in 0 ..< 10:
+        count_and_last(top - back, top) == int2(back + 1, top)
+        count_and_last(top - back, 2147483647) == int2(back + 1, top)
+    count_and_last(2147483640, 2147483647) == int2(8, 2147483647)
+    count_and_last(2147483645, 2147483647) == int2(3, 2147483647)
+
+// and one starting at the smallest int starts there
+fun first_values(a: int, b: int) -> int:
+    let mut total = 0
+    let mut seen = 0
+    @unroll(4)
+    for i in a ..= b:
+        total = total * 3 + (i - a)
+        seen += 1
+        if seen == 6 => break
+    return total
+
+fun first_values_by_two(a: int, b: int) -> int:
+    let mut total = 0
+    let mut seen = 0
+    @unroll(2)
+    for i in a ..= b:
+        total = total * 3 + (i - a)
+        seen += 1
+        if seen == 6 => break
+    return total
+
+// the whole int range holds 2^32 values, which a `..=` runs (EVAL-101); unrolled by 2 that is 2^31 trips
+test:
+    let low = -2147483647 - 1
+    let high = 2147483647
+    first_values(low, high) == walked_through(0, 5)
+    first_values_by_two(low, high) == walked_through(0, 5)
+    first_values(-2147483647 - 1, 2147483647) == walked_through(0, 5)
+    first_values_by_two(-2147483647 - 1, 2147483647) == walked_through(0, 5)
+
+// a walk steps each copy by its step, and runs backwards where reversed (CHK-415)
+fun walk_digits(walk: int, a: int, b: int) -> int:
+    let mut acc = 0
+    if walk == 0:
+        @unroll(3)
+        for i in (a ..< b).reversed:
+            acc = acc * 10 + i
+    else if walk == 1:
+        @unroll(2)
+        for i in (a ..= b).by(3):
+            acc = acc * 10 + i
+    else if walk == 2:
+        @unroll(2)
+        for i in (a ..< b).by(3).reversed:
+            acc = acc * 10 + i
+    else:
+        @unroll(2)
+        for i in (a ..< b).reversed.by(3):
+            acc = acc * 10 + i
+    return acc
+
+fun walk_digits_looped(walk: int, a: int, b: int) -> int:
+    let mut acc = 0
+    if walk == 0:
+        for i in (a ..< b).reversed:
+            acc = acc * 10 + i
+    else if walk == 1:
+        for i in (a ..= b).by(3):
+            acc = acc * 10 + i
+    else if walk == 2:
+        for i in (a ..< b).by(3).reversed:
+            acc = acc * 10 + i
+    else:
+        for i in (a ..< b).reversed.by(3):
+            acc = acc * 10 + i
+    return acc
+
+test walk_digits(0, 0, 4) == 3210 and walk_digits(1, 1, 9) == 147 and walk_digits(2, 0, 8) == 630
+test walk_digits(3, 0, 8) == 741
+// from b = 1, since a `..=` walk's range holds a value (EVAL-101)
+test:
+    let a = 0
+    for walk in 0 ..< 4:
+        for b in 1 ..< 10:
+            walk_digits(walk, a, b) == walk_digits_looped(walk, a, b)
+            walk_digits(walk, a + 1, b) == walk_digits_looped(walk, a + 1, b)
+
+// the index of a copy over more values than n is no constant, so a rule judging a constant judges none,
+// as the loop without the attribute shifts by a value and compiles
+fun mask_below(b: int) -> uint:
+    let mut m = 0u
+    @unroll(4)
+    for i in 0 ..< b:
+        m |= 1u << (i as uint)
+    return m
+
+test mask_below(40) == 0xffffffffu and mask_below(5) == 0x1fu
+
+// while over no more than n values each copy's index is its literal, as CHK-389's is
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(64)
+    for i in 0 ..< 40:
+        m |= 1u << (i as uint)
+    m != 0u
+
+// a range up to the largest int with no more than n values is unrolled whole too
+test:
+    let mut total = 0
+    @unroll(4)
+    for i in 2147483645 ..= 2147483647:
+        total += 2147483647 - i
+    total == 3
+
+// a count is a literal or a `const`
+const lanes = 8
+
+fun lane_sum(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(lanes)
+    for i in a ..< b:
+        total += i
+    return total
+
+test:
+    let a = 0
+    lane_sum(a, 100) == 4950 and lane_sum(a, 7) == 21
+
+// anything else is refused: a count below 2
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(1)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(0)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(-4)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// a count a `let` holds
+@expect(error = "invalid-constant-argument")
+test:
+    let n = 4
+    let mut total = 0
+    @unroll(n)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// a count of another type, or `true`, which asks nothing
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(4.0)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(true)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// and more than one argument, or a named one
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(4, 2)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(count = 4)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// the body is written n + 1 times, which counts toward CHK-389's 256 copies: by 255 is 256 copies
+fun wide_sum(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(255)
+    for i in a ..< b:
+        total += i
+    return total
+
+test:
+    let a = 0
+    wide_sum(a, 1000) == 499500 and wide_sum(a, 300) == 44850
+
+// and by 256 is 257, so the loop stays an ordinary loop, which a warning says
+// A test that expects a diagnostic is judged by it alone and never run (CHK-232), so the values below hold but are not checked.
+@expect(warning = "unroll-too-long")
+test:
+    let a = 0
+    let mut total = 0
+    @unroll(256)
+    for i in a ..< 1000:
+        total += i
+    total == 499500
+
+// over constants that hold more values than n, too
+@expect(warning = "unroll-too-long")
+test:
+    let mut total = 0
+    @unroll(300)
+    for i in 0 ..< 1000:
+        total += i
+    total == 499500
+
+// while constants holding no more than n values are that many copies, which the limit counts
+fun short_sum() -> int:
+    let mut total = 0
+    @unroll(300)
+    for i in 0 ..< 200:
+        total += i
+    return total
+
+test short_sum() == 19900
+
+// a nest counts each copy once per copy around it: by 3 is 4 copies, inside 64 unrolled values 256
+fun nested_sum(b: int) -> int:
+    let mut total = 0
+    @unroll
+    for row in 0 ..< 64:
+        @unroll(3)
+        for column in 0 ..< b:
+            total += row
+    return total
+
+test:
+    let b = 5
+    nested_sum(b) == 10080
+
+// inside 65 values 260, so the inner loop stays a loop and the outer one still unrolls
+@expect(warning = "unroll-too-long")
+test:
+    let b = 5
+    let mut total = 0
+    @unroll
+    for row in 0 ..< 65:
+        @unroll(3)
+        for column in 0 ..< b:
+            total += row
+    total == 10400
+
+// a partial unroll inside one: by 3 inside by 15 is 4 copies in 16, and CHK-389's copies inside count the same way
+fun grid_sum(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(15)
+    for row in a ..< b:
+        @unroll(3)
+        for column in a ..< b:
+            total += row * column
+    return total
+
+fun grid_sum_looped(a: int, b: int) -> int:
+    let mut total = 0
+    for row in a ..< b:
+        for column in a ..< b:
+            total += row * column
+    return total
+
+test:
+    let a = 1
+    grid_sum(a, 21) == grid_sum_looped(a, 21) and grid_sum(a, 2) == grid_sum_looped(a, 2)
+
+fun rows_of_four(b: int) -> int:
+    let mut total = 0
+    @unroll(15)
+    for row in 0 ..< b:
+        @unroll
+        for column in 0 ..< 16:
+            total += row + column
+    return total
+
+test:
+    let b = 3
+    rows_of_four(b) == 3 * 120 + 16 * 3
+
+// past that, by 15 inside by 16 is 16 copies in 17, the inner one is an ordinary loop
+@expect(warning = "unroll-too-long")
+test:
+    let a = 0
+    let mut total = 0
+    @unroll(16)
+    for row in a ..< 4:
+        @unroll(15)
+        for column in a ..< 4:
+            total += row * column
+    total == 36
+
+// the variable of a partially unrolled loop is no constant, so an inner `@unroll` whose bound reads it is refused,
+// as it is inside the loop without the attribute
+@expect(error = "invalid-constant-argument")
+test:
+    let a = 0
+    let mut count = 0
+    @unroll(2)
+    for row in a ..< 3:
+        @unroll
+        for column in 0 ..< row + 1:
+            count += 1
+    count == 6
+
+// @max_iterations(n) ends the loop after n values at the latest, as without the attribute (CHK-528)
+fun bounded_sum(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(4)
+    @max_iterations(6)
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+fun bounded_through(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(4)
+    @max_iterations(6)
+    for i in a ..= b:
+        total = total * 3 + i
+    return total
+
+test:
+    let a = 2
+    bounded_sum(a, 20) == walked_below(2, 8) and bounded_sum(a, 5) == walked_below(2, 5) and bounded_sum(a, 1) == 0
+    bounded_through(a, 20) == walked_below(2, 8) and bounded_through(a, 4) == walked_below(2, 5)
+    bounded_through(a, 2) == walked_below(2, 3) and bounded_through(2147483640, 2147483647) == walked_below(2147483640, 2147483646)
+    bounded_sum(2, 20) == walked_below(2, 8) and bounded_through(2, 20) == walked_below(2, 8)
+    bounded_through(-2147483647 - 1, 2147483647) == walked_below(-2147483647 - 1, -2147483647 + 5)
+
+// it stands on a for alone
+@expect(error = "unsupported-yet")
+test:
+    let mut total = 0
+    @unroll(2)
+    while total < 2:
+        total += 1
+    total == 2
+
+// a partially unrolled loop in an entry point, which every target writes; the emit tests read what they write
+binding dilate_io:
+    source: buffer[float]
+    size: buffer[int]
+    target: mut buffer[float]
+
+@compute(64) fun dilate(@thread_id id: int3){dilate_io}:
+    let reach = dilate_io.size[0]
+    let mut widest = 0.0
+    @unroll(4)
+    for y in -reach ..= reach:
+        if y == 0 => continue
+        widest = max(widest, dilate_io.source[id.x + y])
+    dilate_io.target[id.x] = widest

@@ -463,6 +463,7 @@ if(SC_BUILD_TESTS)
             tests/compute/compute-double-maths-test.cc
             tests/compute/compute-pack-routes-test.cc
             tests/compute/compute-array-equality-test.cc
+            tests/compute/compute-partial-unroll-test.cc
             tests/compute/compute-struct-arrays-test.cc
             tests/compute/compute-native-dxil-test.cc
             tests/compute/compute-native-spirv-test.cc
@@ -498,6 +499,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/tessellation-polyfill-benchmark.cc
             tests/pipeline/software-trace-test.cc
             tests/pipeline/raytracing-pipeline-test.cc
+            tests/pipeline/ray-query-carried-test.cc
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
         )
@@ -540,6 +542,7 @@ if(SC_BUILD_TESTS)
                 raytracing_scenes.sgl:*
                 raytracing_transforms.sgl:*
                 raytracing_end_search.sgl:*
+                raytracing_query_carried.sgl:*
                 raytracing_open.sgl:*
                 raytracing_callables.sgl:*
                 raytracing_callables_used.sgl:*
@@ -562,6 +565,7 @@ if(SC_BUILD_TESTS)
                 sixty_four_bit_min_max.sgl:*
                 double_maths.sgl:*
                 array_equality.sgl:*
+                partial_unroll.sgl:*
                 struct_arrays.sgl:*
                 matrix_arithmetic.sgl:*
                 float_atomics.sgl:*

@@ -768,8 +768,8 @@ TEST("gltf - errors")
 
 TEST("gltf - tolerated junk and skipped features")
 {
-    // Unknown members, extras / extensions, morph targets, and the arrays this reader does not model yet
-    // must all pass through without complaint — none of them changes how a byte is interpreted.
+    // Unknown members, extras / extensions and morph targets must all pass through without complaint —
+    // none of them changes how a byte is interpreted.
     auto const doc = babel::gltf::read(cc::string_view(R"({"asset": {"version": "2.0", "extras": {"tool": 1}},
         "extensionsUsed": ["KHR_materials_unlit"],
         "extensions": {"KHR_materials_unlit": {}},
@@ -792,6 +792,9 @@ TEST("gltf - tolerated junk and skipped features")
     CHECK(doc.primitives_of(doc.meshes[0]).size() == 1);
     CHECK(doc.attributes_of(doc.primitives_of(doc.meshes[0])[0]).empty());
     CHECK(doc.nodes.size() == 1);
+    REQUIRE(doc.skins.size() == 1);
+    CHECK(doc.nodes[0].skin == babel::gltf::skin_index(0));
+    CHECK(doc.animations.size() == 1);
 
     // A wrong JSON type on an optional scalar falls back to the default rather than failing the read.
     REQUIRE(doc.materials.size() == 1);
@@ -806,12 +809,101 @@ TEST("gltf - tolerated junk and skipped features")
 
     // Tolerated is not silent: every skip and every fallback above is on the record.
     CHECK(doc.has_issues());
-    // the used extension, plus skins / animations / morph targets
-    CHECK(count_issues(doc, babel::gltf::issue_kind::unsupported) == 4);
+    // the used extension, plus the morph targets
+    CHECK(count_issues(doc, babel::gltf::issue_kind::unsupported) == 2);
     // the two unknown sampler enumerants and the unknown alphaMode
     CHECK(count_issues(doc, babel::gltf::issue_kind::malformed) == 3);
     CHECK(count_issues(doc, babel::gltf::issue_kind::unresolved) == 0);
     CHECK(!doc.has_issue_of(babel::gltf::issue_kind::unresolved));
+}
+
+TEST("gltf - a skin names its joints and inverse bind matrices, and an animation its channels and samplers")
+{
+    // Two inverse bind matrices, then two keyframe times, then two rotations at them.
+    auto bin = cc::vector<byte>();
+    for (auto m = 0; m < 2; ++m)
+        for (auto c = 0; c < 4; ++c)
+            for (auto row = 0; row < 4; ++row)
+                push_le_f32(bin, c == row ? 1.f : (c == 3 && row == 1 ? -f32(m) : 0.f));
+    for (auto const t : {0.f, 0.5f})
+        push_le_f32(bin, t);
+    for (auto const v : {0.f, 0.f, 0.f, 1.f, 0.f, 0.70710677f, 0.f, 0.70710677f})
+        push_le_f32(bin, v);
+
+    auto json = cc::string(
+        R"({"asset": {"version": "2.0"}, "buffers": [{"byteLength": 168, "uri": "data:application/octet-stream;base64,)");
+    json += babel::base64::encode(bin);
+    json += R"("}],
+        "bufferViews": [{"buffer": 0, "byteLength": 128}, {"buffer": 0, "byteOffset": 128, "byteLength": 8},
+                        {"buffer": 0, "byteOffset": 136, "byteLength": 32}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 2, "type": "MAT4"},
+                      {"bufferView": 1, "componentType": 5126, "count": 2, "type": "SCALAR"},
+                      {"bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC4"}],
+        "nodes": [{"name": "hips", "children": [1]}, {"name": "spine", "translation": [0, 1, 0]}, {"skin": 0}],
+        "skins": [{"name": "rig", "joints": [0, 1], "inverseBindMatrices": 0, "skeleton": 0}],
+        "animations": [{"name": "turn",
+                        "samplers": [{"input": 1, "output": 2}, {"input": 1, "output": 2, "interpolation": "STEP"}],
+                        "channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}},
+                                     {"sampler": 1, "target": {"node": 0, "path": "pointer"}}]}]})";
+
+    auto const doc = babel::gltf::read(cc::string_view(json)).value();
+
+    REQUIRE(doc.skins.size() == 1);
+    auto const& rig = doc.skins[0];
+    CHECK(rig.name == "rig");
+    CHECK(rig.skeleton == babel::gltf::node_index(0));
+    REQUIRE(doc.joints_of(rig).size() == 2);
+    CHECK(doc.joints_of(rig)[1] == babel::gltf::node_index(1));
+    CHECK(doc.nodes[2].skin == babel::gltf::skin_index(0));
+    auto const matrices = doc.view_of(rig.inverse_bind_matrices).value().read_elements<tg::mat4f>().value();
+    REQUIRE(matrices.size() == 2);
+    CHECK((matrices[1][3, 1]) == -1.f);
+
+    REQUIRE(doc.animations.size() == 1);
+    auto const& turn = doc.animations[0];
+    CHECK(turn.name == "turn");
+    REQUIRE(doc.samplers_of(turn).size() == 2);
+    CHECK(doc.samplers_of(turn)[0].interpolation == babel::gltf::interpolation::linear);
+    CHECK(doc.samplers_of(turn)[1].interpolation == babel::gltf::interpolation::step);
+    REQUIRE(doc.channels_of(turn).size() == 2);
+    auto const& rotation = doc.channels_of(turn)[0];
+    CHECK(rotation.node == babel::gltf::node_index(1));
+    CHECK(rotation.path == babel::gltf::animation_path::rotation);
+    auto const times = doc.view_of(doc.samplers_of(turn)[rotation.sampler].input).value().read_elements<f32>().value();
+    REQUIRE(times.size() == 2);
+    CHECK(times[1] == 0.5f);
+
+    // A path the spec does not define keeps its channel, and is on the record.
+    CHECK(doc.channels_of(turn)[1].path == babel::gltf::animation_path::unknown);
+    CHECK(count_issues(doc, babel::gltf::issue_kind::unsupported) == 1);
+}
+
+TEST("gltf - a skin or an animation referring past the file's arrays fails the read")
+{
+    auto const read = [](cc::string_view rest)
+    {
+        auto json = cc::string(R"({"asset": {"version": "2.0"},
+            "buffers": [{"byteLength": 8, "uri": "data:application/octet-stream;base64,AAAAAAAAAAA="}],
+            "bufferViews": [{"buffer": 0, "byteLength": 8}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR"}],
+            "nodes": [{}], )");
+        json += rest;
+        json += "}";
+        return babel::gltf::read(cc::string_view(json));
+    };
+    CHECK(read(R"("skins": [{"joints": [0]}])").has_value());
+    CHECK(read(R"("skins": [{"joints": [3]}])").has_error());
+    CHECK(read(R"("skins": [{"joints": [0], "inverseBindMatrices": 0}])").has_error()); // not a mat4
+    CHECK(read(R"("animations": [{"samplers": [{"input": 0, "output": 0}],
+                                  "channels": [{"sampler": 0, "target": {"node": 0, "path": "scale"}}]}])")
+              .has_value());
+    CHECK(read(R"("animations": [{"samplers": [{"input": 0, "output": 0}],
+                                  "channels": [{"sampler": 1, "target": {"node": 0, "path": "scale"}}]}])")
+              .has_error());
+    CHECK(read(R"("animations": [{"samplers": [{"input": 0, "output": 0}],
+                                  "channels": [{"sampler": 0, "target": {"node": 4, "path": "scale"}}]}])")
+              .has_error());
+    CHECK(read(R"("animations": [{"samplers": [{"input": 0, "output": 5}], "channels": []}])").has_error());
 }
 
 TEST("gltf - cameras read with the spec's defaults, and a node places one")

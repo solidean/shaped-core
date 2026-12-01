@@ -464,15 +464,6 @@ public:
         return mapped.value();
     }
 
-    /// Note an array the reader parses over without modelling: `skins`, `animations`, `cameras`.
-    void note_unmodelled_array(json::ref root, cc::string_view key, cc::string_view what)
-    {
-        auto const array = root[key];
-        if (array.is_array() && array.size() > 0)
-            add_issue(gltf::issue_kind::unsupported,
-                      cc::format("{} {} not read: `{}` is not implemented", array.size(), what, key));
-    }
-
     // container
 public:
     cc::result<gltf::data> parse()
@@ -598,9 +589,6 @@ public:
                 add_issue(gltf::issue_kind::unsupported,
                           cc::format("extension '{}' is used by the file but not interpreted", extension));
 
-        note_unmodelled_array(root, "skins", "skins");
-        note_unmodelled_array(root, "animations", "animations");
-
         CC_RETURN_IF_ERROR(parse_buffers(root));
         CC_RETURN_IF_ERROR(parse_buffer_views(root));
         CC_RETURN_IF_ERROR(parse_accessors(root));
@@ -608,6 +596,8 @@ public:
         parse_lights(root);
         parse_cameras(root);
         parse_nodes(root);
+        parse_skins(root);
+        parse_animations(root);
         parse_scenes(root);
         parse_materials(root);
         parse_textures(root);
@@ -1114,6 +1104,7 @@ public:
             nod.mesh = index_member<gltf::mesh_index>(entry, "mesh");
             nod.light = index_member<gltf::light_index>(entry["extensions"]["KHR_lights_punctual"], "light");
             nod.camera = index_member<gltf::camera_index>(entry, "camera");
+            nod.skin = index_member<gltf::skin_index>(entry, "skin");
 
             // `matrix` and TRS are mutually exclusive in the spec; whichever the file used is what we keep.
             auto const matrix = entry["matrix"];
@@ -1147,6 +1138,103 @@ public:
 
             nod.name = string_member(entry, "name");
             result.nodes.push_back(cc::move(nod));
+        }
+    }
+
+    void parse_skins(json::ref root)
+    {
+        auto const skins = root["skins"];
+        if (!skins.is_array())
+            return;
+
+        for (auto i = isize(0); i < skins.size(); ++i)
+        {
+            auto const entry = skins[i];
+            auto sk = gltf::skin();
+            sk.json_node = entry.node_index();
+            sk.first_joint = i32(result.skin_joints.size());
+
+            auto const joints = entry["joints"];
+            for (auto j = isize(0); joints.is_array() && j < joints.size(); ++j)
+                if (joints[j].is_number())
+                    result.skin_joints.push_back(gltf::node_index(int(joints[j].as_double())));
+            sk.joint_count = i32(result.skin_joints.size()) - sk.first_joint;
+            if (sk.joint_count == 0)
+                add_issue(gltf::issue_kind::malformed, cc::format("skin {}: no joints", i));
+
+            sk.inverse_bind_matrices = index_member<gltf::accessor_index>(entry, "inverseBindMatrices");
+            sk.skeleton = index_member<gltf::node_index>(entry, "skeleton");
+            sk.name = string_member(entry, "name");
+            result.skins.push_back(cc::move(sk));
+        }
+    }
+
+    void parse_animations(json::ref root)
+    {
+        auto const animations = root["animations"];
+        if (!animations.is_array())
+            return;
+
+        for (auto i = isize(0); i < animations.size(); ++i)
+        {
+            auto const entry = animations[i];
+            auto anim = gltf::animation();
+            anim.json_node = entry.node_index();
+            anim.first_sampler = i32(result.animation_samplers.size());
+            anim.first_channel = i32(result.animation_channels.size());
+
+            auto const samplers = entry["samplers"];
+            for (auto k = isize(0); samplers.is_array() && k < samplers.size(); ++k)
+            {
+                auto const sampler = samplers[k];
+                auto smp = gltf::animation_sampler();
+                smp.input = index_member<gltf::accessor_index>(sampler, "input");
+                smp.output = index_member<gltf::accessor_index>(sampler, "output");
+                auto const how = sampler["interpolation"];
+                if (how.is_string())
+                {
+                    auto const spelled = how.as_string();
+                    if (spelled == "LINEAR")
+                        smp.interpolation = gltf::interpolation::linear;
+                    else if (spelled == "STEP")
+                        smp.interpolation = gltf::interpolation::step;
+                    else if (spelled == "CUBICSPLINE")
+                        smp.interpolation = gltf::interpolation::cubic_spline;
+                    else
+                        add_issue(gltf::issue_kind::malformed, cc::format("animation {} sampler {}: unknown "
+                                                                          "interpolation '{}', defaulted to LINEAR",
+                                                                          i, k, spelled));
+                }
+                result.animation_samplers.push_back(smp);
+            }
+            anim.sampler_count = i32(result.animation_samplers.size()) - anim.first_sampler;
+
+            auto const channels = entry["channels"];
+            for (auto k = isize(0); channels.is_array() && k < channels.size(); ++k)
+            {
+                auto const channel = channels[k];
+                auto ch = gltf::animation_channel();
+                ch.sampler = i32(int_member(channel, "sampler"));
+                auto const target = channel["target"];
+                ch.node = index_member<gltf::node_index>(target, "node");
+                auto const path = target["path"].as_string();
+                if (path == "translation")
+                    ch.path = gltf::animation_path::translation;
+                else if (path == "rotation")
+                    ch.path = gltf::animation_path::rotation;
+                else if (path == "scale")
+                    ch.path = gltf::animation_path::scale;
+                else if (path == "weights")
+                    ch.path = gltf::animation_path::weights;
+                else
+                    add_issue(gltf::issue_kind::unsupported,
+                              cc::format("animation {} channel {}: path '{}' is not interpreted", i, k, path));
+                result.animation_channels.push_back(ch);
+            }
+            anim.channel_count = i32(result.animation_channels.size()) - anim.first_channel;
+
+            anim.name = string_member(entry, "name");
+            result.animations.push_back(cc::move(anim));
         }
     }
 
@@ -1379,6 +1467,63 @@ public:
             if (is_outside(isize(int(nod.camera)), result.cameras.size()))
                 return cc::error(cc::format("glTF parse error: node {} references camera {}, but the file has {}", i,
                                             isize(int(nod.camera)), result.cameras.size()));
+            if (is_outside(isize(int(nod.skin)), result.skins.size()))
+                return cc::error(cc::format("glTF parse error: node {} references skin {}, but the file has {}", i,
+                                            isize(int(nod.skin)), result.skins.size()));
+        }
+
+        for (auto i = isize(0); i < result.skins.size(); ++i)
+        {
+            auto const& sk = result.skins[i];
+            if (is_outside(isize(int(sk.inverse_bind_matrices)), accessor_count))
+                return cc::error(cc::format("glTF parse error: skin {} references accessor {}, but the file has {}", i,
+                                            isize(int(sk.inverse_bind_matrices)), accessor_count));
+            if (is_outside(isize(int(sk.skeleton)), node_count))
+                return cc::error(cc::format("glTF parse error: skin {} names skeleton node {}, but the file has {}", i,
+                                            isize(int(sk.skeleton)), node_count));
+            if (auto const* ibm = result.find(sk.inverse_bind_matrices);
+                ibm != nullptr && (ibm->type != gltf::accessor_type::mat4 || ibm->count < sk.joint_count))
+                return cc::error(
+                    cc::format("glTF parse error: skin {}'s inverseBindMatrices must hold a mat4 a joint", i));
+        }
+        for (auto const joint : result.skin_joints)
+            if (isize(int(joint)) < 0 || isize(int(joint)) >= node_count)
+                return cc::error(cc::format("glTF parse error: a skin lists joint node {}, but the file has {}",
+                                            isize(int(joint)), node_count));
+
+        for (auto i = isize(0); i < result.animations.size(); ++i)
+        {
+            auto const& anim = result.animations[i];
+            for (auto const& smp : result.samplers_of(anim))
+            {
+                for (auto const a : {smp.input, smp.output})
+                    if (isize(int(a)) < 0 || isize(int(a)) >= accessor_count)
+                        return cc::error(cc::format("glTF parse error: animation {} has a sampler with accessor {}, "
+                                                    "but "
+                                                    "the file has {}",
+                                                    i, isize(int(a)), accessor_count));
+                auto const& in = result.accessors[isize(int(smp.input))];
+                auto const& out = result.accessors[isize(int(smp.output))];
+                auto const per_key = smp.interpolation == gltf::interpolation::cubic_spline ? 3 : 1;
+                if (in.type != gltf::accessor_type::scalar || in.component != gltf::component_type::f32)
+                    return cc::error(cc::format("glTF parse error: animation {} has a sampler whose input is not a "
+                                                "float scalar accessor",
+                                                i));
+                if (in.count > 0 && out.count % (in.count * per_key) != 0)
+                    return cc::error(cc::format("glTF parse error: animation {} has a sampler of {} keyframes and {} "
+                                                "outputs",
+                                                i, in.count, out.count));
+            }
+            for (auto const& ch : result.channels_of(anim))
+            {
+                if (ch.sampler < 0 || ch.sampler >= anim.sampler_count)
+                    return cc::error(cc::format("glTF parse error: animation {} has a channel naming sampler {} of {}",
+                                                i, ch.sampler, anim.sampler_count));
+                if (is_outside(isize(int(ch.node)), node_count))
+                    return cc::error(cc::format("glTF parse error: animation {} has a channel targeting node {}, but "
+                                                "the file has {}",
+                                                i, isize(int(ch.node)), node_count));
+            }
         }
 
         for (auto const child : result.node_children)

@@ -2029,13 +2029,31 @@ hit_group textured for path_rays:
   That is `unroll-too-long` as well, and its detail names the outer loop.
   Outside an unrolled loop that stays a loop, a bound that is no constant stays `invalid-constant-argument`.
   On any statement but a `for` the attribute is `unsupported-yet`, by CHK-39.
-  So are arguments, such as the count of `@unroll(4)`, which would unroll the loop in part.
+  Its one argument is CHK-414's `false` or CHK-578's count.
 * **CHK-414** `@unroll(false)` on a `for` asks the target to keep it a loop, and changes nothing of what it means: a hint, never a promise.
   HLSL writes `[loop]` ahead of it, SGL's own DXIL and SPIR-V state it as EMIT-291 says, and MSL and WGSL have no spelling for it, so there it is nothing.
-  Every other argument of `@unroll` is `unsupported-yet`, a count among them.
-* **CHK-578** A `for` over a range `first ..= last` whose bounds are constants and whose `first` is past its `last` is the normal error `empty-inclusive-range` (EVAL-101).
-  So is a walk of one, and one under `@max_iterations`.
+  A count is CHK-578's, and any other argument of `@unroll` is CHK-578's `invalid-constant-argument`.
+* **CHK-578** `@unroll(n)` on a `for` writes a loop that runs n copies of its body per trip, then a loop that runs one copy per value left ([why](why/checking.md#chk-578)).
+  The loop means what it means without the attribute: only the shape a target is given changes, and no target's text holds an unroll hint.
+  Of the `count` values the loop runs, the first loop runs `count / n` trips and the second `count % n`, each copy taking the next value in order.
+  The bounds need not be constants, and are evaluated once, `first` before `last`; an empty `..<` range runs neither loop, and a `..=` range holds a value (EVAL-101), which nothing tests (CHK-579).
+  The count is exact for every range, a range ending at the largest `int` and the whole `int` range of EVAL-101 among them.
+  A walk (CHK-415) runs its values in its order, a copy stepping by its step, and `@max_iterations(m)` (CHK-528) runs at most the first m values.
+  In each copy the variable is that copy's value, which is no constant, as it is in the loop, so no rule judges it as one.
+  `continue` leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops.
+  With `@max_iterations(m)` both are `for` loops over constant bounds whose bodies start by leaving them once their trips are run, as EVAL-147 writes a bounded loop.
+  The first runs over `0 ..< m / n`, and is not written where m is below n; the second over `0 ..< min(n - 1, m)`.
+  So reverse mode follows them by DIFF-21, as it follows the loop without the attribute.
+  The trips are counted and each copy's value is formed with no `int` arithmetic that overflows, for every range, its last trip stepping past the largest `int` among them.
+  Where both bounds are constants and the loop runs no more than n values, those its walk and `@max_iterations` leave, it is CHK-389's `@unroll`, which writes a copy per value.
+  So `@unroll(8)` over `(0 ..< 40).by(8)` runs 5 copies, and `@unroll(4)` with `@max_iterations(3)` over `30 ..< 100` runs 3, each copy's index its literal.
+  `n` is an int constant of at least 2, a literal, a `const` or an option, and anything else is `invalid-constant-argument`.
+  The body is written n + 1 times, once where `@max_iterations(m)` states an m below n, and counts as n + 1 copies toward CHK-389's limit, once per copy of every unrolled loop around it.
+  A loop that would write more is the warning `unroll-too-long`, and stays an ordinary loop, while the unrolled loops around it still unroll.
+* **CHK-579** A `for` over a range `first ..= last` whose bounds are constants and whose `first` is past its `last` is the normal error `empty-inclusive-range` (EVAL-101).
+  So is a walk of one, one under `@max_iterations`, and one under `@unroll` or `@unroll(n)`.
   The bounds are judged as constants are (CHK-310), on the flat tree of each entry point and each test, so a literal argument and an unrolled copy's index count.
+  Bounds computed at run time are not checked, and no target tests them: a run that reaches an empty range has no behaviour, which the interpreter reports (EVAL-151) and the robustness profiles guard (LEGAL-65) ([why](why/evaluation.md#eval-101)).
 
 ```sgl sketch
 fun total_over(first: int, last: int) -> int:
@@ -2056,7 +2074,7 @@ test total_over(4, 1) == 0
   So a derivative walking the loop back sees the loop that ran, and keeps it on a tape of n slots ([autodiff](../incubator/autodiff.md)).
   `n` is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   Over constant bounds it lowers the end to `first + n` where the range holds more, `@unroll` included.
-  With `@unroll` the bounds must still be constants, as CHK-389 says.
+  With `@unroll` the bounds must still be constants, as CHK-389 says, and with `@unroll(n)` they need not be, its loops then over constant bounds as this one's (CHK-578).
   On any other statement the attribute is `unsupported-yet`, by CHK-39, a `loop:` among them: `@max_iterations(n) while true:` says the same.
 * **CHK-375** An `if` with an `else` stands where a value is expected ([AST-154](../syntax/ast.md#if-and-else)), and runs the branch its condition takes and no other ([why](why/checking.md#chk-375)).
   Its condition is a `bool` by CHK-114, and its branches are judged as the arms of a `case` expression are, by CHK-164 to CHK-168: each produces a value of its one type or exits.
@@ -2326,10 +2344,10 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `literal-needs-type` | CHK-257, CHK-313 |
 | `shift-out-of-range` | CHK-270, CHK-452 |
 | `constant-without-value` | CHK-311 |
-| `empty-inclusive-range` | CHK-578 |
+| `empty-inclusive-range` | CHK-579 |
 | `constant-not-representable` | CHK-312, CHK-396 |
 | `missing-sampler` | CHK-279 |
-| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553 |
+| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553, CHK-578 |
 | `non-uniform-control-flow` | CHK-282, CHK-298, CHK-374, CHK-377, CHK-379, CHK-431 |
 | `non-uniform-index` | CHK-300, CHK-401 |
 | `needless-nonuniform` | CHK-300, CHK-401 |
@@ -2338,7 +2356,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `uniform-index-varies` | CHK-400, CHK-401 |
 | `non-uniform-per-draw` | CHK-393 |
 | `invalid-option` | CHK-354 |
-| `unroll-too-long` | CHK-389 |
+| `unroll-too-long` | CHK-389, CHK-578 |
 | `invalid-target-text` | CHK-427, CHK-428, CHK-432, CHK-522, CHK-529 |
 
 ## Open

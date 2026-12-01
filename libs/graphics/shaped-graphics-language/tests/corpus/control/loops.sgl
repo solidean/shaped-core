@@ -96,7 +96,7 @@ test:
         if i == 2147483647 => continue
     count == 3
 
-// constant bounds whose first is past their last are refused (CHK-578)
+// constant bounds whose first is past their last are refused (CHK-579)
 @expect(error = "empty-inclusive-range")
 test:
     let mut n = 0
@@ -217,7 +217,7 @@ test:
         seen += 1
     seen == 4
 
-// a walk of constant bounds whose first is past the last is refused, as the range is (CHK-578)
+// a walk of constant bounds whose first is past the last is refused, as the range is (CHK-579)
 @expect(error = "empty-inclusive-range")
 test:
     let mut n = 0

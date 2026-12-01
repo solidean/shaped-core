@@ -586,6 +586,8 @@ if(SC_BUILD_TESTS)
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
+        tests/emit/native-debug-support.hh
+        tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc
         tests/emit/spirv-emit-test.cc
         tests/ir/branch-ir-test.cc
@@ -594,6 +596,7 @@ if(SC_BUILD_TESTS)
         tests/ir/ir-test-support.hh
         tests/ir/optimize-ir-test.cc
         tests/ir/passes-ir-test.cc
+        tests/ir/ray-query-flags-ir-test.cc
         tests/ir/recompute-ir-test.cc
         tests/ir/signature-ir-test.cc
         tests/ir/sweep-ir-test.cc
@@ -604,6 +607,7 @@ if(SC_BUILD_TESTS)
         tests/emit/debug-emit-test.cc
         tests/emit/vertex-pipeline-atomics-emit-test.cc
         tests/emit/early-depth-emit-test.cc
+        tests/emit/native-buffer-load-emit-test.cc
         tests/emit/clip-distances-emit-test.cc
 
         tests/driver/classify-test.cc

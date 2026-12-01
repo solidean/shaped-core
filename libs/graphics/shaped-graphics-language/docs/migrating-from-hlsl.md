@@ -131,6 +131,8 @@ An unstated one is `indexing-not-stated` at the index, and the fix is one of two
 - **Port `[unroll]` as `@unroll`.**
   A `for` without it is written as a plain HLSL `for`, which DXC leaves rolled at `-O3` just as it does HLSL's own, so an array the counter indexes stays in memory.
   A loop counter needs no `@indexed`, since the loop in the source states the cost; `@unroll` is what removes it.
+- **Port `[unroll(n)]` as `@unroll(n)`**, which SGL's front end writes as n copies per trip and a loop of the values left (CHK-578).
+  HLSL's count is a hint each driver weighs its own way, where SGL's copies are the same text on every backend, over bounds known at run time alone too.
 - **A `const` table is constant data, as HLSL's `static const` is**, so a lookup table indexed at run time, such as a partition table, costs no memory per invocation (EMIT-230).
 
 ## Graphics stages

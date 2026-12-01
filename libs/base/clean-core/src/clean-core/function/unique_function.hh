@@ -95,13 +95,13 @@ public:
 public:
     unique_function() = default;
 
-    // Requires a moveable F.
+    // Requires a moveable F; a function is held as a pointer to it.
     // Use create_from for in-place construction or a custom allocator; this ctor always takes cc::default_node_allocator(), which set_default_node_allocator can repoint.
     template <class F>
         requires(!std::is_same_v<std::remove_cvref_t<F>, unique_function>)
     unique_function(F&& f)
     {
-        using Fn = std::remove_cvref_t<F>;
+        using Fn = std::decay_t<F>;
 
         // Future: check if we want this as requires or not
         static_assert(cc::is_invocable_r<R, Fn&, Args...>, "F must be callable with Args... and return R");

@@ -178,6 +178,10 @@ One-liner per library:
   Namespace `sxr`.
   Depends on shaped-rendering, plus the fetched OpenXR loader and an sg backend where the build has them.
   [docs/design.md](libs/graphics/shaped-xr/docs/design.md) has the decisions; `uv run dev.py example xr-cube --window` puts the cube in the headset.
+* **`libs/graphics/shaped-animation`** — skeletal animation on the CPU: skeletons, clips, poses sampled and blended, and linear blend skinning.
+  `sanim::load_gltf` reads a skinned model, its clips and its mesh through babel's glTF reader.
+  Namespace `sanim`.
+  Depends on clean-core, typed-geometry and babel-serializer.
 * **`libs/graphics/shaped-graphics-language`** — SGL, our own shading language, and its whole toolchain in one library: compiler, linter, language server.
   One `.sgl` source compiles to readable shader text for dx12, vulkan, webgpu and metal, and slib's SGL compiler edge is what calls it.
   [examples/graphics/sgl-cube](examples/graphics/sgl-cube/shaders/cube.sgl) draws one on dx12, vulkan, webgpu and metal, from that one source.
@@ -399,6 +403,7 @@ Guidance, not invariants — use judgment.
   **No deliberate waiting:** wait for a condition, never for a duration, and test a timeout by injecting a clock.
   An expensive test narrows itself for the default run under `nx::is_thorough()` — [test-runtime](libs/base/nexus/docs/test-runtime.md).
   It narrows further under `nx::is_smoke()`, which `check --all-presets` passes to every preset but its default.
+  **A timeout flake is resolved by testing the same things with smaller numbers and fewer cases**, and by the low-hanging performance the test exposes, not by a longer timeout.
 * **Codify non-obvious edge cases as tests.** A test that pins a subtle invariant is nearly as valuable as one that catches a bug.
 
 ---

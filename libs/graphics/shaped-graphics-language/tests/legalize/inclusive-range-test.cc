@@ -7,8 +7,8 @@
 using namespace sgl_test;
 using namespace sgl::check;
 
-// EVAL-101: a range `first ..= last` has its first not past its last, in every form a `for` runs over it: CHK-578
-// refuses constant bounds that are, the interpreter reports a run that reaches one (EVAL-150), and the robustness
+// EVAL-101: a range `first ..= last` has its first not past its last, in every form a `for` runs over it: CHK-579
+// refuses constant bounds that are, the interpreter reports a run that reaches one (EVAL-151), and the robustness
 // profiles guard the rest (LEGAL-65), while a compile without one writes nothing for it.
 
 namespace
@@ -87,7 +87,7 @@ cc::vector<sgl::test::test_result> results_of(cc::string_view source)
 }
 } // namespace
 
-TEST("sgl inclusive range - a run that reaches a range whose first is past its last is a program error (EVAL-150)")
+TEST("sgl inclusive range - a run that reaches a range whose first is past its last is a program error (EVAL-151)")
 {
     auto const results = results_of("test:\n    let a = 4\n    let b = 1\n    let mut n = 0\n"
                                     "    for i in a ..= b:\n        n += 1\n    n == 0\n"
@@ -107,7 +107,7 @@ TEST("sgl inclusive range - a run that reaches a range whose first is past its l
     CHECK(results[1].is_passed()).dump(results[1].detail);
 }
 
-TEST("sgl inclusive range - a bounded loop walked back by bwd_diff still checks its range (EVAL-150)")
+TEST("sgl inclusive range - a bounded loop walked back by bwd_diff still checks its range (EVAL-151)")
 {
     // the range a bounded `..=` loop carries survives the derivative's restatements, forward and backward
     auto const results = results_of("fun stepped(x: float2, first: int, last: int) -> float:\n"
@@ -129,7 +129,7 @@ TEST("sgl inclusive range - a bounded loop walked back by bwd_diff still checks 
         CHECK(results[i].status == sgl::test::test_status::program_error).dump("test", i).dump(results[i].detail);
 }
 
-TEST("sgl inclusive range - constant bounds whose first is past the last are empty-inclusive-range (CHK-578)")
+TEST("sgl inclusive range - constant bounds whose first is past the last are empty-inclusive-range (CHK-579)")
 {
     for (auto const head : {"    for i in 5 ..= 3:\n", "    for i in (5 ..= 3).by(2):\n",
                             "    @max_iterations(2)\n    for i in 5 ..= 3:\n"})
@@ -312,6 +312,6 @@ TEST("sgl inclusive range - every target writes a do-while whose test reads the 
         if (t.contains("loop {"))
             CHECK(t.contains("break if k - 1 == id.x;")).dump("text", t);
         else
-            CHECK(t.contains("} while (k++ != id.x);")).dump("text", t);
+            CHECK(t.contains("} while (k != id.x && (++k, true));")).dump("text", t);
     }
 }

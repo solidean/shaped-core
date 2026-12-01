@@ -203,6 +203,16 @@ node const& n = doc.nodes[0];
 n.has_matrix ? use(n.matrix) : use(n.translation, n.rotation, n.scale); // tg::mat4f / vec3f + quat_f + vec3f
 ```
 
+```cpp
+// skins and animations, read as stored: no pose is evaluated and no keyframe sampled
+skin const& sk = doc.skins[0];   n.skin;                     // the skin deforming node n's mesh, invalid for none
+cc::span<node_index const> js = doc.joints_of(sk);          // JOINTS_n indexes THIS run, not doc.nodes
+sk.inverse_bind_matrices;  sk.skeleton;                      // a mat4 accessor, a joint each (invalid: identities); the root, if named
+animation const& an = doc.animations[0];
+doc.channels_of(an)[0];   // animation_channel { sampler (index into samplers_of(an)), node, path (translation | rotation | scale | weights | unknown) }
+doc.samplers_of(an)[0];   // animation_sampler { input (f32 seconds), output, interpolation (linear | step | cubic_spline: 3 outputs a key) }
+```
+
 ## FBX (`babel::fbx`)
 
 Both encodings, every version from 6100 on; the parse is the vendored ufbx's, copied out into FBX's own object model.
@@ -504,7 +514,7 @@ Only what the signatures above cannot tell you.
 - **glTF is strict about bytes, lenient about everything else.**
   Hard errors: a sparse accessor, an unknown `componentType` / `type` / `mode`, and any range escaping its bufferView or buffer.
   A non-empty `extensionsRequired` is one too, which is what refuses Draco / meshopt / basisu by name.
-  Skipped: unknown members, `extras`, morph targets, and the `skins` / `animations` arrays.
+  Skipped: unknown members, `extras` and morph targets.
   A wrong JSON type on an *optional* scalar falls back to the default.
 - **glTF `.value()` is not the whole answer — check `issues`**, which names every element the reader skipped, could not resolve, or tolerated.
   A usable-but-incomplete import is the normal case for a real asset, and a file the reader fully understood leaves `has_issues()` false.

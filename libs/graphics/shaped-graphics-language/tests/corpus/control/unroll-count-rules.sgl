@@ -1,0 +1,854 @@
+// CHK-578 sentence by sentence: `@unroll(n)` on a for writes a loop of n copies per trip and a loop of a copy per value
+// left, and means what the loop means without it. unroll-count.sgl holds the first cases; these add every remainder for
+// several n, the ends of the int range, the bounds' evaluation, walks, `@max_iterations`, exits, what is a constant, the
+// count's errors and the copy limit.
+// A `let` holds no constant, so a bound read from one is known only at run time.
+
+const int_max = 2147483647
+const int_min = -2147483647 - 1
+
+// "The loop means what it means without the attribute": over n = 2, 3, 5, 7 and 8, `..=`, each value once and in order
+fun through(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if n == 3:
+        @unroll(3)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if n == 5:
+        @unroll(5)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if n == 7:
+        @unroll(7)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if n == 8:
+        @unroll(8)
+        for i in a ..= b:
+            t = t * 3 + i
+    else:
+        for i in a ..= b:
+            t = t * 3 + i
+    return t
+
+// and `..<`
+fun below(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if n == 3:
+        @unroll(3)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if n == 5:
+        @unroll(5)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if n == 7:
+        @unroll(7)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if n == 8:
+        @unroll(8)
+        for i in a ..< b:
+            t = t * 3 + i
+    else:
+        for i in a ..< b:
+            t = t * 3 + i
+    return t
+
+// the number of values and the last value seen, which a value skipped, run twice or past the end changes
+fun counted(n: int, a: int, b: int) -> int2:
+    let mut count = 0
+    let mut last = 0
+    if n == 3:
+        @unroll(3)
+        for i in a ..= b:
+            count += 1
+            last = i
+    else if n == 5:
+        @unroll(5)
+        for i in a ..= b:
+            count += 1
+            last = i
+    else:
+        @unroll(8)
+        for i in a ..= b:
+            count += 1
+            last = i
+    return int2(count, last)
+
+// "the first loop runs count / n trips and the second count % n": from one value to 20 of `..=`, and from none to 19 of
+// `..<`, every remainder from 0 to n - 1 comes, with no trip, one and two of the main loop
+test:
+    let ns = [2, 3, 5, 7, 8]
+    for k in 0 ..< 5:
+        for count in 0 ..< 20:
+            through(ns[k], -9, -9 + count) == through(0, -9, -9 + count)
+            below(ns[k], -9, -9 + count) == below(0, -9, -9 + count)
+            below(ns[k], 100, 100 + count) == below(0, 100, 100 + count)
+
+// and over constant bounds holding more values than n
+test through(2, 0, 2) == through(0, 0, 2) and through(3, -4, 6) == through(0, -4, 6)
+test through(5, 1, 17) == through(0, 1, 17) and below(7, 0, 20) == below(0, 0, 20) and below(8, 3, 12) == below(0, 3, 12)
+
+// "The count is exact for every range, a range ending at the largest int ... among them": every remainder ending there
+test:
+    let top = int_max
+    let ns = [2, 3, 5, 7, 8]
+    for k in 0 ..< 5:
+        for count in 1 ..< 20:
+            through(ns[k], top - count + 1, top) == through(0, top - count + 1, top)
+            below(ns[k], top - count, top) == below(0, top - count, top)
+    counted(3, top - 6, top) == int2(7, int_max)
+    counted(5, top - 9, top) == int2(10, int_max)
+    counted(8, top - 15, top) == int2(16, int_max)
+    counted(8, top, top) == int2(1, int_max)
+
+// a range starting at the smallest int: every remainder, and its last value
+test:
+    let low = int_min
+    let ns = [2, 3, 5, 7, 8]
+    for k in 0 ..< 5:
+        for count in 1 ..< 20:
+            through(ns[k], low, low + count - 1) == through(0, low, low + count - 1)
+            below(ns[k], low, low + count) == below(0, low, low + count)
+    counted(3, low, low + 6) == int2(7, int_min + 6)
+    counted(8, low, low) == int2(1, int_min)
+    below(3, low, low) == 0
+
+// over the whole int range a run ends early, so its first values are what the count's arithmetic must get right;
+// `..<` to the largest int holds 2^32 - 1 values
+fun first_six_below(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    let mut seen = 0
+    if n == 3:
+        @unroll(3)
+        for i in a ..< b:
+            t = t * 3 + (i - a)
+            seen += 1
+            if seen == 6 => break
+    else:
+        @unroll(7)
+        for i in a ..< b:
+            t = t * 3 + (i - a)
+            seen += 1
+            if seen == 6 => break
+    return t
+
+test:
+    let low = int_min
+    let high = int_max
+    first_six_below(3, low, high) == below(0, 0, 6) and first_six_below(7, low, high) == below(0, 0, 6)
+    first_six_below(3, low + 1, high) == below(0, 0, 6) and first_six_below(7, -1, high) == below(0, 0, 6)
+
+// "an empty `..<` range runs neither loop": first not below last, by every n, however far apart, and the bounds at either
+// end of the int range; an empty `..=` range has no value (EVAL-101), which inclusive-range-test.cc tests
+test:
+    let ns = [2, 3, 5, 7, 8]
+    for k in 0 ..< 5:
+        for gap in 1 ..< 12:
+            below(ns[k], 4, 4 - gap) == 0
+        below(ns[k], 4, 4) == 0
+        below(ns[k], int_max, int_min) == 0
+        below(ns[k], int_max, int_max) == 0 and below(ns[k], int_min, int_min) == 0
+
+// "The bounds need not be constants, and are evaluated once, `first` before `last`"
+fun noted(log: mut int, mark: int, value: int) -> int:
+    log = log * 10 + mark
+    return value
+
+fun bounds_through(a: int, b: int) -> int2:
+    let mut log = 0
+    let mut total = 0
+    @unroll(3)
+    for i in noted(mut log, 1, a) ..= noted(mut log, 2, b):
+        total += i
+    return int2(log, total)
+
+fun bounds_below(a: int, b: int) -> int2:
+    let mut log = 0
+    let mut total = 0
+    @unroll(4)
+    for i in noted(mut log, 1, a) ..< noted(mut log, 2, b):
+        total += i
+    return int2(log, total)
+
+fun bounds_walked(a: int, b: int) -> int2:
+    let mut log = 0
+    let mut total = 0
+    @unroll(2)
+    for i in (noted(mut log, 1, a) ..< noted(mut log, 2, b)).by(3).reversed:
+        total = total * 100 + i
+    return int2(log, total)
+
+fun bounds_bounded(a: int, b: int) -> int2:
+    let mut log = 0
+    let mut total = 0
+    @unroll(3)
+    @max_iterations(5)
+    for i in noted(mut log, 1, a) ..= noted(mut log, 2, b):
+        total += i
+    return int2(log, total)
+
+test bounds_through(1, 10) == int2(12, 55) and bounds_through(1, 1) == int2(12, 1) and bounds_through(-2, 1) == int2(12, -2)
+test bounds_below(1, 11) == int2(12, 55) and bounds_below(3, 3) == int2(12, 0) and bounds_below(9, 2) == int2(12, 0)
+test bounds_walked(0, 8) == int2(12, 60300) and bounds_walked(4, 4) == int2(12, 0)
+test bounds_bounded(1, 10) == int2(12, 15) and bounds_bounded(1, 3) == int2(12, 6) and bounds_bounded(3, 3) == int2(12, 3)
+
+// evaluated once: the body changing what a bound read changes nothing of the range
+fun shrinking(a: int, b: int) -> int:
+    let mut end = b
+    let mut runs = 0
+    @unroll(3)
+    for i in a ..< end:
+        end -= 2
+        runs += 1
+    return runs
+
+test shrinking(0, 10) == 10 and shrinking(0, 11) == 11 and shrinking(5, 5) == 0
+test:
+    let a = 0
+    shrinking(a, 10) == 10 and shrinking(a, 2) == 2
+
+// "A walk (CHK-415) runs its values in its order, a copy stepping by its step": each walk by 2, 3 and 5, against the
+// walk without the attribute
+fun walk_by_three(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in (a ..= b).by(3):
+            t = t * 7 + i
+    else if n == 3:
+        @unroll(3)
+        for i in (a ..= b).by(3):
+            t = t * 7 + i
+    else if n == 5:
+        @unroll(5)
+        for i in (a ..= b).by(3):
+            t = t * 7 + i
+    else:
+        for i in (a ..= b).by(3):
+            t = t * 7 + i
+    return t
+
+fun walk_reversed(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in (a ..< b).reversed:
+            t = t * 7 + i
+    else if n == 3:
+        @unroll(3)
+        for i in (a ..< b).reversed:
+            t = t * 7 + i
+    else if n == 5:
+        @unroll(5)
+        for i in (a ..< b).reversed:
+            t = t * 7 + i
+    else:
+        for i in (a ..< b).reversed:
+            t = t * 7 + i
+    return t
+
+fun walk_by_reversed(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    else if n == 3:
+        @unroll(3)
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    else if n == 5:
+        @unroll(5)
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    else:
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    return t
+
+fun walk_reversed_by(n: int, a: int, b: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in (a ..< b).reversed.by(4):
+            t = t * 7 + i
+    else if n == 3:
+        @unroll(3)
+        for i in (a ..< b).reversed.by(4):
+            t = t * 7 + i
+    else if n == 5:
+        @unroll(5)
+        for i in (a ..< b).reversed.by(4):
+            t = t * 7 + i
+    else:
+        for i in (a ..< b).reversed.by(4):
+            t = t * 7 + i
+    return t
+
+// "in any number and order": two steps, and reversed twice
+fun walk_twice(which: int, a: int, b: int) -> int:
+    let mut t = 0
+    if which == 0:
+        @unroll(2)
+        for i in (a ..< b).by(2).reversed.by(3):
+            t = t * 7 + i
+    else if which == 1:
+        @unroll(3)
+        for i in (a ..< b).reversed.reversed.by(2):
+            t = t * 7 + i
+    else if which == 2:
+        for i in (a ..< b).by(2).reversed.by(3):
+            t = t * 7 + i
+    else:
+        for i in (a ..< b).reversed.reversed.by(2):
+            t = t * 7 + i
+    return t
+
+test:
+    let ns = [2, 3, 5]
+    for k in 0 ..< 3:
+        for count in 0 ..< 30:
+            walk_by_three(ns[k], -4, -4 + count) == walk_by_three(0, -4, -4 + count)
+            walk_reversed(ns[k], -4, -4 + count) == walk_reversed(0, -4, -4 + count)
+            walk_by_reversed(ns[k], -4, -4 + count) == walk_by_reversed(0, -4, -4 + count)
+            walk_reversed_by(ns[k], -4, -4 + count) == walk_reversed_by(0, -4, -4 + count)
+    for count in 0 ..< 30:
+        walk_twice(0, 1, 1 + count) == walk_twice(2, 1, 1 + count)
+        walk_twice(1, 1, 1 + count) == walk_twice(3, 1, 1 + count)
+
+// the values themselves, as EVAL-102 lists them
+test walk_by_three(2, 0, 7) == (0 * 7 + 3) * 7 + 6 and walk_reversed(3, 0, 4) == ((3 * 7 + 2) * 7 + 1) * 7
+test walk_by_reversed(2, 0, 8) == (((8 * 7 + 6) * 7 + 4) * 7 + 2) * 7 and walk_reversed_by(2, 0, 9) == (8 * 7 + 4) * 7
+
+// a walk ending at the largest int and one starting at the smallest, with a remainder
+fun walk_ends(which: int, a: int, b: int) -> int2:
+    let mut count = 0
+    let mut last = 0
+    if which == 0:
+        @unroll(2)
+        for i in (a ..= b).by(3):
+            count += 1
+            last = i
+    else if which == 1:
+        @unroll(3)
+        for i in (a ..= b).reversed:
+            count += 1
+            last = i
+    else:
+        @unroll(4)
+        for i in (a ..= b).reversed.by(5):
+            count += 1
+            last = i
+    return int2(count, last)
+
+test:
+    let top = int_max
+    let low = int_min
+    walk_ends(0, top - 10, top) == int2(4, int_max - 1)
+    walk_ends(0, top - 9, top) == int2(4, int_max)
+    walk_ends(1, low, low + 6) == int2(7, int_min)
+    walk_ends(2, top - 20, top) == int2(5, int_max - 20)
+    walk_ends(2, low, low + 21) == int2(5, int_min + 1)
+
+// "`@max_iterations(m)` (CHK-528) runs at most the first m values": m below, at and past the count, m not a multiple of
+// n, m below n, m of 1, against the loop with `@max_iterations(m)` alone
+fun capped(which: int, a: int, b: int) -> int:
+    let mut t = 0
+    if which == 0:
+        @unroll(2)
+        @max_iterations(5)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if which == 1:
+        @unroll(3)
+        @max_iterations(5)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if which == 2:
+        @unroll(8)
+        @max_iterations(5)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if which == 3:
+        @unroll(3)
+        @max_iterations(1)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if which == 4:
+        @unroll(4)
+        @max_iterations(8)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if which == 10:
+        @max_iterations(5)
+        for i in a ..< b:
+            t = t * 3 + i
+    else if which == 11:
+        @max_iterations(5)
+        for i in a ..= b:
+            t = t * 3 + i
+    else if which == 13:
+        @max_iterations(1)
+        for i in a ..= b:
+            t = t * 3 + i
+    else:
+        @max_iterations(8)
+        for i in a ..= b:
+            t = t * 3 + i
+    return t
+
+test:
+    for count in 0 ..< 16:
+        capped(0, 7, 7 + count) == capped(10, 7, 7 + count)
+        capped(1, 7, 7 + count) == capped(11, 7, 7 + count)
+        capped(2, 7, 7 + count) == capped(10, 7, 7 + count)
+        capped(3, 7, 7 + count) == capped(13, 7, 7 + count)
+        capped(4, 7, 7 + count) == capped(14, 7, 7 + count)
+    // and the first m values themselves
+    capped(0, 7, 100) == below(0, 7, 12) and capped(1, 7, 100) == below(0, 7, 12) and capped(3, 7, 100) == 7
+    capped(4, 7, 100) == below(0, 7, 15) and capped(4, 7, 13) == below(0, 7, 14)
+
+// at the ends of the int range
+test:
+    capped(4, int_max - 2, int_max) == through(0, int_max - 2, int_max)
+    capped(1, int_min, int_max) == below(0, int_min, int_min + 5)
+    capped(2, int_min, int_max) == below(0, int_min, int_min + 5)
+
+// with a walk, whose first m values it runs
+fun capped_walk(unrolled: bool, a: int, b: int) -> int:
+    let mut t = 0
+    if unrolled:
+        @unroll(3)
+        @max_iterations(4)
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    else:
+        @max_iterations(4)
+        for i in (a ..= b).by(2).reversed:
+            t = t * 7 + i
+    return t
+
+test:
+    for count in 1 ..< 16:
+        capped_walk(true, 1, count) == capped_walk(false, 1, count)
+    capped_walk(true, 0, 20) == ((20 * 7 + 18) * 7 + 16) * 7 + 14
+
+// "In each copy the variable is that copy's value, which is no constant ... so no rule judges it as one": over
+// constant bounds holding more values than n, as over bounds no constant (unroll-count.sgl), shifting by it compiles
+fun shifted_mask() -> uint:
+    let mut m = 0u
+    @unroll(4)
+    for i in 0 ..< 40:
+        m |= 1u << (i as uint)
+    return m
+
+fun shifted_through() -> uint:
+    let mut m = 0u
+    @unroll(4)
+    for i in 28 ..= 32:
+        m |= 1u << (i as uint)
+    return m
+
+test shifted_mask() == 0xffffffffu and (shifted_through() & 0xf0000000u) == 0xf0000000u
+
+// a `const if` on it is no constant condition, so it is refused (CHK-425), where the loop without the attribute keeps a
+// plain `if`'s two sides
+@expect(error = "invalid-constant-argument")
+test:
+    let b = 6
+    let mut t = 0
+    @unroll(2)
+    for i in 0 ..< b:
+        const if i == 0:
+            t += 1
+    t == 1
+
+// over constants too, where the range holds more values than n
+@expect(error = "invalid-constant-argument")
+test:
+    let mut t = 0
+    @unroll(2)
+    for i in 0 ..< 6:
+        const if i == 0:
+            t += 1
+    t == 1
+
+// and a step it gives a walk is no constant either (CHK-415)
+@expect(error = "invalid-constant-argument")
+test:
+    let b = 6
+    let mut t = 0
+    @unroll(2)
+    for i in 1 ..< b:
+        for j in (0 ..< 8).by(i):
+            t += 1
+    t > 0
+
+// "Where both bounds are constants and the range holds no more than n values, it is CHK-389's `@unroll`": each copy's
+// index is its literal, so a `const if` on it is decided copy by copy
+fun first_of_four() -> int:
+    let mut t = 0
+    @unroll(4)
+    for i in 0 ..< 4:
+        const if i == 0:
+            t += 10
+        else:
+            t += 1
+    return t
+
+fun first_of_three_through() -> int:
+    let mut t = 0
+    @unroll(8)
+    for i in 5 ..= 7:
+        const if i == 7:
+            t += 10
+        else:
+            t += 1
+    return t
+
+const span_end = 32
+
+fun ending_on_const() -> int:
+    let mut t = 0
+    @unroll(3)
+    for i in span_end - 3 ..< span_end:
+        const if i == span_end - 1:
+            t += 10
+        else:
+            t += 1
+    return t
+
+test first_of_four() == 13 and first_of_three_through() == 12 and ending_on_const() == 12
+
+// and a rule judging a constant judges it: exactly n values of `..=` reach 32
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(4)
+    for i in 29 ..= 32:
+        m |= 1u << (i as uint)
+    m != 0u
+
+// exactly n values of `..<`, bounds of a `const`
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(4)
+    for i in span_end - 3 ..< span_end + 1:
+        m |= 1u << (i as uint)
+    m != 0u
+
+// the values that judge it are the ones the loop runs, those its walk and `@max_iterations` leave, not the range's:
+// `(0 ..< 40).by(8)` runs 5 values, no more than 8, so each copy's index is its literal and a shift by it is judged
+// copy by copy, and `@max_iterations(3)` over `30 ..< 100` runs 3, no more than 4
+fun walked_bits() -> uint:
+    let mut m = 0u
+    @unroll(8)
+    for i in (0 ..< 32).by(8):
+        const if i == 24:
+            m |= 2u
+        m |= 1u << (i as uint)
+    return m
+
+fun bounded_bits() -> uint:
+    let mut m = 0u
+    @unroll(4)
+    @max_iterations(2)
+    for i in 30 ..< 100:
+        m |= 1u << (i as uint)
+    return m
+
+test walked_bits() == 0x0101'0103u and bounded_bits() == 0xc000'0000u
+
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(8)
+    for i in (0 ..< 40).by(8):
+        m |= 1u << (i as uint)
+    m != 0u
+
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(4)
+    @max_iterations(3)
+    for i in 30 ..< 100:
+        m |= 1u << (i as uint)
+    m != 0u
+
+// `continue` "leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops": a continue
+// and a break at every position of a trip, by 2, 3 and 5
+fun skip_and_stop(n: int, a: int, b: int, limit: int) -> int:
+    let mut t = 0
+    if n == 2:
+        @unroll(2)
+        for i in a ..< b:
+            if i % 3 == 0 => continue
+            t = t * 2 + i
+            if t > limit => break
+    else if n == 3:
+        @unroll(3)
+        for i in a ..< b:
+            if i % 3 == 0 => continue
+            t = t * 2 + i
+            if t > limit => break
+    else if n == 5:
+        @unroll(5)
+        for i in a ..< b:
+            if i % 3 == 0 => continue
+            t = t * 2 + i
+            if t > limit => break
+    else:
+        for i in a ..< b:
+            if i % 3 == 0 => continue
+            t = t * 2 + i
+            if t > limit => break
+    return t
+
+test:
+    let ns = [2, 3, 5]
+    for k in 0 ..< 3:
+        for count in 0 ..< 14:
+            for limit in (0 ..< 20000).by(997):
+                skip_and_stop(ns[k], 1, 1 + count, limit) == skip_and_stop(0, 1, 1 + count, limit)
+
+// a `break` in the loop of values left: of 0 to 9 by 4, 8 and 9 are left; the statements after the loop still run
+fun stopped_at(a: int, b: int, stop: int) -> int3:
+    let mut count = 0
+    let mut last = -1
+    @unroll(4)
+    for i in a ..< b:
+        if i == stop => break
+        count += 1
+        last = i
+    return int3(count, last, 7)
+
+test:
+    let a = 0
+    stopped_at(a, 10, 8) == int3(8, 7, 7) and stopped_at(a, 10, 9) == int3(9, 8, 7)
+    stopped_at(a, 10, 3) == int3(3, 2, 7) and stopped_at(a, 10, 4) == int3(4, 3, 7)
+    stopped_at(a, 10, 0) == int3(0, -1, 7) and stopped_at(a, 10, 10) == int3(10, 9, 7)
+
+// a `continue` in the last copy of a trip goes on to the next trip, and one in the values left to the next value
+fun skipped(unrolled: bool, a: int, b: int, skip: int) -> int:
+    let mut t = 0
+    if unrolled:
+        @unroll(4)
+        for i in a ..< b:
+            if i == skip => continue
+            t = t * 3 + i
+    else:
+        for i in a ..< b:
+            if i == skip => continue
+            t = t * 3 + i
+    return t
+
+test:
+    let a = 0
+    for skip in 0 ..< 11:
+        skipped(true, a, 10, skip) == skipped(false, a, 10, skip)
+    skipped(true, a, 10, 9) == below(0, 0, 9) and skipped(true, a, 10, 0) == below(0, 1, 10)
+
+// `break` and `continue` name the innermost loop (CHK-119): a partially unrolled loop inside another leaves only itself
+fun nested_exits(unrolled: bool, a: int, b: int) -> int:
+    let mut t = 0
+    if unrolled:
+        @unroll(3)
+        for r in a ..< b:
+            @unroll(2)
+            for c in a ..< b:
+                if c > r => break
+                if c == 1 => continue
+                t = t * 3 + c
+            t += 1000
+    else:
+        for r in a ..< b:
+            for c in a ..< b:
+                if c > r => break
+                if c == 1 => continue
+                t = t * 3 + c
+            t += 1000
+    return t
+
+test:
+    let a = 0
+    for b in 0 ..< 9:
+        nested_exits(true, a, b) == nested_exits(false, a, b)
+
+// a `return` from a copy of either loop ends the function with that copy's value
+fun found_at(a: int, b: int, want: int) -> int:
+    @unroll(3)
+    for i in (a ..< b).reversed:
+        if i == want => return i * 10
+    return -1
+
+test:
+    let a = 0
+    for want in 0 ..< 10:
+        found_at(a, 10, want) == want * 10
+    found_at(a, 10, 10) == -1 and found_at(a, 0, 0) == -1
+
+// "`n` is an int constant of at least 2, a literal or a `const`, and anything else is `invalid-constant-argument`": a
+// `const` below 2
+const one_lane = 1
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(one_lane)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// a `const` that is no int
+const four_lanes = 4.0
+
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(four_lanes)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// a uint literal
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(4u)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// an expression of literals, which is neither a literal nor a `const`
+@expect(error = "invalid-constant-argument")
+test:
+    let mut total = 0
+    @unroll(2 + 2)
+    for i in 0 ..< 4:
+        total += i
+    total == 6
+
+// `false` alone asks to keep the loop (CHK-414), and `@unroll(false)` means what the loop means
+fun kept_loop(a: int, b: int) -> int:
+    let mut t = 0
+    @unroll(false)
+    for i in a ..= b:
+        t = t * 3 + i
+    return t
+
+test:
+    let a = -3
+    for count in 1 ..< 10:
+        kept_loop(a, a + count - 1) == through(0, a, a + count - 1)
+
+// "The body is written n + 1 times, and counts as that many copies toward CHK-389's limit, once per copy of every
+// unrolled loop around it": by 3 around an unrolled loop of 64 values is 4 copies of 64, every one the limit allows
+fun rows_by_three(b: int) -> int:
+    let mut total = 0
+    @unroll(3)
+    for row in 0 ..< b:
+        @unroll
+        for column in 0 ..< 64:
+            total += column
+    return total
+
+test:
+    let b = 5
+    rows_by_three(b) == 5 * 2016 and rows_by_three(0) == 0
+
+// and of 65 values 260: the inner loop stays a loop
+@expect(warning = "unroll-too-long")
+test:
+    let b = 5
+    let mut total = 0
+    @unroll(3)
+    for row in 0 ..< b:
+        @unroll
+        for column in 0 ..< 65:
+            total += column
+    total == 5 * 2080
+
+// a loop over constants holding no more than n values is CHK-389's, which writes a copy per value, not n + 1: 3 copies
+// around 85 are 255
+fun three_rows(b: int) -> int:
+    let mut total = 0
+    @unroll(200)
+    for row in 0 ..< 3:
+        @unroll(84)
+        for column in 0 ..< b:
+            total += row
+    return total
+
+test:
+    let b = 100
+    three_rows(b) == 300
+
+// three deep: 8 copies in 8 in 4 are 256
+fun cube_sum(b: int) -> int:
+    let mut total = 0
+    @unroll(7)
+    for x in 0 ..< b:
+        @unroll(7)
+        for y in 0 ..< b:
+            @unroll(3)
+            for z in 0 ..< b:
+                total += x * 100 + y * 10 + z
+    return total
+
+fun cube_sum_looped(b: int) -> int:
+    let mut total = 0
+    for x in 0 ..< b:
+        for y in 0 ..< b:
+            for z in 0 ..< b:
+                total += x * 100 + y * 10 + z
+    return total
+
+test:
+    let b = 9
+    cube_sum(b) == cube_sum_looped(b) and cube_sum(b - 8) == cube_sum_looped(b - 8)
+
+// and 8 in 8 in 5 are 320, so the innermost loop stays a loop
+@expect(warning = "unroll-too-long")
+test:
+    let b = 9
+    let mut total = 0
+    @unroll(7)
+    for x in 0 ..< b:
+        @unroll(7)
+        for y in 0 ..< b:
+            @unroll(4)
+            for z in 0 ..< b:
+                total += x + y + z
+    total > 0
+
+// the count may be an option, as CHK-389's bounds may: its value at each compile is the count (CHK-578)
+@option const unroll_by = 3
+
+fun option_counted(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(unroll_by)
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+fun option_plain(a: int, b: int) -> int:
+    let mut total = 0
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+// a test runs with the option at its default: whole trips, a remainder, one value and none
+test option_counted(0, 9) == option_plain(0, 9) and option_counted(-4, 6) == option_plain(-4, 6)
+test option_counted(5, 6) == option_plain(5, 6) and option_counted(6, 5) == 0

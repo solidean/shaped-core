@@ -1807,6 +1807,28 @@ struct machine
         }
     }
 
+    /// EVAL-151: the `..=` range `first ..= last` a statement carries, a walk's, a bounded loop's or `@unroll(n)`'s, has
+    /// its first not past its last; a statement that carries none passes.
+    flow check_range(flat_expr_id first, flat_expr_id last)
+    {
+        if (!is_known(e, first) || !is_known(e, last))
+            return {};
+        auto low = value();
+        auto high = value();
+        if (auto const f = eval(first, low); !f.is_normal())
+            return f;
+        if (auto const f = eval(last, high); !f.is_normal())
+            return f;
+        auto const is_int
+            = [](value const& v) { return v.leaves.size() == 1 && v.leaves[0].kind == value_kind::scalar_int; };
+        if (!is_int(low) || !is_int(high))
+            return type_error("a range whose bounds are no int");
+        if (low.leaves[0].as_int() > high.leaves[0].as_int())
+            return fail(run_status::program_error, cc::format("the range {} ..= {} has its first value past its last",
+                                                              low.leaves[0].as_int(), high.leaves[0].as_int()));
+        return {};
+    }
+
     flow run(flat_stmt_id id)
     {
         if (!is_known(e, id))
@@ -1885,6 +1907,9 @@ struct machine
         }
         if (auto const* const block = s.node.try_as<flat_block>())
         {
+            // EVAL-151: the `..=` range `@unroll(n)`'s loops in the block run over has its first not past its last
+            if (auto const f = check_range(block->range_first, block->range_last); !f.is_normal())
+                return f;
             auto const f = run_body(block->body);
             if (f.kind == flow_kind::leave && f.label == block->label)
             {
@@ -1945,22 +1970,9 @@ struct machine
                 = [](value const& v) { return v.leaves.size() == 1 && v.leaves[0].kind == value_kind::scalar_int; };
             if (!is_int(first) || !is_int(end))
                 return type_error("a `for` whose bounds are no int");
-            // EVAL-150: the `..=` range a walk or a bounded loop counts the values of has its first not past its last
-            if (is_known(e, loop->range_first) && is_known(e, loop->range_last))
-            {
-                auto low = value();
-                auto high = value();
-                if (auto const f = eval(loop->range_first, low); !f.is_normal())
-                    return f;
-                if (auto const f = eval(loop->range_last, high); !f.is_normal())
-                    return f;
-                if (!is_int(low) || !is_int(high))
-                    return type_error("a `for` over a range whose bounds are no int");
-                if (low.leaves[0].as_int() > high.leaves[0].as_int())
-                    return fail(run_status::program_error, cc::format("the range {} ..= {} has its first value past "
-                                                                      "its last",
-                                                                      low.leaves[0].as_int(), high.leaves[0].as_int()));
-            }
+            // EVAL-151: the `..=` range a walk or a bounded loop counts the values of has its first not past its last
+            if (auto const f = check_range(loop->range_first, loop->range_last); !f.is_normal())
+                return f;
             if (loop->is_inclusive)
                 return inclusive_for(*loop, first.leaves[0].as_int(), end.leaves[0].as_int(), loop->counts_values);
             for (auto index = first.leaves[0].as_int(); index < end.leaves[0].as_int(); ++index)

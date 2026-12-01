@@ -252,6 +252,12 @@ nx::args_builder build_cli(nx::test_schedule_config& config, cli_state& state)
                       "turns it off",
               .metavar = "SECS",
               .validate = nx::arg::at_least(0.0)});
+    args.arg({"deadline"}, config.deadline_secs,
+             {.desc = "once the run has taken this many seconds, report it as a hung one, every stack and the "
+                      "recording, and exit 4; "
+                      "a runner that kills it past a timeout passes one a little short of it; 0 sets none",
+              .metavar = "SECS",
+              .validate = nx::arg::at_least(0.0)});
     args.arg({"stop-after"}, config.stop_after_secs,
              {.desc = "start no test once the run has taken this many seconds; the rest are skipped, saying why; 0 "
                       "runs every test",

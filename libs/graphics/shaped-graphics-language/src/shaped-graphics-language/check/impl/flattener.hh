@@ -198,6 +198,8 @@ struct flattener
         local_id local = local_id::none;
         /// A parameter whose argument is a literal: the literal stands wherever the parameter is read.
         flat_expr_id literal = flat_expr_id::none;
+        /// The parameter a read names for a debugger (EMIT-267); none for a binding of no such parameter.
+        local_id described = local_id::none;
         /// A parameter of function type: a position in `closures`, the function a call of the parameter inlines.
         i32 closure = -1;
     };
@@ -344,6 +346,13 @@ struct flattener
 
     /// `written` is the name of the declaration the local stands for, empty for one this pass introduces (EMIT-267).
     local_id add_local(local_kind kind, cc::string_view desired, type_id type, cc::string_view written = {});
+    /// EMIT-267: a parameter `written` that an inlined call bound to no let of its own, or an unrolled loop's counter,
+    /// which only a debugger lists.
+    /// It takes no name of the mint, since no target ever writes it.
+    local_id add_described_local(cc::string_view written, type_id type, local_id names_local = local_id::none);
+    /// `bound` for a parameter `p` of `type` whose argument stands wherever the body reads it, `value` an immutable local's
+    /// read or a literal; the binding names the parameter for a debugger (EMIT-267).
+    [[nodiscard]] bound_name bound_as_written(target where, cc::string_view written, type_id type, flat_expr_id value);
 
     /// The names of `entry.labels`, which are unique among the labels alone.
     name_mint label_names;
@@ -845,7 +854,9 @@ struct flattener
     /// Binds a value to parameter `p` in the current frame: a literal or an immutable local stands for it, and
     /// anything else is bound once by a `let` of the block being written.
     /// `keeps_constructions` binds a construction of literals as it stands, for a builtin that takes one only so.
-    void bind_parameter(parameter const& p, flat_expr_id value, bool keeps_constructions = false);
+    /// `inlined` binds a parameter of a function whose body is inlined here, which a debugger lists (EMIT-267); a
+    /// builtin's default is no variable of the source's.
+    void bind_parameter(parameter const& p, flat_expr_id value, bool keeps_constructions = false, bool inlined = true);
 
     /// The default of every parameter `slots` leaves unfilled, flattened in the callee's frame, which is the current
     /// one, and bound in parameter order (EVAL-80, EVAL-81).
@@ -930,20 +941,48 @@ struct flattener
                               bool is_inclusive = false,
                               bool counts_values = false);
 
-    /// An unrolled `for` written as a loop, which the unrolled `for`s inside it see.
-    void flatten_fallen_back_for(origin from,
-                                 ast::stmt_id id,
-                                 ast::for_stmt const& loop,
-                                 flat_expr_id first,
-                                 flat_expr_id end,
-                                 bool is_inclusive = false,
-                                 bool counts_values = false);
+    /// CHK-389's copies of the body for the `count` values from `low`, in a block, or `as_loop` where they would pass
+    /// the limit; a walk pending for the loop maps each value.
+    void unroll_copies(origin from,
+                       ast::stmt_id id,
+                       ast::for_stmt const& loop,
+                       i32 low,
+                       i64 count,
+                       type_id type,
+                       cc::function_ref<void()> as_loop);
+
+    /// An unrolled `for` written as a loop by `as_loop`, which the unrolled `for`s inside it see.
+    void flatten_fallen_back_for(ast::for_stmt const& loop, cc::function_ref<void()> as_loop);
+
+    /// CHK-578: `@unroll(n) for i in a ..< b`, or `a ..= b` where `is_inclusive`: a loop running n copies of the body per
+    /// trip, then one running a copy per value left, both in one block that a `break` leaves.
+    /// With `@max_iterations(m)` both are `for` loops over constant bounds that leave once their trips are run (EVAL-147),
+    /// and no step of either form overflows an int.
+    /// `end` is an int, a walk's count among them (`first` its literal 0).
+    /// With `counts_values` it is a walk's counting loop over `0 ..= end`, `end` read as a `uint` (EVAL-102), and the walk's
+    /// range is pending as `pending_range`.
+    /// Over `..=` nothing tests the range before the loops: it holds a value (EVAL-101), which the block around them
+    /// carries for the interpreter and the robustness profiles alone (LEGAL-65).
+    /// A range of constants whose loop runs no more than n values is CHK-389's copies, and a loop whose n + 1 copies
+    /// would pass CHK-389's limit is `as_loop`, the loop it would be without the attribute, and a warning says so.
+    void flatten_partial_for(origin from,
+                             ast::stmt_id id,
+                             ast::for_stmt const& loop,
+                             flat_expr_id first,
+                             flat_expr_id end,
+                             bool is_inclusive,
+                             i32 n,
+                             cc::function_ref<void()> as_loop,
+                             bool counts_values = false);
 
     /// `@unroll(false)` on the loop `id`, which stays a loop and asks its target to keep it one (CHK-414).
     [[nodiscard]] bool is_rolled(ast::stmt_id id) const;
 
-    /// `@unroll` on the loop `id`, written without `false` (CHK-389).
+    /// `@unroll` on the loop `id`, written without `false` (CHK-389), a count among them.
     [[nodiscard]] bool is_unrolled(ast::stmt_id id) const;
+
+    /// The n of `@unroll(n)` on the loop `id` (CHK-578), none for any other form of the attribute and without one.
+    [[nodiscard]] cc::optional<i32> unroll_count(ast::stmt_id id);
 
     /// `for i in a ..< b` as a loop of the flat tree, whose bounds `first` and `end` are flattened already.
     /// With `is_inclusive` it is `for i in a ..= b`, `end` being the last value: the flat tree's do-while (EVAL-101).
@@ -981,16 +1020,23 @@ struct flattener
 
     /// `for i in a ..= b` (EVAL-101): the `for` over `a ..< b + 1` where both are constants and `b` is below the largest
     /// int, and otherwise the flat tree's inclusive `for`, a do-while that leaves after its value `b`.
-    /// Constant bounds whose `a` is past `b` are `empty-inclusive-range` (CHK-578).
+    /// Constant bounds whose `a` is past `b` are `empty-inclusive-range` (CHK-579).
     void flatten_inclusive_for(origin from,
                                ast::stmt_id id,
                                ast::for_stmt const& loop,
                                flat_expr_id first,
                                flat_expr_id last);
 
-    /// A walk of `first ..= last` (EVAL-102), its bounds flattened and held already: the flat tree's inclusive `for` over
-    /// the index of its last value, which carries the range for the checks (EVAL-101).
-    /// A walk whose values pass what an unrolled `for` writes, warned and written as its loop (CHK-389).
+    /// `for i in a ..= b` with no `@unroll(n)`, whose bounds are not both constants below the largest int: the
+    /// unrolled copies of a constant range up to the largest int, the bounded loop of `@max_iterations`, or the flat
+    /// tree's inclusive `for`.
+    void flatten_inclusive_loop(origin from,
+                                ast::stmt_id id,
+                                ast::for_stmt const& loop,
+                                flat_expr_id first,
+                                flat_expr_id last);
+
+    /// A range or a walk whose values pass what an unrolled `for` writes, warned and written as its loop (CHK-389).
     void fall_back_inclusive(origin from,
                              ast::stmt_id id,
                              ast::for_stmt const& loop,
@@ -999,6 +1045,8 @@ struct flattener
                              bool counts_values,
                              cc::string_view what);
 
+    /// A walk of `first ..= last` (EVAL-102), its bounds flattened and held already: the flat tree's inclusive `for` over
+    /// the index of its last value, which carries the range for the checks (EVAL-101), or `@unroll(n)`'s loops over it.
     void flatten_inclusive_walk(origin from,
                                 ast::stmt_id id,
                                 ast::for_stmt const& loop,

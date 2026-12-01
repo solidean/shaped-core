@@ -48,8 +48,9 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   A loop that holds one has a trip count every invocation of the workgroup shares, so its guards trip in all of them or in none.
   It guards the maths builtins of EVAL-87 too, each by the test the interpreter asks: `pow`, `asin`, `acos`, `atan2`, `smoothstep` and `clamp`, a scalar beside a vector read as every lane of it.
   So is a matrix's `row` or `column` whose index is outside the matrix.
-  So is a `for` over a range `first ..= last` whose `first` is past its `last` (EVAL-101), in every form: a walk of one, and one under `@max_iterations`.
-  Its guard stands ahead of the loop and runs the loop only where the range holds, so a guard that sets the flag skips the loop.
+  So is a `for` over a range `first ..= last` whose `first` is past its `last` (EVAL-101), in every form: a walk of one, one under `@max_iterations`, and `@unroll(n)`'s loops over one (CHK-578).
+  Its guard stands ahead of the loop, or of the block that holds `@unroll(n)`'s two loops, and runs it only where the range holds, so a guard that sets the flag skips it.
+  Without a profile nothing tests the range, since a correct program holds no empty one.
   So is workgroup memory read before any invocation stored it (EVAL-92), by LEGAL-69.
   Wherever the input has a value, the tree behaves as the input does; where it has none, the tree ends the invocation instead.
 * **LEGAL-66** (G1) Where the target reads a buffer's length (EMIT-195), those profiles also guard a buffer index and a `bytes` access, by the length of CHK-460.
@@ -67,7 +68,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   A divisor of 1, so `x / 0` is `x`, `x % 0` is 0 and `INT_MIN / -1` is `INT_MIN`, which are WGSL's values; an index or an offset of 0.
   A maths builtin of EVAL-87 runs on the operands its deferred guard gives: `pow` on a base of 1, `asin` and `acos` on 0, `atan2` on an `x` of 1.
   `smoothstep` runs on the edges 0 and 1, and `clamp` on a `high` of `low`.
-  A `for` over a range `first ..= last` whose `first` is past its `last` runs no iteration, in every form.
+  A `for` over a range `first ..= last` whose `first` is past its `last` runs no iteration, in every form, both loops of `@unroll(n)` included.
   It prints nothing and needs no flag, since no invocation ends, and the tree has a value wherever the input has one.
   Memory too short for the access has no index or offset that is safe, so the access does not run.
   A read and a `bytes` load are zero of their type, a store is dropped, and an atomic gives zero and changes nothing.
@@ -126,7 +127,7 @@ One row per core construct, one column per target; GLSL has no emitter yet, and 
 | `loop { … }` | `while (true) { … }` | `loop { … }` | `while (true) { … }` | `while (true) { … }` |
 | `while c { … }` | `while (c) { … }` | `while c { … }` | `while (c) { … }` | `while (c) { … }` |
 | `for i in a ..< b { … }` | `for (int i = a; i < b; ++i) { … }` | `for (var i: i32 = a; i < b; i++) { … }` | `for (int i = a; i < b; ++i) { … }` | `for (int i = a; i < b; ++i) { … }` |
-| `for i in a ..= b { … }` | `int i = a; do { … } while (i++ != b);` | `var i: i32 = a; loop { … continuing { i++; break if i - 1 == b; } }` | as HLSL | as HLSL |
+| `for i in a ..= b { … }` | `int i = a; do { … } while (i != b && (++i, true));` | `var i: i32 = a; loop { … continuing { i++; break if i - 1 == b; } }` | as HLSL | as HLSL |
 | `switch v { [a, b] { … } … default { … } }` | `switch (v) { case a: case b: … break; default: … break; }` | `switch v { case a, b: { … } default: { … } }` | as HLSL | as HLSL |
 | `if c { … } else { … }` | `if (c) { … } else { … }` | `if c { … } else { … }` | `if (c) { … } else { … }` | `if (c) { … } else { … }` |
 | `let x : T = v` | `const T x = v;` | `let x: T = v;` | `const T x = v;` | `const T x = v;` |

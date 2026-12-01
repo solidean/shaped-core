@@ -1,7 +1,9 @@
 # NVIDIA D3D12: a value a raygen's candidate loop carries out reads 0 after a TraceRay
 
-**Status:** open, reproduced standalone, reported to NVIDIA; no SGL workaround in place; measured on 2026-11-29.
-The two tests it trips over (on branch `jn/sgl-dxil-peeled-proceed`, in review) skip on NVIDIA dx12, and that skip is a **workaround**, to be removed once a fixed driver is out.
+**Status:** open, reproduced standalone, reported to NVIDIA; **worked around in SGL's emit** since 2dec0b48a (EMIT-295), measured on 2026-11-30.
+On dx12 SGL states `skip_procedural` in TraceRayInline's run-time flags, never among a query's constant ones, and the driver keeps the value.
+That is a **workaround**, to be undone once a fixed driver is out.
+The two tests of branch `jn/sgl-dxil-peeled-proceed` (in review) skip on NVIDIA dx12 by a known issue; with the workaround on main that skip is no longer needed.
 **Affects:** NVIDIA D3D12 driver 610.88 (UMD 32.0.16.1088), GeForce RTX 5080, Windows 11 Pro build 26300; DXC 1.9.2602.24 and 1.9 (01b62ad47) alike, at `-O3` and `-Od`.
 **Found by:** an SGL ray-tracing pipeline of a project built on shaped-core, whose raygen walks a query's candidates and then traces.
 The two tests of `libs/graphics/shaped-graphics/tests/pipeline/ray-query-loop-test.cc` (that branch) fail there on dx12, by DXC's route and SGL's native DXIL alike.
@@ -43,6 +45,7 @@ Taking out any one makes the output right on the same GPU and driver:
 | `shader.hlsl` as is | **lost**, nearest t 0 | kept |
 | … at `-Od` | **lost** | kept |
 | … `NO_SKIP_PROCEDURAL`: `RayQuery<RAY_FLAG_NONE>` | kept | kept |
+| … `SKIP_IN_TRACE`: `RayQuery<RAY_FLAG_NONE>`, the skip in `TraceRayInline`'s flags | kept | kept |
 | … `NO_TRACERAY` | kept | kept |
 | … `COMMITTED`: commit each candidate, read `CommittedRayT()` after the loop | kept | kept |
 
@@ -51,8 +54,9 @@ DXC `-O3` peels the first `Proceed` from the loop above, so the candidate read a
 
 ### Why SGL is exposed
 
-SGL adds `skip_procedural` itself to every candidates loop over a `.triangles` structure, since such a structure holds no box (`AllocateRayQuery(512)` in its DXIL).
-So every SGL raygen with `for c in q.candidates` over triangles that carries a value out to a `trace` after it meets condition 1 without asking for it.
+SGL adds `skip_procedural` itself to every candidates loop over a `.triangles` structure, since such a structure holds no box.
+Before 2dec0b48a that was `AllocateRayQuery(512)` in its DXIL and `RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>` in its HLSL for dx12.
+So every SGL raygen with `for c in q.candidates` over triangles that carries a value out to a `trace` after it met condition 1 without asking for it.
 The other two conditions are what the shader does.
 
 ## Why it is not our bug
@@ -111,6 +115,7 @@ On the machine above:
 candidate loop, then TraceRay    lost (ray (0, 0) wrote count 1, nearest t 0, traced 2) NVIDIA GeForce RTX 5080, driver 32.0.16.1088
 the same at -Od                  lost (ray (0, 0) wrote count 1, nearest t 0, traced 2) NVIDIA GeForce RTX 5080, driver 32.0.16.1088
 no skip-procedural flag          kept                                             NVIDIA GeForce RTX 5080, driver 32.0.16.1088
+skip-procedural in the trace's   kept                                             NVIDIA GeForce RTX 5080, driver 32.0.16.1088
 no TraceRay after the loop       kept                                             NVIDIA GeForce RTX 5080, driver 32.0.16.1088
 committed, CommittedRayT after   kept                                             NVIDIA GeForce RTX 5080, driver 32.0.16.1088
 REPRODUCED: the float carried out of the candidate loop reads 0 after the TraceRay
@@ -120,14 +125,20 @@ REPRODUCED: the float carried out of the candidate loop reads 0 after the TraceR
 
 ## What we do about it
 
-Nothing in SGL's emit: no workaround is in place, and an SGL raygen of this shape still reads the wrong value on this driver.
-The two tests in ray-query-loop-test.cc skip by the known issue `nvidia-d3d12-ray-query-loop-value-lost`.
-It is in sg's (on branch `jn/sgl-dxil-peeled-proceed`, in review) [known_issues.cc](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc), and holds on a dx12 NVIDIA hardware adapter up to driver 32.0.16.1088.
-That skip is a **workaround**, to be removed once a fixed driver is out; the tests must pass then.
-Vulkan, AMD and Intel keep running them.
+SGL's emit works around it on dx12 (EMIT-295, 2dec0b48a), on every vendor and driver, since the meaning is the same.
+SGL's DXIL leaves `skip_procedural` out of `allocateRayQuery`'s and `allocateRayQuery2`'s constant flags and states it in `rayQuery_TraceRayInline`'s (`writer_query.cc`).
+Its HLSL for dx12 leaves it out of the `RayQuery` template, and `TraceRayInline`'s flags state it already (`text_writer.cc`).
+Vulkan, Metal and WebGPU are unchanged.
+It is a **workaround**: once a fixed driver is out, the constant flag returns and EMIT-295 goes.
+sg's `ray-query-carried-test.cc` runs the defect's shape with no skip, and passes on the RTX 5080 (610.88) and the AMD iGPU, dx12 and vulkan, both routes each.
+It fails on NVIDIA dx12 without the workaround, 64 of 64 cells at t 0.
+A project measured the workaround on its hybrid trace: its twin test exact, and no GPU time measurably changed.
+
+Branch `jn/sgl-dxil-peeled-proceed` (in review) adds the known issue `nvidia-d3d12-ray-query-loop-value-lost` to sg's known_issues.cc, and skips the two tests of its `ray-query-loop-test.cc` by it.
+With the workaround on main, that skip and the known issue are no longer needed once the branch lands.
 
 ## What to re-check
 
-On a driver update, run `run.py` on an NVIDIA GPU, and `uv run dev.py test "candidate loop" --known-issues`.
-Exit 0 and a pass retire this entry, the known issue and its skip.
-If NVIDIA does not fix it, the fix to weigh is dropping the added `skip_procedural` on dx12 (see Tried).
+On a driver update, run `run.py` on an NVIDIA GPU.
+Exit 0 means the driver is fixed: restore the constant flag (EMIT-295's two places), and `ray-query-carried-test` must still pass.
+Then this entry and EMIT-295 retire.

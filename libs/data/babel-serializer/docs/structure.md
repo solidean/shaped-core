@@ -108,8 +108,10 @@ It established three of the rules in [coding-guidelines.md](coding-guidelines.md
 - `[done]` **`KHR_lights_punctual`**, the first extension the reader interprets: `data::lights`, and `node::light` naming one.
   A file that requires it now loads; every other required extension still refuses the file, and every other used one is still an issue.
   It set the pattern the `KHR_materials_*` set follows: the extension's data lands in the plain struct it belongs to, defaults filled in, nothing validated.
-- `[planned]` **skins / animations / cameras** — recorded today only as "skipped".
-  Animations need channels + samplers + interpolation, which is a subsystem rather than a field.
+- `[done]` **cameras**: `data::cameras`, and `node::camera` placing one.
+- `[done]` **skins / animations**, read as stored: `data::skins` with their joints and inverse bind matrices, `node::skin`,
+  and `data::animations` with their channels and samplers, every index validated.
+  Evaluating a pose, sampling a keyframe or skinning a vertex is a consumer's job, not the reader's.
 - `[planned]` **morph targets** — tolerated (ignored) today, so adding them breaks nothing.
 - `[planned]` **sparse accessors** — a hard error today, deliberately: silently ignoring the sparse override hands back the wrong geometry.
 - `[planned]` **typed decode** — normalized-integer dequantization, cross-component conversion (a `u16` accessor read as `f32`), and unpacking a padded matrix column layout into a tight `tg::mat3f`.

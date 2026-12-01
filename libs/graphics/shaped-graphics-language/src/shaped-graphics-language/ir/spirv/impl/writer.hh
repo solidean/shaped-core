@@ -113,6 +113,8 @@ private:
     [[nodiscard]] u32 leaves_of(type_ref t) const;
     /// The indexes from variable type `t` down to the part of type `part` that begins at leaf `leaf`; false where none.
     [[nodiscard]] bool debug_indexes(type_ref t, u32 leaf, type_ref part, cc::vector<u32>& indexes) const;
+    /// Whether `a` and `b` hold the same leaves the same way: the same type, or a debug variable's of a program's shape.
+    [[nodiscard]] bool is_same_shape(type_ref a, type_ref b) const;
     /// Writes every global debug instruction, gives each handle its id past every other, and patches them in.
     void declare_debug_info();
 

@@ -232,6 +232,8 @@ struct grafter
                         [&](flat_block& n)
                         {
                             n.label = label(n.label);
+                            n.range_first = is_valid(n.range_first) ? expr(n.range_first) : n.range_first;
+                            n.range_last = is_valid(n.range_last) ? expr(n.range_last) : n.range_last;
                             n.body = body(n.body);
                         },
                         [&](flat_by_target& n)
@@ -308,6 +310,8 @@ struct grafter
                 [&](flat_block& n)
                 {
                     n.label = label(n.label);
+                    n.range_first = is_valid(n.range_first) ? expr(n.range_first) : n.range_first;
+                    n.range_last = is_valid(n.range_last) ? expr(n.range_last) : n.range_last;
                     n.body = body(n.body);
                 },
                 [&](flat_leave& n)

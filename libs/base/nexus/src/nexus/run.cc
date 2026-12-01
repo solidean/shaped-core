@@ -722,7 +722,9 @@ int nx::run(int argc, char** argv)
                                    .runner_report_file = cc::move(runner_report_file)};
 
     // Not under a debugger either, where a test paused at a breakpoint is not a hung one.
-    auto const watchdog_secs = framing.is_watched && !cc::impl::is_debugger_connected() ? config.watchdog_secs : 0.0;
+    auto const watched = framing.is_watched && !cc::impl::is_debugger_connected();
+    auto const watchdog_secs = watched ? config.watchdog_secs : 0.0;
+    auto const deadline_secs = watched ? config.deadline_secs : 0.0;
 
     // A host that owns the thread gets the run in steps, and the report once the last one finishes.
     // Its callbacks — a WebGPU readback, a timer — run only between steps, so a blocking run there would never see them.
@@ -739,7 +741,7 @@ int nx::run(int argc, char** argv)
         auto* const hosted
             = new hosted_run{.schedule = cc::move(schedule), .config = config, .reporting = cc::move(reporting)};
         hosted->run = cc::make_unique<impl::test_run>(hosted->schedule, hosted->config);
-        hosted->watchdog = cc::make_unique<impl::run_watchdog>(watchdog_secs);
+        hosted->watchdog = cc::make_unique<impl::run_watchdog>(watchdog_secs, deadline_secs);
         impl::run_in_host_loop(
             [hosted]
             {
@@ -756,7 +758,7 @@ int nx::run(int argc, char** argv)
         return 0; // not reached: the host loop ends the process
     }
 
-    auto const watchdog = impl::run_watchdog(watchdog_secs);
+    auto const watchdog = impl::run_watchdog(watchdog_secs, deadline_secs);
 
     return report_run(config, reporting, execute_tests(schedule, config));
 }

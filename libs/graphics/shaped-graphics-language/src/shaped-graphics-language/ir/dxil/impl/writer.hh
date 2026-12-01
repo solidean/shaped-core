@@ -335,6 +335,8 @@ private:
     void describe(instruction const& i);
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
+    /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
+    [[nodiscard]] bool locate_debug(instruction const& i);
     /// The `DIType` of `t` as DXC writes HLSL's, made once; 0 for a type a debugger shows no value of.
     [[nodiscard]] u32 debug_type(type_ref t);
     /// Each leaf of `t` as its bit offset in the packed value and its bits, in the order `leaf_at` numbers them.
@@ -474,6 +476,8 @@ private:
     void declare_handles();
     [[nodiscard]] u32 constant_block_size(type_ref block);
     [[nodiscard]] u32 memory_size(type_ref t, i32 matrix_stride);
+    /// The bytes of the widest scalar `t` holds, a `bool` being 4 in GPU memory.
+    [[nodiscard]] u32 widest_scalar(type_ref t);
     [[nodiscard]] ll_value handle_of(value_ref global);
     /// The handle of the resource `p` stands in.
     [[nodiscard]] ll_value handle_at(place const& p);
@@ -562,12 +566,16 @@ private:
         /// program's own constants what they are without it; `none` for a value the program computes.
         value_ref constant = value_ref::none;
         u32 constant_leaf = 0;
-        /// An `llvm.dbg.declare` of the variable's memory, which names the variable whole.
+        /// An `llvm.dbg.declare` of the variable's memory, which names the variable from `leaf` on, `declared_leaves` of
+        /// them: all of them, or the piece of it a split local holds.
         bool is_declare = false;
+        u32 declared_leaves = 0;
     };
     cc::vector<debug_key> _debug_keys;
     /// Parallel to `_p.types`: each one's `DIType` once made, plus one; 0 before.
     cc::vector<u32> _debug_types;
+    /// The `DIFile` of the entry point's body, which a class type names (EMIT-267).
+    u32 _debug_type_file = 0;
     module_builder _m;
     module_summary _summary;
     cc::string _failure;

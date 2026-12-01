@@ -40,6 +40,7 @@ sc_library(shaped-rendering libs/graphics/shaped-rendering
     TEST_DEPENDS shaped-graphics-language)
 sc_library(shaped-xr libs/graphics/shaped-xr DEPENDS shaped-rendering)
 sc_library(shaped-viewer libs/graphics/shaped-viewer DEPENDS shaped-rendering babel-serializer clean-net)
+sc_library(shaped-animation libs/graphics/shaped-animation DEPENDS clean-core typed-geometry babel-serializer)
 sc_library(shaped-graphics-language libs/graphics/shaped-graphics-language
     DEPENDS clean-core
     TEST_DEPENDS babel-data babel-serializer)

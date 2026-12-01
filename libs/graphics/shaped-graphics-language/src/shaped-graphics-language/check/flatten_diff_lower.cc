@@ -321,7 +321,10 @@ auto differentiator::lower_stmt(flat_stmt_id id) -> void
         return restate(id, flat_if{.condition = condition, .then_body = then_body, .else_body = else_body});
     }
     if (auto const* const n = s.node.try_as<flat_block>())
-        return restate(id, flat_block{.label = n->label, .body = f.add_list(lowered(n->body))});
+        return restate(id, flat_block{.label = n->label,
+                                   .body = f.add_list(lowered(n->body)),
+                                   .range_first = n->range_first,
+                                   .range_last = n->range_last});
     if (auto const* const n = s.node.try_as<flat_loop>())
         return restate(id, flat_loop{.label = n->label, .body = f.add_list(lowered(n->body))});
     if (auto const* const n = s.node.try_as<flat_while>())

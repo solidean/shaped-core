@@ -589,7 +589,13 @@ struct compactor
                                 n.then_body = body(ids_of(in, n.then_body), depth + 1);
                                 n.else_body = body(ids_of(in, n.else_body), depth + 1);
                             },
-                            [&](flat_block& n) { n.body = body(ids_of(in, n.body), depth + 1); },
+                            [&](flat_block& n)
+                            {
+                                // the range a guard checked, which the core form holds no more (LEGAL-65)
+                                n.range_first = flat_expr_id::none;
+                                n.range_last = flat_expr_id::none;
+                                n.body = body(ids_of(in, n.body), depth + 1);
+                            },
                             [&](flat_leave& n) { n.value = optional_expr(n.value, 0); },
                             [&](flat_loop& n) { n.body = body(ids_of(in, n.body), depth + 1); },
                             [&](flat_while& n)

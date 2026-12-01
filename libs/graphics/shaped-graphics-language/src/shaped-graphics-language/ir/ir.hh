@@ -183,6 +183,8 @@ struct sgl::ir::type
     u32 name_size = 0;
     /// Named by a debug variable alone, which a writer describes and declares no type for (EMIT-267): a split let's
     /// whole, which no operation holds.
+    /// The program never takes one over: where it needs that type it makes its own, so its types are numbered as without
+    /// the debug info, and a debug-only type and a program's of the same shape are two entries.
     bool is_debug_only = false;
 };
 
@@ -412,7 +414,8 @@ enum class sgl::ir::op : sgl::u16
     /// From here on the variable holds the value, at its leaves from that one; a value of `none` is optimized out.
     /// Nothing reads it and its value is no use, `operand::debug`, so no other operation changes for it.
     debug_value,
-    /// Operands: a position in `program::debug_variables` as a literal, then the local that holds the variable whole.
+    /// Operands: a position in `program::debug_variables` as a literal, the local that holds the variable, then the
+    /// variable's first leaf it holds as a literal: 0 where it holds the variable whole, past it for a split local's piece.
     /// The local is no use either, so `construct_ssa` promotes it as it would without, and turns this into values.
     debug_declare,
     // ---- atomics: operands are the pointer, then the values

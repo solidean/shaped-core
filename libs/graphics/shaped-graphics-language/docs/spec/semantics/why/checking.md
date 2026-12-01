@@ -891,6 +891,28 @@ The limit of 256 copies bounds the text a mistyped bound can write, and nesting 
 A loop that long wants a loop, and it means what it meant without the attribute, so it compiles as one and the warning tells its author the copies were not written.
 Unrolling every small constant-range loop without the attribute was not chosen: register pressure and text size would change behind the author's back, with no way to keep a loop a loop.
 
+## CHK-578
+
+A loop whose bound is known only at run time cannot be written out, and a target hint is how other languages ask for it in part: DXIL's `llvm.loop.unroll.count`, SPIR-V's `PartialCount`.
+Each driver honours such a hint its own way, and some not at all, so one shader would get a different loop on every backend.
+The front end writing the copies itself gives every backend the same code, as CHK-389's copies do for a constant range.
+It was measured on a depth-of-field dilate pass, a pixel shader whose loop runs about 83 by 83 times over bounds known at run time, on an RTX 5080.
+NVIDIA's driver unrolls a loop that tests at its head about 7 times, and a loop that tests at its end not at all, which was 38% slower; a 4x unroll by the front end recovers the time.
+A main loop and a remainder's loop are the shape a compiler's own partial unroll gives: each value runs in its order, once, so nothing of the loop's meaning changes.
+The trips are counted in `uint` from the difference of the bounds, never forming the number of values, since the whole `int` range holds 2^32 of them and no 32-bit integer does.
+Each bound is converted to `uint` before the subtraction, since the `int` difference of two far bounds overflows.
+A copy's value is formed in `uint` and converted with its bits kept wherever an `int` sum could pass the range.
+The last trip steps past the last value, which no `int` holds past the largest one, so the step is a `uint` too.
+So the lowering relies on no signed overflow, and means the same where a signed overflow has no value.
+With `@max_iterations(m)` the loops are `for` loops over constant bounds that leave once their trips are run, as EVAL-147 writes a bounded loop.
+Without it they are `while` loops counting in `uint`, which reverse mode does not follow (DIFF-21).
+The loop without the attribute is a bounded loop reverse mode follows, so a `while` would refuse a derivative the loop has.
+The attribute changes only the shape a target sees, never which programs compile.
+The second loop runs `min(count, m) % n` values, so `n - 1` slots at most, and no more than m.
+A copy of a trip runs for many values, so its variable is no constant, unlike CHK-389's, and the loop is judged as it is without the attribute.
+A range of constants no longer than n has nothing to repeat, so it is CHK-389's copies; a trip loop around them would never run twice.
+The body is written n + 1 times, n in a trip and one in the remainder's loop, and that is what the limit counts.
+
 ## CHK-397
 
 A rotation or a normal matrix is a `mat3`, and building one from three columns is the common case in a body.

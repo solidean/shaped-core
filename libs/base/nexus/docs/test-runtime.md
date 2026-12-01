@@ -19,6 +19,20 @@ A test runs as fast as the machine lets it, and never waits a fixed amount of wa
   [record-sampling-test.cc](../../clean-core/tests/record/record-sampling-test.cc) is the model: a stopped sampler is watched for `busy_for_secs(2 * sampled_secs)`, twice what the running one needed.
 - **A green test hits no timeout.** A deadline in a test is a guard that turns a hang into a message, so reaching it is a failure by definition, and a passing run never pays for it.
 
+## A test that times out now and then
+
+**A timeout flake is a test doing too much work, almost never a timeout set too short.**
+A binary that passes in seconds alone is killed when the machine is shared: by another preset, another checkout, another session's gate.
+Its tests fan out over every core, so what it costs under load is its CPU time, not its wall time alone, and that is what to cut.
+
+- **Test the same thing with smaller numbers and fewer cases.**
+  An invariant that holds over a region, a seed or a size holds over the smallest one that still crosses the boundary it is about:
+  one cell boundary instead of six, two seeds instead of three, the second world generated over a few meters where it only has to show it differs.
+- **Then look for the low-hanging performance the test exposes**, with `--sample`: a slow test is often slow code every caller pays for.
+  Work that provably contributes nothing, such as noise evaluated for a shape too far away to reach the point, is skipped exactly, with no change to the result.
+- **Measure a test in core-seconds**, its wall time alone times the cores `dev.py test` reports for it, not in its wall time inside the suite, which contention inflates.
+- **Raising the timeout is the last resort**, since it only makes the next overloaded run fail later.
+
 ## Thorough runs: `nx::is_thorough()`
 
 Some tests get better the longer they run — a fuzz search over more seeds, a sweep over bigger inputs, a statistical check at a tighter margin.

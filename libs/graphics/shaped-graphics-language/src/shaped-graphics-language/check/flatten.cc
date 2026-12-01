@@ -287,6 +287,25 @@ auto sgl::check::impl::flattener::add_local(local_kind kind, cc::string_view des
     return local_id(entry.locals.size() - 1);
 }
 
+auto sgl::check::impl::flattener::add_described_local(cc::string_view written, type_id type, local_id names_local)
+    -> local_id
+{
+    entry.locals.push_back(
+        {.kind = local_kind::let, .source_name = cc::string(written), .names_local = names_local, .type = concrete(type)});
+    return local_id(entry.locals.size() - 1);
+}
+
+auto sgl::check::impl::flattener::bound_as_written(target where, cc::string_view written, type_id type, flat_expr_id value)
+    -> bound_name
+{
+    if (auto const* const ref = entry.at(value).node.try_as<flat_local_ref>())
+    {
+        // its reads name it too, which states it where the local is a variable whose value it cannot follow
+        return {.where = where, .local = ref->local, .described = add_described_local(written, type, ref->local)};
+    }
+    return {.where = where, .literal = value, .described = add_described_local(written, type)};
+}
+
 auto sgl::check::impl::flattener::add_label(cc::string_view desired) -> label_id
 {
     entry.labels.push_back({.name = label_names.mint(desired)});

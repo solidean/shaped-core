@@ -1688,9 +1688,9 @@ struct writer
     }
 
     /// EVAL-101: `for i in first ..= last` as a do-while, its test on the back edge, where a `continue` reaches it.
-    /// The test reads the value before its step, so a range ending at the largest int never compares one past it.
-    /// HLSL and MSL step a signed int, which DXC and clang mark as never wrapping: the step past the largest int is only
-    /// taken where the loop leaves, and nothing reads what it gives.
+    /// HLSL and MSL test the value, then step it only where it was not `last`, so no step passes `last`: DXC and clang
+    /// mark a signed step as never wrapping, which then holds for every range, one ending at the largest int among them.
+    /// WGSL steps first, as `break if` must end the continuing block, and its i32 wraps by definition.
     void inclusive_for(flat_for const& f)
     {
         auto const index = cc::string_view(p.locals[index_of(f.index)]);
@@ -1703,7 +1703,7 @@ struct writer
             hint_rolled(f.label);
             open("do");
             body(f.body);
-            close(cc::format(" while ({}++ != {});", index, last));
+            close(cc::format(" while ({} != {} && (++{}, true));", index, last, index));
         }
         else
         {
@@ -1775,9 +1775,16 @@ struct writer
         auto const& flags = p.local_flags[index_of(id)];
         // EMIT-184: forcing micromaps to 2 states is a name of Shader Model 6.9 alone, and the template only a hint
         auto const sees_micromaps = p.states_micromaps && d.flags_query_for_micromaps(flags);
+        // EMIT-295: WORKAROUND for an NVIDIA D3D12 driver defect, up to driver 610.88: dx12 leaves the skip of
+        // boxes (512) to the trace's flags, which state it already, since a raygen that traces after a candidate loop
+        // of a query with it in its template loses a value the loop carries out
+        // (docs/bugs-external/nvidia-d3d12-ray-query-loop-value-lost); restore it once a fixed driver is out
+        auto const templated = !flags.has_value()                 ? 0u
+                             : p.which == emit::target::hlsl_dx12 ? flags.value() & ~512u
+                                                                  : flags.value();
         auto type = declares_only && d.language() == builtins::language::hlsl && type_record != nullptr
                          && type_record->hlsl_flagged != nullptr && flags.has_value()
-                      ? type_record->hlsl_flagged(sees_micromaps ? flags.value() : flags.value() & ~1024u)
+                      ? type_record->hlsl_flagged(sees_micromaps ? templated : templated & ~1024u)
                       : cc::string(type_text(p, d, local.type));
         // EMIT-184: a query of an entry point that states opacity micromaps sees them, which HLSL asks of each query
         if (declares_only && type_record != nullptr && type_record->hlsl_flagged != nullptr

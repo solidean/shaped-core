@@ -270,8 +270,18 @@ void writer::describe(u32 index)
         // a table global holds a constant, which no variable of the function names
         if (!is_local(held))
             return;
+        // a split local's piece declares the part of the variable it holds, indexed down to it as a value is
+        auto indexes = cc::vector<u32>();
+        if (!debug_indexes(v.type, operands[2], _p.at(_p.locals[index_of(held)].type).element, indexes))
+            return;
         debug_line_before(index);
-        debug_instruction(_code, _debug_code_patches, debug::declare, {described.handle, id_of(held), _debug_expression});
+        auto words = cc::vector<u32>();
+        words.push_back(described.handle);
+        words.push_back(id_of(held));
+        words.push_back(_debug_expression);
+        for (auto const k : indexes)
+            words.push_back(debug_literal(k));
+        debug_instruction(_code, _debug_code_patches, debug_handle(), debug::declare, words);
         return;
     }
     if (is_global(held) || is_local(held))
@@ -322,9 +332,34 @@ u32 writer::leaves_of(type_ref t) const
     }
 }
 
+bool writer::is_same_shape(type_ref a, type_ref b) const
+{
+    if (a == b)
+        return true;
+    if (!is_valid(a) || !is_valid(b))
+        return false;
+    auto const& x = _p.at(a);
+    auto const& y = _p.at(b);
+    if (x.kind != y.kind || x.count != y.count || x.width != y.width || x.is_signed != y.is_signed
+        || x.member_count != y.member_count)
+        return false;
+    if (x.kind == type_kind::structure)
+    {
+        if (_p.name_at(x.name_first, x.name_size) != _p.name_at(y.name_first, y.name_size))
+            return false;
+        for (auto m = u32(0); m < x.member_count; ++m)
+            if (!is_same_shape(_p.members[x.first_member + m].type, _p.members[y.first_member + m].type))
+                return false;
+        return true;
+    }
+    auto const has_element = x.kind == type_kind::vector || x.kind == type_kind::matrix || x.kind == type_kind::array;
+    return !has_element || is_same_shape(x.element, y.element);
+}
+
 bool writer::debug_indexes(type_ref t, u32 leaf, type_ref part, cc::vector<u32>& indexes) const
 {
-    if (t == part && leaf == 0)
+    // a debug variable's type may be one made for it alone, of the shape of the program's (EMIT-267)
+    if (leaf == 0 && is_same_shape(t, part))
         return true;
     auto const& info = _p.at(t);
     switch (info.kind)
