@@ -513,8 +513,13 @@ TEST("slib - SGL's DXIL at full states undefined a lane the DXIL module's cleanu
     {
         cc::string_view name;
         cc::string_view source;
-        /// The bits of `p` each `llvm.dbg.value` of a `float undef` states.
+        /// The bits each `llvm.dbg.value` of an `undef` of `scalar` states, `size` bits each, of a piece of `p` or `q`.
         cc::vector<int> undefined;
+        cc::string_view scalar = "float";
+        int size = 32;
+        /// What the program computes `computed` times: the lanes left of it once the module removed the others.
+        cc::string_view computes = "fmul";
+        isize computed = 1;
     };
     // SGL's passes keep the product whole, since a lane of it is read; the DXIL module computes it lane by lane and
     // removes the lanes no one reads, `y` and `z`
@@ -534,6 +539,66 @@ TEST("slib - SGL's DXIL at full states undefined a lane the DXIL module's cleanu
          "    let p = float3(work.sink[0], work.sink[1], work.sink[2]) * work.sink[4]\n"
          "    work.sink[5] = p.x\n",
          {}},
+        // the removed lane's own type, by the bits of its piece
+        {"half",
+         "require shader_f16\n"
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = half3(work.sink[0] as half, work.sink[1] as half, work.sink[2] as half)\n"
+         "    work.sink[3] = (p.x + p.y + p.z) as float\n"
+         "    p = p * (work.sink[4] as half)\n"
+         "    work.sink[5] = p.x as float\n",
+         {16, 32},
+         "half",
+         16},
+        {"double",
+         "require shader_f64\n"
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = double3(work.sink[0] as double, work.sink[1] as double, work.sink[2] as double)\n"
+         "    work.sink[3] = (p.x + p.y + p.z) as float\n"
+         "    p = p * (work.sink[4] as double)\n"
+         "    work.sink[5] = p.x as float\n",
+         {64, 128},
+         "double",
+         64},
+        {"long",
+         "require shader_int64\n"
+         "binding work:\n    sink: mut buffer[int]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = long3(work.sink[0] as long, work.sink[1] as long, work.sink[2] as long)\n"
+         "    work.sink[3] = (p.x + p.y + p.z) as int\n"
+         "    p = p * (work.sink[4] as long)\n"
+         "    work.sink[5] = p.x as int\n",
+         {64, 128},
+         "i64",
+         64,
+         "mul nsw i64",
+         1},
+        // a bool is an `i1` in the program and a word in the variable, as HLSL stores one
+        {"bool",
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let v = float3(work.sink[0], work.sink[1], work.sink[2])\n"
+         "    let mut p = v > float3(1.0)\n"
+         "    if p.x and p.y and p.z:\n        work.sink[3] = 1.0\n"
+         "    p = v > float3(work.sink[4])\n"
+         "    if p.x:\n        work.sink[5] = 1.0\n",
+         {32, 64},
+         "i1",
+         32,
+         "fcmp",
+         4},
+        // a lane dead only since the lane that read it is: the module's sweep finds both, `q`'s product and `p`'s sum
+        {"chain",
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut q = float3(work.sink[0], work.sink[1], work.sink[2])\n"
+         "    work.sink[3] = q.x + q.y + q.z\n"
+         "    q = q * work.sink[4]\n"
+         "    let p = q + float3(work.sink[6])\n"
+         "    work.sink[5] = p.x\n",
+         {32, 64}},
     };
     for (auto const& c : cases)
     {
@@ -559,23 +624,28 @@ TEST("slib - SGL's DXIL at full states undefined a lane the DXIL module's cleanu
         REQUIRE(without.has_value());
         CHECK(program.value() == without.value()).dump("case", c.name);
         // the product is computed for `x` alone, so the module did remove the other lanes
-        auto multiplies = isize(0);
-        for (auto at = program.value().find(cc::string_view("fmul")); at >= 0;
-             at = program.value().find(cc::string_view("fmul"), at + 1))
-            ++multiplies;
-        CHECK(multiplies == 1).dump("case", c.name).dump("program", program.value());
+        auto computed = isize(0);
+        for (auto at = program.value().find(c.computes); at >= 0; at = program.value().find(c.computes, at + 1))
+            ++computed;
+        CHECK(computed == c.computed).dump("case", c.name).dump("program", program.value());
 
         auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
         REQUIRE(debug.has_value());
         auto const& t = debug.value();
-        constexpr auto undefined_value = cc::string_view("@llvm.dbg.value(metadata float undef, ");
+        auto const undefined_value = cc::format("@llvm.dbg.value(metadata {} undef, ", c.scalar);
         auto undefined = isize(0);
         for (auto at = t.find(undefined_value); at >= 0; at = t.find(undefined_value, at + 1))
             ++undefined;
+        // and no other `undef` is stated
+        constexpr auto any_value = cc::string_view(" undef, i64 0, metadata ");
+        auto any_undefined = isize(0);
+        for (auto at = t.find(any_value); at >= 0; at = t.find(any_value, at + 1))
+            ++any_undefined;
         CHECK(undefined == c.undefined.size()).dump("case", c.name).dump("debug", t);
+        CHECK(any_undefined == c.undefined.size()).dump("case", c.name).dump("debug", t);
         for (auto const bits : c.undefined)
         {
-            auto const expression = cc::format("var:\"p\" !DIExpression(DW_OP_bit_piece, {}, 32)", bits);
+            auto const expression = cc::format("!DIExpression(DW_OP_bit_piece, {}, {})", bits, c.size);
             auto found = false;
             for (auto at = t.find(undefined_value); at >= 0 && !found; at = t.find(undefined_value, at + 1))
             {

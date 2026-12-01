@@ -474,7 +474,7 @@ cc::vector<ll_type> module_builder::remove_unused(cc::span<bool const> undefines
                       || (u32(v) < _results.size() && is_live[_results[u32(v)]]);
             auto const key = _args[inst.first + 1];
             if (is_live[i] || inst.code != inst_code::debug_value || key >= u32(undefines.size())
-                || !undefines[isize(key)])
+                || !undefines[isize(key)] || u32(v) >= _results.size())
                 continue;
             auto const type = _instructions[_results[u32(v)]].type;
             if (!is_scalar(type))
