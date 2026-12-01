@@ -421,7 +421,10 @@ private:
         // A read then never races an in-flight upload to the same buffer.
         // The acyclicity guard above keeps these hoisted waits from ever preceding a read whose completion the upload transitively depends on.
         for (auto const& w : _open_upload_waits)
+        {
+            sg::impl::before_forward_wait(w.group->forward_waits, w.value);
             _sys._copy_queue->Wait(w.group->fence.Get(), w.value);
+        }
 
         ID3D12CommandList* lists[] = {_list.Get()};
         _sys._copy_queue->ExecuteCommandLists(1, lists);
@@ -441,6 +444,7 @@ private:
             HRESULT const hcf = _sys._copy_queue->Signal(f.group->fence.Get(), f.value);
             CC_ASSERT(SUCCEEDED(hcf), "ID3D12CommandQueue::Signal (download completion) failed");
             f.group->last_signaled = f.value;
+            sg::impl::note_signal_submitted(f.group->forward_waits, f.value);
         }
 
         _inflight.push_back(inflight_window{_current_window, cc::move(_open_mem_jobs)});
