@@ -242,8 +242,8 @@ void sgl::builtins::register_types(registry& r)
         .leaf_count = 1,
     });
 
-    r.add(scalar_of(k_int_family, "/// 32 bits, signed; a sum, difference or product past its range has no value "
-                                  "(EVAL-150)."));
+    r.add(scalar_of(k_int_family, "/// 32 bits, signed; a sum, difference, product, negation, abs or left "
+                                  "shift past its range has no value (EVAL-150)."));
     add_vectors(r, k_int_family, vectors);
     r.add(scalar_of(k_uint_family, "/// 32 bits, unsigned; its arithmetic wraps."));
     add_vectors(r, k_uint_family, vectors);
@@ -258,16 +258,16 @@ void sgl::builtins::register_types(registry& r)
                   "// crosses a stage edge (CHK-383)");
     r.add(scalar_of(k_half_family, "/// A 16-bit float; every operation rounds to it, to nearest and ties to even."));
     add_vectors(r, k_half_family, vectors);
-    r.add(scalar_of(k_short_family, "/// 16 bits, signed; a sum, difference or product past its range has no value "
-                                    "(EVAL-150)."));
+    r.add(scalar_of(k_short_family, "/// 16 bits, signed; a sum, difference, product, negation, abs or left "
+                                    "shift past its range has no value (EVAL-150)."));
     add_vectors(r, k_short_family, vectors);
     r.add(scalar_of(k_ushort_family, "/// 16 bits, unsigned; its arithmetic wraps."));
     add_vectors(r, k_ushort_family, vectors);
 
     r.add_comment("// the 64-bit families (CHK-450), each needing a feature of the device (CHK-451); no value of one\n"
                   "// crosses a stage edge (CHK-383)");
-    r.add(scalar_of(k_long_family, "/// 64 bits, signed; a sum, difference or product past its range has no value "
-                                   "(EVAL-150)."));
+    r.add(scalar_of(k_long_family, "/// 64 bits, signed; a sum, difference, product, negation, abs or left "
+                                   "shift past its range has no value (EVAL-150)."));
     add_vectors(r, k_long_family, vectors);
     r.add(scalar_of(k_ulong_family, "/// 64 bits, unsigned; its arithmetic wraps."));
     add_vectors(r, k_ulong_family, vectors);

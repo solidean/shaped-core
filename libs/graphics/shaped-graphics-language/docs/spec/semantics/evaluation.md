@@ -17,7 +17,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-4** Two trees **behave the same** when every input gives them the same result and the same trace.
 * **EVAL-5** An implementation may produce anything that behaves the same as the structured form: this is the **as-if rule** ([why](why/evaluation.md#eval-5)).
 * **EVAL-6** A `float` is a 32-bit IEEE number, an `int` is 32 bits, signed, and a `bool` is true or false.
-  An `int`'s sum, difference and product overflow as EVAL-150 says, and a `uint`, 32 bits unsigned, wraps.
+  An `int`'s sum, difference, product, negation, `abs` and left shift overflow as EVAL-150 says, and a `uint`, 32 bits unsigned, wraps.
   That is a float's exact meaning, which the interpreter computes; on a GPU an entry point's `@float` level licenses a target to depart from it (CHK-435).
   At `.fast` a target may assume no NaN or infinity arises, ignore the sign of zero, reassociate, contract into a fused multiply-add, divide through a reciprocal and flush denormals.
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
@@ -25,7 +25,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   At every level a builtin is as precise as its target states.
 * **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
   An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
-  A `short` sum, difference or product outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
+  A `short` sum, difference, product, negation, `abs` or left shift outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
   So `+`, `-`, `*`, `/` and `sqrt` of halves are exactly binary16's own, and a builtin of several steps, such as `mix` or `dot`, rounds once where a GPU may round each step.
   At `.fast` and `.specials`, the levels that may contract, a GPU may skip a half's rounding and carry a float's precision instead, an operation's and a conversion's alike.
   Apple's compiler does under Metal's fast math, and Mesa and NVIDIA's vulkan driver take `(x as half) as float` for `x`.
@@ -56,7 +56,8 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   A float `%` is `a - b * trunc(a / b)`, with the sign of `a` the same way.
 * **EVAL-86** `&`, `|`, `^` and `~` work on the 32 bits of an `int` or a `uint`, componentwise over their vectors.
   A shift uses the low five bits of its count, `x << 33` of a count computed as 33 is `x << 1`, and `>>` is arithmetic for an `int` and logical for a `uint`.
-  `<<` of an `int` shifts its 32 bits whatever its sign, and keeps the low 32, as for a `uint`.
+  `<<` of a `uint` keeps the low 32 bits of the shifted value, and `<<` of an `int` is `x` times 2 to the count, which has no value where an `int` does not hold it (EVAL-150).
+  So `-1 << 1` is `-2`, and `1 << 31` of an `int` computed at run time has no value: bits are moved into the sign bit on a `uint`, converted where an `int` is wanted (CHK-197).
 * **EVAL-87** A maths builtin has no value where a target leaves its result indeterminate, and a run that reaches one is EVAL-85's `program-error`.
   That is `pow` of a negative base or of zero to a power that is not positive, `asin` and `acos` outside -1 to 1, and `smoothstep` whose low edge is not below its high one.
   It is also `atan2` of a zero `y` and a zero `x`, which HLSL gives as pi / 2 and SPIR-V leaves undefined.
@@ -84,12 +85,13 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-89** A `discard` ends the run with no result, as the status `discarded`: nothing after it runs, and nothing it would have printed or stored after it happens.
 * **EVAL-84** An integer `/` or `%` by zero, and the most negative `int` divided by `-1`, have no value: a run that reaches one has no behaviour past it ([why](why/evaluation.md#eval-84)).
 * **EVAL-150** A signed integer overflow has no value, as EVAL-84's operations have none ([why](why/evaluation.md#eval-150)).
-  That is a sum, a difference or a product of two `int`s, `short`s or `long`s whose exact value its type does not hold.
+  That is a sum, a difference, a product, a negation, an `abs` or a left shift of an `int`, a `short` or a `long` whose exact value its type does not hold, componentwise over their vectors.
+  A left shift's exact value is `x` times 2 to the count, the count being the low bits EVAL-86 and EVAL-104 use.
+  So `-x` and `abs(x)` of the most negative value have none, and neither has `x << 31` of an `int` `x` other than 0 and -1.
   So a target may compile it on the assumption that none arises, as C and HLSL do: `x + 1 > x` may be true for every `x`.
   A `uint`, a `ushort` and a `ulong` wrap, and code that means to wrap computes in one and converts, whose bits stay (CHK-197): `((a as uint) + (b as uint)) as int`.
   No check finds one yet ([feat-sgl-signed-overflow-checks](../../issues/feat-sgl-signed-overflow-checks.md)).
   The interpreter runs it as the wrapped value rather than as EVAL-85's `program-error`, and no robustness profile guards it.
-  `-x` and `abs(x)` of the most negative value give it back, as before, and a left shift keeps its rule (EVAL-86).
 * **EVAL-7** A struct value is one value per field, in field order.
 * **EVAL-64** An enum value is the `int` value of one of its type's cases, and `==` and `!=` over two of them compare those `int`s.
   `bool` is the exception: it is a `@builtin` enum (CHK-218), and its value is `false` or `true`, compared by the prelude's `==`.

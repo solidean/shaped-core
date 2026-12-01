@@ -95,6 +95,12 @@ The checks that would find an overflow, in the interpreter, in constant folding 
 So they wait ([feat-sgl-signed-overflow-checks](../../../issues/feat-sgl-signed-overflow-checks.md)).
 Until then a test that overflows sees the wrapped value, and the hole is accepted.
 
+A negation, an `abs` and a left shift are covered alike (Julius, 2026-12-01), since a target's compiler treats them as it treats a sum.
+`-x` is `0 - x`, a signed subtraction to DXC and SPIR-V's `OpSNegate`, and `abs` is built from one; `x << n` is a multiplication by 2^n, which LLVM marks `nsw` as it marks a product.
+Leaving them defined would have kept a wrap on these three that no target's text promises, and a rule that differs between `x * 2` and `x << 1`.
+Bit manipulation moves bits on a `uint`, whose shifts keep the low bits, and converts where it wants an `int`.
+The rule covers every signed family, `short` and `long` as `int`, so that a program means the same at every width.
+
 ## EVAL-88
 
 No two libraries agree on the last bit of `sin`, and no GPU promises to match any of them, so exactness here would be a promise nothing keeps.
