@@ -144,7 +144,8 @@ A program whose range can be empty says so where it means it, with an `if` aroun
 A walk was a `for` of `k` over `0 ..< count` with `count = last - first` in `int`, and `(count + step - 1) / step` after a `by`.
 Bounds more than the largest int apart overflowed both, so `(-2000000000 ..< 2000000000).by(1)` ran no value, and `(2000000000 ..< -2000000000).by(3)` ran 98,322,432 values where its range holds none.
 The difference of two ints is exact in `uint` once the range is known to hold a value.
-A `..=` range holds one (EVAL-101), so its walk counts by the index of its last value untested, as the range's own do-while, and needs no `span + 1`, which for the whole int range does not fit a `uint`.
+A `..=` range holds one (EVAL-101), so its walk counts by the index of its last value untested, as the range's own do-while.
+It needs no `span + 1`, which for the whole int range does not fit a `uint`.
 A `..<` range is tested on its signed bounds first and counted from there, `span / step + 1` being the count.
 A `..<` walk of step 1 needs no count at all: its range's own `for` runs `k`, and in reverse its variable is `first + end - 1 - k`.
 `k` counts in `uint` where its last value may pass the largest int, since stepping an `int` past it overflows (EVAL-150).

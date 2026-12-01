@@ -533,8 +533,7 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
     {
         if (auto const bits = constant_bits(value); bits.has_value())
             return ulit(bits.value());
-        return entry.at(value).type == uint_type ? again(value, where)
-                                                 : converted(again(value, where), uint_type, where);
+        return entry.at(value).type == uint_type ? again(value, where) : converted(again(value, where), uint_type, where);
     };
     // `base + Σ index * factor + offset`, a value of the range, where each index is an int from 0 to `most` and every
     // factor and the offset a multiple of the walk's step, so of one sign: the sums from `base` to the value run one way
@@ -1311,8 +1310,9 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
     if (magnitude == 1 && (reversals % 2 == 0 || (!bound.has_value() && !count_of_unroll.has_value())))
     {
         if (reversals % 2 == 1)
-            pending_walk = walk_mapping{.start = held(uop("-", uop("+", as_uint(first), as_uint(last)), ulit(1)), "start"),
-                                        .step = -1};
+            pending_walk
+                = walk_mapping{.start = held(uop("-", uop("+", as_uint(first), as_uint(last)), ulit(1)), "start"),
+                               .step = -1};
         if (count_of_unroll.has_value())
             return flatten_partial_for(from, id, loop, first, last, false, count_of_unroll.value(),
                                        [&] { flatten_looped_for(from, id, loop, first, last); });
@@ -1370,8 +1370,8 @@ void sgl::check::impl::flattener::flatten_walked_for(origin from,
         flatten_partial_for(from, id, loop, literal(0), index_of_last, true, count_of_unroll.value(), as_loop, true);
         auto const runs = add_list(block);
         block = cc::move(outer);
-        add_stmt(from, flat_if{.condition = compared("<", again(first, where), again(last, where), where),
-                               .then_body = runs});
+        add_stmt(from,
+                 flat_if{.condition = compared("<", again(first, where), again(last, where), where), .then_body = runs});
         return;
     }
 
@@ -1493,8 +1493,8 @@ void sgl::check::impl::flattener::flatten_inclusive_walk(origin from,
         if (!ast::is_valid(s))
         {
             // the last value first: `start + span * step`, of the step's bits
-            start = held(op("+", again(start, where), op("*", again(span, where), literal(i32(u32(u64(step)))))),
-                         "start");
+            start = held(op("+", again(start, where), op("*", again(span, where), literal(i32(u32(u64(step)))))), "star"
+                                                                                                                  "t");
             step = -step;
             continue;
         }

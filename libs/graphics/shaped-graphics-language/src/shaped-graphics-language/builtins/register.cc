@@ -211,7 +211,7 @@ enum class arithmetic : u8
 cc::optional<i64> exact_long(arithmetic op, i64 a, i64 b)
 {
     auto result = i64();
-    auto const overflows = op == arithmetic::sum          ? __builtin_add_overflow(a, b, &result)
+    auto const overflows = op == arithmetic::sum        ? __builtin_add_overflow(a, b, &result)
                          : op == arithmetic::difference ? __builtin_sub_overflow(a, b, &result)
                                                         : __builtin_mul_overflow(a, b, &result);
     if (overflows)

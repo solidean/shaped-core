@@ -494,23 +494,22 @@ void sgl::builtins::register_vector_math(registry& r)
         {
             spread_infix("+", "add", type, element, left,
                          left ? spread_evaluate<add_bits, true> : spread_evaluate<add_bits, false>, infix("+"));
-            constant_rule(type, left ? spread_check<sum_unrepresentable, true> : spread_check<sum_unrepresentable, false>,
-                          left ? spread_check<short_sum_unrepresentable, true>
-                               : spread_check<short_sum_unrepresentable, false>);
+            constant_rule(
+                type, left ? spread_check<sum_unrepresentable, true> : spread_check<sum_unrepresentable, false>,
+                left ? spread_check<short_sum_unrepresentable, true> : spread_check<short_sum_unrepresentable, false>);
             spread_infix("-", "subtract", type, element, left,
                          left ? spread_evaluate<subtract_bits, true> : spread_evaluate<subtract_bits, false>, infix("-"));
-            constant_rule(type,
-                          left ? spread_check<difference_unrepresentable, true>
-                               : spread_check<difference_unrepresentable, false>,
-                          left ? spread_check<short_difference_unrepresentable, true>
-                               : spread_check<short_difference_unrepresentable, false>);
+            constant_rule(
+                type,
+                left ? spread_check<difference_unrepresentable, true> : spread_check<difference_unrepresentable, false>,
+                left ? spread_check<short_difference_unrepresentable, true>
+                     : spread_check<short_difference_unrepresentable, false>);
             spread_infix("*", "multiply", type, element, left,
                          left ? spread_evaluate<multiply_bits, true> : spread_evaluate<multiply_bits, false>, infix("*"));
-            constant_rule(type,
-                          left ? spread_check<product_unrepresentable, true>
-                               : spread_check<product_unrepresentable, false>,
-                          left ? spread_check<short_product_unrepresentable, true>
-                               : spread_check<short_product_unrepresentable, false>);
+            constant_rule(
+                type, left ? spread_check<product_unrepresentable, true> : spread_check<product_unrepresentable, false>,
+                left ? spread_check<short_product_unrepresentable, true>
+                     : spread_check<short_product_unrepresentable, false>);
             spread_infix("/", "divide", type, element, left,
                          left ? spread_evaluate<divide_integers, true> : spread_evaluate<divide_integers, false>,
                          infix("/"));
