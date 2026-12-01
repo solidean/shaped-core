@@ -90,6 +90,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   So `-x` and `abs(x)` of the most negative value have none, and neither has `x << 31` of an `int` `x` other than 0 and -1.
   So a target may compile it on the assumption that none arises, as C and HLSL do: `x + 1 > x` may be true for every `x`.
   A `uint`, a `ushort` and a `ulong` wrap, and code that means to wrap computes in one and converts, whose bits stay (CHK-197): `((a as uint) + (b as uint)) as int`.
+  An atomic's add and subtract wrap for every integer type (EVAL-93).
   No check finds one yet ([feat-sgl-signed-overflow-checks](../../issues/feat-sgl-signed-overflow-checks.md)).
   The interpreter runs it as the wrapped value rather than as EVAL-85's `program-error`, and no robustness profile guards it.
 * **EVAL-7** A struct value is one value per field, in field order.
@@ -312,6 +313,7 @@ fun graded(a: float) -> float:
 * **EVAL-93** An atomic's update names its place first, then evaluates its other arguments, then reads, updates and writes the atomic in one step, giving the value it read.
   The lanes of a run run one after another, so no other update ever falls between (EVAL-142).
   A strong compare-exchange stores `desired` exactly where the value it read is `expected`.
+  An atomic's add and subtract of an `int`, a `short` or a `long` wrap, as a `uint`'s do and as every target's atomics do, an exception to EVAL-150 ([why](why/evaluation.md#eval-93)).
 * **EVAL-100** A weak compare-exchange that reads `expected` fails spuriously every other time, the first time first: it stores nothing, and gives `exchanged` false.
   Each call of the source counts on its own, wherever it was inlined, and one that reads anything else fails as a strong one does ([why](why/evaluation.md#eval-100)).
   `run_limits::fails_weak_exchanges` false makes every one strong, for a driver that wants none.

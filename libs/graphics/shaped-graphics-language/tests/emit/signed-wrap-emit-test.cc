@@ -72,6 +72,25 @@ constexpr cc::string_view k_internal = "binding io:\n"
                                        "    io.ints[0] = a * (-2147483647 - 1)\n"
                                        "    io.ints[1] = a * 8\n";
 
+/// Atomic sums and differences of an int, which wrap (EVAL-93), plainly and on a nonuniform element of a binding array,
+/// whose stand-in a device with `nonuniform_atomic_workaround` compiles to (EMIT-266).
+constexpr cc::string_view k_atomics = "require binding_arrays\n"
+                                      "\n"
+                                      "binding io:\n"
+                                      "    counters: mut buffer[atomic[int]]\n"
+                                      "    regions: mut buffer[atomic[int]][2]\n"
+                                      "    picks: buffer[int]\n"
+                                      "    ints: mut buffer[int]\n"
+                                      "\n"
+                                      "@compute(64) fun plain(@thread_id id: int3){io}:\n"
+                                      "    io.ints[0] = io.counters[0].add(5)\n"
+                                      "    io.ints[1] = io.counters[1].subtract(7)\n"
+                                      "\n"
+                                      "@compute(64) fun stand_in(@thread_id id: int3){io}:\n"
+                                      "    let i = io.picks[id.x]\n"
+                                      "    io.ints[0] = io.regions[nonuniform i][0].add(5)\n"
+                                      "    io.ints[1] = io.regions[nonuniform i][1].subtract(7)\n";
+
 /// A sum the program guards by a branch, which the native routes may run ahead of it as a select of two values.
 constexpr cc::string_view k_guarded = "binding io:\n"
                                       "    ints: mut buffer[int]\n"
@@ -325,4 +344,45 @@ TEST("sgl emit - the DXIL route's program marks a signed operation nsw, but a sh
     CHECK(occurrences(unsigned_program, ": u32 = imul %") == 1).dump("program", unsigned_program);
     CHECK(occurrences(unsigned_program, ": u32 = shift_left %") == 1).dump("program", unsigned_program);
     CHECK(occurrences(unsigned_program, ": u32 = iadd nsw") == 0).dump("program", unsigned_program);
+}
+
+TEST("sgl emit - an atomic add or subtract of an int, and its stand-in, carry no NoSignedWrap and no nsw (EVAL-93, "
+     "EMIT-299)")
+{
+    for (auto const workaround : {false, true})
+    {
+        auto device = sgl::check::feature_set();
+        device.set(sgl::check::feature::binding_arrays);
+        if (workaround)
+            device.set(sgl::check::feature::nonuniform_atomic_workaround);
+        for (auto const entry : {cc::string_view("plain"), cc::string_view("stand_in")})
+        {
+            for (auto const t : {target::hlsl_vulkan, target::hlsl_dx12})
+            {
+                auto const e = sgl::compile_to_text({.source = k_atomics,
+                                                     .entry_point = entry,
+                                                     .target = t,
+                                                     .device_features = device,
+                                                     .native = sgl::emit::native_route::require});
+                REQUIRE(e.has_value()).dump("entry", entry).dump("error", e.has_error() ? e.error() : cc::string());
+                if (t == target::hlsl_vulkan)
+                {
+                    // no decoration names an atomic, nor anything the stand-in computes
+                    auto decorations = isize(0);
+                    auto const words = cc::span<u32 const>(e.value().spirv);
+                    for (auto at = isize(5); at < words.size(); at += isize(words[at] >> 16))
+                        decorations
+                            += (words[at] & 0xffffu) == k_op_decorate && words[at + 2] == k_decoration_no_signed_wrap
+                                 ? 1
+                                 : 0;
+                    CHECK(decorations == 0).dump("entry", entry).dump("workaround", workaround);
+                }
+                else
+                    CHECK(occurrences(e.value().text, " nsw") == 0)
+                        .dump("entry", entry)
+                        .dump("workaround", workaround)
+                        .dump("program", e.value().text);
+            }
+        }
+    }
 }

@@ -101,6 +101,13 @@ Leaving them defined would have kept a wrap on these three that no target's text
 Bit manipulation moves bits on a `uint`, whose shifts keep the low bits, and converts where it wants an `int`.
 The rule covers every signed family, `short` and `long` as `int`, so that a program means the same at every width.
 
+## EVAL-93
+
+A signed atomic's add and subtract wrap (Julius, 2026-12-01), though a signed sum otherwise has no value past its type (EVAL-150).
+Every target's atomic wraps: HLSL's `InterlockedAdd`, SPIR-V's `OpAtomicIAdd`, Metal's and WGSL's atomics alike, and no backend can mark one as never overflowing.
+A counter that runs past the largest int is a common and harmless pattern, and a rule nothing enforces would only make it undefined on paper.
+The prelude's stand-ins for an atomic on a nonuniform element (EMIT-266) compute the sum in `uint`, so they wrap as the atomic they stand in for.
+
 ## EVAL-88
 
 No two libraries agree on the last bit of `sin`, and no GPU promises to match any of them, so exactness here would be a promise nothing keeps.

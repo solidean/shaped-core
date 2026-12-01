@@ -528,6 +528,7 @@ if(SC_BUILD_TESTS)
         tests/interpret/autodiff-texture-test.cc
         tests/interpret/bounds-test.cc
         tests/interpret/check-run-test.cc
+        tests/interpret/atomic-wrap-test.cc
         tests/interpret/driver-bindings-test.cc
         tests/interpret/driver-test-support.hh
         tests/interpret/emulated-scenes.hh
