@@ -4,6 +4,8 @@ refs:
   - test: sg vulkan - a device create waits for a stream a submitted list is waiting on
   - file: docs/bugs-external/amd-vulkan-instance-create-hangs-beside-pending-wait/readme.md
   - file: libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-12-01T10:24Z
 ---
 
 # AMD's vulkan driver hangs a second context's creation beside a pending stream wait; not reduced
