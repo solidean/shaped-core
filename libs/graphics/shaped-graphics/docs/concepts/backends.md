@@ -38,6 +38,12 @@ It is fetched on request, `uv run extern/agility/fetch-agility.py --accept-licen
   There the factory alone costs every later shader compile of the process its cache, vulkan's included.
   [The external entry](../../../../../docs/bugs-external/intel-agility-process-recompiles-acceleration-structure-kernels/readme.md) has the reproduction.
   `requested_d3d12_runtime()` says what was asked for, and `runs_agility_runtime()` what loaded.
+* **A context compiles Intel's BVH builder before its first real build.**
+  Intel's driver compiles it at the first acceleration-structure build a process records, about 18 s on the recording thread, cached per executable name.
+  So the first sign of a hardware trace starts a thread that records one throwaway BLAS and never runs it: a layout reaching a tlas, a ray-tracing pipeline, a build-input buffer.
+  The compile then overlaps the pipeline compiles that come with ray tracing, and the first real build waits only for what is left of it.
+  `dx12_config::builder_warmup` or `SC_DX12_AS_WARMUP=on|off` turns it on or off; the context joins the thread before it shuts down.
+  [The external entry](../../../../../docs/bugs-external/intel-d3d12-first-acceleration-structure-build-compiles-per-executable/readme.md) has the reproduction.
 * **No executable exports `D3D12SDKVersion`.**
   The backend loads D3D12Core.dll through `ID3D12SDKConfiguration1::CreateDeviceFactory`, so a static library chooses the runtime.
   It looks in a `D3D12` directory beside the executable first, which is how a shipped application would carry it, and in the fetched install otherwise.

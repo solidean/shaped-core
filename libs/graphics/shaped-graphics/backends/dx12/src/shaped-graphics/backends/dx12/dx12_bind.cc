@@ -58,6 +58,10 @@ cc::result<dx12_binding_group_layout_handle> dx12_context::create_dx12_binding_g
     sg::lifetime_scope scope)
 {
     require_persistent(scope);
+    // a layout that reaches a tlas is the earliest sign of a hardware trace
+    for (auto const& b : bindings)
+        if (b.type == sg::binding_type::acceleration_structure && !b.traced_in_software)
+            warm_up_builder();
     return dx12_binding_group_layout::create(bindings, static_samplers);
 }
 
@@ -116,6 +120,7 @@ cc::result<dx12_raytracing_pipeline_handle> dx12_context::create_dx12_raytracing
         record_pipeline_shader(raygen);
 
     require_persistent(scope);
+    warm_up_builder();
     return dx12_raytracing_pipeline::create(_device.Get(), cc::move(layout), desc,
                                             supports(sg::feature::opacity_micromap));
 }

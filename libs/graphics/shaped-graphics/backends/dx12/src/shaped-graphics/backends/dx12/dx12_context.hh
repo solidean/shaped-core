@@ -4,6 +4,7 @@
 #include <clean-core/error/optional.hh>
 #include <clean-core/function/unique_function.hh>
 #include <clean-core/thread/mutex.hh>
+#include <clean-core/thread/native_thread.hh>
 #include <clean-core/thread/thread_pump.hh>
 #include <shaped-graphics/backends/dx12/dx12_buffer.hh>
 #include <shaped-graphics/backends/dx12/dx12_command_allocator_pool.hh>
@@ -64,6 +65,25 @@ enum class sg::backend::dx12::dx12_adapter : sg::u8
 
     /// A hardware GPU where there is one, WARP where there is not.
     hardware_or_warp,
+};
+
+/// Whether a context's first use of ray tracing starts a thread that records, and never runs, one throwaway BLAS build.
+///
+/// Intel's driver compiles its BVH builder at the first build a process records, for about 18 s on that thread, and caches it per executable name.
+/// Recorded early and elsewhere, that compile overlaps the pipeline compiles that come with ray tracing, instead of freezing the thread of the first real build.
+/// It hides the cost, and does not remove it: the first real build waits for whatever is left of it.
+/// docs/bugs-external/intel-d3d12-first-acceleration-structure-build-compiles-per-executable is the measurement.
+///
+/// `SC_DX12_AS_WARMUP` (`on` or `off`) overrides `automatic` for a whole process.
+enum class sg::backend::dx12::dx12_builder_warmup : sg::u8
+{
+    /// On an Intel GPU with ray tracing, the one driver measured to need it.
+    automatic,
+
+    /// On any GPU with ray tracing.
+    always,
+
+    never,
 };
 
 /// Creation config for the dx12 context.
@@ -148,6 +168,10 @@ struct sg::backend::dx12::dx12_config
     /// Test-only in intent, like `withhold_binding_arrays`: it is how sv's pulled bound draws run natively.
     bool withhold_primitive_index = false;
 
+    /// Whether the first use of ray tracing compiles the driver's BVH builder on a thread of its own; see dx12_builder_warmup.
+    /// The context joins that thread before it shuts down, so a short process that asked for ray tracing waits for the compile there.
+    dx12_builder_warmup builder_warmup = dx12_builder_warmup::automatic;
+
     /// Capacity of the inline UPLOAD ring buffer, in bytes.
     /// Bounds the per-epoch inline upload volume.
     isize upload_ring_bytes = sg::context_upload_scope::default_inline_budget_bytes;
@@ -210,6 +234,8 @@ public:
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.
     ~dx12_context() override
     {
+        // before the lock: the warm-up holds it shared while it records
+        join_builder_warmup();
         hold_device_lifecycle_until_destroyed();
         shutdown();
     }
@@ -226,6 +252,9 @@ public:
     }
 
     [[nodiscard]] bool supports_raytracing() const { return _raytracing_tier >= D3D12_RAYTRACING_TIER_1_0; }
+
+    /// Whether this context has started its BVH builder's warm-up (dx12_builder_warmup); it never stops being true.
+    [[nodiscard]] bool builder_warmup_started() const { return _builder_warmup_started.load(); }
 
     /// Whether this device supports inline `RayQuery` (DXR tier >= 1.1).
     [[nodiscard]] bool supports_ray_query() const { return _raytracing_tier >= D3D12_RAYTRACING_TIER_1_1; }
@@ -851,6 +880,15 @@ public:
     // Parks a thread (or a pump) on the timelines above for the completion asyncs.
     // Created on the first arm, stopped in shutdown.
     std::unique_ptr<sg::impl::completion_waiter> _completion_waiter;
+
+    // The BVH builder's warm-up (dx12_builder_warmup), body in dx12_builder_warmup.cc.
+    // Started at most once, by whichever thread first asks for hardware ray tracing, and joined before shutdown.
+    bool _builder_warmup_wanted = false; // settled at creation, from the config, the environment and the vendor
+    std::atomic<bool> _builder_warmup_started = false;
+    cc::mutex<cc::native_thread> _builder_warmup;
+    void settle_builder_warmup(dx12_builder_warmup config);
+    void warm_up_builder();
+    void join_builder_warmup();
 
     sg::execution_model _execution = sg::execution_model::may_block;
 

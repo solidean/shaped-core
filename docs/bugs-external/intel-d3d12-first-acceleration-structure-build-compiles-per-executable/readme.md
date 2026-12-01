@@ -1,7 +1,7 @@
 # Intel: the first acceleration-structure build of each new executable name compiles for 18 s while it is recorded
 
-**Status:** open, reproduced standalone, not yet filed upstream, not worked around; measured on 2026-12-01.
-**Affects:** Intel Arc B580, driver 32.0.101.9150, Windows 11, the system D3D12 runtime.
+**Status:** open, reproduced standalone, not yet filed upstream, hidden by a warm-up thread in sg's dx12 backend; measured on 2026-12-01.
+**Affects:** Intel Arc B580, driver 32.0.101.9150, Windows 11, the system D3D12 runtime; vulkan too.
 **Found by:** another project's CI, where every ray-tracing test binary paid it once and ran past its timeout; confirmed here with `repro.cc`.
 
 ## What happens
@@ -17,7 +17,8 @@ The identical binary copied under a name the driver has not seen pays the full 1
 
 [intel-agility-process-recompiles-acceleration-structure-kernels](../intel-agility-process-recompiles-acceleration-structure-kernels/readme.md) is the same compile, with the cache off altogether.
 A process on the Agility runtime pays it on every run, not only under a new name.
-That entry also measured vulkan paying 29.8 s at a new executable's first build, so this cost is likely not dx12's alone; `repro.cc` checks dx12 only.
+Vulkan pays it the same way: that entry's `repro.exe --vulkan blas` under a new name spent 17.5 s in `vkCmdBuildAccelerationStructuresKHR`, and 0.015 s on its next run.
+`repro.cc` checks dx12 only.
 
 ## The trigger
 
@@ -74,16 +75,22 @@ REPRODUCED: the first acceleration-structure build compiles for seconds once per
 
 - **Every test binary that builds an acceleration structure** pays 18 s on its first run after a build under a new name or a driver update, on an Intel GPU.
   Every later run reads the cache.
-- **Applications**, `shaped-view` included, freeze for 18 s at their first ray-traced frame on first launch, because the thread that records the first build is the render thread.
+- **Applications**, `shaped-view` included, would freeze for 18 s at their first ray-traced frame on first launch, because the thread that records the first build is the render thread.
+  The warm-up below shortens that to whatever of the compile is left when the first build comes.
 - **CI** pays it on every run of a runner whose cache starts empty, if that runner has an Intel GPU.
 
 ## What we do about it
 
-Nothing yet.
-The mitigation that hides it is to record one throwaway build early, on a thread of its own.
-For example in sg's dx12 backend, once per device that supports ray tracing, gated to Intel's vendor id `0x8086` with an override.
-The list is recorded and closed, never executed, and the thread is joined before the device is destroyed.
-That overlaps the compile with other startup work such as pipeline compiles; it does not remove it.
+**sg's dx12 backend records one throwaway build early, on a thread of its own**, which hides the stall without removing it.
+[dx12_builder_warmup.cc](../../../libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_builder_warmup.cc) holds it.
+The first sign of a hardware trace starts it once per context: a binding layout reaching a tlas, a ray-tracing pipeline, or a buffer meant as a build input.
+It records a single-triangle BLAS on a list of its own, never executes it, and releases everything; the context joins it before it shuts down.
+`dx12_config::builder_warmup` decides, and `SC_DX12_AS_WARMUP=on|off` overrides its `automatic`, which is Intel's vendor id alone.
+
+The driver does not compile twice: a build recorded while the warm-up compiles waits for that compile to finish.
+Measured with `repro.cc` and a warm-up thread, under a new name: the warm-up's build took 17.0 s, and a build recorded 6 s after it started waited 11.0 s.
+
+The vulkan backend has no warm-up yet.
 
 ## Draft upstream report
 
