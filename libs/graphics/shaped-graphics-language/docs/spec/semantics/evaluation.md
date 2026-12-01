@@ -230,6 +230,7 @@ fun graded(a: float) -> float:
   For a `for` over bounds that are no constants, both are evaluated once into locals, and the variable is `first + k`.
   Its body leaves once `first + k` reaches `end`, or for `..=` once the last value was `last`, so no value past it is computed.
   A `continue` reaches the next `k`, and with it the test.
+  With `@unroll(n)` it is CHK-578's two loops, each a `for` over constant bounds whose body starts by leaving it once its trips are run.
   It is a `for` of a fresh `k` over `0 ..< count`, whose variable is `start + k * step`; the bounds are evaluated once, `first` before `last`.
 * **EVAL-57** A `loop:` that is a value is `block $loop_value { loop $loop { … } }`, and its `break value` is `leave $loop_value value`.
 * **EVAL-58** `a < b <= c` is `a < b and b <= c` with `b` evaluated once: each inner operand is bound to a local where it first stands, and read from it after that.

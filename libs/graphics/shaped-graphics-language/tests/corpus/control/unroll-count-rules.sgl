@@ -549,6 +549,45 @@ test:
         m |= 1u << (i as uint)
     m != 0u
 
+// the values that judge it are the ones the loop runs, those its walk and `@max_iterations` leave, not the range's:
+// `(0 ..< 40).by(8)` runs 5 values, no more than 8, so each copy's index is its literal and a shift by it is judged
+// copy by copy, and `@max_iterations(3)` over `30 ..< 100` runs 3, no more than 4
+fun walked_bits() -> uint:
+    let mut m = 0u
+    @unroll(8)
+    for i in (0 ..< 32).by(8):
+        const if i == 24:
+            m |= 2u
+        m |= 1u << (i as uint)
+    return m
+
+fun bounded_bits() -> uint:
+    let mut m = 0u
+    @unroll(4)
+    @max_iterations(2)
+    for i in 30 ..< 100:
+        m |= 1u << (i as uint)
+    return m
+
+test walked_bits() == 0x0101'0103u and bounded_bits() == 0xc000'0000u
+
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(8)
+    for i in (0 ..< 40).by(8):
+        m |= 1u << (i as uint)
+    m != 0u
+
+@expect(error = "shift-out-of-range")
+test:
+    let mut m = 0u
+    @unroll(4)
+    @max_iterations(3)
+    for i in 30 ..< 100:
+        m |= 1u << (i as uint)
+    m != 0u
+
 // `continue` "leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops": a continue
 // and a break at every position of a trip, by 2, 3 and 5
 fun skip_and_stop(n: int, a: int, b: int, limit: int) -> int:
@@ -794,3 +833,23 @@ test:
             for z in 0 ..< b:
                 total += x + y + z
     total > 0
+
+// the count may be an option, as CHK-389's bounds may: its value at each compile is the count (CHK-578)
+@option const unroll_by = 3
+
+fun option_counted(a: int, b: int) -> int:
+    let mut total = 0
+    @unroll(unroll_by)
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+fun option_plain(a: int, b: int) -> int:
+    let mut total = 0
+    for i in a ..< b:
+        total = total * 3 + i
+    return total
+
+// a test runs with the option at its default: whole trips, a remainder, one value and none
+test option_counted(0, 9) == option_plain(0, 9) and option_counted(-4, 6) == option_plain(-4, 6)
+test option_counted(5, 6) == option_plain(5, 6) and option_counted(6, 5) == 0

@@ -518,21 +518,61 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
         flat_expr_id const operands[] = {a, b};
         return builtin_call(where, c.find_operator(file(), spelling, types), operands);
     };
-    // `base + k * scale + offset`, the constant parts folded with int's wrapping, which keeps every value in the range
-    // exact (EVAL-6)
-    auto const value_at = [&](flat_expr_id base, local_id k, i64 scale, i64 offset)
+    auto const ulit = [&](i64 v) { return uint_literal(u32(u64(v)), where); };
+    // an int as a uint, its bits kept: a constant as the uint literal of its bits, since a negative one converts to none
+    auto const as_uint = [&](flat_expr_id value)
+    {
+        auto const constant = constant_int(value);
+        return constant.has_value() ? ulit(constant.value()) : converted(again(value, where), uint_type, where);
+    };
+    // `base + Σ index * factor + offset`, a value of the range, where each index is an int from 0 to `most` and every
+    // factor and the offset a multiple of the walk's step, so of one sign: the sums from `base` to the value run one way
+    // and each is an int, where no product passes an int either.
+    // Otherwise the sum is formed in uint, whose arithmetic wraps, and converted, its bits kept.
+    // No step of either overflows an int.
+    struct term
+    {
+        flat_expr_id index;
+        i64 factor;
+        i64 most;
+    };
+    auto const value_of = [&](flat_expr_id base, std::initializer_list<term> terms, i64 offset)
     {
         auto const constant = constant_int(base);
-        auto const folded = i64(i32(u32(u64((constant.has_value() ? constant.value() : 0) + offset))));
-        auto result = constant.has_value() ? flat_expr_id::none : again(base, where);
-        if (is_valid(k))
+        auto reach = offset < 0 ? -offset : offset;
+        for (auto const& t : terms)
+            reach += t.most * (t.factor < 0 ? -t.factor : t.factor);
+        auto const folded = (constant.has_value() ? i64(constant.value()) : 0) + offset;
+        auto result = flat_expr_id::none;
+        if (reach <= 2147483647 && folded >= -2147483647 - 1 && folded <= 2147483647)
         {
-            auto const scaled = scale == 1 ? local_ref(k, where) : op("*", local_ref(k, where), literal(scale));
+            // the constant parts last: a constant base plus the offset is a value that ran before this one
+            result = constant.has_value() ? flat_expr_id::none : again(base, where);
+            for (auto const& t : terms)
+            {
+                if (t.most == 0)
+                    continue;
+                auto const scaled
+                    = t.factor == 1 ? again(t.index, where) : op("*", again(t.index, where), literal(t.factor));
+                result = is_valid(result) ? op("+", result, scaled) : scaled;
+            }
+            if (!is_valid(result))
+                return literal(folded);
+            return folded == 0 ? result : op("+", result, literal(folded));
+        }
+        result = constant.has_value() ? flat_expr_id::none : as_uint(base);
+        for (auto const& t : terms)
+        {
+            if (t.most == 0)
+                continue;
+            auto const scaled = t.factor == 1 ? as_uint(t.index) : op("*", as_uint(t.index), ulit(t.factor));
             result = is_valid(result) ? op("+", result, scaled) : scaled;
         }
         if (!is_valid(result))
-            return literal(folded);
-        return folded == 0 ? result : op("+", result, literal(folded));
+            return literal(i64(i32(u32(u64(folded)))));
+        if (u32(u64(folded)) != 0)
+            result = op("+", result, ulit(folded));
+        return converted(result, type, where);
     };
 
     // each copy binds the variable to a `let` of its own, which a lookup finds as the loop's index
@@ -601,7 +641,7 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
                     [&]
                     {
                         for (auto j = i64(0); j < n; ++j)
-                            write_copy(value_at(start, index, n * stride, j * stride));
+                            write_copy(value_of(start, {{local_ref(index, where), n * stride, main - 1}}, j * stride));
                     });
                 add_stmt(from, flat_for{.label = add_label("trips"),
                                         .index = index,
@@ -611,7 +651,11 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
                 if (rest == 0)
                     return;
                 auto const tail_index = add_local(local_kind::index, "k", type);
-                auto const tail = collected([&] { write_copy(value_at(start, tail_index, stride, main * n * stride)); });
+                auto const tail = collected(
+                    [&]
+                    {
+                        write_copy(value_of(start, {{local_ref(tail_index, where), stride, rest - 1}}, main * n * stride));
+                    });
                 add_stmt(from, flat_for{.label = add_label("rest"),
                                         .index = tail_index,
                                         .first = literal(0),
@@ -635,7 +679,6 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
         add_stmt(from, flat_let{.local = local, .value = value});
         return local_ref(local, where);
     };
-    auto const ulit = [&](i64 v) { return uint_literal(u32(v), where); };
     auto const uheld = [&](flat_expr_id value, cc::string_view local_name)
     {
         auto const local = add_local(local_kind::temporary, local_name, uint_type);
@@ -650,11 +693,12 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
     auto const guarded = collected(
         [&]
         {
-            // the difference, in uint: the int one wraps, and its bits are the exact difference of two ordered ints
+            // the difference of the two in uint, whose arithmetic wraps: the exact difference of two ordered ints, where
+            // the int one would overflow
             auto const is_from_zero = low.has_value() && low.value() == 0 && !both_constant;
-            auto const difference
-                = is_from_zero ? again(range_end, where) : op("-", again(range_end, where), again(range_first, where));
-            auto const span = uheld(converted(difference, uint_type, where), "span");
+            // a walk's count arrives as `0 ..< count`, an int, so the span is that count's bits
+            auto const difference = is_from_zero ? as_uint(range_end) : op("-", as_uint(range_end), as_uint(range_first));
+            auto const span = uheld(difference, "span");
             auto main = flat_expr_id::none;
             auto rest = flat_expr_id::none;
             if (bound.has_value() || !is_inclusive)
@@ -671,8 +715,23 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
                         values = op("+", values, ulit(1));
                     values = uheld(values, "count");
                 }
-                main = uheld(op("/", again(values, where), ulit(n)), "main");
-                rest = uheld(op("%", again(values, where), ulit(n)), "rest");
+                if (bound.has_value())
+                {
+                    // at most m values, so both are ints, as the loops' indices they are compared with
+                    auto const iheld = [&](flat_expr_id value, cc::string_view local_name)
+                    {
+                        auto const local = add_local(local_kind::temporary, local_name, type);
+                        add_stmt(from, flat_let{.local = local, .value = converted(value, type, where)});
+                        return local_ref(local, where);
+                    };
+                    main = iheld(op("/", again(values, where), ulit(n)), "main");
+                    rest = iheld(op("%", again(values, where), ulit(n)), "rest");
+                }
+                else
+                {
+                    main = uheld(op("/", again(values, where), ulit(n)), "main");
+                    rest = uheld(op("%", again(values, where), ulit(n)), "rest");
+                }
             }
             else
             {
@@ -687,10 +746,64 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
             auto const loops = collected(
                 [&]
                 {
-                    // `at` is the first value of the trip being run, and each loop counts its trips in uint, since
-                    // n = 2 over the whole int range runs 2^31 of them
-                    auto const at = add_local(local_kind::var, "at", type);
-                    add_stmt(from, flat_var{.local = at, .value = again(start, where)});
+                    if (bound.has_value())
+                    {
+                        // CHK-578 with CHK-528: loops of constant bounds whose bodies start by leaving them once their
+                        // trips are run, as EVAL-147 writes a bounded loop, so a derivative walks both back (DIFF-21).
+                        // At most m values run, so the index of every value, from 0 to m - 1, is an int.
+                        auto const m = i64(bound.value());
+                        // a loop over `0 ..< most` that leaves once its `k` reaches `limit`
+                        auto const bounded
+                            = [&](cc::string_view label_name, flat_expr_id limit, i64 most, auto&& copies_at)
+                        {
+                            auto const k = add_local(local_kind::index, "k", type);
+                            auto const for_label = add_label(label_name);
+                            auto const body = collected(
+                                [&]
+                                {
+                                    flat_stmt_id const leave[] = {make_stmt(from, flat_leave{.target = for_label})};
+                                    add_stmt(from,
+                                             flat_if{.condition = op(">=", local_ref(k, where), again(limit, where)),
+                                                     .then_body = add_list(leave)});
+                                    copies_at(local_ref(k, where));
+                                });
+                            add_stmt(from, flat_for{.label = for_label,
+                                                    .index = k,
+                                                    .first = literal(0),
+                                                    .end = literal(most),
+                                                    .body = body});
+                        };
+                        // m / n trips at most, none where m is below n
+                        auto const most_trips = m / n;
+                        // values left: n - 1 at most, and no more than m
+                        auto const most_left = cc::min(i64(n) - 1, m);
+                        auto done = literal(0);
+                        if (most_trips > 0)
+                        {
+                            bounded("trips", main, most_trips,
+                                    [&](flat_expr_id k)
+                                    {
+                                        for (auto j = i64(0); j < n; ++j)
+                                            write_copy(value_of(start, {{k, n * stride, most_trips - 1}}, j * stride));
+                                    });
+                            // the index of the first value left, at most m, so an int
+                            auto const local = add_local(local_kind::temporary, "done", type);
+                            add_stmt(from, flat_let{.local = local, .value = op("*", again(main, where), literal(n))});
+                            done = local_ref(local, where);
+                        }
+                        bounded("rest", rest, most_left,
+                                [&](flat_expr_id k)
+                                {
+                                    write_copy(value_of(
+                                        start, {{done, stride, most_trips * n}, {k, stride, most_left - 1}}, 0));
+                                });
+                        return;
+                    }
+                    // `at` is the first value of the trip being run, in uint, whose arithmetic wraps: the last trip
+                    // steps it past the range's last value, which an int may not hold.
+                    // Each loop counts its trips in uint, since n = 2 over the whole int range runs 2^31 of them.
+                    auto const at = add_local(local_kind::var, "at", uint_type);
+                    add_stmt(from, flat_var{.local = at, .value = as_uint(start)});
                     auto const trips = [&](cc::string_view counter_name, flat_expr_id limit, i64 per_trip)
                     {
                         auto const counter = add_local(local_kind::var, counter_name, uint_type);
@@ -699,11 +812,12 @@ void sgl::check::impl::flattener::flatten_partial_for(origin from,
                             [&]
                             {
                                 for (auto j = i64(0); j < per_trip; ++j)
-                                    write_copy(j == 0 ? local_ref(at, where)
-                                                      : op("+", local_ref(at, where), literal(j * stride)));
-                                add_stmt(from, flat_assign{
-                                                   .place = local_ref(at, where),
-                                                   .value = op("+", local_ref(at, where), literal(per_trip * stride))});
+                                    write_copy(converted(
+                                        j == 0 ? local_ref(at, where) : op("+", local_ref(at, where), ulit(j * stride)),
+                                        type, where));
+                                add_stmt(from,
+                                         flat_assign{.place = local_ref(at, where),
+                                                     .value = op("+", local_ref(at, where), ulit(per_trip * stride))});
                                 add_stmt(from, flat_assign{.place = local_ref(counter, where),
                                                            .value = op("+", local_ref(counter, where), ulit(1))});
                             });

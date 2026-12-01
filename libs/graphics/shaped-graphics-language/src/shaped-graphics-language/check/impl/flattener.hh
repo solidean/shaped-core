@@ -940,8 +940,11 @@ struct flattener
 
     /// CHK-578: `@unroll(n) for i in a ..< b`, or `a ..= b` where `is_inclusive`: a loop running n copies of the body per
     /// trip, then one running a copy per value left, both in one block that a `break` leaves.
-    /// A range of constants holding no more than n values is CHK-389's copies, and a loop whose n + 1 copies would pass
-    /// CHK-389's limit is `as_loop`, the loop it would be without the attribute, and a warning says so.
+    /// With `@max_iterations(m)` both are `for` loops over constant bounds that leave once their trips are run (EVAL-147),
+    /// and no step of either form overflows an int.
+    /// `end` is an int, a walk's count among them (`first` its literal 0).
+    /// A range of constants whose loop runs no more than n values is CHK-389's copies, and a loop whose n + 1 copies
+    /// would pass CHK-389's limit is `as_loop`, the loop it would be without the attribute, and a warning says so.
     void flatten_partial_for(origin from,
                              ast::stmt_id id,
                              ast::for_stmt const& loop,

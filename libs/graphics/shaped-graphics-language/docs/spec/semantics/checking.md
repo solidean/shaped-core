@@ -2035,15 +2035,20 @@ hit_group textured for path_rays:
   A count is CHK-578's, and any other argument of `@unroll` is CHK-578's `invalid-constant-argument`.
 * **CHK-578** `@unroll(n)` on a `for` writes a loop that runs n copies of its body per trip, then a loop that runs one copy per value left ([why](why/checking.md#chk-578)).
   The loop means what it means without the attribute: only the shape a target is given changes, and no target's text holds an unroll hint.
-  Of a range holding `count` values, the first loop runs `count / n` trips and the second `count % n`, each copy taking the next value in order.
+  Of the `count` values the loop runs, the first loop runs `count / n` trips and the second `count % n`, each copy taking the next value in order.
   The bounds need not be constants, and are evaluated once, `first` before `last`; an empty range runs neither loop.
   The count is exact for every range, a range ending at the largest `int` and the whole `int` range of EVAL-101 among them.
   A walk (CHK-415) runs its values in its order, a copy stepping by its step, and `@max_iterations(m)` (CHK-528) runs at most the first m values.
   In each copy the variable is that copy's value, which is no constant, as it is in the loop, so no rule judges it as one.
   `continue` leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops.
-  Where both bounds are constants and the range holds no more than n values, it is CHK-389's `@unroll`, which writes a copy per value.
-  `n` is an int constant of at least 2, a literal or a `const`, and anything else is `invalid-constant-argument`.
-  The body is written n + 1 times, and counts as that many copies toward CHK-389's limit, once per copy of every unrolled loop around it.
+  With `@max_iterations(m)` both are `for` loops over constant bounds whose bodies start by leaving them once their trips are run, as EVAL-147 writes a bounded loop.
+  The first runs over `0 ..< m / n`, and is not written where m is below n; the second over `0 ..< min(n - 1, m)`.
+  So reverse mode follows them by DIFF-21, as it follows the loop without the attribute.
+  The trips are counted and each copy's value is formed with no `int` arithmetic that overflows, for every range, its last trip stepping past the largest `int` among them.
+  Where both bounds are constants and the loop runs no more than n values, those its walk and `@max_iterations` leave, it is CHK-389's `@unroll`, which writes a copy per value.
+  So `@unroll(8)` over `(0 ..< 40).by(8)` runs 5 copies, and `@unroll(4)` with `@max_iterations(3)` over `30 ..< 100` runs 3, each copy's index its literal.
+  `n` is an int constant of at least 2, a literal, a `const` or an option, and anything else is `invalid-constant-argument`.
+  The body is written n + 1 times, once where `@max_iterations(m)` states an m below n, and counts as n + 1 copies toward CHK-389's limit, once per copy of every unrolled loop around it.
   A loop that would write more is the warning `unroll-too-long`, and stays an ordinary loop, while the unrolled loops around it still unroll.
 * **CHK-415** A `for` runs over an int range, or over a walk of one ([EVAL-102](evaluation.md#from-the-source)): `.reversed` and `.by(step)` after the range, in any number and order.
   A step is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
@@ -2053,7 +2058,7 @@ hit_group textured for path_rays:
   So a derivative walking the loop back sees the loop that ran, and keeps it on a tape of n slots ([autodiff](../incubator/autodiff.md)).
   `n` is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   Over constant bounds it lowers the end to `first + n` where the range holds more, `@unroll` included.
-  With `@unroll` the bounds must still be constants, as CHK-389 says, and with `@unroll(n)` they need not be (CHK-578).
+  With `@unroll` the bounds must still be constants, as CHK-389 says, and with `@unroll(n)` they need not be, its loops then over constant bounds as this one's (CHK-578).
   On any other statement the attribute is `unsupported-yet`, by CHK-39, a `loop:` among them: `@max_iterations(n) while true:` says the same.
 * **CHK-375** An `if` with an `else` stands where a value is expected ([AST-154](../syntax/ast.md#if-and-else)), and runs the branch its condition takes and no other ([why](why/checking.md#chk-375)).
   Its condition is a `bool` by CHK-114, and its branches are judged as the arms of a `case` expression are, by CHK-164 to CHK-168: each produces a value of its one type or exits.

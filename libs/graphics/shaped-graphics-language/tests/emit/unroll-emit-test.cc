@@ -557,25 +557,28 @@ TEST("sgl emit - @unroll(n) is a loop of n copies per trip, then a loop of one p
     CHECK(hlsl.contains("    const int first = -reach;\n"
                         "    if (first <= reach)\n"))
         .dump("text", hlsl);
-    // the trips and the values left, from the difference in uint, never forming its successor
-    CHECK(hlsl.contains("        const uint span = uint(reach - first);\n"
+    // the trips and the values left, from the difference in uint, never forming its successor nor subtracting two ints
+    CHECK(hlsl.contains("        const uint span = uint(reach) - uint(first);\n"
                         "        const uint tail = span % 4u + 1u;\n"
                         "        const uint main = span / 4u + tail / 4u;\n"
                         "        const uint rest = tail % 4u;\n"))
         .dump("text", hlsl);
-    // four copies per trip, each binding the variable, then one per value left
-    CHECK(hlsl.contains("        while (trip < main)\n"
+    // four copies per trip, each binding the variable, then one per value left; `at` is a uint, which the last trip
+    // steps past the last value with no int overflowing, where the range ends at the largest int
+    CHECK(hlsl.contains("        uint at = uint(first);\n"
+                        "        uint trip = 0u;\n"
+                        "        while (trip < main)\n"
                         "        {\n"
-                        "            const int y = at;\n"
+                        "            const int y = int(at);\n"
                         "            widest = max(widest, io_source[id.x + y]);\n"
-                        "            const int y_1 = at + 1;\n"))
+                        "            const int y_1 = int(at + 1u);\n"))
         .dump("text", hlsl);
-    CHECK(hlsl.contains("            const int y_3 = at + 3;\n"));
-    CHECK(hlsl.contains("            at = at + 4;\n"
+    CHECK(hlsl.contains("            const int y_3 = int(at + 3u);\n"));
+    CHECK(hlsl.contains("            at = at + 4u;\n"
                         "            trip = trip + 1u;\n"));
     CHECK(hlsl.contains("        while (left < rest)\n"
                         "        {\n"
-                        "            const int y_4 = at;\n"));
+                        "            const int y_4 = int(at);\n"));
     CHECK(occurrences(hlsl, "widest = max(") == 5);
 
     for (auto const t : sgl::emit::all_targets())
@@ -625,9 +628,132 @@ TEST("sgl emit - @unroll(n) counts the whole int range's 2^32 values exactly, by
     // a `..<` runs `span` values, which a uint holds
     auto const below = text_of(partial_source("a ..< b", 3), target::hlsl_dx12);
     CHECK(below.contains("    if (a < b)\n")).dump("text", below);
-    CHECK(below.contains("const uint span = uint(b - a);\n"));
+    CHECK(below.contains("const uint span = uint(b) - uint(a);\n"));
     CHECK(below.contains("const uint main = span / 3u;\n"));
     CHECK(below.contains("const uint rest = span % 3u;\n"));
+}
+
+namespace
+{
+/// A compute stage summing the values `range` names, its loop unrolled by `n` and bounded to `m` iterations.
+cc::string bounded_source(cc::string_view range, int n, int m)
+{
+    return cc::format("binding io:\n"
+                      "    source: buffer[int]\n"
+                      "    size: buffer[int]\n"
+                      "    target: mut buffer[int]\n"
+                      "\n"
+                      "@compute(64) fun row(@thread_id id: int3){{io}}:\n"
+                      "    let a = io.size[0]\n"
+                      "    let b = io.size[1]\n"
+                      "    let mut total = 0\n"
+                      "    @unroll({})\n"
+                      "    @max_iterations({})\n"
+                      "    for i in {}:\n"
+                      "        total += i\n"
+                      "    io.target[id.x] = total\n",
+                      n, m, range);
+}
+} // namespace
+
+TEST("sgl emit - @unroll(n) with @max_iterations(m) is two loops of constant bounds that leave once their trips are "
+     "run "
+     "(CHK-578)")
+{
+    // 8 by 2: at most 4 trips of 2, and 1 value left, each loop leaving once its count of the run's min(count, 8) is run
+    auto const hlsl = text_of(bounded_source("a ..< b", 2, 8), target::hlsl_dx12);
+    CHECK(hlsl.contains("        const uint span = uint(b) - uint(a);\n"
+                        "        const uint count = min(span, 8u);\n"
+                        "        const int main = int(count / 2u);\n"
+                        "        const int rest = int(count % 2u);\n"
+                        "        for (int k = 0; k < 4; ++k)\n"
+                        "        {\n"
+                        "            if (k >= main)\n"
+                        "            {\n"
+                        "                break;\n"
+                        "            }\n"
+                        "            const int i = a + k * 2;\n"))
+        .dump("text", hlsl);
+    CHECK(hlsl.contains("            const int i_1 = a + k * 2 + 1;\n"));
+    CHECK(hlsl.contains("        const int done = main * 2;\n"
+                        "        for (int k_1 = 0; k_1 < 1; ++k_1)\n"
+                        "        {\n"
+                        "            if (k_1 >= rest)\n"
+                        "            {\n"
+                        "                break;\n"
+                        "            }\n"
+                        "            const int i_2 = a + done;\n"))
+        .dump("text", hlsl);
+    CHECK(!hlsl.contains("while ("));
+
+    // the values left are n - 1 at most, and no more than m: 7 by 3 is 2 trips and 2 left, 3 by 4 none and 3 left
+    auto const sevens = text_of(bounded_source("a ..= b", 3, 7), target::hlsl_dx12);
+    CHECK(sevens.contains("const uint count = min(span, 6u) + 1u;\n")).dump("text", sevens);
+    CHECK(sevens.contains("for (int k = 0; k < 2; ++k)\n"));
+    CHECK(sevens.contains("for (int k_1 = 0; k_1 < 2; ++k_1)\n"));
+    CHECK(occurrences(sevens, "total = total + i") == 4);
+    auto const short_bound = text_of(bounded_source("a ..< b", 4, 3), target::hlsl_dx12);
+    CHECK(occurrences(short_bound, "for (") == 1).dump("text", short_bound);
+    CHECK(short_bound.contains("for (int k = 0; k < 3; ++k)\n"));
+    CHECK(occurrences(short_bound, "total = total + i") == 1);
+
+    // a step whose values pass an int from the first is summed in uint and converted, so no product overflows
+    auto const wide = text_of(bounded_source("(a ..< b).by(1000000000)", 2, 7), target::hlsl_dx12);
+    CHECK(wide.contains("const int i = int(uint(first) + uint(k) * 2000000000u);\n")).dump("text", wide);
+    CHECK(wide.contains("const int i_1 = int(uint(first) + uint(k) * 2000000000u + 1000000000u);\n"));
+    CHECK(wide.contains("const int i_2 = int(uint(first) + uint(done) * 1000000000u);\n"));
+
+    for (auto const t : sgl::emit::all_targets())
+        for (auto const& source : {bounded_source("a ..< b", 2, 8), bounded_source("(a ..< b).by(1000000000)", 2, 7)})
+        {
+            auto const text = text_of(source, t);
+            CHECK(!text.contains("[unroll")).dump("text", text);
+            CHECK(occurrences(text, "total = total + i") == 3).dump("text", text);
+        }
+}
+
+TEST("sgl emit - @unroll(n) takes an option as its count, at the value each compile gives it (CHK-578)")
+{
+    constexpr cc::string_view source = "@option const by = 3\n"
+                                       "\n"
+                                       "binding io:\n"
+                                       "    source: buffer[float]\n"
+                                       "    size: buffer[int]\n"
+                                       "    target: mut buffer[float]\n"
+                                       "\n"
+                                       "fun summed(a: int, b: int){io} -> float:\n"
+                                       "    let mut total = 0.0\n"
+                                       "    @unroll(by)\n"
+                                       "    for i in a ..< b:\n"
+                                       "        total += io.source[i]\n"
+                                       "    return total\n"
+                                       "\n"
+                                       "@compute(64) fun row(@thread_id id: int3){io}:\n"
+                                       "    io.target[id.x] = summed(io.size[0], io.size[1])\n";
+    for (auto const [value, n] : {cc::pair<cc::string_view, int>{"2", 2}, {"5", 5}, {"", 3}})
+    {
+        auto given = cc::vector<sgl::check::option_value>();
+        if (!value.empty())
+            given.push_back({.name = "by", .value = cc::string(value)});
+        auto const r = sgl::compile_to_text(
+            {.source = source, .entry_point = "row", .target = target::hlsl_dx12, .options = given});
+        REQUIRE(r.has_value()).dump("error", r.has_error() ? r.error() : cc::string());
+        auto const& text = r.value().text;
+        // the body n + 1 times, and the trips counted by n
+        CHECK(occurrences(text, "total = total + io_source[") == n + 1).dump("n", n).dump("text", text);
+        CHECK(text.contains(cc::format("const uint main = span / {}u;\n", n))).dump("n", n).dump("text", text);
+    }
+}
+
+TEST("sgl emit - @unroll(n) over constants whose trips pass an int forms each value in uint, so no product overflows")
+{
+    // the whole range but its last value by 2: 2^31 - 1 trips, whose `k * 2` would pass the largest int
+    auto const whole = text_of(partial_source("-2147483647 - 1 ..< 2147483647", 2), target::hlsl_dx12);
+    CHECK(whole.contains("int(uint(k) * 2u + 2147483648u)")).dump("text", whole);
+    CHECK(whole.contains("int(uint(k) * 2u + 2147483649u)")).dump("text", whole);
+    // a range whose trips stay small keeps int arithmetic
+    auto const small = text_of(partial_source("0 ..< 10", 4), target::hlsl_dx12);
+    CHECK(small.contains("k * 4 + 1")).dump("text", small);
 }
 
 TEST("sgl emit - @unroll(n) over constants is a for of whole trips and a for of the values left")
