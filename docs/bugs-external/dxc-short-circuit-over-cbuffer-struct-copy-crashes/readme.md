@@ -76,11 +76,11 @@ The newer releases were measured from their GitHub release zips, extracted to a 
 
 ## What we do about it in the tree
 
-SGL's HLSL text writes `and(a, b)` and `or(a, b)` wherever the right operand is pure, so evaluating it regardless means the same as the short circuit: EMIT-297 in [emitting.md](../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md), written by `is_pure_operand` in the HLSL text writer, [text_writer.cc](../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc).
+SGL's HLSL text writes `and(a, b)` and `or(a, b)` wherever the right operand is pure, so evaluating it regardless means the same as the short circuit: EMIT-297 in [emitting.md](../../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md), written by `is_pure_operand` in the HLSL text writer, [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc).
 The crash's right operand is a member of a constant block's struct, which is pure, so the shape no longer reaches DXC.
 A right operand that may have no value, such as a division or a buffer element, keeps `&&`; that shape over a struct copy would still crash DXC, and nothing in the tree has met it.
 SGL's own DXIL and SPIR-V never go through DXC and are not affected.
-`slib sgl compiler - the short circuits DXC crashes on as && compile through every edge` in [sgl_compiler-test.cc](../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles the shape from SGL through DXC.
+`slib sgl compiler - the short circuits DXC crashes on as && compile through every edge` in [sgl_compiler-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles the shape from SGL through DXC.
 
 ## What to re-check after a DXC update
 
