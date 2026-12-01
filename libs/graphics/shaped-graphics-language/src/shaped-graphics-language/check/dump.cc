@@ -404,7 +404,7 @@ struct dumper
                      {
                          out.appendf("(for ${} {} in ", label_name(e, f.label), local_name(e, f.index));
                          dump_expr(e, f.first, indent);
-                         out += " ..< ";
+                         out += f.is_inclusive ? " ..= " : " ..< ";
                          dump_expr(e, f.end, indent);
                          dump_body(e, f.body, indent + 2);
                          out += ")";

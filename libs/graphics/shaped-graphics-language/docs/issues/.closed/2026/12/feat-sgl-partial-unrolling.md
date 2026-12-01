@@ -2,6 +2,8 @@
 created: 2026-10-17
 refs:
   - file: libs/graphics/shaped-graphics-language/tests/corpus/control/unroll.sgl
+closed: 2026-12-01
+resolution: fixed
 ---
 
 # Partial unrolling, `@unroll(n)`

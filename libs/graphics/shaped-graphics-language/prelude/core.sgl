@@ -393,11 +393,12 @@ fun nonuniform_update_by_lane(a: mut atomic[uint], op: int, v: uint) -> uint:
         if before == seen => return before
         seen = before
 
-/// `seen` updated by `op` with `v`.
+/// `seen` updated by `op` with `v`; a sum and a difference wrap, as the atomic they stand in for does, so they are a
+/// uint's, whose bits an int keeps (EVAL-150).
 @internal
 fun nonuniform_updated(op: int, seen: int, v: int) -> int:
-    if op == 0 => return seen + v
-    if op == 1 => return seen - v
+    if op == 0 => return ((seen as uint) + (v as uint)) as int
+    if op == 1 => return ((seen as uint) - (v as uint)) as int
     if op == 2 => return min(seen, v)
     if op == 3 => return max(seen, v)
     if op == 4 => return seen & v
@@ -439,11 +440,12 @@ fun nonuniform_update_by_lane(a: mut atomic[ulong], op: int, v: ulong) -> ulong:
         if before == seen => return before
         seen = before
 
-/// `seen` updated by `op` with `v`.
+/// `seen` updated by `op` with `v`; a sum and a difference wrap, as the atomic they stand in for does, so they are a
+/// ulong's, whose bits a long keeps (EVAL-150).
 @internal
 fun nonuniform_updated(op: int, seen: long, v: long) -> long:
-    if op == 0 => return seen + v
-    if op == 1 => return seen - v
+    if op == 0 => return ((seen as ulong) + (v as ulong)) as long
+    if op == 1 => return ((seen as ulong) - (v as ulong)) as long
     if op == 2 => return min(seen, v)
     if op == 3 => return max(seen, v)
     if op == 4 => return seen & v
@@ -547,8 +549,10 @@ fun nonuniform_update_by_leader(a: mut atomic[int], key: uint, op: int, v: int) 
             if subgroup_elect() => before = nonuniform_native(mut a, op, total)
             before = subgroup_broadcast_first(before)
             if is_round:
-                if op == 1 => return before - prefix
-                return before + prefix
+                // the lanes' updates in turn may pass no int where the prefix of them does, so the value before is a
+                // uint's, whose bits an int keeps (EVAL-150)
+                if op == 1 => return ((before as uint) - (prefix as uint)) as int
+                return ((before as uint) + (prefix as uint)) as int
     else:
         return nonuniform_update_by_lane(mut a, op, v)
 

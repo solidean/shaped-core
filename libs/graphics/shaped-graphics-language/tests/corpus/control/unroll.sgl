@@ -254,16 +254,9 @@ fun skipped_mask() -> uint:
 
 test skipped_mask() == 0xffffffffu
 
-// a count, which would unroll the loop in part, is not supported yet
-@expect(error = "unsupported-yet")
-test:
-    let mut total = 0
-    @unroll(2)
-    for i in 0 ..< 2:
-        total += 1
-    total == 2
+// a count unrolls the loop in part, which unroll-count.sgl tests (CHK-578)
 
-// and it stands on a for alone
+// the attribute stands on a for alone
 @expect(error = "unsupported-yet")
 test:
     let mut total = 0

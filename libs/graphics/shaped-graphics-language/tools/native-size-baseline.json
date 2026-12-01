@@ -112,15 +112,15 @@
   "dxil": 144
  },
  "libs/graphics/shaped-viewer/shaders/raster_cull.sgl::cull": {
-  "spirv": 216,
+  "spirv": 218,
   "dxil": 231
  },
  "libs/graphics/shaped-viewer/shaders/raster_cull.sgl::cull_first": {
-  "spirv": 225,
+  "spirv": 227,
   "dxil": 237
  },
  "libs/graphics/shaped-viewer/shaders/raster_cull.sgl::cull_second": {
-  "spirv": 425,
+  "spirv": 418,
   "dxil": 421
  },
  "libs/graphics/shaped-viewer/shaders/raster_cull.sgl::pyramid_down": {
@@ -136,23 +136,23 @@
   "dxil": 19
  },
  "libs/graphics/shaped-viewer/shaders/raster_pass.sgl::environment_ps": {
-  "spirv": 256,
-  "dxil": 374
+  "spirv": 261,
+  "dxil": 373
  },
  "libs/graphics/shaped-viewer/shaders/raster_pass.sgl::environment_thin_ps": {
-  "spirv": 256,
-  "dxil": 377
+  "spirv": 261,
+  "dxil": 376
  },
  "libs/graphics/shaped-viewer/shaders/raster_pass.sgl::environment_vs": {
   "spirv": 18,
   "dxil": 17
  },
  "libs/graphics/shaped-viewer/shaders/raster_pass.sgl::quadric_vs": {
-  "spirv": 163,
+  "spirv": 170,
   "dxil": 170
  },
  "libs/graphics/shaped-viewer/shaders/raster_pass.sgl::surface_vs": {
-  "spirv": 98,
+  "spirv": 104,
   "dxil": 114
  },
  "libs/graphics/shaped-viewer/shaders/tracer_pipeline.sgl::path_miss": {
@@ -160,8 +160,8 @@
   "dxil": 422
  },
  "libs/graphics/shaped-viewer/shaders/tracer_pipeline.sgl::path_trace": {
-  "spirv": 2007,
-  "dxil": 2263
+  "spirv": 2033,
+  "dxil": 2265
  },
  "libs/graphics/shaped-viewer/shaders/tracer_pipeline.sgl::shadow_miss": {
   "spirv": 6,
@@ -180,19 +180,19 @@
   "dxil": 56
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::begin": {
-  "spirv": 558,
+  "spirv": 569,
   "dxil": 653
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::connect": {
-  "spirv": 1412,
-  "dxil": 983
+  "spirv": 1420,
+  "dxil": 984
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::extend": {
-  "spirv": 2170,
-  "dxil": 1422
+  "spirv": 2175,
+  "dxil": 1424
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::finalize": {
-  "spirv": 342,
+  "spirv": 350,
   "dxil": 434
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::reset": {
@@ -200,19 +200,19 @@
   "dxil": 17
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::resolve": {
-  "spirv": 262,
-  "dxil": 258
+  "spirv": 266,
+  "dxil": 259
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::segment": {
-  "spirv": 1421,
-  "dxil": 1704
+  "spirv": 1430,
+  "dxil": 1706
  },
  "libs/graphics/shaped-viewer/shaders/wavefront.sgl::sort": {
-  "spirv": 49,
+  "spirv": 45,
   "dxil": 39
  },
  "libs/graphics/shaped-viewer/tests/data/pbr_shade_kernel.sgl::sv_shade": {
-  "spirv": 9202,
-  "dxil": 8542
+  "spirv": 9253,
+  "dxil": 8552
  }
 }

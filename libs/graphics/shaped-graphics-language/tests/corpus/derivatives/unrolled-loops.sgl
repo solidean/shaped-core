@@ -1,0 +1,344 @@
+// PROTOTYPE (docs/spec/incubator/autodiff.md): a for unrolled in part by `@unroll(n)` (CHK-578) means what the loop means
+// without the attribute, so its derivatives are the loop's. Forward mode follows every loop, so a bound known only at run
+// time is differentiated too; going backward a loop of constant bounds is walked back as any other.
+
+// an accumulator overwritten each value, its step reading the value: 8 values by 3 are 2 trips and 2 values left
+fun rippled(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(3)
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun rippled_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun rippled_of9(x: float2) => rippled(x, 9)
+fun looped_of9(x: float2) => rippled_looped(x, 9)
+fun rippled_of7(x: float2) => rippled(x, 7)
+fun looped_of7(x: float2) => rippled_looped(x, 7)
+fun rippled_of2(x: float2) => rippled(x, 2)
+fun looped_of2(x: float2) => rippled_looped(x, 2)
+
+// a `continue` in a copy, and a `break` in the values left: 0 to 10 by 4 leaves 8, 9 and 10
+fun skipping(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(4)
+    for i in 0 ..= end:
+        if i % 3 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 9 => break
+    return y
+
+fun skipping_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    for i in 0 ..= end:
+        if i % 3 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 9 => break
+    return y
+
+fun skipping_of10(x: float2) => skipping(x, 10)
+fun skipping_looped_of10(x: float2) => skipping_looped(x, 10)
+
+fun forward_agrees(unrolled: int, x: float2, axis: float2) -> bool:
+    let h = 1e-3
+    let mut ours = 0.0
+    let mut theirs = 0.0
+    let mut numeric = 0.0
+    if unrolled == 9:
+        ours = fwd_diff(rippled_of9, x, axis)
+        theirs = fwd_diff(looped_of9, x, axis)
+        numeric = (rippled_of9(x + axis * h) - rippled_of9(x - axis * h)) / (2.0 * h)
+    else if unrolled == 7:
+        ours = fwd_diff(rippled_of7, x, axis)
+        theirs = fwd_diff(looped_of7, x, axis)
+        numeric = (rippled_of7(x + axis * h) - rippled_of7(x - axis * h)) / (2.0 * h)
+    else if unrolled == 2:
+        ours = fwd_diff(rippled_of2, x, axis)
+        theirs = fwd_diff(looped_of2, x, axis)
+        numeric = (rippled_of2(x + axis * h) - rippled_of2(x - axis * h)) / (2.0 * h)
+    else:
+        ours = fwd_diff(skipping_of10, x, axis)
+        theirs = fwd_diff(skipping_looped_of10, x, axis)
+        numeric = (skipping_of10(x + axis * h) - skipping_of10(x - axis * h)) / (2.0 * h)
+    let tolerance = 1e-3 + 1e-2 * abs(numeric)
+    return nearly_equal(ours, theirs, within = 1e-5 + 1e-5 * abs(theirs)) and nearly_equal(ours, numeric, within = tolerance)
+
+// forward mode over a bound known only at run time: the main loop and the values left, one value, and the exits
+test forward_agrees(9, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(9, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(7, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(7, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(2, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(2, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(0, float2(0.4, 0.7), float2(1.0, 0.0)) and forward_agrees(0, float2(0.4, 0.7), float2(0.0, 1.0))
+
+// the values themselves are the loop's
+test rippled(float2(0.6, 0.9), 9) == rippled_looped(float2(0.6, 0.9), 9)
+test skipping(float2(0.4, 0.7), 10) == skipping_looped(float2(0.4, 0.7), 10)
+
+// over constant bounds holding more values than n, both modes, against the loop without the attribute
+fun swept(x: float2) -> float:
+    let mut y = x.x
+    @unroll(3)
+    for i in 1 ..< 9:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun swept_looped(x: float2) -> float:
+    let mut y = x.x
+    for i in 1 ..< 9:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun swept_agrees(x: float2, axis: float2) -> bool:
+    let h = 1e-3
+    let numeric = (swept(x + axis * h) - swept(x - axis * h)) / (2.0 * h)
+    let mut gradient = float2(0.0)
+    bwd_diff(swept, x, mut gradient, 1.0)
+    let mut gradient_looped = float2(0.0)
+    bwd_diff(swept_looped, x, mut gradient_looped, 1.0)
+    let tolerance = 1e-3 + 1e-2 * abs(numeric)
+    return nearly_equal(fwd_diff(swept, x, axis), numeric, within = tolerance)
+        and nearly_equal(dot(gradient, axis), numeric, within = tolerance)
+        and nearly_equal(dot(gradient, axis), dot(gradient_looped, axis), within = 1e-5)
+
+test swept_agrees(float2(0.6, 0.9), float2(1.0, 0.0))
+test swept_agrees(float2(0.6, 0.9), float2(0.0, 1.0))
+
+// with @max_iterations(m) and bounds known only at run time, the copies run in loops of constant bounds that leave once
+// their trips are run, so reverse mode walks them back as it walks the plain bounded loop (CHK-578, DIFF-21)
+
+// by 2 within 8: 4 trips at most and 1 value left
+fun powered(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(2)
+    @max_iterations(8)
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun powered_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @max_iterations(8)
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+// 4 values, 8 (m), 13 (past m), one value and none
+fun powered_of5(x: float2) => powered(x, 5)
+fun powered_looped_of5(x: float2) => powered_looped(x, 5)
+fun powered_of9(x: float2) => powered(x, 9)
+fun powered_looped_of9(x: float2) => powered_looped(x, 9)
+fun powered_of14(x: float2) => powered(x, 14)
+fun powered_looped_of14(x: float2) => powered_looped(x, 14)
+fun powered_of2(x: float2) => powered(x, 2)
+fun powered_looped_of2(x: float2) => powered_looped(x, 2)
+fun powered_of1(x: float2) => powered(x, 1)
+fun powered_looped_of1(x: float2) => powered_looped(x, 1)
+
+// by 3 within 7, m no multiple of n, over `..=`, with a `continue` in a copy and a `break`
+fun hopped(x: float2, n: int) -> float:
+    let last = n
+    let mut y = x.x
+    @unroll(3)
+    @max_iterations(7)
+    for i in 0 ..= last:
+        if i % 4 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 6 => break
+    return y
+
+fun hopped_looped(x: float2, n: int) -> float:
+    let last = n
+    let mut y = x.x
+    @max_iterations(7)
+    for i in 0 ..= last:
+        if i % 4 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 6 => break
+    return y
+
+// 5 values, 7 (m, the last one breaking), 7 of 21, and 6
+fun hopped_of4(x: float2) => hopped(x, 4)
+fun hopped_looped_of4(x: float2) => hopped_looped(x, 4)
+fun hopped_of6(x: float2) => hopped(x, 6)
+fun hopped_looped_of6(x: float2) => hopped_looped(x, 6)
+fun hopped_of20(x: float2) => hopped(x, 20)
+fun hopped_looped_of20(x: float2) => hopped_looped(x, 20)
+fun hopped_of5(x: float2) => hopped(x, 5)
+fun hopped_looped_of5(x: float2) => hopped_looped(x, 5)
+
+// by 4 within 3, m below n: no trips, and at most 3 values left
+fun clipped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(4)
+    @max_iterations(3)
+    for i in 0 ..< end:
+        y = y * x.y + 0.2 * sin(y + float(i))
+    return y
+
+fun clipped_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @max_iterations(3)
+    for i in 0 ..< end:
+        y = y * x.y + 0.2 * sin(y + float(i))
+    return y
+
+fun clipped_of2(x: float2) => clipped(x, 2)
+fun clipped_looped_of2(x: float2) => clipped_looped(x, 2)
+fun clipped_of10(x: float2) => clipped(x, 10)
+fun clipped_looped_of10(x: float2) => clipped_looped(x, 10)
+
+// by 5 within 12, a reversed walk by 3 from a bound known at run time: 2 trips at most and 4 values left
+fun strode(x: float2, n: int) -> float:
+    let first = n
+    let mut y = x.x
+    @unroll(5)
+    @max_iterations(12)
+    for i in (first ..< 40).by(3).reversed:
+        y = y * x.y + 0.05 * sin(y + 0.1 * float(i))
+    return y
+
+fun strode_looped(x: float2, n: int) -> float:
+    let first = n
+    let mut y = x.x
+    @max_iterations(12)
+    for i in (first ..< 40).by(3).reversed:
+        y = y * x.y + 0.05 * sin(y + 0.1 * float(i))
+    return y
+
+// 3 values, 11, and 12 of 14
+fun strode_of32(x: float2) => strode(x, 32)
+fun strode_looped_of32(x: float2) => strode_looped(x, 32)
+fun strode_of8(x: float2) => strode(x, 8)
+fun strode_looped_of8(x: float2) => strode_looped(x, 8)
+fun strode_of0(x: float2) => strode(x, 0)
+fun strode_looped_of0(x: float2) => strode_looped(x, 0)
+
+// reverse mode against the plain bounded loop's, and both modes against a central difference
+fun bounded_agrees(which: int, x: float2, axis: float2) -> bool:
+    let h = 1e-3
+    let mut gradient = float2(0.0)
+    let mut gradient_looped = float2(0.0)
+    let mut forward = 0.0
+    let mut numeric = 0.0
+    if which == 5:
+        bwd_diff(powered_of5, x, mut gradient, 1.0)
+        bwd_diff(powered_looped_of5, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(powered_of5, x, axis)
+        numeric = (powered_of5(x + axis * h) - powered_of5(x - axis * h)) / (2.0 * h)
+    else if which == 9:
+        bwd_diff(powered_of9, x, mut gradient, 1.0)
+        bwd_diff(powered_looped_of9, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(powered_of9, x, axis)
+        numeric = (powered_of9(x + axis * h) - powered_of9(x - axis * h)) / (2.0 * h)
+    else if which == 14:
+        bwd_diff(powered_of14, x, mut gradient, 1.0)
+        bwd_diff(powered_looped_of14, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(powered_of14, x, axis)
+        numeric = (powered_of14(x + axis * h) - powered_of14(x - axis * h)) / (2.0 * h)
+    else if which == 2:
+        bwd_diff(powered_of2, x, mut gradient, 1.0)
+        bwd_diff(powered_looped_of2, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(powered_of2, x, axis)
+        numeric = (powered_of2(x + axis * h) - powered_of2(x - axis * h)) / (2.0 * h)
+    else if which == 1:
+        bwd_diff(powered_of1, x, mut gradient, 1.0)
+        bwd_diff(powered_looped_of1, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(powered_of1, x, axis)
+        numeric = (powered_of1(x + axis * h) - powered_of1(x - axis * h)) / (2.0 * h)
+    else if which == 104:
+        bwd_diff(hopped_of4, x, mut gradient, 1.0)
+        bwd_diff(hopped_looped_of4, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(hopped_of4, x, axis)
+        numeric = (hopped_of4(x + axis * h) - hopped_of4(x - axis * h)) / (2.0 * h)
+    else if which == 106:
+        bwd_diff(hopped_of6, x, mut gradient, 1.0)
+        bwd_diff(hopped_looped_of6, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(hopped_of6, x, axis)
+        numeric = (hopped_of6(x + axis * h) - hopped_of6(x - axis * h)) / (2.0 * h)
+    else if which == 120:
+        bwd_diff(hopped_of20, x, mut gradient, 1.0)
+        bwd_diff(hopped_looped_of20, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(hopped_of20, x, axis)
+        numeric = (hopped_of20(x + axis * h) - hopped_of20(x - axis * h)) / (2.0 * h)
+    else if which == 105:
+        bwd_diff(hopped_of5, x, mut gradient, 1.0)
+        bwd_diff(hopped_looped_of5, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(hopped_of5, x, axis)
+        numeric = (hopped_of5(x + axis * h) - hopped_of5(x - axis * h)) / (2.0 * h)
+    else if which == 202:
+        bwd_diff(clipped_of2, x, mut gradient, 1.0)
+        bwd_diff(clipped_looped_of2, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(clipped_of2, x, axis)
+        numeric = (clipped_of2(x + axis * h) - clipped_of2(x - axis * h)) / (2.0 * h)
+    else if which == 210:
+        bwd_diff(clipped_of10, x, mut gradient, 1.0)
+        bwd_diff(clipped_looped_of10, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(clipped_of10, x, axis)
+        numeric = (clipped_of10(x + axis * h) - clipped_of10(x - axis * h)) / (2.0 * h)
+    else if which == 332:
+        bwd_diff(strode_of32, x, mut gradient, 1.0)
+        bwd_diff(strode_looped_of32, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(strode_of32, x, axis)
+        numeric = (strode_of32(x + axis * h) - strode_of32(x - axis * h)) / (2.0 * h)
+    else if which == 308:
+        bwd_diff(strode_of8, x, mut gradient, 1.0)
+        bwd_diff(strode_looped_of8, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(strode_of8, x, axis)
+        numeric = (strode_of8(x + axis * h) - strode_of8(x - axis * h)) / (2.0 * h)
+    else:
+        bwd_diff(strode_of0, x, mut gradient, 1.0)
+        bwd_diff(strode_looped_of0, x, mut gradient_looped, 1.0)
+        forward = fwd_diff(strode_of0, x, axis)
+        numeric = (strode_of0(x + axis * h) - strode_of0(x - axis * h)) / (2.0 * h)
+    let tolerance = 1e-3 + 1e-2 * abs(numeric)
+    return nearly_equal(dot(gradient, axis), dot(gradient_looped, axis), within = 1e-5 + 1e-5 * abs(numeric))
+        and nearly_equal(dot(gradient, axis), numeric, within = tolerance)
+        and nearly_equal(forward, numeric, within = tolerance)
+
+// by 2 within 8: 4 values, 8 (m), 13 (past m), one value and none
+test bounded_agrees(5, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(5, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(9, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(9, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(14, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(14, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(2, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(2, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(1, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(1, float2(0.6, 0.9), float2(0.0, 1.0))
+// by 3 within 7 over `..=`, a `continue` and a `break`: 5 values, 7, 7 of 21, and 6
+test bounded_agrees(104, float2(0.4, 0.7), float2(1.0, 0.0)) and bounded_agrees(104, float2(0.4, 0.7), float2(0.0, 1.0))
+test bounded_agrees(106, float2(0.4, 0.7), float2(1.0, 0.0)) and bounded_agrees(106, float2(0.4, 0.7), float2(0.0, 1.0))
+test bounded_agrees(120, float2(0.4, 0.7), float2(1.0, 0.0)) and bounded_agrees(120, float2(0.4, 0.7), float2(0.0, 1.0))
+test bounded_agrees(105, float2(0.4, 0.7), float2(1.0, 0.0)) and bounded_agrees(105, float2(0.4, 0.7), float2(0.0, 1.0))
+// by 4 within 3: 2 values, and 3 of 10
+test bounded_agrees(202, float2(0.5, 0.8), float2(1.0, 0.0)) and bounded_agrees(202, float2(0.5, 0.8), float2(0.0, 1.0))
+test bounded_agrees(210, float2(0.5, 0.8), float2(1.0, 0.0)) and bounded_agrees(210, float2(0.5, 0.8), float2(0.0, 1.0))
+// by 5 within 12, a reversed walk by 3: 3 values, 11, and 12 of 14
+test bounded_agrees(332, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(332, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(308, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(308, float2(0.6, 0.9), float2(0.0, 1.0))
+test bounded_agrees(300, float2(0.6, 0.9), float2(1.0, 0.0)) and bounded_agrees(300, float2(0.6, 0.9), float2(0.0, 1.0))
+
+// the values themselves are the plain bounded loop's
+test powered(float2(0.6, 0.9), 14) == powered_looped(float2(0.6, 0.9), 14)
+test hopped(float2(0.4, 0.7), 20) == hopped_looped(float2(0.4, 0.7), 20)
+test strode(float2(0.6, 0.9), 0) == strode_looped(float2(0.6, 0.9), 0)
+
+binding unrolled_results:
+    bounds: buffer[int]
+    values: mut buffer[float]
+
+fun powered_read(x: float2){unrolled_results} -> float => powered(x, unrolled_results.bounds[0])
+
+// a kernel whose bound is read from a buffer, so no inlining makes it a constant: reverse mode compiles on every target
+@compute(64) fun powered_backward(@thread_id id: int3){unrolled_results}:
+    let mut gradient = float2(0.0)
+    bwd_diff(powered_read, float2(float(id.x) * 0.01, 0.9), mut gradient, 1.0)
+    unrolled_results.values[id.x] = gradient.x + gradient.y

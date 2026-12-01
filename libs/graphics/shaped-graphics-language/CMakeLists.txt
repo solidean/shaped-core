@@ -63,6 +63,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/pipeline.cc
     src/shaped-graphics-language/ir/cleanup.cc
     src/shaped-graphics-language/ir/chain_sums.cc
+    src/shaped-graphics-language/ir/load_parts.cc
     src/shaped-graphics-language/ir/recompute.cc
     src/shaped-graphics-language/ir/regroup.cc
     src/shaped-graphics-language/ir/flatten.cc
@@ -528,6 +529,7 @@ if(SC_BUILD_TESTS)
         tests/interpret/autodiff-texture-test.cc
         tests/interpret/bounds-test.cc
         tests/interpret/check-run-test.cc
+        tests/interpret/atomic-wrap-test.cc
         tests/interpret/driver-bindings-test.cc
         tests/interpret/driver-test-support.hh
         tests/interpret/emulated-scenes.hh
@@ -546,6 +548,8 @@ if(SC_BUILD_TESTS)
         tests/legalize/differential-test.cc
         tests/legalize/legalize-rules-test.cc
         tests/legalize/guard-test.cc
+        tests/legalize/short-long-division-guard-test.cc
+        tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
         tests/legalize/selected-array-test.cc
         tests/legalize/buffer-guard-test.cc
@@ -558,6 +562,7 @@ if(SC_BUILD_TESTS)
         tests/emit/indexed-array-emit-test.cc
         tests/emit/array-emit-test.cc
         tests/emit/unroll-emit-test.cc
+        tests/emit/signed-wrap-emit-test.cc
         tests/emit/primitive-stage-emit-test.cc
         tests/emit/mesh-stage-emit-test.cc
         tests/emit/geometry-polyfill-emit-test.cc
@@ -582,6 +587,7 @@ if(SC_BUILD_TESTS)
         tests/emit/layout-emit-test.cc
         tests/emit/swizzle-emit-test.cc
         tests/emit/vector-emit-test.cc
+        tests/emit/logical-emit-test.cc
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
@@ -602,6 +608,7 @@ if(SC_BUILD_TESTS)
         tests/ir/tables-ir-test.cc
         tests/ir/verify-ir-test.cc
         tests/emit/matrix-arithmetic-emit-test.cc
+        tests/emit/matrix-order-emit-test.cc
         tests/emit/line-mapping-emit-test.cc
         tests/emit/debug-emit-test.cc
         tests/emit/vertex-pipeline-atomics-emit-test.cc

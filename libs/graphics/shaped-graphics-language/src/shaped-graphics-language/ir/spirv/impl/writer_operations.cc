@@ -588,6 +588,10 @@ void writer::instruction_of(u32 index)
     // EMIT-282: Mesa folds an undecorated conversion with the one back, and keeps a decorated one
     if (i.code == op::f_resize && i.sub == k_ir_kept_rounding)
         emit(_annotations, spv::Decorate, {id, spv::NoContraction});
+    // EMIT-299: a signed operation a program wrote never wraps, which SPIR-V 1.4 made a decoration of the core
+    if (i.aux == k_ir_no_signed_wrap
+        && (i.code == op::iadd || i.code == op::isub || i.code == op::imul || i.code == op::ineg))
+        emit(_annotations, spv::Decorate, {id, spv::NoSignedWrap});
     if (i.aux == k_ir_nonuniform && (i.code == op::access_chain || i.code == op::load || i.code == op::combine_sampler))
         nonuniform(i, id);
     if ((i.code == op::image_read || i.code == op::image_write) && is_unknown_format(value_ref(operands[0])))
@@ -663,6 +667,7 @@ void writer::instruction_of(u32 index)
         return emit(_code, rule.opcode, {pointer, id_of_raw(operands[1])});
     }
     case rule_kind::discard:
+        CC_ASSERT(i.count == 0, "a discard with a condition is DXIL's alone (EMIT-296)");
         require(spv::CapDemoteToHelperInvocation);
         return emit(_code, rule.opcode, {});
     case rule_kind::derivative:

@@ -96,8 +96,8 @@ TEST("sgl samples - matrices is written for all four targets")
     CHECK(function_text("main_vs", sgl::emit::target::hlsl_dx12)
           == "pixel_input main_vs(mesh_vertex v)\n"
              "{\n"
-             "    const float4x4 model = frame.model;\n"
-             "    const float4x4 mvp = mul(mul(frame.proj, frame.view), model);\n"
+             "    const column_major float4x4 model = frame.model;\n"
+             "    const column_major float4x4 mvp = mul(mul(frame.proj, frame.view), model);\n"
              "    pixel_input result;\n"
              "    result.position = mul(mvp, float4(v.position, 1.0));\n"
              "    result.normal = mul(frame.model, float4(v.normal, 0.0)).xyz;\n"

@@ -1,0 +1,6 @@
+# The differential reference of inclusive_ranges.sgl: what one machine computed, which every other is held to.
+# Rewritten by `SC_DIFFERENTIAL_REFRESH=1 uv run dev.py test "sg differential - every corpus entry point computes what its committed reference says"`; review the diff like code.
+# inclusive_ranges written on dx12 (NVIDIA GeForce RTX 5080) dxc
+inclusive_ranges output bytes 4096 fnv1a 0x5757bd58b2ed151f
+# inclusive_walks written on dx12 (NVIDIA GeForce RTX 5080) dxc
+inclusive_walks output bytes 4096 fnv1a 0xe993089d8f435ee7

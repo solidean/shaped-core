@@ -282,6 +282,7 @@ if(SC_BUILD_TESTS)
             tests/sgl-native-compile-benchmark.cc
             tests/sgl-double-maths-spirv-test.cc
             tests/sgl-draw-start-dxil-test.cc
+            tests/sgl-flat-discard-dxil-test.cc
             tests/sgl-hit-object-spirv-test.cc
             tests/sgl-link-dxil-test.cc
             tests/sgl-loop-hint-dxil-test.cc
@@ -289,6 +290,7 @@ if(SC_BUILD_TESTS)
             tests/sgl-native-line-table-test.cc
             tests/sgl-real-shaders-test.cc
             tests/sgl-recompute-dxil-test.cc
+            tests/sgl-signed-wrap-dxil-test.cc
             tests/sgl-shader-model-floor-test.cc
             tests/sgl-signature-golden-test.cc
         )

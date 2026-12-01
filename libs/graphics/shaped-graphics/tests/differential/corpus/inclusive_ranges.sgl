@@ -1,0 +1,76 @@
+// differential: setup words
+// A for over `first ..= last` (EVAL-101), its bounds no constants: negative ranges, ranges of one value, ranges that
+// end at the largest int, a `continue`, a `break` and a nest, each running a different count per thread.
+use diff_words
+
+@compute(64) fun inclusive_ranges(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let x = diff_words.io.input[i]
+    let y = diff_words.io.input[255 - i]
+    // from -8 to 7, and up to 7 values past it: one value where y's low bits are zero
+    let first = reinterpret_as_int(x & 15u) - 8
+    let last = first + reinterpret_as_int(y & 7u)
+    let mut sum = 0
+    for k in first ..= last:
+        sum = sum * 3 + k
+    diff_words.io.output[4 * i] = sum as uint
+
+    // up to the largest int, which the loop takes and stops at; the bound is no constant
+    let top = reinterpret_as_int((x | 0x7fff'ffffu) & 0x7fff'ffffu)
+    let mut taken = 0
+    let mut at_top = 0
+    for k in top - reinterpret_as_int(y & 3u) ..= top:
+        taken += 1
+        if k == top => continue
+        at_top = at_top * 2 + 1
+    diff_words.io.output[4 * i + 1] = (taken * 16 + at_top) as uint
+
+    // a `continue` skips a value, and a `break` leaves before the last
+    let mut picked = 0u
+    for k in first ..= last + 4:
+        if (k & 1) == 0 => continue
+        if k > 5 => break
+        picked = picked * 7u + ((k + 9) as uint)
+    diff_words.io.output[4 * i + 2] = picked
+
+    // the inner range starts at the outer value
+    let mut pairs = 0
+    for a in first ..= last:
+        for b in a ..= last:
+            pairs += b - a + 1
+    diff_words.io.output[4 * i + 3] = pairs as uint
+
+// Walks of `first ..= last` (EVAL-102), their bounds no constants: reversed, stepped, both, and under @max_iterations,
+// each counted by the index of its last value, including walks of one value and walks ending at the largest int.
+@compute(64) fun inclusive_walks(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let x = diff_words.io.input[i]
+    let y = diff_words.io.input[255 - i]
+    let first = reinterpret_as_int(x & 15u) - 8
+    let last = first + reinterpret_as_int(y & 7u)
+    let mut down = 0
+    for k in (first ..= last).reversed:
+        down = down * 3 + k
+    diff_words.io.output[4 * i] = down as uint
+
+    // a step that may or may not land on the last value, reversed after it; a `continue` skips one value
+    let mut stepped = 0
+    for k in (first ..= last).by(3).reversed:
+        if k == 0 => continue
+        stepped = stepped * 5 + k
+    diff_words.io.output[4 * i + 1] = stepped as uint
+
+    // down from the largest int: the last value of the walk is its first
+    let top = reinterpret_as_int((x | 0x7fff'ffffu) & 0x7fff'ffffu)
+    let mut from_top = 0
+    for k in (top - reinterpret_as_int(y & 3u) ..= top).by(2).reversed:
+        from_top = from_top * 2 + (top - k) + 1
+    diff_words.io.output[4 * i + 2] = from_top as uint
+
+    // the first values of a walk under a bound, a `break` leaving one early
+    let mut bounded = 0
+    @max_iterations(3)
+    for k in (first ..= last + 3).by(2):
+        if k > 6 => break
+        bounded = bounded * 7 + (k + 9)
+    diff_words.io.output[4 * i + 3] = bounded as uint

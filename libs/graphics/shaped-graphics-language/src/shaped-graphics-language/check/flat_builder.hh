@@ -117,7 +117,9 @@ struct sgl::check::flat_builder
                       local_id index,
                       flat_expr_id first,
                       flat_expr_id end,
-                      cc::span<flat_stmt_id const> body);
+                      cc::span<flat_stmt_id const> body,
+                      bool is_inclusive = false,
+                      bool counts_values = false);
     flat_stmt_id continue_(label_id target);
     flat_stmt_id once(cc::span<flat_stmt_id const> body);
     flat_stmt_id break_();

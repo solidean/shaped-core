@@ -112,6 +112,13 @@ struct fp_flags
     static constexpr u8 allow_reciprocal = 16;
 };
 
+/// The overflow flags an integer `add`, `sub`, `mul` or `shl` carries, LLVM's `nuw` and `nsw`.
+struct int_flags
+{
+    static constexpr u8 no_unsigned_wrap = 1;
+    static constexpr u8 no_signed_wrap = 2;
+};
+
 /// An attribute of the kinds DXIL declares its functions with: an enum of LLVM's, or a string pair.
 struct ll_attribute
 {

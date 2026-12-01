@@ -450,3 +450,27 @@ TEST("sgl ir verify - a stage operation names an element and carries its type")
     arrayed.finish();
     CHECK(refusal_of(arrayed.p).contains("only as scalars and vectors"));
 }
+
+// EMIT-296: DXIL's flattening hands a discard the one bool that decides it, and nothing else.
+TEST("sgl ir verify - a discard takes nothing or one bool")
+{
+    auto plain = one_block();
+    plain.add(op::discard, type_ref::none, {});
+    plain.finish();
+    CHECK(refusal_of(plain.p) == "");
+
+    auto decided = one_block();
+    decided.add(op::discard, type_ref::none, {u32(decided.yes)});
+    decided.finish();
+    CHECK(refusal_of(decided.p, control_flow::unstructured) == "");
+
+    auto floated = one_block();
+    floated.add(op::discard, type_ref::none, {u32(floated.one)});
+    floated.finish();
+    CHECK(refusal_of(floated.p).contains("a bool")).dump("refusal", refusal_of(floated.p));
+
+    auto twice = one_block();
+    twice.add(op::discard, type_ref::none, {u32(twice.yes), u32(twice.no)});
+    twice.finish();
+    CHECK(refusal_of(twice.p) != "");
+}

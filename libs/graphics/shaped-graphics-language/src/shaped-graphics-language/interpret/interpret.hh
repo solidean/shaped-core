@@ -14,7 +14,8 @@
 ///
 /// Operands and arguments are evaluated left to right, each exactly once, and a `print` is the one effect besides the result.
 /// It exists to compare two trees, so it is exact about order and indifferent to speed.
-/// Its arithmetic is `f32` and wrapping `i32`, and `normalize` takes its root by iteration.
+/// Its arithmetic is `f32` and `i32` that wraps, where a signed overflow has no value (EVAL-150), and `normalize` takes
+/// its root by iteration.
 /// A target's own rounding is not modeled; a bounding run gives the range a float level allows instead (`run_limits::bounds_floats`).
 
 /// A value of any type as its scalars in field order, nested structs included; a `mat4` is 16 of them, column by column.

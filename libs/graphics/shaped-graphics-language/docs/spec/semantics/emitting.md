@@ -392,7 +392,12 @@ binding affine:
 ## Matrices
 
 * **EMIT-42** A matrix is column-major, and a vector stands to its right.
-* **EMIT-43** HLSL declares every matrix member `column_major` and writes a product `mul(a, b)`; WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
+* **EMIT-43** HLSL states the order of every matrix it declares, and writes a product `mul(a, b)` ([why](why/emitting.md#emit-43)).
+  WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
+  A `mat2`, `mat3` and `mat4` are `column_major`, in whatever HLSL type holds them (EMIT-168, EMIT-175), and an `affine3` is `row_major float3x4` (EMIT-259).
+  That holds of a struct's member, packed or not and in memory or not, a memory form's field, a local, and a variable of workgroup memory.
+  So the text means the same under DXC's `-Zpr` and `-Zpc` and any `#pragma pack_matrix` (EMIT-4).
+  A helper's parameter is a value no memory holds, and is written without one.
 * **EMIT-44** `transform_position(m, p)` is the product of `m` and the four-vector `(p, 1.0)`.
 * **EMIT-45** `transform_direction(m, v)` is the `xyz` of the product of `m` and `(v, 0.0)`.
 * **EMIT-166** `m * h` of a `mat4` and an `hpos4` is their product, an `hpos4`, so a chain of projective matrices keeps the type a position took on its first.
@@ -419,6 +424,16 @@ binding affine:
 * **EMIT-125** An operand of `&`, `|`, `^`, `<<` or `>>` is parenthesized unless it is a name, a call, a literal or a prefix expression, since WGSL takes nothing else there.
   The operation itself is parenthesized wherever it is embedded.
   WGSL writes an `int` count as `u32(count)`, and MSL masks the count, `x << (count & 31)`, since a count past 31 is undefined there.
+* **EMIT-297** HLSL writes `a and b` as `and(a, b)` and `a or b` as `or(a, b)` where `b` is **pure**, and as `a && b` and `a || b` otherwise ([why](why/emitting.md#emit-297)).
+  `b` is pure where evaluating it whether or not `a` decides cannot be told from EVAL-18's skipping it.
+  Every node of it is a value, no resource; it is a literal, a local, a member of a constant block, or a member access, a construction, a `not`, an `and`, an `or` or a builtin call over pure operands.
+  The call has no effect, and it has a value for every argument: no EVAL-84 or EVAL-87 builtin, no conversion that may have none, no load of `bytes`.
+  It takes no derivative and asks nothing of the invocations beside it: no subgroup or quad operation, no uniform load, nothing that differs between invocations, no texture call.
+  An element of an array or a buffer at any index is not pure (EVAL-90), nor is a read of workgroup memory, which another invocation writes.
+  So `selected and s.mode > 0` of a struct `s` copied out of a constant block is `and(selected, s.mode > 0)`, and `d != 0 and 100 / d > 1` stays `d != 0 && 100 / d > 1`.
+  `and` and `or` are HLSL 2021's, DXC's default language version: the text fails to compile under an older one, as EMIT-4 allows, and never means something else.
+  They take SGL's `bool` operands (CHK-116); a vector's comparison reaches them through `any` or `all`.
+  WGSL, MSL and both native routes write the short circuit as they did.
 * **EMIT-126** A maths builtin is the target's function of its name, with these exceptions.
   `inverse_sqrt` is `rsqrt` in HLSL and MSL and `inverseSqrt` in WGSL; `fract` is `frac` in HLSL; `round` is `rint` in MSL, whose `round` is ties-away.
   `ddx` and `ddy` are coarse (EVAL-144): `ddx_coarse` and `ddy_coarse` in HLSL and `dpdxCoarse` and `dpdyCoarse` in WGSL, since the plain names leave coarse or fine to the implementation.
@@ -464,6 +479,12 @@ binding affine:
   On dx12 a pixel stage writing `.greater_equal` or `.less_equal` takes its `@position` as `noperspective centroid`, which DXIL requires of one.
 * **EMIT-117** A `discard` is `discard;` in HLSL and WGSL, and `discard_fragment();` in MSL.
   HLSL's goes on as a helper rather than ending the function, so an entry point with a value whose path may end in one ends in `return (T)0;`, which only such a path reaches, past all its work.
+* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip` ([why](why/emitting.md#emit-296)).
+  SGL's DXIL writes `dx.op.discard(i32 82, i1 %c)` in place of the branch, where the arm holds nothing else but what a branch's flattening already runs on either path.
+  A discard so written in an arm of another such `if` takes the `and` of both conditions, and one on a branch's false way the `not` of its condition.
+  HLSL for dx12 writes an `if` whose one statement is a `discard` as `clip(c ? -1.0 : 1.0);`, which DXC writes as that same operation.
+  An arm with another effect, or an `if` whose `else` has work, keeps its branch, and so do SPIR-V, HLSL for vulkan, WGSL and MSL.
+  The meaning is EMIT-117's either way: DXIL's discard of a condition is its discard of `true` behind a branch on it, and the invocation goes on as a helper after both.
 * **EMIT-289** `@early_depth_test` (CHK-564) is `[earlydepthstencil]` in HLSL and `[[early_fragment_tests]]` on MSL's fragment function, and WGSL writes nothing (CHK-567).
   A native route states it as DXC compiles the attribute: the `ForceEarlyDepthStencil` shader flag on DXIL, and `OpExecutionMode EarlyFragmentTests` on SPIR-V.
 * **EMIT-124** A float `%` is `fmod(a, b)` in MSL, which has no `%` of floats; HLSL's and WGSL's `%` of floats already mean EVAL-83's remainder.
@@ -657,6 +678,15 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-291** A loop written `@unroll(false)` (CHK-414) reaches both native routes, as HLSL's `[loop]` reaches DXC's ([why](why/emitting.md#emit-291)).
   DXIL attaches `!llvm.loop` to every branch that goes back to the loop's header, a distinct node of the loop's own naming `llvm.loop.unroll.disable`, as DXC's compile of `[loop]` does.
   SPIR-V states `DontUnroll` as the loop control of the loop's `OpLoopMerge`, which SPIR-V 1.0 has.
+* **EMIT-299** A native route marks a signed integer's sum, difference, product and negation that a program wrote as never overflowing ([why](why/emitting.md#emit-299)).
+  Its overflow has no value (EVAL-150).
+  A signed left shift's has none either (EVAL-86), but no route marks a shift: that waits for the overflow checks.
+  That holds for an `int`, a `short` and a `long`, and their vectors, whoever wrote the operator: the program, a prelude function, or a lowering that writes one.
+  DXIL marks each `nsw`: an `add`, `sub` and `mul`, and a negation, which is `sub nsw` from 0, as DXC marks HLSL's `+`, `-`, `*` and unary minus.
+  SPIR-V decorates each `NoSignedWrap`: an `OpIAdd`, `OpISub`, `OpIMul` and `OpSNegate`, a decoration of SPIR-V 1.4's core, under the SPIR-V 1.6 SGL writes.
+  An unsigned operation is never marked, nor SGL's own arithmetic that may wrap: an inclusive range's step (EVAL-101), `abs`, the address and lane arithmetic a writer forms.
+  An operation the routes run where the program did not, ahead of the branch that guarded it or once for several, is not marked, nor a multiply written as a shift.
+  So no operation that the program's run never overflows is marked.
 * **EMIT-293** DXIL holds a variable, workgroup memory or a table holding an array of structs, vectors or matrices as DXC does ([why](why/emitting.md#emit-293)).
   That is one array per scalar field and lane.
   Each such array holds that leaf of every element, in order, so an index known at run time alone steps it by one element's share of it.
@@ -664,7 +694,15 @@ fn main_ps(p: pixel_input) -> target_ {
   Anything else is one array per scalar type it holds, laid out as the value is.
   SPIR-V keeps the variable's own type, as DXC's SPIR-V does, and the driver splits it.
   A loop nested in it, or around it, asks nothing unless it is written so too.
-  A loop that asks nothing carries no metadata on DXIL and `None` on SPIR-V, an unrolled one past CHK-389's limit among them.
+  A loop that asks nothing carries no metadata on DXIL and `None` on SPIR-V, an unrolled one past CHK-389's limit among them, and both loops of CHK-578's `@unroll(n)`.
+* **EMIT-298** A native route reads of a storage buffer's value only the members, elements and lanes the program reads of it ([why](why/emitting.md#emit-298)).
+  A value read only through its parts, and not through all of them, is read part by part where the source reads it: each part it reads, through an access chain of its own, in the order the parts lie.
+  A part every one of whose parts is read is read whole, and so is a value the program reads whole and a constant block's.
+  It narrows at `full` as without debug info: a variable that names the value, or a part of it, is stated by the parts loaded, and a debugger sees the parts not loaded as optimized out (EMIT-267).
+  DXIL's `rawBufferLoad` asks for the lanes read alone, at the offset of the first, since DXIL joins neighbouring reads into one of up to four lanes, as it joins any.
+  SPIR-V's `OpLoad` gives the member read, and a vector's lane where it is the one lane read; a vector of which more lanes are read is read whole, since no pointer names a run of lanes.
+  A read on one way of a branch is read where the value is, so a narrower read moves nothing past a branch, a barrier or a write.
+  Every part lies in the element the source names, at the address its index gives, so a robustness profile's guard of that index (LEGAL-66) guards each part's read.
 * **EMIT-285** DXIL branches on what a `not` negates, with the branch's two ways swapped, as DXC writes it.
   AMD's D3D12 driver takes the compared value on the wrong side of a branch on a negated equality.
   [amd-d3d12-negated-equality-branch-substitutes-constant](../../../../../../docs/bugs-external/amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) reproduces it.
@@ -708,7 +746,7 @@ fn main_ps(p: pixel_input) -> target_ {
   A variable declared in an `if` arm, a loop's body or a case's arm is scoped to that body, a lexical block of its function.
   Its value is stated where the source gives it one, and follows it wherever a pass moves or splits it; where the value no longer exists, it reads as optimized out.
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
-  Asking for `full` changes no instruction but the debug ones, as `lines` changes none.
+  Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.

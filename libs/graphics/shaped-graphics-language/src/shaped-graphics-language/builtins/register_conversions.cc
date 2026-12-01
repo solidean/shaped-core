@@ -292,10 +292,106 @@ spelling conversion_to(numeric const& to, i32 width, numeric const* from)
     return s;
 }
 
-/// WGSL folds a constant exactly, and no uint holds a negative int (CHK-312).
+bool is_integer_kind(value_kind k)
+{
+    return k == value_kind::scalar_int || k == value_kind::scalar_uint || k == value_kind::scalar_short
+        || k == value_kind::scalar_ushort || k == value_kind::scalar_long || k == value_kind::scalar_ulong;
+}
+
+/// The range of the integer kind `To`, and what a constant converted to it out of that range is called.
+template <value_kind To>
+struct integer_range;
+template <>
+struct integer_range<value_kind::scalar_short>
+{
+    static constexpr i64 low = -32768;
+    static constexpr u64 high = 32767;
+    static constexpr cc::string_view message = "an integer converted to short outside the shorts";
+};
+template <>
+struct integer_range<value_kind::scalar_ushort>
+{
+    static constexpr i64 low = 0;
+    static constexpr u64 high = 65535;
+    static constexpr cc::string_view message = "an integer converted to ushort outside the ushorts";
+};
+template <>
+struct integer_range<value_kind::scalar_int>
+{
+    static constexpr i64 low = -2147483647 - 1;
+    static constexpr u64 high = 2147483647;
+    static constexpr cc::string_view message = "an integer converted to int outside the ints";
+};
+template <>
+struct integer_range<value_kind::scalar_uint>
+{
+    static constexpr i64 low = 0;
+    static constexpr u64 high = 4294967295u;
+    static constexpr cc::string_view message = "an integer converted to uint outside the uints";
+};
+template <>
+struct integer_range<value_kind::scalar_long>
+{
+    static constexpr i64 low = -9223372036854775807ll - 1;
+    static constexpr u64 high = 9223372036854775807ull;
+    static constexpr cc::string_view message = "an integer converted to long outside the longs";
+};
+template <>
+struct integer_range<value_kind::scalar_ulong>
+{
+    static constexpr i64 low = 0;
+    static constexpr u64 high = ~u64(0);
+    static constexpr cc::string_view message = "an integer converted to ulong outside the ulongs";
+};
+
+/// CHK-312: a constant integer converted to an integer type that does not hold its value, whose low bits a conversion
+/// at run time keeps (CHK-197); each leaf arrives widened, a short as an int and a ushort as a uint.
+template <value_kind To>
+cc::string_view changes_integer(cc::span<check::scalar const> in)
+{
+    using range = integer_range<To>;
+    for (auto const& x : in)
+    {
+        auto const is_signed = x.kind == value_kind::scalar_int || x.kind == value_kind::scalar_long;
+        if (is_signed)
+        {
+            auto const v = x.kind == value_kind::scalar_long ? x.as_long() : i64(x.as_int());
+            if (v < range::low || (v >= 0 && u64(v) > range::high))
+                return range::message;
+            continue;
+        }
+        auto const u = x.kind == value_kind::scalar_ulong ? x.as_ulong() : u64(x.bits);
+        if (u > range::high)
+            return range::message;
+    }
+    return {};
+}
+
+/// WGSL folds a constant exactly, and no uint holds a negative int (CHK-312); every other integer conversion of a
+/// constant is refused alike where its type does not hold the value, which no conversion reinterprets.
 undefined_check unrepresentable_of(numeric const& from, numeric const& to)
 {
-    return from.kind == value_kind::scalar_int && to.kind == value_kind::scalar_uint ? impl::negative_as_uint : nullptr;
+    if (from.kind == value_kind::scalar_int && to.kind == value_kind::scalar_uint)
+        return impl::negative_as_uint;
+    if (!is_integer_kind(from.kind) || !is_integer_kind(to.kind))
+        return nullptr;
+    switch (to.kind)
+    {
+    case value_kind::scalar_short:
+        return changes_integer<value_kind::scalar_short>;
+    case value_kind::scalar_ushort:
+        return changes_integer<value_kind::scalar_ushort>;
+    case value_kind::scalar_int:
+        return changes_integer<value_kind::scalar_int>;
+    case value_kind::scalar_uint:
+        return changes_integer<value_kind::scalar_uint>;
+    case value_kind::scalar_long:
+        return changes_integer<value_kind::scalar_long>;
+    case value_kind::scalar_ulong:
+        return changes_integer<value_kind::scalar_ulong>;
+    default:
+        return nullptr;
+    }
 }
 
 /// `T(x)` of a `T` is `x`, as `x as T` is (CHK-196).

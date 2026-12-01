@@ -201,6 +201,136 @@ TEST("slib - SGL's DXIL with its variables passes the validator, and DXC reads e
     CHECK(declared.value().contains("name: \"table\""));
 }
 
+TEST("slib - SGL's DXIL at full narrows a buffer load as without debug info, passes the validator, and states its "
+     "variable by the lanes loaded (EMIT-267, EMIT-298)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    vectors: buffer[float4]\n"
+                                       "    sink: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun run(@thread_id id: int3){work}:\n"
+                                       "    let v = work.vectors[id.x]\n"
+                                       "    work.sink[id.x] = v.x + v.y\n";
+    auto const request = [&](sgl::emit::debug_info level)
+    {
+        return sgl::compile_to_text({.source = source,
+                                     .source_name = "parts.sgl",
+                                     .entry_point = "run",
+                                     .target = sgl::emit::target::hlsl_dx12,
+                                     .native = sgl::emit::native_route::require,
+                                     .native_debug_info = level});
+    };
+    auto const none = request(sgl::emit::debug_info::none);
+    auto const full = request(sgl::emit::debug_info::full);
+    REQUIRE(none.has_value());
+    REQUIRE(full.has_value()).dump("error", full.has_error() ? full.error() : cc::string());
+    auto const refused = compiler.value().validate(full.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+
+    // the program is the same: one load of the first two lanes
+    auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+    auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+    REQUIRE(program.has_value());
+    REQUIRE(without.has_value());
+    CHECK(program.value() == without.value());
+    CHECK(program.value().contains("@dx.op.rawBufferLoad.f32(")).dump("program", program.value());
+    CHECK(program.value().contains(", i8 3, ")).dump("program", program.value());
+    CHECK(!program.value().contains(", i8 15, ")).dump("program", program.value());
+
+    // `v` is stated by the two lanes loaded; its last two are optimized out
+    auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+    REQUIRE(debug.has_value());
+    auto const& t = debug.value();
+    CHECK(t.contains("name: \"v\"")).dump("debug", t);
+    CHECK(t.contains("!DIExpression(DW_OP_bit_piece, 0, 32)")).dump("debug", t);
+    CHECK(t.contains("!DIExpression(DW_OP_bit_piece, 32, 32)")).dump("debug", t);
+    CHECK(!t.contains("!DIExpression(DW_OP_bit_piece, 64, 32)")).dump("debug", t);
+    CHECK(!t.contains("!DIExpression(DW_OP_bit_piece, 96, 32)")).dump("debug", t);
+}
+
+TEST("slib - SGL's DXIL at full states a narrowed struct's variables by the bits of the parts loaded, through a copy "
+     "into another layout and a load narrowed again, and passes the validator (EMIT-267, EMIT-298)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // `outer` in a buffer strides its array by 4 bytes and pads `k`, so the load is copied into its value's layout
+    constexpr cc::string_view source = "struct inner:\n"
+                                       "    p: float3\n"
+                                       "    q: float\n"
+                                       "struct outer:\n"
+                                       "    m: float4\n"
+                                       "    n: inner\n"
+                                       "    w: float[3]\n"
+                                       "    k: uint2\n"
+                                       "binding work:\n"
+                                       "    outers: buffer[outer]\n"
+                                       "    sink: mut buffer[float]\n"
+                                       "    inners: mut buffer[inner]\n"
+                                       "\n"
+                                       "@compute(64) fun copied(@thread_id id: int3){work}:\n"
+                                       "    let o = work.outers[id.x]\n"
+                                       "    work.inners[id.x] = o.n\n"
+                                       "    work.sink[id.x] = o.w[1] + float(o.k.y)\n"
+                                       "\n"
+                                       "@compute(64) fun again(@thread_id id: int3){work}:\n"
+                                       "    let o = work.outers[id.x]\n"
+                                       "    let w = o.w\n"
+                                       "    work.sink[id.x] = w[1]\n";
+    struct stated
+    {
+        cc::string_view entry;
+        cc::vector<cc::string_view> pieces;
+        cc::vector<cc::string_view> absent;
+    };
+    // `o`'s bits: m 0 to 127, n.p 128 to 223, n.q 224, w 256 to 351, k 352 to 415
+    auto const cases = cc::vector<stated>{
+        {"copied",
+         {"var:\"o\" !DIExpression(DW_OP_bit_piece, 128, 32)", "var:\"o\" !DIExpression(DW_OP_bit_piece, 160, 32)",
+          "var:\"o\" !DIExpression(DW_OP_bit_piece, 192, 32)", "var:\"o\" !DIExpression(DW_OP_bit_piece, 224, 32)",
+          "var:\"o\" !DIExpression(DW_OP_bit_piece, 288, 32)", "var:\"o\" !DIExpression(DW_OP_bit_piece, 384, 32)"},
+         {"var:\"o\" !DIExpression(DW_OP_bit_piece, 0, 32)", "var:\"o\" !DIExpression(DW_OP_bit_piece, 256, 32)",
+          "var:\"o\" !DIExpression(DW_OP_bit_piece, 352, 32)"}},
+        {"again",
+         {"var:\"o\" !DIExpression(DW_OP_bit_piece, 288, 32)", "var:\"w\" !DIExpression(DW_OP_bit_piece, 32, 32)"},
+         {"var:\"w\" !DIExpression(DW_OP_bit_piece, 0, 32)", "var:\"w\" !DIExpression(DW_OP_bit_piece, 64, 32)"}},
+    };
+    for (auto const& c : cases)
+    {
+        auto const request = [&](sgl::emit::debug_info level)
+        {
+            return sgl::compile_to_text({.source = source,
+                                         .source_name = "parts.sgl",
+                                         .entry_point = c.entry,
+                                         .target = sgl::emit::target::hlsl_dx12,
+                                         .native = sgl::emit::native_route::require,
+                                         .native_debug_info = level});
+        };
+        auto const none = request(sgl::emit::debug_info::none);
+        auto const full = request(sgl::emit::debug_info::full);
+        REQUIRE(none.has_value()).dump("entry", c.entry);
+        REQUIRE(full.has_value()).dump("entry", c.entry).dump("error", full.has_error() ? full.error() : cc::string());
+        auto const refused = compiler.value().validate(full.value().dxil);
+        CHECK(!refused.has_value()).dump("entry", c.entry).dump("validator", refused.value_or(cc::string()));
+
+        auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+        auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+        REQUIRE(program.has_value());
+        REQUIRE(without.has_value());
+        CHECK(program.value() == without.value()).dump("entry", c.entry);
+
+        auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+        REQUIRE(debug.has_value());
+        for (auto const piece : c.pieces)
+            CHECK(debug.value().contains(piece)).dump("entry", c.entry).dump("piece", piece).dump("debug", debug.value());
+        for (auto const piece : c.absent)
+            CHECK(!debug.value().contains(piece)).dump("entry", c.entry).dump("piece", piece).dump("debug", debug.value());
+    }
+}
+
 TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
 {
     auto compiler = ssc::dxc::compiler::create();

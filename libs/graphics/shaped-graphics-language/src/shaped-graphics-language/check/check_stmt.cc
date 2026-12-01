@@ -157,6 +157,21 @@ flow checker::check_stmt(function_scope& scope, ast::stmt_id stmt)
                    "@max_iterations takes an int constant of at least 1, a literal or a `const`, as in "
                    "@max_iterations(64)");
     }
+    // CHK-414: `@unroll(false)` keeps a loop a loop, and CHK-578: a count of at least 2 unrolls it in part
+    if (auto const* const a = find_attribute(file, s.attributes, "unroll");
+        a != nullptr && sgl::is_valid(a->list) && s.node.is<ast::for_stmt>())
+    {
+        auto const arguments = ast.at(a->arguments);
+        auto const is_one = arguments.size() == 1 && arguments[0].name.empty() && ast::is_valid(arguments[0].value);
+        auto const is_false = is_one && text_of(file, span_of(file, arguments[0].value)) == "false";
+        auto const count = is_one && !is_false ? constant_count(file, arguments[0].value, &scope) : cc::optional<i32>();
+        if (count.has_value() && count.value() >= 2)
+            set_type(file, arguments[0].value, type_of_builtin(builtins::k_int, file, a->name));
+        else if (!is_false)
+            report(diagnostic_kind::invalid_constant_argument, file, a->name,
+                   "@unroll takes `false`, or a count that is an int constant of at least 2, a literal or a `const`, "
+                   "as in @unroll(4)");
+    }
     // CHK-427: a body in a target's own text is checked where its function's body is planned, and ends it
     if (auto const text = target_text_flow(file, stmt); text.has_value())
         return text.value();

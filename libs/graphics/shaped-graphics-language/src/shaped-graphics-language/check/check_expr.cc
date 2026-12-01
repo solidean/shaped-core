@@ -576,6 +576,13 @@ type_id checker::check_cast(function_scope& scope, ast::expr_id id, ast::cast co
     accepts_cases = nullptr;
     if (from == error_type || to == error_type)
         return error_type;
+    // CHK-253: an integer literal, written or folded (CHK-394), that the type converted to holds is a literal of that
+    // type, as the conversion states it; one it does not hold converts from its default type, as any value does
+    if (cases == 0 && converts_literal_at_target(number_of(file, node.value), to))
+    {
+        set_type(file, node.value, to);
+        return to;
+    }
     // CHK-550: `m as material.glass` states a case the value is known to be in from elsewhere
     if (cases != 0)
         return check_case_cast(file, id, node, from, to, cases);

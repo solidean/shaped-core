@@ -8,6 +8,68 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-299
+
+DXC compiles HLSL's signed arithmetic as C's, marks it `nsw`, and lets LLVM fold on it, which EVAL-150 now allows every target (Julius, 2026-12-01).
+SGL's own routes give a driver the same license, so the native routes and the text route through DXC promise a driver the same thing.
+A mark promises what the program's run keeps, so it is only as true as the operation is the program's: an overflow SGL's own lowering made would turn into a miscompile.
+So the mark is set where a program's operator is lowered.
+A pass that moves an operation where it may meet operands the program never gave it drops the mark.
+That is if-conversion, which runs a guarded arm ahead of its branch, and the hoisting of twins to a block that dominates them.
+No shift is marked (Julius, 2026-12-01), though a signed shift that overflows has no value either.
+Marking shifts gains little, and it would miscompile code that shifts into the sign bit at run time and worked under DXC, which marks no shift, with no check to find it.
+So the mark waits for the overflow checks, and a multiply written as a shift loses its mark with it.
+An inclusive range steps its counter on the back edge, ahead of the test SPIR-V's continue construct ends in, so the step past `last` is formed and never read.
+It steps as a `uint`, which DXIL writes as the same `add` with no mark.
+The prelude's stand-ins for an atomic sum compute in `uint`, as the atomic they stand in for wraps.
+
+## EMIT-298
+
+Lowering reads a buffer's element, or a vector of it, whole, and takes its members and lanes apart afterwards.
+So SGL's DXIL asked for every byte of it, and its joining of neighbouring reads then widened a read of one float into four.
+DXC asks only for the lanes its program uses.
+On Quest3D's PBR G-buffer pass on an RTX 5080, Nsight GPU Trace put about 15% of SGL's gap to the HLSL twin in the vertex shaders.
+86% of that was waiting at the first use of read data, where SGL read 16 bytes at each of offsets 252, 128 and 144 and DXC only the 4 the program uses.
+Reading fewer bytes costs less on every vendor, so the rule is no tuning for one, and it changes no value the program reads.
+The narrowing happens before either writer, so SPIR-V gets it too, and DXIL's own joining of neighbouring reads gives back one read of a run of lanes.
+SPIR-V has no such joining and no pointer to a run of lanes, so a load per lane would only add operations for a driver to join again.
+The repository's shaders measured that at up to a third more operations, so SPIR-V reads such a vector whole.
+A variable a debugger shows once kept every lane, so a `full` build read other bytes than the build it debugs, and a slowdown or a read out of bounds could hide behind the debugger.
+EMIT-267 holds without exception instead: the build a debugger looks at runs the code that ships, and the lanes it does not load show as optimized out.
+
+## EMIT-297
+
+DXC crashes, `llvm::cast<X>() argument of incompatible type`, on a struct copied whole out of a constant buffer between two short circuits and read in the second one's right operand.
+That is plain HLSL, and every DXC release from 1.8 to the 1.10 preview crashes on it at Shader Model 6.6 and above.
+[The bug's entry](../../../../../../../docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) reduces it.
+The same entry's matrix shows that `and(a, b)` in the second short circuit's place compiles, and that is what this rule writes.
+It is more than a workaround keyed to that one crash: DXC lowers an HLSL 2021 `&&` to a branch around `b` and a phi after it, and `and` to one instruction over two values.
+Where skipping `b` cannot be observed the two mean the same, so the text states the one without control flow, and DXC's bugs in lowering short circuits have nothing to meet.
+
+Pure is what makes skipping unobservable, and it is narrower than LEGAL-19's "no effect".
+LEGAL-19 already writes an `if` for a right operand with an effect, so what reaches the writer has none, but it may still have no value.
+`d != 0 and 100 / d > 1` is the guard idiom, and the division by zero it avoids is a program error (EVAL-84).
+So is an element at an index the left operand bounds (EVAL-90), at a literal index too, since a buffer's length is the host's.
+A derivative or a subgroup operation differs by which invocations reach it, so evaluating it where some would not changes its value for the others.
+A read of workgroup memory may race with a write that the left operand's outcome orders.
+Every one of those keeps `&&`, and the rule errs that way wherever it cannot tell: a call with a target's own body, or of a builtin with no record, is not pure.
+
+HLSL 2021 is DXC's default, and slib's SGL edge passes no `-HV`.
+Under HLSL 2018 `&&` evaluates both operands, which LEGAL-6 keeps from mattering by never leaving an operand with an effect behind one.
+`and` does not exist there, so under 2018 the text refuses to compile rather than mean something else (EMIT-4).
+
+## EMIT-296
+
+An alpha test, `if alpha < cutoff => discard`, was a branch around `dx.op.discard(i32 82, i1 true)` in SGL's DXIL, where DXC's `clip` writes `dx.op.discard(i32 82, i1 %c)` and no branch.
+On Quest3D's nature shadow pass, on an RTX 5080 under D3D12, SGL's took 1.578 ms and DXC's 1.418 ms; the same DXIL written flat by hand took 1.419 ms.
+So the branch alone was the difference, and the driver does not fold it away.
+DXIL's discard takes its condition as an operand so that it need not branch, and a discard of `c` is a discard of `true` where `c` holds.
+The pixel is lost and the invocation goes on as a helper in both, so no derivative or later operation sees a difference.
+The text route says the same through `clip`, which DXC already writes flat, and `c ? -1.0 : 1.0` is the spelling it folds to the comparison itself.
+SPIR-V's demote is an instruction with no condition, and DXC's SPIR-V keeps a branch around it whichever way HLSL says it, so vulkan's routes stay as they were.
+An arm with another effect keeps its branch, and so does one with more work than the flattening runs on every path for values alone.
+That trade is already decided, and a discard is no reason to widen it.
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.
@@ -106,6 +168,16 @@ Nothing reports the difference: both modules compile, and the shader reads its m
 An offset on every member makes SPIR-V agree with the one layout the host fills, and it is there for the reader too.
 A nested struct states its own members' offsets on its declaration, which is the one struct every use of it shares (EMIT-114).
 dx12 gets no attribute, since DXC warns about a `vk::` attribute it ignores there.
+
+## EMIT-43
+
+EMIT-4 had the order on every `mat4`, `mat3` and memory form's matrix, but an `affine3` carried `row_major` only in a struct that natural layout placed.
+Under `@padding(.none)` its `float3x4` was bare, so DXC's default read a packed buffer's three rows as four columns of three, the same 48 bytes in the wrong order, and nothing reported it.
+A project compiling the text with `-Zpr` met it as the opposite: its `affine3` right, which only a flag the text never names made so.
+A struct's `mat2` outside a constant block was bare too, a `float2x2` that `-Zpr` transposes.
+Stating the order on every declaration closes both, and costs a word where it changes nothing.
+A local and a variable of workgroup memory take it as well, though DXC holds a local as a value whatever its order, so a reader never has to know which declarations a flag could reach.
+A helper's parameter is the one place left without: it is the value of a call the text itself writes, and no memory holds it.
 
 ## EMIT-46
 

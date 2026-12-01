@@ -12,8 +12,8 @@ using leaves = cc::span<scalar const>;
 using result = cc::vector<scalar>;
 
 // Every evaluator here reads its width and its kind off `in`, so one serves `long`, `ulong3` and `double4` alike.
-// An integer computes on its 64 bits unsigned, which is two's-complement wrapping for a long and plain wrapping for a
-// ulong, and is no undefined behaviour of the interpreter.
+// An integer computes on its 64 bits unsigned, which is plain wrapping for a ulong, and for a long two's-complement
+// wrapping, the interpreter's value where a long overflows and has none (EVAL-150), and no undefined behaviour of its own.
 
 constexpr u64 k_long_min_bits = u64(1) << 63;
 
@@ -109,13 +109,15 @@ cc::string_view division_undefined(leaves in)
     return {};
 }
 
-/// Wraps where it negates the most negative long, as every target does; a double flips its sign.
+/// Wraps where it negates the most negative long, the interpreter's value where it has none (EVAL-150); a double
+/// flips its sign.
 void negate(leaves in, result& out)
 {
     for (auto const& x : in)
         out.push_back(scalar::of_wide(x.kind, is_double(x) ? x.wide_bits() ^ k_long_min_bits : 0 - x.wide_bits()));
 }
-/// A double's sign bit cleared, so `abs(-0.0)` is 0.0; a long wraps where it is the most negative one.
+/// A double's sign bit cleared, so `abs(-0.0)` is 0.0; a long wraps where it is the most negative one, which has no
+/// value (EVAL-150).
 void absolute(leaves in, result& out)
 {
     for (auto const& x : in)
@@ -276,9 +278,18 @@ void sgl::builtins::register_64_bit_math(registry& r)
         {
             auto const type = type_of(family, width);
             auto const t = cc::string_view(type);
+            // CHK-312: a constant long outside the longs, as an int's outside the ints; a ulong wraps
+            auto const constant_rule = [&](undefined_check unrepresentable)
+            {
+                if (is_integer)
+                    r.functions.back().unrepresentable_when_constant = unrepresentable;
+            };
             add_infix(r, "+", named("add", t), t, t, t, add);
+            constant_rule(sum_unrepresentable);
             add_infix(r, "-", named("subtract", t), t, t, t, subtract);
+            constant_rule(difference_unrepresentable);
             add_infix(r, "*", named("multiply", t), t, t, t, multiply);
+            constant_rule(product_unrepresentable);
             add_infix(r, "/", named("divide", t), t, t, t, divide, is_integer ? division_undefined : nullptr);
             if (is_integer)
             {
@@ -289,7 +300,9 @@ void sgl::builtins::register_64_bit_math(registry& r)
             if (family != "ulong")
             {
                 add_negate(r, named("negate", t), t, negate);
+                constant_rule(negation_unrepresentable);
                 add_function(r, "abs", {"x", t}, t, absolute);
+                constant_rule(negation_unrepresentable);
             }
             add_function(r, "min", {"a", t, "b", t}, t, minimum);
             add_function(r, "max", {"a", t, "b", t}, t, maximum);
@@ -308,10 +321,15 @@ void sgl::builtins::register_64_bit_math(registry& r)
                 };
                 add_infix(r, "+", name("add"), lhs, rhs, t,
                           left ? spread_evaluate<add, true> : spread_evaluate<add, false>);
+                constant_rule(left ? spread_check<sum_unrepresentable, true> : spread_check<sum_unrepresentable, false>);
                 add_infix(r, "-", name("subtract"), lhs, rhs, t,
                           left ? spread_evaluate<subtract, true> : spread_evaluate<subtract, false>);
+                constant_rule(left ? spread_check<difference_unrepresentable, true>
+                                   : spread_check<difference_unrepresentable, false>);
                 add_infix(r, "*", name("multiply"), lhs, rhs, t,
                           left ? spread_evaluate<multiply, true> : spread_evaluate<multiply, false>);
+                constant_rule(left ? spread_check<product_unrepresentable, true>
+                                   : spread_check<product_unrepresentable, false>);
                 add_infix(r, "/", name("divide"), lhs, rhs, t,
                           left ? spread_evaluate<divide, true> : spread_evaluate<divide, false>,
                           !is_integer ? nullptr
@@ -356,6 +374,8 @@ void sgl::builtins::register_64_bit_math(registry& r)
                 r, "<<", named("shift_left", t), t, t, t, shift_left,
                 {.kind = spelling_kind::custom, .custom = write_shift<true>, .data = data, .msl_names = k_as_type});
             r.functions.back().judged_last = judged_operand::shift_count;
+            // CHK-312: a long shifted past its sign, a ulong past its top bit
+            r.functions.back().unrepresentable_when_constant = shift_left_unrepresentable;
             add_operator(r, ">>", named("shift_right", t), t, t, t, shift_right,
                          {.kind = spelling_kind::custom, .custom = write_shift<false>, .data = data});
             r.functions.back().judged_last = judged_operand::shift_count;

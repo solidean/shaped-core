@@ -715,7 +715,12 @@ namespace
                 continue;
             if (i + 1 == block.first + block.count && at != 0xffffffffu)
                 for (auto const l : moved_into[at])
+                {
                     copy(l);
+                    // it runs now where none of its twins may have, so its overflow is no longer impossible (EMIT-299)
+                    if (kept.back().aux == k_ir_no_signed_wrap && may_speculate(kept.back().code))
+                        kept.back().aux = 0;
+                }
             copy(i);
         }
         block.first = start;
