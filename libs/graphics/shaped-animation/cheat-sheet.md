@@ -20,6 +20,8 @@ sanim::find_clip(clips, "Idle");                              // clip const*, nu
 sanim::rest_pose(s);                                  // pose: every joint at rest
 sanim::sample(s, clip, seconds, looping = true);      // pose: wrapped when looping, held at the ends otherwise
 sanim::blend(a, b, weight);                           // pose: lerp t/s, shorter-arc nlerp r; same skeleton
+sanim::blend(a, b, weights);                          // pose, each joint by weights[j]: a layer over part of a body
+sanim::subtree_weights(s, s.find("spine"), w);        // vector<float>: w for that joint and all below it, 0 elsewhere
 sanim::model_matrices(s, pose);                       // vector<mat4f>: each joint in the model
 sanim::skinning_matrices(s, model);                   // vector<mat4f>: model * inverse_bind; identity at rest
 ```

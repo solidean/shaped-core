@@ -95,6 +95,43 @@ TEST("sanim - a vertex follows its joints, weighted, and a blend lies between tw
     CHECK(near(between[0].position, tg::pos3f(-r, 1 + r, 0)));
 }
 
+TEST("sanim - a blend by joint moves each joint by its own weight, and a subtree's weights mask the joints below a "
+     "root")
+{
+    // a hip with two limbs: a leg, and an arm with a hand below it
+    auto s = sanim::skeleton();
+    s.joints.push_back({.name = "hip"});
+    s.joints.push_back({.name = "leg", .parent = 0});
+    s.joints.push_back({.name = "arm", .parent = 0});
+    s.joints.push_back({.name = "hand", .parent = 2});
+
+    auto const arm_and_hand = sanim::subtree_weights(s, s.find("arm"));
+    REQUIRE(arm_and_hand.size() == 4);
+    CHECK(arm_and_hand[0] == 0.f);
+    CHECK(arm_and_hand[1] == 0.f);
+    CHECK(arm_and_hand[2] == 1.f);
+    CHECK(arm_and_hand[3] == 1.f);
+    CHECK(sanim::subtree_weights(s, s.find("hip"), 0.5f)[1] == 0.5f);
+
+    // every joint turned a quarter in the layer; only the arm and its hand take it, the hip and the leg stay
+    auto const rest = sanim::rest_pose(s);
+    auto turned = rest;
+    for (auto& l : turned.locals)
+        l.rotation = quarter_z();
+    auto const layered = sanim::blend(rest, turned, arm_and_hand);
+    CHECK(layered.locals[0].rotation == tg::quat_f::identity);
+    CHECK(layered.locals[1].rotation == tg::quat_f::identity);
+    CHECK(tg::abs(layered.locals[2].rotation.angle().degree() - 90.f) < 0.1f);
+    CHECK(tg::abs(layered.locals[3].rotation.angle().degree() - 90.f) < 0.1f);
+
+    // weights between are a blend's own: a weight of a half is an eighth turn, as the whole-pose blend gives
+    float const halves[] = {0.5f, 0.5f, 0.5f, 0.5f};
+    auto const half = sanim::blend(rest, turned, halves);
+    auto const whole = sanim::blend(rest, turned, 0.5f);
+    for (auto j = 0; j < 4; ++j)
+        CHECK(tg::abs(half.locals[j].rotation.angle().degree() - whole.locals[j].rotation.angle().degree()) < 1e-3f);
+}
+
 TEST("sanim - a blend takes the shorter arc even when the two rotations sit on opposite sides of the sphere")
 {
     auto a = sanim::pose();
