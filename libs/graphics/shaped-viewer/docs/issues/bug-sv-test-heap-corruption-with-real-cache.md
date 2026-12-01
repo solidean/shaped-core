@@ -41,4 +41,6 @@ The whole stack found the corruption in `operator new`, under `make_shared<vulka
 It was running `sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound` again, with two vulkan and raster_bound tests awaiting.
 So the heap is found broken outside the D3D12 debug layer too, and with no blob restore of mesh pipelines.
 
-Seen again on 2026-12-01 under a full gate, Intel Arc B580, dx12 with the debug layer: the heap found corrupt freeing inside igd12um64xe2, from `dx12_compute_pipeline::create` on a pool worker, while "sv raster_bound - a bound layer draws the Cornell box on a device without binding arrays" was awaited.
+**2026-12-01: seen again under a full gate**, Intel Arc B580, dx12 with the debug layer.
+The heap was found corrupt freeing inside igd12um64xe2, from `dx12_compute_pipeline::create` on a pool worker.
+"sv raster_bound - a bound layer draws the Cornell box on a device without binding arrays" was awaited.
