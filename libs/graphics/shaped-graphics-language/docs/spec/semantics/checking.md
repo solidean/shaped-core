@@ -855,6 +855,12 @@ fun shade(k: float) -> float:
   A float type takes a float literal rounded to nearest within its range, and an integer literal it holds exactly.
   A float literal converts to no integer type.
   A literal that meets one expected type which does not hold it is the normal error `literal-not-representable`, and in a call its candidate does not match.
+* **CHK-580** An integer literal, written or folded (CHK-394), that `x as T` converts to an integer type `T` holding it is a literal of `T` ([why](why/checking.md#chk-580)).
+  The conversion states the type, as an expected type states it, so `0x8000'0000 as uint` and `(1 << 31) as uint` are the `uint` 2147483648.
+  It holds for `int`, `uint`, `short`, `ushort`, `long` and `ulong`: `40000 as ushort` and `0x8000'0000 as long` are literals of their types too.
+  Nothing reinterprets bits: a literal `T` does not hold converts from its default type, as any value does.
+  So `(1 << 31) as int` stays `literal-not-representable`, `-1 as uint` stays CHK-197's conversion of an `int`, which a constant refuses (CHK-312), and `70000 as ushort` has no conversion.
+  A float literal and a float `T` are not this rule's: `1.5 as int` truncates the `float` 1.5, and `16777217 as float` converts the `int`.
 * **CHK-254** Of two matching candidates, one is **better** when its chain is no longer for any argument and shorter for at least one ([why](why/checking.md#chk-254)).
   The best is better than every other.
   A default costs nothing, so `f(x)` beside `f(x, y = 1)` leaves `f(v)` without a best.
@@ -938,6 +944,8 @@ fun shade(k: float) -> float:
   Each is a function of `T`'s name beside its constructors (CHK-240), so a literal meets the overload of its own type.
   `float(1)` converts the `int` 1, and `uint(-1)` is `constant-not-representable` as `(-1) as uint` is.
   A literal meets these functions at its default type alone, as it meets `as`: `short(1.5)` and `half(1)` are `no-matching-overload`, since `1.5 as short` and `1 as half` are.
+  An integer literal that an integer `T` holds is the exception, as with `as` (CHK-580): it meets the function that takes a `T` alone.
+  So `uint(0x8000'0000)` is the `uint` 2147483648, and `int(0x8000'0000)` stays `literal-not-representable`.
   A type `as` does not convert takes no such call: `float(true)` and `int2(v)` of a `float3` are `no-matching-overload`, and a `bool` or a `bool32` converts by `as` alone.
 
 ```sgl

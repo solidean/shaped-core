@@ -207,6 +207,14 @@ Free conversion with a count of the literals kept at their type broke ties by su
 `f(1, 2, 3)` would then pick the candidate that keeps two literals over one that keeps the third.
 With the step, `f(1)` still picks `f(x: int)` over `f(x: float)`, and a call each candidate wins somewhere is ambiguous.
 
+## CHK-580
+
+The programmer stated the type at the conversion, so the literal is of it, as Go converts an untyped constant (Julius, 2026-12-01).
+Before, `0x8000'0000 as uint` was refused while `x & 0x8000'0000` was accepted: the `&` gave the literal a `uint` to meet, and the `as` gave it none.
+A literal took its default type first and converted from there, so a value an `int` does not hold had no way in through `as` but a suffix.
+The rule reinterprets nothing: a literal the type does not hold converts as an `int` value would, so `-1 as uint` means what it meant.
+Floats are left out on purpose: `1.5 as int` truncates as it did, and an integer literal converted to a float keeps rounding as an `int` value does.
+
 ## CHK-257
 
 An operator over literals alone meets whatever operators the prelude declares, and a prelude that adds one of the literals' own type would change the answer.

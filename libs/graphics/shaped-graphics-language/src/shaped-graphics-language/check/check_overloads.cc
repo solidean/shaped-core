@@ -412,11 +412,18 @@ cc::optional<candidate_match> checker::match(i32 file, symbol_id candidate, call
                 return cc::nullopt;
             continue;
         }
+        // CHK-396 with CHK-253: `T(x)` of an integer literal `T` holds is `x as T`, which takes the literal at `T`, so
+        // only the function that takes a `T` matches it
+        auto const result_type = out.functions[out.at(candidate).info].result;
+        auto const is_at_target
+            = takes_literal_at_default && converts_literal_at_target(arguments.numbers[i], result_type);
+        if (is_at_target && out.at(range)[p].type != result_type)
+            return cc::nullopt;
         auto const length = chain_of(file, shape_of(p), arguments, i);
         if (!length.has_value())
             return cc::nullopt;
-        // CHK-396: `T(x)` of a literal is `x as T`, which takes the literal at its default type alone
-        if (length.value() > 0 && arguments.numbers[i].is_number && takes_literal_at_default)
+        // CHK-396: `T(x)` of any other literal is `x as T`, which takes the literal at its default type alone
+        if (length.value() > 0 && arguments.numbers[i].is_number && takes_literal_at_default && !is_at_target)
             return cc::nullopt;
         result.chains[i] = length.value();
     }
@@ -684,6 +691,18 @@ bool is_exact_half(i64 n)
     return magnitude <= 2048;
 }
 } // namespace
+
+bool checker::converts_literal_at_target(number_literal const& n, type_id to) const
+{
+    if (!n.is_number || !n.is_integer || !is_valid(to) || to == error_type)
+        return false;
+    cc::string_view const integers[] = {builtins::k_int,    builtins::k_uint, builtins::k_short,
+                                        builtins::k_ushort, builtins::k_long, builtins::k_ulong};
+    for (auto const name : integers)
+        if (to == prelude_type(name))
+            return holds(n, to);
+    return false;
+}
 
 bool checker::holds(number_literal const& n, type_id to) const
 {
