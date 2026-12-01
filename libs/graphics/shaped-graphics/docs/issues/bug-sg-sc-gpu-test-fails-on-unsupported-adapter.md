@@ -5,6 +5,8 @@ refs:
   - test: "sg vulkan - SC_GPU puts a context on the vendor or the name it gives, and fails where none matches"
   - file: libs/graphics/shaped-graphics/backends/dx12/tests/dx12-context-test.cc:169-221
   - file: libs/graphics/shaped-graphics/backends/vulkan/tests/vulkan-test.cc:100-130
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-12-01T09:38Z
 ---
 
 # SC_GPU tests fail when the selector matches an adapter sg refuses
