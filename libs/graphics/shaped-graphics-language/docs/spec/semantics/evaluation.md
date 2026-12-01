@@ -233,8 +233,9 @@ fun graded(a: float) -> float:
   Its second read of the place goes through the index EVAL-14 evaluated, and evaluates nothing again.
 * **EVAL-55** An `if` / `else if` / `else` chain is an `if` whose `else` holds the rest of the chain.
 * **EVAL-56** `while`, `for … in first ..< end` and `loop:` are the loops of the same names; `break` is `leave $loop` and `continue` is `continue $loop`, of the innermost loop.
-* **EVAL-101** A range `first ..= last` holds each `int` from `first` to `last` in increasing order, both included, and `first` must not be past `last` ([why](why/evaluation.md#eval-101)).
-  That holds in every form a `for` runs over it, a walk (EVAL-102), a loop with `@max_iterations` (EVAL-147) and the loops of `@unroll(n)` (CHK-578) included.
+* **EVAL-101** A range `first ..= last` that a `for` runs over holds each `int` from `first` to `last` in increasing order, both included, and `first` must not be past `last` ([why](why/evaluation.md#eval-101)).
+  That is `for … in first ..= last` in every form: a walk of it (EVAL-102), a loop with `@max_iterations` (EVAL-147) and the loops of `@unroll(n)` (CHK-578).
+  A range that no `for` runs over, such as a field's `sides: int in 1 ..= 2` (CHK-549), is not this rule's.
   A range whose `first` is past its `last` has no value, as EVAL-84's operations have none: a run that reaches one has no behaviour past it.
   With constant bounds it is the error `empty-inclusive-range` (CHK-579).
   With bounds computed at run time no target tests it: the interpreter reports it (EVAL-151), and the robustness profiles guard it (LEGAL-65, LEGAL-68).
