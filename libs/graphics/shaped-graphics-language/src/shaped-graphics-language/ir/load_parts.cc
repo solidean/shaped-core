@@ -136,7 +136,7 @@ private:
             for (auto const& block : _p.blocks)
                 for (auto i = block.first; i < block.first + block.count; ++i)
                 {
-                    // a debug operation counts whatever it names, so a variable a debugger shows keeps its value whole
+                    // a debug value counts what it names, which states the parts loaded instead (EMIT-267)
                     if (!is_live[i] && !is_debug(_p.instructions[i].code))
                         continue;
                     auto const& inst = _p.instructions[i];
@@ -199,6 +199,7 @@ private:
         _paths.clear();
         _asked.clear();
         _reads.clear();
+        _described.clear();
         auto const is_view = [&](u32 raw)
         {
             if (!is_operation(value_ref(raw)))
@@ -214,7 +215,13 @@ private:
                 auto const& user = _p.instructions[u.user];
                 auto const operands = _p.operands_of(user);
                 if (operand_role(user.code, u.position) == operand::debug)
-                    return false; // EMIT-267: a variable a debugger shows keeps every part
+                {
+                    // EMIT-267: the debug info never changes the code, so a variable a debugger shows sees the parts
+                    if (user.code != op::debug_value)
+                        return false;
+                    _described.push_back(u.user);
+                    continue;
+                }
                 if (user.code == op::copy_logical && v == i)
                     continue;
                 if (_claimed[u.user])
@@ -325,10 +332,47 @@ private:
                 rewrite_extract(r, user, load.type);
             _dropped[r] = _alias[r] != k_none;
         }
+        // each debug value states the parts loaded, each from its leaf on; one not loaded is optimized out
+        for (auto const d : _described)
+        {
+            auto const named = _p.instructions[d];
+            auto const variable = _p.operands[named.first];
+            auto const leaf = _p.operands[named.first + 2];
+            for (auto const& made : _parts)
+            {
+                u32 const stated[] = {variable, made.value,
+                                      leaf + leaf_offset(load.type, path_at_part(made.path_first, made.path_size))};
+                (void)add_ahead(d, {.code = op::debug_value, .type = type_ref::none, .statement = named.statement},
+                                stated);
+            }
+            _dropped[d] = true;
+        }
         // nothing reads the value any more, so neither it nor its copies stay to be narrowed again
         for (auto const v : _views)
             _dropped[v] = true;
         return true;
+    }
+
+    [[nodiscard]] cc::span<u32 const> path_at_part(u32 first, u32 size) const
+    {
+        return cc::span<u32 const>(_part_paths.data() + first, isize(size));
+    }
+
+    /// The first leaf of the part at `at` within a value of type `t`, counting the leaves of the parts before it.
+    [[nodiscard]] u32 leaf_offset(type_ref t, cc::span<u32 const> at) const
+    {
+        auto leaf = u32(0);
+        for (auto const k : at)
+        {
+            auto const& info = _p.at(t);
+            if (info.kind == type_kind::structure)
+                for (auto m = u32(0); m < k; ++m)
+                    leaf += _p.leaves_of(_p.members[info.first_member + m].type);
+            else
+                leaf += k * _p.leaves_of(info.element);
+            t = part_of(_p, t, k);
+        }
+        return leaf;
     }
 
     /// What the reads `asked` ask of the part at `_prefix`, of type `t`; adds every part read whole below it to `_parts`.
@@ -631,6 +675,8 @@ private:
     cc::vector<u32> _paths;
     cc::vector<path> _asked;
     cc::vector<u32> _reads;
+    /// The debug values that name the load or a copy of it.
+    cc::vector<u32> _described;
     cc::vector<part> _parts;
     cc::vector<u32> _part_paths;
     cc::vector<u32> _prefix;

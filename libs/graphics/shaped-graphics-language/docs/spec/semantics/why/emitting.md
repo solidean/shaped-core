@@ -34,7 +34,8 @@ Reading fewer bytes costs less on every vendor, so the rule is no tuning for one
 The narrowing happens before either writer, so SPIR-V gets it too, and DXIL's own joining of neighbouring reads gives back one read of a run of lanes.
 SPIR-V has no such joining and no pointer to a run of lanes, so a load per lane would only add operations for a driver to join again.
 The repository's shaders measured that at up to a third more operations, so SPIR-V reads such a vector whole.
-A variable a debugger shows keeps every lane, since a build that asks for one wants the variable whole rather than the bytes saved.
+A variable a debugger shows once kept every lane, so a `full` build read other bytes than the build it debugs, and a slowdown or a read out of bounds could hide behind the debugger.
+EMIT-267 holds without exception instead: the build a debugger looks at runs the code that ships, and the lanes nobody read show as optimized out.
 
 ## EMIT-297
 

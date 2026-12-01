@@ -697,7 +697,8 @@ fn main_ps(p: pixel_input) -> target_ {
   A loop that asks nothing carries no metadata on DXIL and `None` on SPIR-V, an unrolled one past CHK-389's limit among them, and both loops of CHK-578's `@unroll(n)`.
 * **EMIT-298** A native route reads of a storage buffer's value only the members, elements and lanes the program reads of it ([why](why/emitting.md#emit-298)).
   A value read only through its parts, and not through all of them, is read part by part where the source reads it: each part it reads, through an access chain of its own, in the order the parts lie.
-  A part every one of whose parts is read is read whole, and so is a value the program reads whole, a value a debugger's variable names (EMIT-267) and a constant block's.
+  A part every one of whose parts is read is read whole, and so is a value the program reads whole and a constant block's.
+  It narrows at `full` as without debug info: a variable that names the value is stated by the parts read, and a debugger sees the parts not read as optimized out (EMIT-267).
   DXIL's `rawBufferLoad` asks for the lanes read alone, at the offset of the first, since DXIL joins neighbouring reads into one of up to four lanes, as it joins any.
   SPIR-V's `OpLoad` gives the member read, and a vector's lane where it is the one lane read; a vector of which more lanes are read is read whole, since no pointer names a run of lanes.
   A read on one way of a branch is read where the value is, so a narrower read moves nothing past a branch, a barrier or a write.
@@ -745,7 +746,7 @@ fn main_ps(p: pixel_input) -> target_ {
   A variable declared in an `if` arm, a loop's body or a case's arm is scoped to that body, a lexical block of its function.
   Its value is stated where the source gives it one, and follows it wherever a pass moves or splits it; where the value no longer exists, it reads as optimized out.
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
-  Asking for `full` changes no instruction but the debug ones, as `lines` changes none.
+  Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.

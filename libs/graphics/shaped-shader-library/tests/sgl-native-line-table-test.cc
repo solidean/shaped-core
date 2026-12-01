@@ -201,6 +201,56 @@ TEST("slib - SGL's DXIL with its variables passes the validator, and DXC reads e
     CHECK(declared.value().contains("name: \"table\""));
 }
 
+TEST("slib - SGL's DXIL at full narrows a buffer load as without debug info, passes the validator, and states its "
+     "variable by the lanes loaded (EMIT-267, EMIT-298)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    vectors: buffer[float4]\n"
+                                       "    sink: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun run(@thread_id id: int3){work}:\n"
+                                       "    let v = work.vectors[id.x]\n"
+                                       "    work.sink[id.x] = v.x + v.y\n";
+    auto const request = [&](sgl::emit::debug_info level)
+    {
+        return sgl::compile_to_text({.source = source,
+                                     .source_name = "parts.sgl",
+                                     .entry_point = "run",
+                                     .target = sgl::emit::target::hlsl_dx12,
+                                     .native = sgl::emit::native_route::require,
+                                     .native_debug_info = level});
+    };
+    auto const none = request(sgl::emit::debug_info::none);
+    auto const full = request(sgl::emit::debug_info::full);
+    REQUIRE(none.has_value());
+    REQUIRE(full.has_value()).dump("error", full.has_error() ? full.error() : cc::string());
+    auto const refused = compiler.value().validate(full.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+
+    // the program is the same: one load of the first two lanes
+    auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+    auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+    REQUIRE(program.has_value());
+    REQUIRE(without.has_value());
+    CHECK(program.value() == without.value());
+    CHECK(program.value().contains("@dx.op.rawBufferLoad.f32(")).dump("program", program.value());
+    CHECK(program.value().contains(", i8 3, ")).dump("program", program.value());
+    CHECK(!program.value().contains(", i8 15, ")).dump("program", program.value());
+
+    // `v` is stated by the two lanes loaded; its last two are optimized out
+    auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+    REQUIRE(debug.has_value());
+    auto const& t = debug.value();
+    CHECK(t.contains("name: \"v\"")).dump("debug", t);
+    CHECK(t.contains("!DIExpression(DW_OP_bit_piece, 0, 32)")).dump("debug", t);
+    CHECK(t.contains("!DIExpression(DW_OP_bit_piece, 32, 32)")).dump("debug", t);
+    CHECK(!t.contains("!DIExpression(DW_OP_bit_piece, 64, 32)")).dump("debug", t);
+    CHECK(!t.contains("!DIExpression(DW_OP_bit_piece, 96, 32)")).dump("debug", t);
+}
+
 TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
 {
     auto compiler = ssc::dxc::compiler::create();

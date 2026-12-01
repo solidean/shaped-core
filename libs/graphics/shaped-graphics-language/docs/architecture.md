@@ -245,6 +245,7 @@ DXIL writes them in `dxil/impl/writer_lines.cc`, and SPIR-V in `spirv/impl/write
 There a selection `simplify` decides branches to one side and leaves the other unreachable, as SPIR-V allows, and `flatten_branches` folds only a selection whose arms head nothing.
 SPIR-V's route runs both so, and `ir::regroup_lanes`, which gathers the phis SSA made per lane back into one phi of the vector.
 Both routes run `ir::load_used_parts` after the first `simplify`, so a read of a buffer reads only the parts of its value something reads (EMIT-298).
+It narrows at `full` too: a `debug_value` of the load becomes one of each part loaded, from its leaf on, and the parts not loaded are stated by none, which reads as optimized out.
 Below them the DXIL module sweeps only what exists once a value is its lanes: `share_common_values`, `merge_buffer_loads` and `remove_unused` of `llvm_passes.cc`.
 [native-parity.md](native-parity.md) is how both routes measure against DXC's, and what is left between them.
 It reads the same `plan` a text target does, so it decides no name and no address, and it hangs off `emit_entry_point` rather than being a target of its own.

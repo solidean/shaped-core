@@ -1,4 +1,5 @@
 #include "emit-test-support.hh"
+#include "native-debug-support.hh"
 
 #include <babel-data/shader/dxil_container.hh>
 #include <babel-data/shader/llvm37.hh>
@@ -421,27 +422,80 @@ TEST("sgl native spirv - a buffer load reads only the member or the lone lane th
 #endif
 }
 
-TEST("sgl native dxil - a load a debugger's variable names stays whole, so the variable shows every lane")
+TEST("sgl native - a load a debugger's variable names narrows as without debug info, its variable stated by the parts "
+     "loaded (EMIT-267, EMIT-298)")
 {
-    // EMIT-267: `full` names `v` by the loaded value itself; `lines` names no variable, and the load narrows
-    auto const masks = [&](sgl::emit::debug_info level)
+    // `full` names each `let` by the loaded value itself, which narrows as it does at `none`: no instruction changes,
+    // and each debug value states the parts loaded, the parts not loaded optimized out
+    auto const compiled = [&](cc::string_view entry, target t, sgl::emit::debug_info level)
     {
-        auto const e = sgl::compile_to_text({.source = k_parts,
-                                             .entry_point = "two",
-                                             .target = target::hlsl_dx12,
-                                             .native = sgl::emit::native_route::require,
-                                             .native_debug_info = level});
-        REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
-        return calls_of(e.value().dxil);
+        auto e = sgl::compile_to_text({.source = k_parts,
+                                       .source_name = "parts.sgl",
+                                       .entry_point = entry,
+                                       .target = t,
+                                       .native = sgl::emit::native_route::require,
+                                       .native_debug_info = level});
+        REQUIRE(e.has_value()).dump("entry", entry).dump("error", e.has_error() ? e.error() : cc::string());
+        return cc::move(e.value());
     };
-    auto const full = masks(sgl::emit::debug_info::full);
-    REQUIRE(full.loads.size() == 1);
-    CHECK(full.loads[0].offset == 0);
-    CHECK(full.loads[0].mask == 15);
-    auto const lines = masks(sgl::emit::debug_info::lines);
-    REQUIRE(lines.loads.size() == 1);
-    CHECK(lines.loads[0].offset == 0);
-    CHECK(lines.loads[0].mask == 3);
+    auto dir = cc::temp_file_path("sgl-load-parts-full");
+    auto ec = std::error_code();
+    std::filesystem::create_directories(dir.c_str_materialize(), ec);
+    for (auto const& c : parts_cases())
+    {
+        auto const dx_none = compiled(c.entry, target::hlsl_dx12, sgl::emit::debug_info::none);
+        auto const dx_full = compiled(c.entry, target::hlsl_dx12, sgl::emit::debug_info::full);
+        CHECK(sgl_test::native::same<byte>(sgl_test::native::part_of(dx_full.dxil, "DXIL"),
+                                           sgl_test::native::part_of(dx_none.dxil, "DXIL")))
+            .dump("entry", c.entry);
+        check_loads(calls_of(dx_full.dxil), c, "full");
+
+        auto const vk_none = compiled(c.entry, target::hlsl_vulkan, sgl::emit::debug_info::none);
+        auto const vk_full = compiled(c.entry, target::hlsl_vulkan, sgl::emit::debug_info::full);
+        CHECK(sgl_test::native::same<u32>(sgl_test::native::without_lines(vk_full.spirv),
+                                          sgl_test::native::without_lines(vk_none.spirv)))
+            .dump("entry", c.entry);
+        auto const path = cc::format("{}/{}.spv", dir, c.entry);
+        auto adapter = cc::file_write_stream_adapter::create(path);
+        REQUIRE(adapter.has_value());
+        auto stream = adapter.value().stream();
+        REQUIRE(stream.write(cc::span<u32 const>(vk_full.spirv).as_bytes()).has_value());
+        REQUIRE(stream.flush().has_value());
+    }
+
+    // `r.a.w` and `r.d` are read alone, so SPIR-V loads each lane by itself: `r` is stated by those two parts, each
+    // indexed down to it, and never whole
+    auto const members = sgl_test::native::debug_variables_of(
+        compiled("members", target::hlsl_vulkan, sgl::emit::debug_info::full).spirv);
+    auto const* const r = members.named("r");
+    REQUIRE(r != nullptr);
+    auto stated = cc::vector<u32>();
+    for (auto const& s : members.statements)
+        if (s.variable == r->id)
+            stated.push_back(s.indexes);
+    cc::sort(stated);
+    REQUIRE(stated.size() == 2);
+    CHECK(stated[0] == 1u); // `d`: its member
+    CHECK(stated[1] == 2u); // `a.w`: its member, then its lane
+
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    SKIP("this platform runs no spirv-val, and has no std::system to start one with");
+#else
+#if defined(CC_OS_WINDOWS)
+    auto const has_validator = std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    auto const has_validator = std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+    auto const valid
+        = !has_validator
+       || std::system(cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}\"", dir).c_str_materialize())
+              == 0;
+    std::filesystem::remove_all(dir.c_str_materialize(), ec);
+    if (!has_validator)
+        SKIP("no spirv-val on the path");
+    CHECK(valid);
+#endif
 }
 
 // EMIT-298 beside EMIT-299: a narrowed load gives the same value a whole one's extract did, so the program's signed
