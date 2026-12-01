@@ -657,7 +657,7 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-291** A loop written `@unroll(false)` (CHK-414) reaches both native routes, as HLSL's `[loop]` reaches DXC's ([why](why/emitting.md#emit-291)).
   DXIL attaches `!llvm.loop` to every branch that goes back to the loop's header, a distinct node of the loop's own naming `llvm.loop.unroll.disable`, as DXC's compile of `[loop]` does.
   SPIR-V states `DontUnroll` as the loop control of the loop's `OpLoopMerge`, which SPIR-V 1.0 has.
-* **EMIT-296** A native route marks a signed integer's sum, difference, product, negation and left shift that a program wrote as never overflowing ([why](why/emitting.md#emit-296)).
+* **EMIT-299** A native route marks a signed integer's sum, difference, product, negation and left shift that a program wrote as never overflowing ([why](why/emitting.md#emit-299)).
   Its overflow has no value (EVAL-150).
   That holds for an `int`, a `short` and a `long`, and their vectors, whoever wrote the operator: the program, a prelude function, or a lowering that writes one.
   DXIL marks each `nsw`: an `add`, `sub`, `mul` and `shl`, and a negation, which is `sub nsw` from 0, as DXC marks HLSL's `+`, `-`, `*` and unary minus; DXC marks no shift, which SGL does.

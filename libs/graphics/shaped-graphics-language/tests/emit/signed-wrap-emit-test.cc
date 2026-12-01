@@ -10,14 +10,14 @@
 using namespace sgl_test;
 using sgl::emit::target;
 
-// EMIT-296: SGL's own SPIR-V decorates a signed sum, difference, product, negation and left shift a program wrote
+// EMIT-299: SGL's own SPIR-V decorates a signed sum, difference, product, negation and left shift a program wrote
 // `NoSignedWrap`, and its DXIL marks them `nsw` (the program text a native route writes from says ` nsw`; slib's tests
 // read the DXIL itself through DXC). An unsigned operation never is, nor SGL's own arithmetic meant to wrap, nor an
 // operation a pass ran where the program's branch did not.
 
 namespace
 {
-/// Every operation EMIT-296 marks, over ints, shorts and longs, and the same over their unsigned twins.
+/// Every operation EMIT-299 marks, over ints, shorts and longs, and the same over their unsigned twins.
 constexpr cc::string_view k_operations = "require shader_int16\n"
                                          "require shader_int64\n"
                                          "\n"
@@ -102,7 +102,7 @@ struct integer_op
     bool no_signed_wrap = false;
 };
 
-/// The opcodes EMIT-296 decorates: OpSNegate, OpIAdd, OpISub, OpIMul, OpShiftLeftLogical.
+/// The opcodes EMIT-299 decorates: OpSNegate, OpIAdd, OpISub, OpIMul, OpShiftLeftLogical.
 [[nodiscard]] bool is_marked_kind(u32 opcode)
 {
     return opcode == 126 || opcode == 128 || opcode == 130 || opcode == 132 || opcode == 196;
@@ -228,7 +228,7 @@ struct integer_op
 } // namespace
 
 TEST("sgl emit - SGL's SPIR-V decorates a signed sum, difference, product, negation and left shift NoSignedWrap "
-     "(EMIT-296)")
+     "(EMIT-299)")
 {
     auto const ops = spirv_ops_of(k_operations, "signed_ops");
     CHECK(count_of(ops, 128, 32, true, true) >= 1); // OpIAdd
@@ -244,7 +244,7 @@ TEST("sgl emit - SGL's SPIR-V decorates a signed sum, difference, product, negat
     }
 }
 
-TEST("sgl emit - SGL's SPIR-V leaves an unsigned operation undecorated, since a uint wraps (EMIT-296)")
+TEST("sgl emit - SGL's SPIR-V leaves an unsigned operation undecorated, since a uint wraps (EMIT-299)")
 {
     auto const ops = spirv_ops_of(k_operations, "unsigned_ops");
     CHECK(count_of(ops, 128, 32, false, false) >= 1);
@@ -259,7 +259,7 @@ TEST("sgl emit - SGL's SPIR-V leaves an unsigned operation undecorated, since a 
     }
 }
 
-TEST("sgl emit - a short's and a long's signed operations are decorated as an int's (EMIT-296)")
+TEST("sgl emit - a short's and a long's signed operations are decorated as an int's (EMIT-299)")
 {
     auto const ops = spirv_ops_of(k_operations, "narrow_and_wide");
     CHECK(count_of(ops, 128, 16, true, true) == 1);
@@ -270,7 +270,7 @@ TEST("sgl emit - a short's and a long's signed operations are decorated as an in
 }
 
 TEST("sgl emit - an inclusive range's counter steps as a uint, so its last step past the largest int is defined "
-     "(EMIT-296)")
+     "(EMIT-299)")
 {
     // the back edge steps before it tests, so the step after `last` is formed and never read
     auto const ops = spirv_ops_of(k_internal, "inclusive_counter");
@@ -282,7 +282,7 @@ TEST("sgl emit - an inclusive range's counter steps as a uint, so its last step 
 }
 
 TEST("sgl emit - abs is the target's own, and a multiply by the most negative int is a shift no longer marked "
-     "(EMIT-296)")
+     "(EMIT-299)")
 {
     auto const absolute = spirv_ops_of(k_internal, "absolute");
     CHECK(count_of(absolute, 126, 32, true, true) == 0);
@@ -298,7 +298,7 @@ TEST("sgl emit - abs is the target's own, and a multiply by the most negative in
     CHECK(occurrences(program, "shift_left %") == 1).dump("program", program);
 }
 
-TEST("sgl emit - a sum a pass runs ahead of the branch that guarded it is no longer marked (EMIT-296)")
+TEST("sgl emit - a sum a pass runs ahead of the branch that guarded it is no longer marked (EMIT-299)")
 {
     // `x + 1` behind `x != int.max` runs for every x once it is a select of two values, int.max among them
     auto const program = dxil_program_of(k_guarded, "guarded");
@@ -310,7 +310,7 @@ TEST("sgl emit - a sum a pass runs ahead of the branch that guarded it is no lon
     CHECK(marked(ops) == 0);
 }
 
-TEST("sgl emit - the DXIL route's program marks a signed operation nsw and an unsigned one not (EMIT-296)")
+TEST("sgl emit - the DXIL route's program marks a signed operation nsw and an unsigned one not (EMIT-299)")
 {
     auto const signed_program = dxil_program_of(k_operations, "signed_ops");
     CHECK(occurrences(signed_program, "iadd nsw %") >= 1).dump("program", signed_program);

@@ -366,7 +366,7 @@ value_ref lowering::arithmetic(u32 shape, cc::span<value_ref const> args, type_r
         return add(op::bit_and, _out.type_of(b), {b, splat(mask, _out.type_of(b))});
     };
 
-    // EMIT-296: a signed integer's sum, difference, product, negation and left shift overflow with no value (EVAL-150)
+    // EMIT-299: a signed integer's sum, difference, product, negation and left shift overflow with no value (EVAL-150)
     auto const no_wrap = !is_float && !is_bool && is_signed ? k_ir_no_signed_wrap : u8(0);
     switch (what)
     {

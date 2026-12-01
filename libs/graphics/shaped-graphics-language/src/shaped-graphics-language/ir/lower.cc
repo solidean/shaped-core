@@ -549,7 +549,7 @@ void lowering::for_(flat_for const& s)
     {
         // `..=` steps before its test on the back edge, which SPIR-V's continue construct ends in, so the last step
         // passes `last`: one ending at the largest int steps past it, so an int counter steps as a uint, whose sum
-        // wraps and is never marked as never overflowing (EMIT-296), and its value is never read
+        // wraps and is never marked as never overflowing (EMIT-299), and its value is never read
         auto stepped = value_ref::none;
         if (is_uint)
             stepped = add(op::iadd, counted, {before, one});

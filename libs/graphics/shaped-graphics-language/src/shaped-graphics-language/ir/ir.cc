@@ -416,7 +416,7 @@ cc::string sgl::ir::dump(program const& p)
             if (instruction.code == op::math || instruction.code == op::subgroup
                 || instruction.code == op::control_barrier)
                 out.appendf(".{}", int(instruction.sub));
-            // EMIT-296: a signed operation that never overflows, which the native writers mark so
+            // EMIT-299: a signed operation that never overflows, which the native writers mark so
             if (instruction.aux == k_ir_no_signed_wrap
                 && (instruction.code == op::iadd || instruction.code == op::isub || instruction.code == op::imul
                     || instruction.code == op::ineg || instruction.code == op::shift_left))

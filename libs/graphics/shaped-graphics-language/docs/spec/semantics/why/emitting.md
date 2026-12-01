@@ -8,7 +8,7 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
-## EMIT-296
+## EMIT-299
 
 DXC compiles HLSL's signed arithmetic as C's, marks it `nsw`, and lets LLVM fold on it, which EVAL-150 now allows every target (Julius, 2026-12-01).
 SGL's own routes give a driver the same license, so the native routes and the text route through DXC promise a driver the same thing.

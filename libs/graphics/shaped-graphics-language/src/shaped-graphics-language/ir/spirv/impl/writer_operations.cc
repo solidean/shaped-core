@@ -588,7 +588,7 @@ void writer::instruction_of(u32 index)
     // EMIT-282: Mesa folds an undecorated conversion with the one back, and keeps a decorated one
     if (i.code == op::f_resize && i.sub == k_ir_kept_rounding)
         emit(_annotations, spv::Decorate, {id, spv::NoContraction});
-    // EMIT-296: a signed operation a program wrote never wraps, which SPIR-V 1.4 made a decoration of the core
+    // EMIT-299: a signed operation a program wrote never wraps, which SPIR-V 1.4 made a decoration of the core
     if (i.aux == k_ir_no_signed_wrap
         && (i.code == op::iadd || i.code == op::isub || i.code == op::imul || i.code == op::ineg
             || i.code == op::shift_left))

@@ -323,7 +323,7 @@ private:
     }
 
     /// The body of `from`, all but its terminator, ahead of the terminator of `into`.
-    /// It runs now where the branch did not take it, so no operation of it keeps `k_ir_no_signed_wrap` (EMIT-296).
+    /// It runs now where the branch did not take it, so no operation of it keeps `k_ir_no_signed_wrap` (EMIT-299).
     void splice_body(isize from, isize into)
     {
         if (_head[from] == _tail[from])

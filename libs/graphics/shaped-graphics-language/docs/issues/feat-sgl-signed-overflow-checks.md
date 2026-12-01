@@ -24,7 +24,7 @@ A test that overflows passes or fails on the wrapped value, and a shader that ov
   WGSL refuses an `int`'s, and a `short`'s and a `long`'s are judged alike.
 - Legalization's folding (LEGAL-58) folds an `int` to the interpreter's wrapped value, where it leaves EVAL-84's operations with no value to the target.
 - No robustness profile guards it: `report`, `abort` and `define` guard division, indices and the maths builtins (LEGAL-65), not `+`, `-`, `*`, a negation, `abs` or `<<`.
-- The native DXIL and SPIR-V writers mark a signed `+`, `-`, `*`, negation and `<<` a program wrote `nsw` and `NoSignedWrap` (EMIT-296), so a driver folds on them as DXC's LLVM does.
+- The native DXIL and SPIR-V writers mark a signed `+`, `-`, `*`, negation and `<<` a program wrote `nsw` and `NoSignedWrap` (EMIT-299), so a driver folds on them as DXC's LLVM does.
   A guard would have to drop the mark of what it guards, since an overflow under `define` gives the wrapped value.
 
 ## The checks that could find it

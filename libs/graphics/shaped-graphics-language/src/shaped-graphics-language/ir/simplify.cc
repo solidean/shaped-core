@@ -723,7 +723,7 @@ private:
     /// `index`, an integer multiply of `v` by `power`, a power of two, as the shift DXC writes and a driver runs.
     /// Both wrap alike, signed or not, so the value is the same, and so do they overflow a signed type alike, but for a
     /// `power` that is its sign bit, the most negative value: `x * int.min` holds a value for `x` of 1, and `x << 31`
-    /// none, so that shift is no longer marked as never overflowing (EMIT-296).
+    /// none, so that shift is no longer marked as never overflowing (EMIT-299).
     void shift_by(u32 index, value_ref v, u64 power, u32 width)
     {
         auto& i = _p.instructions[index];

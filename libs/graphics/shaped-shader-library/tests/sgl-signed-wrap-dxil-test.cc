@@ -5,7 +5,7 @@
 
 using namespace cc::primitive_defines;
 
-// EMIT-296: SGL's own DXIL marks a signed sum, difference, product, negation and left shift a program wrote `nsw`, as
+// EMIT-299: SGL's own DXIL marks a signed sum, difference, product, negation and left shift a program wrote `nsw`, as
 // DXC marks HLSL's `+`, `-`, `*` and unary minus; an unsigned operation, an inclusive range's counter and an operation
 // a pass runs ahead of its branch carry none.
 // The validator takes it.
@@ -102,7 +102,7 @@ constexpr case_ k_cases[] = {
 } // namespace
 
 TEST("slib - SGL's DXIL marks a signed operation a program wrote nsw, and nothing else, and the validator takes it "
-     "(EMIT-296)")
+     "(EMIT-299)")
 {
     auto compiler = ssc::dxc::compiler::create();
     if (compiler.has_error())
@@ -128,7 +128,7 @@ TEST("slib - SGL's DXIL marks a signed operation a program wrote nsw, and nothin
 }
 
 #ifdef CC_OS_WINDOWS // DXC compiles DXIL only on Windows, where its reflection is
-TEST("slib - DXC's compile of SGL's text marks the signed sum, difference, product and negation nsw too (EMIT-296)")
+TEST("slib - DXC's compile of SGL's text marks the signed sum, difference, product and negation nsw too (EMIT-299)")
 {
     // DXC marks no left shift, which SGL's DXIL does, since a signed shift's overflow has no value either (EVAL-86)
     auto compiler = ssc::dxc::compiler::create();

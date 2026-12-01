@@ -544,7 +544,7 @@ inline constexpr sgl::u8 k_ir_nonuniform = 1;
 /// The `sub` of a narrowing `f_resize` a driver must not fold with the conversion back, EMIT-282's.
 inline constexpr sgl::u8 k_ir_kept_rounding = 1;
 /// The `aux` of an `iadd`, `isub`, `imul`, `ineg` or `shift_left` of a signed integer that a program's operator wrote,
-/// whose overflow has no value (EVAL-150): the native writers mark it `nsw` and `NoSignedWrap` (EMIT-296).
+/// whose overflow has no value (EVAL-150): the native writers mark it `nsw` and `NoSignedWrap` (EMIT-299).
 /// Only lowering sets it, on the operation in the place it stood; a pass that moves an operation where it may run with
 /// operands its place never saw, ahead of a branch or to a dominator, clears it, and so does a rewrite that changes
 /// which operands overflow, as SGL's own arithmetic meant to wrap never carries it.
