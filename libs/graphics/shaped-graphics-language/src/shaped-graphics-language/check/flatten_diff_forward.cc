@@ -685,9 +685,9 @@ auto differentiator::forward_stmt(flat_stmt_id id) -> void
         if (auto const* const custom = f.custom_calls.get_ptr(i32(n->label)))
             return forward_custom(id, *custom, n->label);
         return restate(id, flat_block{.label = n->label,
-                                   .body = f.add_list(forward(n->body)),
-                                   .range_first = n->range_first,
-                                   .range_last = n->range_last});
+                                      .body = f.add_list(forward(n->body)),
+                                      .range_first = n->range_first,
+                                      .range_last = n->range_last});
     }
     if (auto const* const n = s.node.try_as<flat_loop>())
         return restate(id, flat_loop{.label = n->label, .body = f.add_list(forward(n->body))});

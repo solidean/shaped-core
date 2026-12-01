@@ -96,6 +96,23 @@ test:
         if i == 2147483647 => continue
     count == 3
 
+// the whole int range starts at its first value: nothing tests it ahead of its body, and no `last + 1` wraps it away
+test:
+    let mut seen = 0
+    for i in -2147483647 - 1 ..= 2147483647:
+        seen += 1
+        if i == -2147483647 + 3 => break
+    seen == 5
+
+test:
+    let low = -2147483647 - 1
+    let high = 2147483647
+    let mut seen = 0
+    for i in low ..= high:
+        seen += 1
+        if i == low + 4 => break
+    seen == 5
+
 // constant bounds whose first is past their last are refused (CHK-579)
 @expect(error = "empty-inclusive-range")
 test:

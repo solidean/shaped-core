@@ -21,22 +21,35 @@ constexpr cc::string_view k_edges = "struct frag:\n"
                                     "    color: float4\n"
                                     "\n";
 
-/// The three forms of a `for` over `first ..= last`.
+/// The forms of a `for` over `first ..= last`, `@unroll(n)`'s loops over the range, a walk and a bounded loop among them.
 enum class form
 {
     plain,
     walk,
     bounded,
+    unrolled,
+    unrolled_walk,
+    unrolled_bounded,
 };
 
-constexpr form k_forms[] = {form::plain, form::walk, form::bounded};
+constexpr form k_forms[]
+    = {form::plain, form::walk, form::bounded, form::unrolled, form::unrolled_walk, form::unrolled_bounded};
+
+bool is_walk(form f)
+{
+    return f == form::walk || f == form::unrolled_walk;
+}
 
 /// `p.a` is 0.25 and `p.b` 0.75 (`test_inputs`), so `first` is 6 and `last` 2 where `reversed`, and 2 and 6 where not.
 cc::string summing_ps(bool reversed, form f = form::plain)
 {
-    auto const head = f == form::walk    ? "    for k in (first ..= last).by(2):\n"
-                    : f == form::bounded ? "    @max_iterations(8)\n    for k in first ..= last:\n"
-                                         : "    for k in first ..= last:\n";
+    auto const head = f == form::walk          ? "    for k in (first ..= last).by(2):\n"
+                    : f == form::bounded       ? "    @max_iterations(8)\n    for k in first ..= last:\n"
+                    : f == form::unrolled      ? "    @unroll(2)\n    for k in first ..= last:\n"
+                    : f == form::unrolled_walk ? "    @unroll(2)\n    for k in (first ..= last).by(2):\n"
+                    : f == form::unrolled_bounded
+                        ? "    @unroll(2)\n    @max_iterations(8)\n    for k in first ..= last:\n"
+                        : "    for k in first ..= last:\n";
     return cc::format("@pixel fun ps(p: frag) -> target:\n"
                       "    let first = int(p.{} * 8.0)\n"
                       "    let last = int(p.{} * 8.0)\n"
@@ -131,11 +144,18 @@ TEST("sgl inclusive range - a bounded loop walked back by bwd_diff still checks 
 
 TEST("sgl inclusive range - constant bounds whose first is past the last are empty-inclusive-range (CHK-579)")
 {
-    for (auto const head : {"    for i in 5 ..= 3:\n", "    for i in (5 ..= 3).by(2):\n",
-                            "    @max_iterations(2)\n    for i in 5 ..= 3:\n"})
+    // a literal and a `const`, and every form: a walk, a bounded loop, `@unroll` and `@unroll(n)` (CHK-578)
+    for (auto const head :
+         {"    for i in 5 ..= 3:\n", "    for i in low ..= high:\n", "    for i in (5 ..= 3).by(2):\n",
+          "    for i in (low ..= 3).reversed:\n", "    @max_iterations(2)\n    for i in 5 ..= 3:\n",
+          "    @unroll\n    for i in 5 ..= 3:\n", "    @unroll(2)\n    for i in 5 ..= 3:\n",
+          "    @unroll(2)\n    for i in low ..= high:\n", "    @unroll(2)\n    for i in (5 ..= 3).reversed:\n",
+          "    @unroll(2)\n    @max_iterations(4)\n    for i in 5 ..= 3:\n"})
     {
-        auto const constant = check_sources(
-            read_prelude(), cc::format("@compute(64) fun cs(@thread_id id: int3):\n{}        print i\n", head));
+        auto const constant
+            = check_sources(read_prelude(), cc::format("const low = 5\nconst high = 3\n@compute(64) fun cs(@thread_id "
+                                                       "id: int3):\n{}        print i\n",
+                                                       head));
         CHECK(reports_of(constant).contains("empty-inclusive-range")).dump(reports_of(constant));
     }
 
@@ -168,7 +188,7 @@ TEST("sgl inclusive range - abort ends the invocation where the first is past th
 
         auto const fine = run_both(summing_ps(false, f), undefined_guard::abort);
         REQUIRE(fine.structured.status == run_status::ok);
-        CHECK(fine.structured.result.leaves[0].as_float() == (f == form::walk ? 246.0f : 23456.0f)).dump("form", int(f));
+        CHECK(fine.structured.result.leaves[0].as_float() == (is_walk(f) ? 246.0f : 23456.0f)).dump("form", int(f));
         CHECK(fine.guarded == fine.structured).dump("core", fine.dump);
     }
 }
@@ -209,8 +229,12 @@ TEST("sgl inclusive range - without a profile no form writes a trace of the chec
         CHECK(r.core.messages.empty());
         CHECK(!r.dump.contains("less_int")).dump("core", r.dump);
         for (auto const& s : r.core.stmts)
+        {
             if (auto const* const loop = s.node.try_as<flat_for>())
                 CHECK(!is_valid(loop->range_first)).dump("core", r.dump);
+            if (auto const* const block = s.node.try_as<flat_block>())
+                CHECK(!is_valid(block->range_first)).dump("core", r.dump);
+        }
     }
 }
 
@@ -313,5 +337,76 @@ TEST("sgl inclusive range - every target writes a do-while whose test reads the 
             CHECK(t.contains("break if k - 1 == id.x;")).dump("text", t);
         else
             CHECK(t.contains("} while (k != id.x && (++k, true));")).dump("text", t);
+    }
+}
+
+TEST("sgl inclusive range - the whole int range runs from its first value, with no test ahead of it")
+{
+    // the interpreter runs its first values, over constant bounds and bounds computed at run time, under `@unroll(n)`
+    // and walked back too: none is taken for empty, as `first ..< last + 1` would be
+    auto const results = results_of("fun first_five(low: int, high: int) -> int:\n"
+                                    "    let mut seen = 0\n"
+                                    "    for i in low ..= high:\n"
+                                    "        seen = seen * 10 + (i - low + 1)\n"
+                                    "        if seen > 10000 => break\n"
+                                    "    return seen\n"
+                                    "fun first_five_unrolled(low: int, high: int) -> int:\n"
+                                    "    let mut seen = 0\n"
+                                    "    @unroll(3)\n"
+                                    "    for i in low ..= high:\n"
+                                    "        seen = seen * 10 + (i - low + 1)\n"
+                                    "        if seen > 10000 => break\n"
+                                    "    return seen\n"
+                                    "fun last_five(low: int, high: int) -> int:\n"
+                                    "    let mut seen = 0\n"
+                                    "    @unroll(2)\n"
+                                    "    for i in (low ..= high).reversed:\n"
+                                    "        seen = seen * 10 + (high - i + 1)\n"
+                                    "        if seen > 10000 => break\n"
+                                    "    return seen\n"
+                                    "test first_five(-2147483647 - 1, 2147483647) == 12345\n"
+                                    "test first_five_unrolled(-2147483647 - 1, 2147483647) == 12345\n"
+                                    "test last_five(-2147483647 - 1, 2147483647) == 12345\n"
+                                    "test:\n"
+                                    "    let low = -2147483647 - 1\n"
+                                    "    let high = 2147483647\n"
+                                    "    first_five(low, high) == 12345 and first_five_unrolled(low, high) == 12345\n"
+                                    "    last_five(low, high) == 12345\n");
+    REQUIRE(results.size() == 4);
+    for (auto const& r : results)
+        CHECK(r.is_passed()).dump(r.detail);
+
+    // and no target tests it: the do-while's one test is on its back edge, against the largest int
+    constexpr auto source = "binding work:\n"
+                            "    values: mut buffer[int]\n"
+                            "\n"
+                            "@compute(64) fun cs(@thread_id id: int3){work}:\n"
+                            "    let mut total = 0\n"
+                            "    for k in -2147483647 - 1 ..= 2147483647:\n"
+                            "        total += 1\n"
+                            "        if k == id.x => break\n"
+                            "    work.values[id.x] = total\n";
+    for (auto const target : sgl::emit::all_targets())
+    {
+        auto const text = sgl::compile_to_text({.source = source, .entry_point = "cs", .target = target});
+        REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : cc::string());
+        auto const& t = text.value().text;
+        CHECK(!t.contains("<=")).dump("text", t);
+        CHECK(t.contains("2147483647")).dump("text", t);
+        if (!t.contains("loop {"))
+            CHECK(t.contains(" && (++k, true));")).dump("text", t);
+    }
+}
+
+TEST("sgl inclusive range - a normal build writes no test of @unroll(n)'s range, which the profiles add ahead of it")
+{
+    // `abort` guards the block of both loops; without a profile no comparison of the bounds is written
+    for (auto const f : {form::unrolled, form::unrolled_walk, form::unrolled_bounded})
+    {
+        auto const none = run_both(summing_ps(true, f), undefined_guard::none);
+        CHECK(!none.dump.contains("less_int")).dump("core", none.dump);
+        CHECK(!none.dump.contains("less_equal_int")).dump("core", none.dump);
+        auto const guarded = run_both(summing_ps(true, f), undefined_guard::abort);
+        CHECK(guarded.dump.contains("less_int")).dump("core", guarded.dump);
     }
 }

@@ -223,7 +223,8 @@ fun graded(a: float) -> float:
 * **EVAL-101** A range `first ..= last` holds each `int` from `first` to `last` in increasing order, both included, and `first` must not be past `last` ([why](why/evaluation.md#eval-101)).
   That holds in every form a `for` runs over it, a walk (EVAL-102), a loop with `@max_iterations` (EVAL-147) and the loops of `@unroll(n)` (CHK-578) included.
   A range whose `first` is past its `last` has no value, as EVAL-84's operations have none: a run that reaches one has no behaviour past it.
-  With constant bounds it is the error `empty-inclusive-range` (CHK-579); with bounds computed at run time no target tests it, the interpreter reports it (EVAL-151), and the robustness profiles guard it (LEGAL-65, LEGAL-68).
+  With constant bounds it is the error `empty-inclusive-range` (CHK-579).
+  With bounds computed at run time no target tests it: the interpreter reports it (EVAL-151), and the robustness profiles guard it (LEGAL-65, LEGAL-68).
   In `for x in first ..= last`, `x` is each value of the range, one iteration per value.
   Each bound is evaluated once, `first` before `last`.
   So `int.min ..= int.max` runs once for each of the 2^32 `int`s, and `last ..= last` once.

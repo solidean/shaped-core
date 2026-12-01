@@ -1,6 +1,7 @@
 // differential: setup words
 // Loops unrolled in part by `@unroll(n)` (CHK-578) over bounds read from the input, so known only at run time: the int
-// extremes among them, empty ranges, `continue`, `break` from either loop, a walk and `@max_iterations`.
+// extremes among them, empty `..<` ranges, `continue`, `break` from either loop, a walk and `@max_iterations`.
+// A `..=` range holds a value (EVAL-101), so its last is never before its first.
 // The last word says whether each loop ran as the loop without the attribute does.
 // No bound is computed by an addition that wraps: DXC's compile of SGL's HLSL takes `x <= x + 18` as true even where
 // the sum wraps, with or without the attribute, so such a range runs on dx12's text route alone.
@@ -68,15 +69,14 @@ fun walked_looped(a: int, b: int) -> uint:
     let i = id.x
     let x = diff_words.io.input[i] as int
     let y = diff_words.io.input[(i * 37 + 11) & 255] as int
-    // from 6 before to 25 past, held at the int extremes
-    let reach = ((diff_words.io.input[255 - i] & 31u) as int) - 6
+    // from the first value to 31 past, held at the largest int
+    let reach = (diff_words.io.input[255 - i] & 31u) as int
     let mut last = 0
-    if reach > 0 and x > 2147483647 - reach => last = 2147483647
-    else if reach < 0 and x < -2147483647 - 1 - reach => last = -2147483647 - 1
+    if x > 2147483647 - reach => last = 2147483647
     else => last = x + reach
-    // a walk's bounds no further apart than the int range allows, and from 4 before to 59 past
+    // a walk's bounds no further apart than the int range allows, and from the first value to 63 past
     let low = max(min(x, 2147483000), -2147483000)
-    let high = low + ((diff_words.io.input[(i + 128) & 255] & 63u) as int) - 4
+    let high = low + ((diff_words.io.input[(i + 128) & 255] & 63u) as int)
 
     let through = through_by_three(x, last)
     let below = below_by_four(x, y)

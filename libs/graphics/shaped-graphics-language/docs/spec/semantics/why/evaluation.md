@@ -114,7 +114,9 @@ A loop that tests once per iteration needs the bound it compares to: `first ..< 
 Requiring `first` not past `last` lets each target write the range as one loop with one test, on its back edge, after the body: `x = first; loop { body(x); if x == last: break; x += 1 }`.
 The step runs only where `x` is below `last`, so no value past `last` is formed, and the whole `int` range is no case of its own: its test is reached for the first time after 2^32 iterations.
 Constant bounds cost nothing to judge, so an empty range of them is an error, as a constant shift count out of range is (CHK-270, CHK-579).
-Bounds computed at run time are what the robustness profiles are for: `abort` and `report` catch an empty range as they catch a division by zero, and `define` gives it the one value a loop can have without a test of its own, no iteration (LEGAL-65, LEGAL-68).
-The test after the body is no free lunch: NVIDIA does not unroll such a loop in a pixel shader, and Quest3D's depth of field dilate pass ran 38% slower than with a loop tested ahead of its body; a loop that should unroll says so with `@unroll(n)` (CHK-578).
+Bounds computed at run time are what the robustness profiles are for: `abort` and `report` catch an empty range as they catch a division by zero (LEGAL-65).
+`define` gives it the one value a loop can have without a test of its own, no iteration (LEGAL-68).
+The test after the body has a price: NVIDIA does not unroll such a loop in a pixel shader, and Quest3D's depth of field dilate pass ran 38% slower than with a loop tested ahead of its body.
+That is accepted, since a loop that should unroll says so with `@unroll(n)` (CHK-578).
 `..<` keeps its test ahead of the body, which runs an empty range no iteration for free.
 A program whose range can be empty says so where it means it, with an `if` around the loop or with `..<`.

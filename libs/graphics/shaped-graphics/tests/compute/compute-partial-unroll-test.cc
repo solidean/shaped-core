@@ -69,7 +69,7 @@ ASYNC_INVOCABLE_TEST("sg - an SGL loop unrolled in part by @unroll(n) runs every
     auto const pipeline = co_await shaders::partial_unroll::walk_ranges.acquire_pipeline(*ctx);
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::partial_unroll::partial_unroll>();
 
-    // every count from none to 20, the ends of the int range, empty ranges, and the whole range
+    // every count from none to 20, the ends of the int range, empty ranges (of `..<` alone), and the whole range
     auto pairs = cc::vector<i64>();
     auto const add = [&](i64 a, i64 b)
     {
@@ -122,14 +122,17 @@ ASYNC_INVOCABLE_TEST("sg - an SGL loop unrolled in part by @unroll(n) runs every
         auto const a = pairs[t * 2];
         auto const b = pairs[t * 2 + 1];
         auto const* r = &data[t * 8];
-        // each unrolled loop gives what the loop without the attribute gives
-        CHECK(r[0] == r[1]).dump("a", a).dump("b", b);
+        // each unrolled loop gives what the loop without the attribute gives, and what the host counts
         CHECK(r[2] == r[3]).dump("a", a).dump("b", b);
+        CHECK(r[2] == hashed(range_values(a, b, true, 64), 64, false)).dump("a", a).dump("b", b);
+        // a `..=` range whose first is past its last has no value (EVAL-101), and nothing tests it, so an empty pair
+        // judges the `..<` loops alone
+        if (a > b)
+            continue;
+        CHECK(r[0] == r[1]).dump("a", a).dump("b", b);
         CHECK(r[4] == r[5]).dump("a", a).dump("b", b);
         CHECK(r[6] == r[7]).dump("a", a).dump("b", b);
-        // and what the host counts
         CHECK(r[0] == hashed(range_values(a, b, false, 64), 64, false)).dump("a", a).dump("b", b);
-        CHECK(r[2] == hashed(range_values(a, b, true, 64), 64, false)).dump("a", a).dump("b", b);
         CHECK(r[6] == hashed(range_values(a, b, false, 40), 40, true)).dump("a", a).dump("b", b);
         // a walk whose bounds lie more than the largest int apart is an older open question of walks, with or without
         // the attribute (one over more values runs none, an empty one may run some), so it is judged by the loop alone

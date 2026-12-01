@@ -2053,7 +2053,8 @@ hit_group textured for path_rays:
 * **CHK-579** A `for` over a range `first ..= last` whose bounds are constants and whose `first` is past its `last` is the normal error `empty-inclusive-range` (EVAL-101).
   So is a walk of one, one under `@max_iterations`, and one under `@unroll` or `@unroll(n)`.
   The bounds are judged as constants are (CHK-310), on the flat tree of each entry point and each test, so a literal argument and an unrolled copy's index count.
-  Bounds computed at run time are not checked, and no target tests them: a run that reaches an empty range has no behaviour, which the interpreter reports (EVAL-151) and the robustness profiles guard (LEGAL-65) ([why](why/evaluation.md#eval-101)).
+  Bounds computed at run time are not checked, and no target tests them ([why](why/evaluation.md#eval-101)).
+  A run that reaches an empty range has no behaviour, which the interpreter reports (EVAL-151) and the robustness profiles guard (LEGAL-65).
 
 ```sgl sketch
 fun total_over(first: int, last: int) -> int:

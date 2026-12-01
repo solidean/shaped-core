@@ -53,9 +53,9 @@ auto differentiator::hoist_declarations(cc::span<flat_stmt_id const> statements)
                     f.block.push_back(id);
                 else if (auto const* const n = s.node.try_as<flat_block>())
                     restate(id, flat_block{.label = n->label,
-                                   .body = f.add_list(hoist_declarations(copy_of(n->body))),
-                                   .range_first = n->range_first,
-                                   .range_last = n->range_last});
+                                           .body = f.add_list(hoist_declarations(copy_of(n->body))),
+                                           .range_first = n->range_first,
+                                           .range_last = n->range_last});
                 else if (auto const* const loop = s.node.try_as<flat_for>();
                          loop != nullptr && constant_bounds(*loop).has_value())
                 {
@@ -159,9 +159,9 @@ auto differentiator::continues_as_leaves(cc::span<flat_stmt_id const> statements
                 else if (auto const* const block = s.node.try_as<flat_block>();
                          block != nullptr && !f.custom_calls.contains(i32(block->label)))
                     restate(id, flat_block{.label = block->label,
-                                   .body = inside(block->body),
-                                   .range_first = block->range_first,
-                                   .range_last = block->range_last});
+                                           .body = inside(block->body),
+                                           .range_first = block->range_first,
+                                           .range_last = block->range_last});
                 else if (auto const* const n = s.node.try_as<flat_for>())
                     restate(id, flat_for{.label = n->label,
                                          .index = n->index,
