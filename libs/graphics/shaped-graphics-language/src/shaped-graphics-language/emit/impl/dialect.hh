@@ -90,9 +90,13 @@ public:
     /// The line ahead of a loop that asks the target to keep it a loop, `[loop]`; empty where the target has none.
     [[nodiscard]] virtual cc::string_view rolled_loop_hint() const { return {}; }
 
-    /// The head of a `for` over an int range, without the brace: `for (int i = 0; i < n; ++i)`.
-    virtual void write_for_head(cc::string& out, cc::string_view index, cc::string_view first, cc::string_view end) const
-        = 0;
+    /// The head of a `for` over a range of `type`, an int's or a walk's uint (CHK-415), without the brace:
+    /// `for (int i = 0; i < n; ++i)`.
+    virtual void write_for_head(cc::string& out,
+                                cc::string_view type,
+                                cc::string_view index,
+                                cc::string_view first,
+                                cc::string_view end) const = 0;
 
     /// One constant of an enum, without indentation and with its line break: `static const int light_kind_point = 0;`.
     virtual void write_enum_constant(cc::string& out, cc::string_view name, i32 value) const = 0;

@@ -83,6 +83,18 @@ Defining it everywhere would cost a compare and a select on every division those
 A shader is not where performance is given up for nothing, so the value is left undefined, and the machine reports the run instead of inventing one.
 A test that reaches it fails loudly, which is the check a correct program needs; a debug build checking live shaders is the [shader-logging](../../incubator/shader-logging.md) incubator's to add.
 
+## EVAL-150
+
+SGL defined `int` arithmetic to wrap, and its HLSL text never kept that promise: DXC compiles HLSL as C compiles C, marks a signed add `nsw`, and folds on it.
+With `x` the largest int, `for k in x ..= x + 18` ran 19 values on dx12 through DXC, which folds `x <= x + 18` to true, and none on every other route, which wrapped `x + 18` below `x`.
+Keeping the promise would have meant writing every signed sum on that route as a `uint` one and converting, and giving up what DXC gains from the assumption, for a result no correct shader asks for.
+So an overflow has no value, as in HLSL and C and as SPIR-V's `NoSignedWrap` states it, and every backend is free to optimise on it.
+WGSL defines the wrap, which is one of the behaviours an undefined result allows.
+Unsigned arithmetic still wraps on every target, which is how code that means to wrap says so, through two conversions that keep the bits.
+The checks that would find an overflow, in the interpreter, in constant folding and in a checked build, may be expensive and want design.
+So they wait ([feat-sgl-signed-overflow-checks](../../../issues/feat-sgl-signed-overflow-checks.md)).
+Until then a test that overflows sees the wrapped value, and the hole is accepted.
+
 ## EVAL-88
 
 No two libraries agree on the last bit of `sin`, and no GPU promises to match any of them, so exactness here would be a promise nothing keeps.
@@ -120,3 +132,15 @@ The test after the body has a price: NVIDIA does not unroll such a loop in a pix
 That is accepted, since a loop that should unroll says so with `@unroll(n)` (CHK-578).
 `..<` keeps its test ahead of the body, which runs an empty range no iteration for free.
 A program whose range can be empty says so where it means it, with an `if` around the loop or with `..<`.
+
+## EVAL-102
+
+A walk was a `for` of `k` over `0 ..< count` with `count = last - first` in `int`, and `(count + step - 1) / step` after a `by`.
+Bounds more than the largest int apart overflowed both, so `(-2000000000 ..< 2000000000).by(1)` ran no value, and `(2000000000 ..< -2000000000).by(3)` ran 98,322,432 values where its range holds none.
+The difference of two ints is exact in `uint` once the range is known to hold a value.
+A `..=` range holds one (EVAL-101), so its walk counts by the index of its last value untested, as the range's own do-while, and needs no `span + 1`, which for the whole int range does not fit a `uint`.
+A `..<` range is tested on its signed bounds first and counted from there, `span / step + 1` being the count.
+A `..<` walk of step 1 needs no count at all: its range's own `for` runs `k`, and in reverse its variable is `first + end - 1 - k`.
+`k` counts in `uint` where its last value may pass the largest int, since stepping an `int` past it overflows (EVAL-150).
+The loop costs what it did: a `..<` walk's test of the bounds is one compare at the loop's entry.
+Each iteration runs the same operations, in `uint` where it ran in `int`, SPIR-V's bitcast between the two beside them.

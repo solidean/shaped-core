@@ -163,9 +163,13 @@ public:
     }
     cc::string_view rolled_loop_hint() const override { return "[loop]"; }
 
-    void write_for_head(cc::string& out, cc::string_view index, cc::string_view first, cc::string_view end) const override
+    void write_for_head(cc::string& out,
+                        cc::string_view type,
+                        cc::string_view index,
+                        cc::string_view first,
+                        cc::string_view end) const override
     {
-        out.appendf("for (int {} = {}; {} < {}; ++{})", index, first, index, end, index);
+        out.appendf("for ({} {} = {}; {} < {}; ++{})", type, index, first, index, end, index);
     }
 
     void write_local(cc::string& out, local_declaration const& local) const override

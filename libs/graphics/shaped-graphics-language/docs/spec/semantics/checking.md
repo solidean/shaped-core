@@ -876,6 +876,7 @@ fun shade(k: float) -> float:
   A call of constants with `T.nan`, `T.infinity` or one made of them among its operands stands (CHK-563), such as `T.infinity * 2.0` and `min(c, T.infinity)`, and EMIT-287 writes it.
   `T.from_bits` of a constant whose result is non-finite stays refused, so a NaN or an infinity is written by its name.
   A `uint` sum, difference and product wrap, as WGSL folds them.
+  A `short` or a `long` has no constant rule, since WGSL has neither, so one whose constant arithmetic overflows is not refused yet, though it has no value (EVAL-150).
 * **CHK-563** `T.nan` and `T.infinity` are constants of `T` for `half`, `float` and `double` ([why](why/checking.md#chk-563)).
   `T.nan` is a NaN, whose bits are `0x7E00`, `0x7FC00000` and `0x7FF8000000000000`; a program that needs other bits, a payload, writes `from_bits` of a `let`.
   `T.infinity` is positive infinity, and `-T.infinity` negative.

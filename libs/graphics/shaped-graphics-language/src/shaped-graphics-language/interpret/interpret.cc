@@ -1783,17 +1783,18 @@ struct machine
     /// EVAL-101: `for index in first ..= last` takes each int from `first` to `last`, both included, in increasing
     /// order; one whose `first` is past its `last` has no behaviour, so the run is the program's error (EVAL-85).
     /// A walk's counting loop, `counts_values`, reads `last` as a `uint` and is never empty: its range was checked.
-    flow inclusive_for(flat_for const& loop, i32 first, i32 last, bool counts_values)
+    /// The bounds arrive as their bits: a walk's counting loop runs a `uint` index (CHK-415), any other an `int`.
+    flow inclusive_for(flat_for const& loop, u32 first, u32 last, bool is_uint, bool counts_values)
     {
-        if (!counts_values && first > last)
+        if (!is_uint && !counts_values && i32(first) > i32(last))
             return fail(run_status::program_error,
-                        cc::format("the range {} ..= {} has its first value past its last", first, last));
-        for (auto index = first;; index = i32(u32(index) + 1u))
+                        cc::format("the range {} ..= {} has its first value past its last", i32(first), i32(last)));
+        for (auto index = first;; ++index)
         {
             if (!burn())
                 return {.kind = flow_kind::failed};
             auto v = value();
-            v.leaves.push_back(scalar::of(index));
+            v.leaves.push_back(is_uint ? scalar::of_uint(index) : scalar::of(i32(index)));
             if (auto const f = store(loop.index, cc::move(v)); !f.is_normal())
                 return f;
             auto const f = run_body(loop.body);
@@ -1966,21 +1967,26 @@ struct machine
                 return f;
             if (auto const f = eval(loop->end, end); !f.is_normal())
                 return f;
-            auto const is_int
-                = [](value const& v) { return v.leaves.size() == 1 && v.leaves[0].kind == value_kind::scalar_int; };
-            if (!is_int(first) || !is_int(end))
-                return type_error("a `for` whose bounds are no int");
+            // a walk counts its values in uint (CHK-415), every other `for` in int
+            auto const is_of
+                = [](value const& v, value_kind kind) { return v.leaves.size() == 1 && v.leaves[0].kind == kind; };
+            auto const is_uint = is_of(first, value_kind::scalar_uint) && is_of(end, value_kind::scalar_uint);
+            if (!is_uint && (!is_of(first, value_kind::scalar_int) || !is_of(end, value_kind::scalar_int)))
+                return type_error("a `for` whose bounds are no int and no uint");
             // EVAL-151: the `..=` range a walk or a bounded loop counts the values of has its first not past its last
             if (auto const f = check_range(loop->range_first, loop->range_last); !f.is_normal())
                 return f;
             if (loop->is_inclusive)
-                return inclusive_for(*loop, first.leaves[0].as_int(), end.leaves[0].as_int(), loop->counts_values);
-            for (auto index = first.leaves[0].as_int(); index < end.leaves[0].as_int(); ++index)
+                return inclusive_for(*loop, first.leaves[0].bits, end.leaves[0].bits, is_uint, loop->counts_values);
+            // the index in 64 bits, which holds both kinds' values and steps past either's last
+            auto const low = is_uint ? i64(first.leaves[0].bits) : i64(first.leaves[0].as_int());
+            auto const high = is_uint ? i64(end.leaves[0].bits) : i64(end.leaves[0].as_int());
+            for (auto index = low; index < high; ++index)
             {
                 if (!burn())
                     return {.kind = flow_kind::failed};
                 auto v = value();
-                v.leaves.push_back(scalar::of(index));
+                v.leaves.push_back(is_uint ? scalar::of_uint(u32(index)) : scalar::of(i32(index)));
                 if (auto const f = store(loop->index, cc::move(v)); !f.is_normal())
                     return f;
                 auto const f = run_body(loop->body);

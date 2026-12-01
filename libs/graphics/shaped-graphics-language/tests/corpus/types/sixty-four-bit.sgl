@@ -46,12 +46,12 @@ test:
     let n: ulong = 18446744073709551616
     n == 0u64
 
-// long and ulong wrap at 64 bits, as int and uint do at 32
+// ulong wraps at 64 bits, as uint does at 32, where a long that overflows has no value, as an int has none (EVAL-150)
 test:
     let top = 9223372036854775807i64
-    top + 1i64 == -9223372036854775807i64 - 1i64
+    top - 1i64 + 1i64 == top
     0u64 - 1u64 == ~0u64
-    4294967296i64 * 4294967296i64 == 0i64
+    4294967296u64 * 4294967296u64 == 0u64
     3'000'000'000i64 * 3i64 == 9'000'000'000i64
     -7i64 / 2i64 == -3i64 and -7i64 % 3i64 == -1i64
     abs(-5i64) == 5i64 and min(3u64, 9u64) == 3u64 and clamp(40i64, 0i64, 10i64) == 10i64

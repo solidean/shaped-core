@@ -107,12 +107,14 @@ struct flattener
         source_span where;
     };
     cc::optional<looped_unroll> looped_around;
-    /// A walk of a range (CHK-415): the next `for` runs `k` over `0 ..< count`, and its variable is `start + k * step`.
+    /// A walk of a range (CHK-415): the next `for` runs `k` over its own range, and its variable is `start + k * step`.
     /// Taken by the `for` it was set for before anything in its body is flattened.
+    /// `start` is an `int`, or a `uint` holding its bits, and `step` is a value or the bits of one modulo 2^32: the
+    /// variable is computed in `uint` wherever `int` arithmetic could overflow on the way to it (EVAL-6).
     struct walk_mapping
     {
         flat_expr_id start = flat_expr_id::none;
-        i32 step = 1;
+        i64 step = 1;
     };
     cc::optional<walk_mapping> pending_walk;
     /// A `for` stated to run at most n times over bounds that are no constants (CHK-528): `k` runs over `0 ..< n`,
@@ -986,6 +988,8 @@ struct flattener
 
     /// `for i in a ..< b` as a loop of the flat tree, whose bounds `first` and `end` are flattened already.
     /// With `is_inclusive` it is `for i in a ..= b`, `end` being the last value: the flat tree's do-while (EVAL-101).
+    /// With `counts_values` it is a walk's counting loop over `0 ..= end`, `end` read as a `uint`, whose index is a
+    /// `uint` unless `end` is a constant an int holds, so no step past the largest int overflows (EVAL-102, EVAL-150).
     void flatten_looped_for(origin from,
                             ast::stmt_id id,
                             ast::for_stmt const& loop,
@@ -1058,10 +1062,18 @@ struct flattener
     [[nodiscard]] cc::optional<walk_mapping> take_walk();
 
     /// `start + k * step`, folded where its parts are constants, so a walk over a constant range reads as one.
+    /// It is `int` arithmetic where no step on the way can overflow, and `uint` arithmetic converted to `int` elsewhere.
     flat_expr_id walked(walk_mapping const& walk, flat_expr_id k, ast::expr_id where);
 
-    /// CHK-415: a range walked in reverse or in steps, as a `for` of `k` over `0 ..< count` whose variable is the
-    /// walk's `k`-th value; every part is an int, its bounds evaluated once, first before last.
+    /// The bits of a constant `int` or `uint`, for arithmetic that folds in `uint`; none for anything else.
+    [[nodiscard]] cc::optional<u32> constant_bits(flat_expr_id value) const;
+
+    /// CHK-415: a range walked in reverse or in steps, its bounds evaluated once, first before last (EVAL-102).
+    /// A walk over `..=` is `flatten_inclusive_walk`'s. A `..<` walk of step 1 is the range's own `for`, its variable
+    /// `first + end - 1 - k` where it runs in reverse, unless `@unroll(n)` or a stated bound counts it.
+    /// Any other runs `k` over `0 ..< count`, its variable the walk's `k`-th value, and counts in `uint`, since a range
+    /// whose bounds are more than the largest int apart holds more values than an int counts: `k` is a `uint` there,
+    /// and an `int` where `count` is a constant an int holds, or `@max_iterations` bounds it.
     void flatten_walked_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, checker::range_walk const& walk);
 
     void flatten_for(origin from, ast::stmt_id id, ast::for_stmt const& loop);

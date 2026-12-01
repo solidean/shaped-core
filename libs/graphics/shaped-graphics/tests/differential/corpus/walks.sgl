@@ -1,0 +1,47 @@
+// differential: setup words
+// Walks over bounds read from the input, wide and empty ones among them: each counted in uint, never in an int that
+// overflows (CHK-415, EVAL-102), and its variable computed without a signed overflow on the way.
+use diff_words
+
+@compute(64) fun wide_walks(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let x = diff_words.io.input[i]
+    let y = diff_words.io.input[255 - i]
+    // bounds anywhere among the ints, some of them the ints' ends, and as often in order as not
+    let a = if (x & 7u) == 0u => -2147483647 - 1 else x as int
+    let b = if (y & 7u) == 0u => 2147483647 else y as int
+    // an empty `..=` range has no value (EVAL-101), so the `..=` walks run over the bounds in order
+    let low = min(a, b)
+    let high = max(a, b)
+
+    // a quarter of the ints a step: four values at most, wherever the bounds are
+    let mut count = 0u
+    let mut sum = 0u
+    for k in (a ..< b).by(1073741824):
+        count += 1u
+        sum = sum * 31u + (k as uint)
+    diff_words.io.output[4 * i] = count
+    diff_words.io.output[4 * i + 1] = sum
+
+    // a step of three in reverse, from the last value it reaches, left after five
+    let mut seen = 0u
+    let mut taken = 0u
+    for k in (low ..= high).by(3).reversed:
+        seen = seen * 31u + (k as uint)
+        taken += 1u
+        if taken == 5u => break
+    diff_words.io.output[4 * i + 2] = seen ^ (taken << 28u)
+
+    // a step of one in reverse, and two steps of two, each left after four
+    let mut down = 0u
+    let mut left = 0u
+    for k in (low ..= high).reversed:
+        down = down * 31u + (k as uint)
+        left += 1u
+        if left == 4u => break
+    left = 0u
+    for k in (a ..< b).reversed.by(2):
+        down = down * 31u + (k as uint)
+        left += 1u
+        if left == 4u => break
+    diff_words.io.output[4 * i + 3] = down

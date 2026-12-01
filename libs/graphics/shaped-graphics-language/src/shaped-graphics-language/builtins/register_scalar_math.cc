@@ -63,6 +63,8 @@ void negate_int(leaves in, result& out)
 {
     out.push_back(scalar::of(i32(0u - in[0].bits)));
 }
+// a signed overflow has no value (EVAL-150), and the interpreter gives the wrapped one, checking nothing yet
+// issue: feat-sgl-signed-overflow-checks
 void add_int(leaves in, result& out)
 {
     out.push_back(scalar::of(i32(in[0].bits + in[1].bits)));

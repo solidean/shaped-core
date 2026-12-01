@@ -145,7 +145,8 @@ void mix_componentwise(leaves in, result& out)
     }
 }
 
-/// Componentwise on the bits, which is two's-complement wrapping for int and plain wrapping for uint alike.
+/// Componentwise on the bits: plain wrapping for uint, and for int two's-complement wrapping, the interpreter's value
+/// where an int overflows and has none (EVAL-150).
 template <class Fn>
 void bitwise_pairs(leaves in, result& out, Fn&& fn)
 {
@@ -436,7 +437,7 @@ void sgl::builtins::register_vector_math(registry& r)
         add_operator(r, "%", named("remainder", type), type, type, type, remainder_floats, float_remainder());
     }
 
-    r.add_comment("// integer vectors wrap componentwise, and divide componentwise as their scalars do");
+    r.add_comment("// integer vectors compute componentwise, overflow and divide as their scalars do");
     // WGSL, whose constant rules these are, has no 16-bit integer (EMIT-109)
     auto const constant_rule = [&](cc::string_view type, undefined_check unrepresentable)
     {

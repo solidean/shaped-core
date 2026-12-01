@@ -1696,10 +1696,12 @@ struct writer
         auto const index = cc::string_view(p.locals[index_of(f.index)]);
         auto const first = expr(f.first).text;
         auto const last = wrapped(expr(f.end), level::additive);
+        // an int's index, or a walk's uint (CHK-415)
+        auto const type = type_text(p, d, p.e.at(f.index).type);
         // the plan names each local of a function apart, so the index needs no block of its own
         if (d.is_c_like())
         {
-            line(cc::format("int {} = {};", index, first));
+            line(cc::format("{} {} = {};", type, index, first));
             hint_rolled(f.label);
             open("do");
             body(f.body);
@@ -1707,7 +1709,7 @@ struct writer
         }
         else
         {
-            line(cc::format("var {}: i32 = {};", index, first));
+            line(cc::format("var {}: {} = {};", index, type, first));
             open("loop");
             body(f.body);
             // `break if` ends the continuing block, so the test reads the stepped value back, wrapping as WGSL's i32 does
@@ -1913,7 +1915,7 @@ struct writer
                 auto const first = expr(f.first).text;
                 auto const end = wrapped(expr(f.end), level::additive);
                 auto head = cc::string();
-                d.write_for_head(head, p.locals[index_of(f.index)], first, end);
+                d.write_for_head(head, type_text(p, d, p.e.at(f.index).type), p.locals[index_of(f.index)], first, end);
                 hint_rolled(f.label);
                 open(head);
                 body(f.body);
