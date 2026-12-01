@@ -40,3 +40,5 @@ Related: bug-sg-intel-dx12-mesh-draws-nothing-after-blob-restores, the same rest
 The whole stack found the corruption in `operator new`, under `make_shared<vulkan_buffer>` from `sv::mesh_manager::_ensure_pools`, at `raster-test.cc:1037`.
 It was running `sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound` again, with two vulkan and raster_bound tests awaiting.
 So the heap is found broken outside the D3D12 debug layer too, and with no blob restore of mesh pipelines.
+
+Seen again on 2026-12-01 under a full gate, Intel Arc B580, dx12 with the debug layer: the heap found corrupt freeing inside igd12um64xe2, from `dx12_compute_pipeline::create` on a pool worker, while "sv raster_bound - a bound layer draws the Cornell box on a device without binding arrays" was awaited.
