@@ -147,3 +147,58 @@ TEST("sgl emit - HLSL keeps && and || where the right operand may have no value,
         CHECK(!pixel.contains("and(")).dump("target", name).dump("text", pixel);
     }
 }
+
+namespace
+{
+/// A pure `and` guarding the body of a loop @unroll(n) copies (CHK-578), and of an inclusive range's do-while (EVAL-101).
+constexpr cc::string_view k_in_loops = "binding io:\n"
+                                       "    values: buffer[float]\n"
+                                       "    out_values: mut buffer[float]\n"
+                                       "    first: int\n"
+                                       "    last: int\n"
+                                       "    mode: int\n"
+                                       "    cutoff: float\n"
+                                       "\n"
+                                       "@compute(64) fun unrolled(@thread_id id: int3){io}:\n"
+                                       "    let mut total = 0.0\n"
+                                       "    @unroll(2)\n"
+                                       "    for i in io.first ..< io.last:\n"
+                                       "        let v = io.values[i]\n"
+                                       "        if v > io.cutoff and io.mode > 0:\n"
+                                       "            total += v\n"
+                                       "    io.out_values[id.x] = total\n"
+                                       "\n"
+                                       "@compute(64) fun inclusive(@thread_id id: int3){io}:\n"
+                                       "    let mut total = 0.0\n"
+                                       "    for i in io.first ..= io.last:\n"
+                                       "        let v = io.values[i]\n"
+                                       "        if v > io.cutoff and io.mode > 0:\n"
+                                       "            total += v\n"
+                                       "    io.out_values[id.x] = total\n";
+
+/// How often `part` stands in `text`.
+[[nodiscard]] isize occurrences(cc::string_view text, cc::string_view part)
+{
+    auto count = isize(0);
+    for (auto at = text.find(part); at >= 0; at = text.find(part, at + part.size()))
+        ++count;
+    return count;
+}
+} // namespace
+
+TEST("sgl emit - HLSL writes and() in each copy @unroll(n) makes, and beside an inclusive range's own && (EMIT-297)")
+{
+    for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+    {
+        auto const name = sgl::emit::to_string(t);
+        // n + 1 copies of the body, each its own guard, and no short circuit of the program's left
+        auto const unrolled = text_of(k_in_loops, t, 0);
+        CHECK(occurrences(unrolled, "if (and(v") == 3).dump("target", name).dump("text", unrolled);
+        CHECK(!unrolled.contains("&&")).dump("target", name).dump("text", unrolled);
+        // the do-while's step is the writer's own `&&`, whose right operand has an effect, beside the program's `and`
+        auto const inclusive = text_of(k_in_loops, t, 1);
+        CHECK(occurrences(inclusive, "if (and(v") == 1).dump("target", name).dump("text", inclusive);
+        CHECK(occurrences(inclusive, "&&") == 1).dump("target", name).dump("text", inclusive);
+        CHECK(inclusive.contains(" && (++i, true));")).dump("target", name).dump("text", inclusive);
+    }
+}

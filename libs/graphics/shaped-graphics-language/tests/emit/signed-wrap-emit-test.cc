@@ -386,3 +386,28 @@ TEST("sgl emit - an atomic add or subtract of an int, and its stand-in, carry no
         }
     }
 }
+
+TEST("sgl emit - a product the flat discard of EMIT-296 runs ahead of its branch is no longer marked (EMIT-299)")
+{
+    // `k * 3` behind `k > 0` runs for every k once the arm's discard takes the branch's condition; the same product
+    // ahead of any branch keeps its mark
+    constexpr cc::string_view k_discards = "struct varyings:\n"
+                                           "    @position position: hpos4\n"
+                                           "    @interpolate(.flat) layers: int\n"
+                                           "\n"
+                                           "@pixel fun guarded_ps(p: varyings) -> float4:\n"
+                                           "    let k = p.layers\n"
+                                           "    if k > 0:\n"
+                                           "        if k * 3 > 7 => discard\n"
+                                           "    return float4(1.0)\n"
+                                           "\n"
+                                           "@pixel fun plain_ps(p: varyings) -> float4:\n"
+                                           "    let k = p.layers\n"
+                                           "    if k * 3 > 7 => discard\n"
+                                           "    return float4(1.0)\n";
+    auto const guarded = dxil_program_of(k_discards, "guarded_ps");
+    CHECK(occurrences(guarded, " = imul %") == 1).dump("program", guarded);
+    CHECK(occurrences(guarded, " nsw") == 0).dump("program", guarded);
+    auto const plain = dxil_program_of(k_discards, "plain_ps");
+    CHECK(occurrences(plain, "imul nsw %") == 1).dump("program", plain);
+}

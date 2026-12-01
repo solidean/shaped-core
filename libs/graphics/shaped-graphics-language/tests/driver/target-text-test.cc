@@ -759,6 +759,13 @@ TEST("sgl target text - HLSL for dx12 writes an if whose one statement is a disc
                             "    if p.uv.x < 0.5 or p.uv.y > 0.25 => discard\n"
                             "    return float4(p.uv.x, p.uv.y, 0.0, 1.0)\n"
                             "\n"
+                            "binding look:\n"
+                            "    on: int\n"
+                            "\n"
+                            "@pixel fun sloped_ps(p: varyings){look} -> float4:\n"
+                            "    if look.on > 0 or ddx(p.uv.x) > 0.25 => discard\n"
+                            "    return float4(p.uv.x, p.uv.y, 0.0, 1.0)\n"
+                            "\n"
                             "@pixel fun chained_ps(p: varyings) -> float4:\n"
                             "    let mut o = float4(1.0)\n"
                             "    if p.uv.x < 0.25:\n"
@@ -780,10 +787,14 @@ TEST("sgl target text - HLSL for dx12 writes an if whose one statement is a disc
         CHECK(e.has_value()).dump("entry", entry).dump("error", e.has_error() ? e.error() : cc::string());
         return e.has_value() ? e.value().text : cc::string();
     };
-    // the condition stands whole ahead of `?`, which binds looser than `||`
+    // a pure right operand is `or()` (EMIT-297)
     auto const cut = text_of("cut_ps", target::hlsl_dx12);
-    CHECK(cut.contains("    clip(p.uv.x < 0.5 || p.uv.y > 0.25 ? -1.0 : 1.0);\n")).dump("text", cut);
+    CHECK(cut.contains("    clip(or(p.uv.x < 0.5, p.uv.y > 0.25) ? -1.0 : 1.0);\n")).dump("text", cut);
     CHECK(!cut.contains("discard;")).dump("text", cut);
+    // a derivative keeps `||` (EMIT-297), and the condition stands whole ahead of `?`, which binds looser than `||`
+    auto const sloped = text_of("sloped_ps", target::hlsl_dx12);
+    CHECK(sloped.contains("    clip(look.on > 0 || ddx_coarse(p.uv.x) > 0.25 ? -1.0 : 1.0);\n")).dump("text", sloped);
+    CHECK(!sloped.contains("discard;")).dump("text", sloped);
     // an `else if` that only discards is the `else`'s one statement
     auto const chained = text_of("chained_ps", target::hlsl_dx12);
     CHECK(chained.contains("    else\n    {\n        clip(p.uv.y < 0.5 ? -1.0 : 1.0);\n    }\n")).dump("text", chained);

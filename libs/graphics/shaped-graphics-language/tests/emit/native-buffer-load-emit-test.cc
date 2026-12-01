@@ -443,3 +443,80 @@ TEST("sgl native dxil - a load a debugger's variable names stays whole, so the v
     CHECK(lines.loads[0].offset == 0);
     CHECK(lines.loads[0].mask == 3);
 }
+
+// EMIT-298 beside EMIT-299: a narrowed load gives the same value a whole one's extract did, so the program's signed
+// arithmetic over it keeps its mark, and a pass that runs it ahead of its branch still drops it.
+
+namespace
+{
+constexpr auto k_signed_parts = R"(binding pass:
+    ints: buffer[int4]
+    sink: mut buffer[int]
+@compute(64) fun marked(@thread_id id: int3){pass}:
+    let v = pass.ints[id.x]
+    pass.sink[id.x] = v.y * v.w - v.y
+@compute(64) fun guarded(@thread_id id: int3){pass}:
+    let v = pass.ints[id.x]
+    let mut y = v.z
+    if v.z != 2147483647:
+        y = v.z + 1
+    pass.sink[id.x] = y
+)";
+
+[[nodiscard]] isize count_in(cc::string_view text, cc::string_view part)
+{
+    auto count = isize(0);
+    for (auto at = text.find(part); at >= 0; at = text.find(part, at + part.size()))
+        ++count;
+    return count;
+}
+
+/// How many results of `words` carry SPIR-V's `NoSignedWrap` decoration.
+[[nodiscard]] isize no_signed_wraps_of(cc::span<u32 const> words)
+{
+    auto count = isize(0);
+    for (auto at = isize(5); at < words.size(); at += isize(words[at] >> 16))
+        count += (words[at] & 0xffffu) == 71 && words[at + 2] == 4469 ? 1 : 0; // OpDecorate NoSignedWrap
+    return count;
+}
+} // namespace
+
+TEST("sgl native dxil - a narrowed load's lanes feed signed arithmetic that keeps its nsw, unless run ahead of its "
+     "branch (EMIT-298, EMIT-299)")
+{
+    for (auto const entry : {cc::string_view("marked"), cc::string_view("guarded")})
+    {
+        auto const e = sgl::compile_to_text({.source = k_signed_parts,
+                                             .entry_point = entry,
+                                             .target = target::hlsl_dx12,
+                                             .native = sgl::emit::native_route::require});
+        REQUIRE(e.has_value()).dump("entry", entry).dump("error", e.has_error() ? e.error() : cc::string());
+        REQUIRE(!e.value().dxil.empty());
+        auto const calls = calls_of(e.value().dxil);
+        auto const& program = e.value().text;
+        if (entry == "marked")
+        {
+            // `y` and `w` alone, each its own lane, and the product and difference over them marked
+            check_loads(calls, {"marked", {{4, 1}, {12, 1}}}, "none");
+            CHECK(count_in(program, "imul nsw %") == 1).dump("program", program);
+            CHECK(count_in(program, "isub nsw %") == 1).dump("program", program);
+        }
+        else
+        {
+            // `z` alone, and `z + 1` a select's operand that runs for int.max too, so unmarked
+            check_loads(calls, {"guarded", {{8, 1}}}, "none");
+            CHECK(count_in(program, " = select %") == 1).dump("program", program);
+            CHECK(count_in(program, " = iadd %") == 1).dump("program", program);
+            CHECK(count_in(program, " nsw") == 0).dump("program", program);
+        }
+    }
+
+    // SPIR-V reads a vector two lanes of which are read whole, and a lone lane as a scalar, and decorates the same
+    // operations
+    auto const marked = native_spirv_of(k_signed_parts, "marked");
+    CHECK(four_lane_loads_of(marked) == 1);
+    CHECK(no_signed_wraps_of(marked) == 2);
+    auto const guarded = native_spirv_of(k_signed_parts, "guarded");
+    CHECK(four_lane_loads_of(guarded) == 0);
+    CHECK(no_signed_wraps_of(guarded) == 0);
+}

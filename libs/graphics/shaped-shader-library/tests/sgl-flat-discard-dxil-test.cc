@@ -194,3 +194,63 @@ TEST("slib - SGL's own SPIR-V keeps a discard behind its branch, as a demote (EM
         CHECK(conditionals >= 1).dump("entry", entry.name);
     }
 }
+
+TEST("slib - a discard in each copy @unroll(n) makes is flat on both dx12 routes (EMIT-296, CHK-578)")
+{
+    // n + 1 copies of the body, each a discard an if alone guards
+    constexpr cc::string_view k_unrolled
+        = "struct varyings:\n"
+          "    @position position: hpos4\n"
+          "    uv: float2\n"
+          "\n"
+          "binding pass:\n"
+          "    cutoff: float\n"
+          "    layers: int\n"
+          "    albedo: texture_2d[float4]\n"
+          "    sampler linear:\n"
+          "        filter = .linear\n"
+          "\n"
+          "@pixel fun layered_ps(p: varyings){pass} -> float4:\n"
+          "    let mut total = float4(0.0)\n"
+          "    @unroll(2)\n"
+          "    for i in 0 ..< pass.layers:\n"
+          "        let c = pass.albedo.sample(p.uv + float2((i as float) * 0.1, 0.0), pass.linear)\n"
+          "        if c.w < pass.cutoff => discard\n"
+          "        total += c\n"
+          "    return total\n";
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    auto const native = sgl::compile_to_text({.source = k_unrolled,
+                                              .entry_point = "layered_ps",
+                                              .target = sgl::emit::target::hlsl_dx12,
+                                              .native = sgl::emit::native_route::require});
+    REQUIRE(native.has_value()).dump("error", native.has_error() ? native.error() : "");
+    REQUIRE(!native.value().dxil.empty());
+    auto const refused = compiler.value().validate(native.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+    auto const ours = compiler.value().disassemble(native.value().dxil);
+    REQUIRE(ours.has_value());
+    CHECK(discards_flat(ours.value())).dump("ours", ours.value());
+    CHECK(occurrences(ours.value(), "call void @dx.op.discard(i32 82, i1 %") == 3).dump("ours", ours.value());
+    // the two loops' own tests are the branches left, none around a discard: the copies' trips, tested ahead of the
+    // first trip and on each back edge, then the values left
+    CHECK(branches(ours.value()) == 3).dump("ours", ours.value());
+
+    auto const text = sgl::compile_to_text({.source = k_unrolled,
+                                            .entry_point = "layered_ps",
+                                            .target = sgl::emit::target::hlsl_dx12,
+                                            .native = sgl::emit::native_route::text});
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : "");
+    CHECK(occurrences(text.value().text, "clip(") == 3).dump("text", text.value().text);
+#ifdef CC_OS_WINDOWS
+    auto const built = compiler.value().compile({.source = text.value().text,
+                                                 .entry_point = text.value().entry_point,
+                                                 .stage = sg::shader_stage::fragment,
+                                                 .model = ssc::dxc::shader_model::sm_6_6});
+    REQUIRE(built.has_value()).dump("dxc", built.has_error() ? built.error().to_string() : cc::string());
+    auto const theirs = compiler.value().disassemble(built.value().bytecode);
+    REQUIRE(theirs.has_value());
+    CHECK(discards_flat(theirs.value())).dump("text", text.value().text).dump("theirs", theirs.value());
+#endif
+}
