@@ -101,6 +101,11 @@ void window::set_relative_mouse_mode(bool)
     unreachable_without_backend();
 }
 
+void window::warp_mouse(tg::pos2f)
+{
+    unreachable_without_backend();
+}
+
 void window::start_text_input()
 {
     unreachable_without_backend();

@@ -140,6 +140,7 @@ for (auto const& pad : wsys->gamepads())  // polled state, for what a held stick
 // gamepads report only while a window of this app has focus; no rumble, and imgui does not navigate with them yet
 
 win->set_relative_mouse_mode(true);   // capture: cursor hidden, x/y meaningless, dx/dy unbounded (FPS camera)
+win->warp_mouse({x, y});              // move the cursor, in cursor_pos's pixels; a release leaves it where the platform kept it
 win->start_text_input();              // begin text_events + IME for this window; stop_text_input() to end
 ```
 
