@@ -47,3 +47,57 @@ test asin(2.0) == 0.0
 
 @expect(error = "constant-without-value")
 test atan2(0.0, 0.0) == 0.0
+
+// a short and a long are judged as an int is, though WGSL has neither: a constant whose signed overflow has no value
+// (EVAL-150) is refused, as a sum, difference, product, negation, absolute value or left shift (CHK-312)
+test:
+    32766i16 + 1i16 == 32767i16 and -32767i16 - 1i16 == -32768i16 and 181i16 * 181i16 == 32761i16
+    -(-32767i16) == 32767i16 and abs(-32767i16) == 32767i16
+    9223372036854775806i64 + 1i64 == 9223372036854775807i64 and 3037000499i64 * 3037000499i64 > 0i64
+    -(-9223372036854775807i64) == 9223372036854775807i64 and (-1i64 << 63) == -9223372036854775807i64 - 1i64
+    (1i64 << 62) == 4611686018427387904i64 and (1u64 << 63) == 9223372036854775808u64
+
+// a ushort and a ulong wrap, as a uint does
+test 0u16 - 1u16 == 65535u16 and 0u64 - 1u64 == 18446744073709551615u64
+
+@expect(error = "constant-not-representable")
+test 32767i16 + 1i16 == 0i16
+
+@expect(error = "constant-not-representable")
+test -32767i16 - 2i16 == 0i16
+
+@expect(error = "constant-not-representable")
+test 182i16 * 182i16 == 0i16
+
+@expect(error = "constant-not-representable")
+test -(-32767i16 - 1i16) == 0i16
+
+@expect(error = "constant-not-representable")
+test abs(-32767i16 - 1i16) == 0i16
+
+@expect(error = "constant-not-representable")
+test (short2(32767i16, 0i16) + 1i16).y == 1i16
+
+@expect(error = "constant-not-representable")
+test 9223372036854775807i64 + 1i64 == 0i64
+
+@expect(error = "constant-not-representable")
+test -9223372036854775807i64 - 2i64 == 0i64
+
+@expect(error = "constant-not-representable")
+test 3037000500i64 * 3037000500i64 == 0i64
+
+@expect(error = "constant-not-representable")
+test -(-9223372036854775807i64 - 1i64) == 0i64
+
+@expect(error = "constant-not-representable")
+test abs(-9223372036854775807i64 - 1i64) == 0i64
+
+@expect(error = "constant-not-representable")
+test (long2(9223372036854775807i64, 0i64) * 2i64).y == 0i64
+
+@expect(error = "constant-not-representable")
+test (1i64 << 63) == 0i64
+
+@expect(error = "constant-not-representable")
+test (3u64 << 63) == 0u64

@@ -184,17 +184,23 @@ struct constant_pass
         if (folded.status != run_status::ok)
             return judged::sound;
 
-        // CHK-312: what WGSL folds exactly and cannot hold
+        // CHK-312: what WGSL folds exactly and cannot hold, and the same of a short and a long, which WGSL has not
         if (record->unrepresentable_when_constant != nullptr)
         {
             auto in = cc::vector<scalar>();
+            auto is_wgsls = true;
             for (auto const argument : arguments)
                 for (auto const& leaf : value_of(argument).result.leaves)
+                {
                     in.push_back(leaf.widened());
+                    if (is_16_bit(leaf.kind) || is_64_bit(leaf.kind))
+                        is_wgsls = false;
+                }
             if (auto const why = record->unrepresentable_when_constant(in); !why.empty())
             {
                 report(id, diagnostic_kind::constant_not_representable,
-                       cc::format("is {}, which WGSL refuses in a constant", why));
+                       is_wgsls ? cc::format("is {}, which WGSL refuses in a constant", why)
+                                : cc::format("is {}, which has no value (EVAL-150), so no constant holds it", why));
                 return judged::reported;
             }
         }

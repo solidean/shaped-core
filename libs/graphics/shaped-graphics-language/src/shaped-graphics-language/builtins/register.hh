@@ -92,15 +92,22 @@ void remainder_integers(cc::span<check::scalar const> in, cc::vector<check::scal
 /// A zero divisor, and the one quotient that overflows `int`: the values no target agrees on.
 [[nodiscard]] cc::string_view integer_division_undefined(cc::span<check::scalar const> in);
 
-/// What WGSL refuses where every operand is constant, componentwise (CHK-312).
-/// A constant int is folded exactly, so a value outside the ints is an error there; a uint wraps, as WGSL folds it.
+/// What CHK-312 refuses where every operand is constant, componentwise: what WGSL refuses of an int and a uint, and the
+/// same of a long and a ulong, whose signed overflow has no value (EVAL-150).
+/// A constant int or long is folded exactly, so a value outside its type is an error there; a uint and a ulong wrap.
 [[nodiscard]] cc::string_view sum_unrepresentable(cc::span<check::scalar const> in);
 [[nodiscard]] cc::string_view difference_unrepresentable(cc::span<check::scalar const> in);
 [[nodiscard]] cc::string_view product_unrepresentable(cc::span<check::scalar const> in);
-/// The most negative int, negated or made absolute.
+/// The most negative int or long, negated or made absolute.
 [[nodiscard]] cc::string_view negation_unrepresentable(cc::span<check::scalar const> in);
-/// An int shifted left past its sign, or a uint past its top bit.
+/// An int or a long shifted left past its sign, or a uint or a ulong past its top bit.
 [[nodiscard]] cc::string_view shift_left_unrepresentable(cc::span<check::scalar const> in);
+/// CHK-312 of a short, whose constants arrive widened to ints (`scalar::widened`): a value outside the shorts.
+[[nodiscard]] cc::string_view short_sum_unrepresentable(cc::span<check::scalar const> in);
+[[nodiscard]] cc::string_view short_difference_unrepresentable(cc::span<check::scalar const> in);
+[[nodiscard]] cc::string_view short_product_unrepresentable(cc::span<check::scalar const> in);
+/// The most negative short, negated or made absolute.
+[[nodiscard]] cc::string_view short_negation_unrepresentable(cc::span<check::scalar const> in);
 /// A negative int converted to uint.
 [[nodiscard]] cc::string_view negative_as_uint(cc::span<check::scalar const> in);
 

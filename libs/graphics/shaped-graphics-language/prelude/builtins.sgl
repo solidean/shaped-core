@@ -786,7 +786,7 @@
 @builtin @pure @operator("%") fun remainder_scalar_ushort4(a: ushort, b: ushort4) -> ushort4
 
 // what the integers share with the floats, componentwise (CHK-359); `sign` of an int is an int,
-// and the signed families negate, wrapping as their scalars do (CHK-358)
+// and the signed families negate, overflowing as their scalars do (CHK-358)
 @builtin @pure fun sign(x: int) -> int
 @builtin @pure fun sign(x: short) -> short
 @builtin @pure fun min(a: int2, b: int2) -> int2

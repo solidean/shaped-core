@@ -872,11 +872,11 @@ fun shade(k: float) -> float:
   One that stands in a prelude body is reported at the program's call that reached it, since a program cannot fix the prelude.
 * **CHK-312** A call of constants whose value its type cannot hold is the normal error `constant-not-representable`, which WGSL folds exactly and refuses.
   That is an `int` sum, difference, product, negation, absolute value or left shift outside the `int`s, and a `uint` shifted left past its top bit.
+  It is the same of a `short` and a `long`, whose overflow has no value (EVAL-150), though WGSL has neither: one outside the `short`s or the `long`s, and a `ulong` shifted left past its top bit.
   It is also a negative `int` converted to `uint`, and a `float` result that is infinite or NaN that arithmetic or a conversion makes from finite operands: an overflow, `0.0 / 0.0`.
   A call of constants with `T.nan`, `T.infinity` or one made of them among its operands stands (CHK-563), such as `T.infinity * 2.0` and `min(c, T.infinity)`, and EMIT-287 writes it.
   `T.from_bits` of a constant whose result is non-finite stays refused, so a NaN or an infinity is written by its name.
-  A `uint` sum, difference and product wrap, as WGSL folds them.
-  A `short` or a `long` has no constant rule, since WGSL has neither, so one whose constant arithmetic overflows is not refused yet, though it has no value (EVAL-150).
+  A `uint` sum, difference and product wrap, as WGSL folds them, and so do a `ushort`'s and a `ulong`'s.
 * **CHK-563** `T.nan` and `T.infinity` are constants of `T` for `half`, `float` and `double` ([why](why/checking.md#chk-563)).
   `T.nan` is a NaN, whose bits are `0x7E00`, `0x7FC00000` and `0x7FF8000000000000`; a program that needs other bits, a payload, writes `from_bits` of a `let`.
   `T.infinity` is positive infinity, and `-T.infinity` negative.

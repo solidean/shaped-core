@@ -438,20 +438,23 @@ void sgl::builtins::register_vector_math(registry& r)
     }
 
     r.add_comment("// integer vectors compute componentwise, overflow and divide as their scalars do");
-    // WGSL, whose constant rules these are, has no 16-bit integer (EMIT-109)
-    auto const constant_rule = [&](cc::string_view type, undefined_check unrepresentable)
+    // CHK-312: WGSL's rules of an int, and a short's alike, whose constant outside the shorts has no value (EVAL-150);
+    // a ushort, as a uint, wraps
+    auto const constant_rule = [&](cc::string_view type, undefined_check unrepresentable, undefined_check of_short)
     {
         if (!is_16_bit_name(type))
             r.functions.back().unrepresentable_when_constant = unrepresentable;
+        else if (type.starts_with("short"))
+            r.functions.back().unrepresentable_when_constant = of_short;
     };
     for (auto const type : integer_vectors)
     {
         add_infix(r, "+", named("add", type), type, type, type, add_bits);
-        constant_rule(type, sum_unrepresentable);
+        constant_rule(type, sum_unrepresentable, short_sum_unrepresentable);
         add_infix(r, "-", named("subtract", type), type, type, type, subtract_bits);
-        constant_rule(type, difference_unrepresentable);
+        constant_rule(type, difference_unrepresentable, short_difference_unrepresentable);
         add_infix(r, "*", named("multiply", type), type, type, type, multiply_bits);
-        constant_rule(type, product_unrepresentable);
+        constant_rule(type, product_unrepresentable, short_product_unrepresentable);
         add_infix(r, "/", named("divide", type), type, type, type, divide_integers, integer_division_undefined);
         r.functions.back().judged_last = judged_operand::divisor;
         add_infix(r, "%", named("remainder", type), type, type, type, remainder_integers, integer_division_undefined);
@@ -491,16 +494,23 @@ void sgl::builtins::register_vector_math(registry& r)
         {
             spread_infix("+", "add", type, element, left,
                          left ? spread_evaluate<add_bits, true> : spread_evaluate<add_bits, false>, infix("+"));
-            constant_rule(type,
-                          left ? spread_check<sum_unrepresentable, true> : spread_check<sum_unrepresentable, false>);
+            constant_rule(type, left ? spread_check<sum_unrepresentable, true> : spread_check<sum_unrepresentable, false>,
+                          left ? spread_check<short_sum_unrepresentable, true>
+                               : spread_check<short_sum_unrepresentable, false>);
             spread_infix("-", "subtract", type, element, left,
                          left ? spread_evaluate<subtract_bits, true> : spread_evaluate<subtract_bits, false>, infix("-"));
-            constant_rule(type, left ? spread_check<difference_unrepresentable, true>
-                                     : spread_check<difference_unrepresentable, false>);
+            constant_rule(type,
+                          left ? spread_check<difference_unrepresentable, true>
+                               : spread_check<difference_unrepresentable, false>,
+                          left ? spread_check<short_difference_unrepresentable, true>
+                               : spread_check<short_difference_unrepresentable, false>);
             spread_infix("*", "multiply", type, element, left,
                          left ? spread_evaluate<multiply_bits, true> : spread_evaluate<multiply_bits, false>, infix("*"));
-            constant_rule(type, left ? spread_check<product_unrepresentable, true>
-                                     : spread_check<product_unrepresentable, false>);
+            constant_rule(type,
+                          left ? spread_check<product_unrepresentable, true>
+                               : spread_check<product_unrepresentable, false>,
+                          left ? spread_check<short_product_unrepresentable, true>
+                               : spread_check<short_product_unrepresentable, false>);
             spread_infix("/", "divide", type, element, left,
                          left ? spread_evaluate<divide_integers, true> : spread_evaluate<divide_integers, false>,
                          infix("/"));
@@ -517,7 +527,7 @@ void sgl::builtins::register_vector_math(registry& r)
     }
 
     r.add_comment("// what the integers share with the floats, componentwise (CHK-359); `sign` of an int is an int,\n"
-                  "// and the signed families negate, wrapping as their scalars do (CHK-358)");
+                  "// and the signed families negate, overflowing as their scalars do (CHK-358)");
     auto const add_sign = [&](cc::string_view type)
     {
         add_function(r, "sign", {"x", type}, type, sign_ints,
@@ -538,10 +548,10 @@ void sgl::builtins::register_vector_math(registry& r)
         if (!type.starts_with("int") && !type.starts_with("short"))
             continue;
         add_function(r, "abs", {"x", type}, type, abs_ints);
-        constant_rule(type, negation_unrepresentable);
+        constant_rule(type, negation_unrepresentable, short_negation_unrepresentable);
         add_sign(type);
         add_negate(r, named("negate", type), type, negate_ints);
-        constant_rule(type, negation_unrepresentable);
+        constant_rule(type, negation_unrepresentable, short_negation_unrepresentable);
     }
 
     r.add_comment("// a prefix `+` of every number and vector is the value itself, as every target writes it "
