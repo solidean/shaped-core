@@ -1,0 +1,266 @@
+// A walk takes its range's values whatever the distance between the bounds (EVAL-102, CHK-415): it is counted in uint,
+// and a range whose bounds are more than the largest int apart runs every value, or none where it is empty.
+// Each walk is written twice: over constant bounds, which fold, and over bounds a `let` holds, which run.
+// A walk of many values is left after its first few, which `cap` counts.
+
+const top = 2147483647
+const bottom = -2147483647 - 1
+const quarter = 1073741824
+
+// ---- a step of one: the range's own `for`, in either direction
+
+// bounds 4e9 apart run, the first values first
+fun up_from(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut sum = 0
+    let mut cap = 0
+    for i in (a ..< b).by(1):
+        sum += i - a
+        cap += 1
+        if cap == 4 => break
+    return sum
+
+test up_from(-2000000000, 2000000000) == 0 + 1 + 2 + 3
+test up_from(2000000000, -2000000000) == 0
+
+// in reverse from the largest int, over the whole range
+fun down_from(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut sum = 0
+    let mut cap = 0
+    for i in (a ..= b).reversed:
+        sum += b - i
+        cap += 1
+        if cap == 4 => break
+    return sum
+
+test down_from(bottom, top) == 0 + 1 + 2 + 3
+test down_from(top, bottom) == 0
+test down_from(top, top) == 0 and down_from(bottom, bottom) == 0
+
+// in reverse up to the smallest int, the last value taken
+fun lowest_reversed(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut seen = 0
+    for i in (a ..= b).reversed:
+        seen = i
+    return seen
+
+test lowest_reversed(bottom, bottom + 3) == bottom
+test lowest_reversed(bottom, bottom) == bottom
+
+// an exclusive range in reverse starts below its end, and two reversals are the range itself
+test:
+    let mut first_seen = 0
+    let mut count = 0
+    for i in (bottom ..< bottom + 3).reversed:
+        if count == 0 => first_seen = i
+        count += 1
+    first_seen == bottom + 2 and count == 3
+
+test:
+    let a = top - 3
+    let mut count = 0
+    let mut last_seen = 0
+    for i in (a ..= top).reversed.reversed:
+        last_seen = i
+        count += 1
+    count == 4 and last_seen == top
+
+// ---- a step of more than one: counted from the difference of the bounds, in uint
+
+// the whole int range a quarter of it at a time: four values
+fun quarters(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut digits = 0
+    for i in (a ..< b).by(quarter):
+        digits = digits * 10 + (i >> 30) + 2
+    return digits
+
+test quarters(bottom, top) == 123
+test quarters(top, bottom) == 0
+test quarters(-2000000000, 2000000000) == 123
+test:
+    let mut digits = 0
+    for i in (bottom ..< top).by(quarter):
+        digits = digits * 10 + (i >> 30) + 2
+    digits == 123
+
+// the same in reverse: from the last value the walk reaches
+fun quarters_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut digits = 0
+    for i in (a ..= b).by(quarter).reversed:
+        digits = digits * 10 + (i >> 30) + 2
+    return digits
+
+test quarters_down(bottom, top) == 3210
+test quarters_down(top, bottom) == 0
+test:
+    let mut digits = 0
+    for i in (bottom ..= top).by(quarter).reversed:
+        digits = digits * 10 + (i >> 30) + 2
+    digits == 3210
+
+// reversed first, then stepped: from the largest value down
+fun down_by_quarters(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut count = 0
+    let mut last_seen = 0
+    for i in (a ..= b).reversed.by(quarter):
+        last_seen = i
+        count += 1
+    if count == 0 => return 0
+    return count * 10 + (last_seen - (top - quarter - quarter - quarter))
+
+test down_by_quarters(bottom, top) == 40
+test down_by_quarters(top, bottom) == 0
+test:
+    let mut count = 0
+    let mut first_seen = 0
+    for i in (bottom ..= top).reversed.by(quarter):
+        if count == 0 => first_seen = i
+        count += 1
+    count == 4 and first_seen == top
+
+// a walk of more values than an int counts runs, the first values first
+fun halves(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut sum = 0
+    let mut cap = 0
+    for i in (a ..< b).by(2):
+        sum += i - a
+        cap += 1
+        if cap == 4 => break
+    return sum
+
+test halves(bottom, top) == 0 + 2 + 4 + 6
+test halves(-2000000000, 2000000000) == 0 + 2 + 4 + 6
+test halves(2000000000, -2000000000) == 0
+test:
+    let mut sum = 0
+    let mut cap = 0
+    for i in (bottom ..< top).by(2):
+        sum += i - bottom
+        cap += 1
+        if cap == 4 => break
+    sum == 0 + 2 + 4 + 6
+
+// in reverse, from the last value of the whole range a step of two reaches
+fun halves_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut sum = 0
+    let mut cap = 0
+    for i in (a ..= b).by(2).reversed:
+        sum += (top - 1) - i
+        cap += 1
+        if cap == 3 => break
+    return sum
+
+test halves_down(bottom, top) == 0 + 2 + 4
+test halves_down(top, bottom) == 0
+
+// @max_iterations bounds the count, which is then an int
+fun bounded_halves(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut count = 0
+    @max_iterations(5)
+    for i in (a ..< b).by(2):
+        count += 1
+    return count
+
+test bounded_halves(bottom, top) == 5
+test bounded_halves(top, bottom) == 0
+test bounded_halves(0, 4) == 2
+
+// and a reverse walk under one takes its first values, from the end
+fun bounded_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut last_seen = 0
+    @max_iterations(3)
+    for i in (a ..= b).reversed:
+        last_seen = i
+    return last_seen
+
+test bounded_down(bottom, top) == top - 2
+test bounded_down(5, 6) == 5
+test bounded_down(6, 5) == 0
+
+// ---- both ends of the ints
+
+fun top_by_two(first: int) -> int:
+    let a = first
+    let mut count = 0
+    let mut last_seen = 0
+    for i in (a ..= top).by(2):
+        last_seen = i
+        count += 1
+    return count * 10 + (top - last_seen)
+
+test top_by_two(top - 2) == 20
+test top_by_two(top - 3) == 21
+test top_by_two(top) == 10
+
+fun bottom_by_two_reversed(last: int) -> int:
+    let b = last
+    let mut count = 0
+    let mut last_seen = 0
+    for i in (bottom ..= b).by(2).reversed:
+        last_seen = i
+        count += 1
+    return count * 10 + (last_seen - bottom)
+
+test bottom_by_two_reversed(bottom + 4) == 30
+test bottom_by_two_reversed(bottom) == 10
+
+test:
+    let mut count = 0
+    for i in (top ..= top).by(3):
+        count += 1
+    for i in (bottom ..= bottom).by(3).reversed:
+        count += 1
+    for i in (top - 1 ..< top).by(2).reversed:
+        count += 1
+    count == 3
+
+// ---- empty walks whose bounds are more than the largest int apart run none
+
+test:
+    let mut count = 0
+    for i in (top ..= bottom).by(3):
+        count += 1
+    for i in (top ..= bottom).reversed:
+        count += 1
+    for i in (top ..< bottom).by(2).reversed:
+        count += 1
+    for i in (2000000000 ..< -2000000000).by(2):
+        count += 1
+    count == 0
+
+fun empty_walks(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut count = 0
+    for i in (a ..= b).by(3):
+        count += 1
+    for i in (a ..= b).reversed:
+        count += 1
+    for i in (a ..< b).by(2).reversed:
+        count += 1
+    for i in (a ..< b).reversed.by(5):
+        count += 1
+    return count
+
+test empty_walks(top, bottom) == 0
+test empty_walks(2000000000, -2000000000) == 0
+test empty_walks(3, 3) == 2

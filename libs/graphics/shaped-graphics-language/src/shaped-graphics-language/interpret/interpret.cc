@@ -1914,16 +1914,21 @@ struct machine
                 return f;
             if (auto const f = eval(loop->end, end); !f.is_normal())
                 return f;
-            auto const is_int
-                = [](value const& v) { return v.leaves.size() == 1 && v.leaves[0].kind == value_kind::scalar_int; };
-            if (!is_int(first) || !is_int(end))
-                return type_error("a `for` whose bounds are no int");
-            for (auto index = first.leaves[0].as_int(); index < end.leaves[0].as_int(); ++index)
+            // a walk counts its values in uint (CHK-415), every other `for` in int
+            auto const is_of = [](value const& v, value_kind kind)
+            { return v.leaves.size() == 1 && v.leaves[0].kind == kind; };
+            auto const is_uint = is_of(first, value_kind::scalar_uint) && is_of(end, value_kind::scalar_uint);
+            if (!is_uint && (!is_of(first, value_kind::scalar_int) || !is_of(end, value_kind::scalar_int)))
+                return type_error("a `for` whose bounds are no int and no uint");
+            // the index in 64 bits, which holds both kinds' values and steps past either's last
+            auto const low = is_uint ? i64(first.leaves[0].bits) : i64(first.leaves[0].as_int());
+            auto const high = is_uint ? i64(end.leaves[0].bits) : i64(end.leaves[0].as_int());
+            for (auto index = low; index < high; ++index)
             {
                 if (!burn())
                     return {.kind = flow_kind::failed};
                 auto v = value();
-                v.leaves.push_back(scalar::of(index));
+                v.leaves.push_back(is_uint ? scalar::of_uint(u32(index)) : scalar::of(i32(index)));
                 if (auto const f = store(loop->index, cc::move(v)); !f.is_normal())
                     return f;
                 auto const f = run_body(loop->body);

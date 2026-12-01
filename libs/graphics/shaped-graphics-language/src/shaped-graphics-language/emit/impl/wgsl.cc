@@ -54,9 +54,10 @@ public:
         return is_bytes ? cc::format("(arrayLength(&{}) * 4u)", name) : cc::format("arrayLength(&{})", name);
     }
 
-    void write_for_head(cc::string& out, cc::string_view index, cc::string_view first, cc::string_view end) const override
+    void write_for_head(
+        cc::string& out, cc::string_view type, cc::string_view index, cc::string_view first, cc::string_view end) const override
     {
-        out.appendf("for (var {}: i32 = {}; {} < {}; {}++)", index, first, index, end, index);
+        out.appendf("for (var {}: {} = {}; {} < {}; {}++)", index, type, first, index, end, index);
     }
 
     void write_eval(cc::string& out, cc::string_view value) const override { out.appendf("_ = {};", value); }

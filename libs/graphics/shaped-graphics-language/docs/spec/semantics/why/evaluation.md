@@ -104,3 +104,13 @@ Failing every other attempt rather than only the first exercises the retry each 
 A source call rather than an expression of the flat tree is what counts, so a helper inlined in two places shares one count.
 Its missing retry still fails, wherever it first meets `expected`, and how often a helper is inlined never changes a test's verdict.
 Random failures would find more orderings, at the price of a test that passes on one run and fails on the next.
+
+## EVAL-102
+
+A walk was a `for` of `k` over `0 ..< count` with `count = last - first` in `int`, and `(count + step - 1) / step` after a `by`.
+Bounds more than the largest int apart overflowed both, so `(-2000000000 ..< 2000000000).by(1)` ran no value, and `(2147483647 ..= -2147483648).by(3)` ran one where its range holds none.
+The difference of two ints is exact in `uint`, once the range is known to hold a value, so the range is tested on its signed bounds first and counted from there.
+`span / step + 1` is the count without forming `span + 1`, which for the whole int range does not fit a `uint`.
+A walk of step 1 needs no count at all: its range's own `for` runs `k`, which takes every value up to the largest int as `..=` does.
+In reverse its variable is `first + last - k`, so its loop is the range's, and a reverse walk of the whole int range runs every value too.
+The loop costs what it did: the test of the bounds is one compare at the loop's entry, and each iteration runs the same operations, in `uint` where it ran in `int`, SPIR-V's bitcast between the two beside them.

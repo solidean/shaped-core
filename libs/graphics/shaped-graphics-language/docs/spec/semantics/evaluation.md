@@ -148,6 +148,7 @@ This prints 11: the left operand is read while `x` is 1, and the block to its ri
 * **EVAL-34** `while $l c { … }` evaluates `c` before every iteration and ends when it is false.
 * **EVAL-35** `for $l i in first ..< end { … }` evaluates `first` and then `end`, **once**, before the first iteration ([why](why/evaluation.md#eval-35)).
 * **EVAL-36** It runs once per `int` from `first` up to and excluding `end`, and `i` is an immutable local that holds that `int`.
+  Bounds that are `uint`s, as a walk's count is (EVAL-102), run it once per `uint` the same way.
 * **EVAL-37** `leave $l` ends the loop `$l`, from any depth inside it.
 * **EVAL-38** `continue $l` ends the current iteration of `$l` from any depth inside it, and the loop goes on as after any other iteration.
 * **EVAL-39** So after a `continue`, a `while` evaluates its condition again, and a `for` takes its next `int`.
@@ -225,12 +226,20 @@ fun graded(a: float) -> float:
   With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.
+  A walk takes those values however far apart its bounds are, and none where its range is empty ([why](why/evaluation.md#eval-102)).
+  So `(-2000000000 ..< 2000000000).by(2)` runs 2,000,000,000 times, and `(2000000000 ..= -2000000000).reversed` none.
+  A walk of step 1 is its range's `for`, in reverse the variable `first + last - k` of a `k` that runs over the range.
+  Any other is a `for` of a fresh `k` over `0 ..< count`, whose variable is the walk's `k`-th value.
+  The range is tested on its bounds first, and `count` is then `span / step + 1`, `step` being every `by` multiplied, where `span` is `uint(last) - uint(first)`, less one for `..<`.
+  It is a `uint`, as `k` is, since a walk may take more values than an int holds; an int where it is a constant one holds.
+  The first value of a walk in reverse and the variable are computed in `uint` and converted, wherever an `int` step on the way could overflow.
 * **EVAL-147** A loop with `@max_iterations(n)` (CHK-528) is `for $l k in 0 ..< n` whose body starts by leaving `$l` once the loop is done.
   For a `while` that is `if not c { leave $l }`, so its condition is evaluated before every iteration and never an n+1-th time.
   For a `for` over bounds that are no constants, both are evaluated once into locals, and the variable is `first + k`.
   Its body leaves once `first + k` reaches `end`, or for `..=` once the last value was `last`, so no value past it is computed.
   A `continue` reaches the next `k`, and with it the test.
   It is a `for` of a fresh `k` over `0 ..< count`, whose variable is `start + k * step`; the bounds are evaluated once, `first` before `last`.
+  `count` is EVAL-102's, held to n, so it is an `int`.
 * **EVAL-57** A `loop:` that is a value is `block $loop_value { loop $loop { … } }`, and its `break value` is `leave $loop_value value`.
 * **EVAL-58** `a < b <= c` is `a < b and b <= c` with `b` evaluated once: each inner operand is bound to a local where it first stands, and read from it after that.
 * **EVAL-59** So a chain stops at its first comparison that is false, and evaluates no operand behind it.

@@ -504,7 +504,10 @@ void lowering::for_(flat_for const& s)
     // both bounds once, `first` before `end`, ahead of the first iteration
     auto const first = expr(s.first);
     auto const end = expr(s.end);
-    auto const counter = add_local(_int, _e.at(s.index).name);
+    // a walk counts in uint (CHK-415), every other `for` in int
+    auto const counted = value_type(_e.at(s.index).type);
+    auto const is_uint = counted == _uint;
+    auto const counter = add_local(counted, _e.at(s.index).name);
     add(op::store, type_ref::none, {counter, first});
     describe(s.index, counter, true);
 
@@ -521,21 +524,22 @@ void lowering::for_(flat_for const& s)
     branch(test);
 
     open_block(test);
-    auto const at = add(op::load, _int, {counter});
-    branch_if(add(op::slt, _bool, {at, end}), body, merge);
+    auto const at = add(op::load, counted, {counter});
+    branch_if(add(is_uint ? op::ult : op::slt, _bool, {at, end}), body, merge);
 
     _breaks.push_back(merge);
     _continues.push_back(next);
     open_block(body);
-    _locals[index_of(s.index)] = add(op::load, _int, {counter});
+    _locals[index_of(s.index)] = add(op::load, counted, {counter});
     statements(s.body);
     branch(next);
     _breaks.pop_back();
     _continues.pop_back();
 
     open_block(next);
-    auto const before = add(op::load, _int, {counter});
-    add(op::store, type_ref::none, {counter, add(op::iadd, _int, {before, int_constant(1)})});
+    auto const before = add(op::load, counted, {counter});
+    auto const one = is_uint ? uint_constant(1) : int_constant(1);
+    add(op::store, type_ref::none, {counter, add(op::iadd, counted, {before, one})});
     branch(header);
     open_block(merge);
 }

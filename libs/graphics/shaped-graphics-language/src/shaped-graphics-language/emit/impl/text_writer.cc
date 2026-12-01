@@ -1879,7 +1879,7 @@ struct writer
                 auto const first = expr(f.first).text;
                 auto const end = wrapped(expr(f.end), level::additive);
                 auto head = cc::string();
-                d.write_for_head(head, p.locals[index_of(f.index)], first, end);
+                d.write_for_head(head, type_text(p, d, p.e.at(f.index).type), p.locals[index_of(f.index)], first, end);
                 hint_rolled(f.label);
                 open(head);
                 body(f.body);
