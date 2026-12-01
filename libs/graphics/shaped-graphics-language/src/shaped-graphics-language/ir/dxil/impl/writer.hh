@@ -333,6 +333,9 @@ private:
     void write_debug_info();
     /// EMIT-267: a `debug_value` as one `llvm.dbg.value` a leaf, each keyed to its variable and leaf in `_debug_keys`.
     void describe(instruction const& i);
+    /// EMIT-267: an `llvm.dbg.value` of `undef` for each leaf of a part of type `t` from leaf `first` of `variable` on,
+    /// stated optimized out; at the location `locate_debug` set.
+    void describe_undefined(u32 variable, u32 first, type_ref t);
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
     /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
@@ -566,6 +569,9 @@ private:
         /// program's own constants what they are without it; `none` for a value the program computes.
         value_ref constant = value_ref::none;
         u32 constant_leaf = 0;
+        /// The scalar type of a leaf stated optimized out, an `undef` of it made with the debug info's constants like
+        /// a constant's; `none` for a leaf stated with a value.
+        type_ref undefined = type_ref::none;
         /// An `llvm.dbg.declare` of the variable's memory, which names the variable from `leaf` on, `declared_leaves` of
         /// them: all of them, or the piece of it a split local holds.
         bool is_declare = false;

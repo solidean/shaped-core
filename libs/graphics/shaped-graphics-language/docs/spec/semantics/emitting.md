@@ -698,7 +698,8 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-298** A native route reads of a storage buffer's value only the members, elements and lanes the program reads of it ([why](why/emitting.md#emit-298)).
   A value read only through its parts, and not through all of them, is read part by part where the source reads it: each part it reads, through an access chain of its own, in the order the parts lie.
   A part every one of whose parts is read is read whole, and so is a value the program reads whole and a constant block's.
-  It narrows at `full` as without debug info: a variable that names the value, or a part of it, is stated by the parts loaded, and a debugger sees the parts not loaded as optimized out (EMIT-267).
+  It narrows at `full` as without debug info: a variable that names the value, or a part of it, is stated by the parts loaded.
+  A debugger sees the parts not loaded as optimized out, each stated undefined where EMIT-267 states a part so.
   DXIL's `rawBufferLoad` asks for the lanes read alone, at the offset of the first, since DXIL joins neighbouring reads into one of up to four lanes, as it joins any.
   SPIR-V's `OpLoad` gives the member read, and a vector's lane where it is the one lane read; a vector of which more lanes are read is read whole, since no pointer names a run of lanes.
   A read on one way of a branch is read where the value is, so a narrower read moves nothing past a branch, a barrier or a write.
@@ -745,13 +746,19 @@ fn main_ps(p: pixel_input) -> target_ {
   Each is described under its name as written, with its type, in the scope of the function it was written in, inlined calls included.
   A variable declared in an `if` arm, a loop's body or a case's arm is scoped to that body, a lexical block of its function.
   Its value is stated where the source gives it one, and follows it wherever a pass moves or splits it; where the value no longer exists, it reads as optimized out.
+  A part of it optimized out is stated undefined from there on, so a debugger shows no value an earlier statement gave that part.
+  That holds wherever a pass drops a part: one EMIT-298 does not load, or one a dead construct held.
+  A variable stated in one place alone is stated nothing for such a part, since that one statement states the same parts each time it runs.
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
   Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
+  A part stated undefined is a `llvm.dbg.value` of an `undef` of each of its lanes' types, which only the `ILDB` part holds.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.
   Each variable is a `DebugLocalVariable` of its function's `DebugFunction`, and each value a `DebugValue`, indexed down to the part of the variable it gives.
+  A part stated undefined is a `DebugValue` of an `OpUndef` of the part's type, one per type, declared with the debug info's constants.
   Every id the debug info takes comes after every other, so the module's own instructions keep theirs.
+  That holds for its `OpConstant`s and `OpUndef`s too: they are core instructions, but only the debug info names them.
 
 ## Diagnostics
 

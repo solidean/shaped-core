@@ -97,6 +97,16 @@ u32 writer::debug_literal(u32 value)
     return handle;
 }
 
+u32 writer::debug_undefined(type_ref t)
+{
+    for (auto const& known : _debug_undefined)
+        if (known.value == u32(t))
+            return known.id;
+    auto const handle = debug_handle();
+    _debug_undefined.push_back({.value = u32(t), .id = handle});
+    return handle;
+}
+
 void writer::debug_instruction(cc::vector<u32>& out,
                                cc::vector<isize>& patches,
                                u32 instruction,
@@ -262,9 +272,26 @@ void writer::describe(u32 index)
     }
 
     auto const held = value_ref(operands[1]);
-    // a value a pass removed is optimized out from here, which nothing is stated for yet
+    // a value a pass removed is optimized out from here: an `OpUndef` of its part where the pass named the part's type,
+    // which the module declares, as it declares every type of the program; else nothing is stated
     if (!is_valid(held))
+    {
+        auto const part = i.code == op::debug_value ? type_ref(operands[3]) : type_ref::none;
+        if (!is_valid(part) || _p.at(part).is_debug_only || id_of(part) == 0)
+            return;
+        auto indexes = cc::vector<u32>();
+        if (!debug_indexes(v.type, operands[2], part, indexes))
+            return;
+        debug_line_before(index);
+        auto words = cc::vector<u32>();
+        words.push_back(described.handle);
+        words.push_back(debug_undefined(part));
+        words.push_back(_debug_expression);
+        for (auto const k : indexes)
+            words.push_back(debug_literal(k));
+        debug_instruction(_code, _debug_code_patches, debug_handle(), debug::value, words);
         return;
+    }
     if (i.code == op::debug_declare)
     {
         // a table global holds a constant, which no variable of the function names
@@ -681,6 +708,9 @@ void writer::declare_debug_info()
         if (!reused[k])
             emit(_debug_declarations, spv::Constant,
                  {uint_id, ids[handle_index(_debug_literals[k].id)], _debug_literals[k].value});
+    // a part optimized out, an `OpUndef` only the debug info names, its id past every other like the constants'
+    for (auto const& undefined : _debug_undefined)
+        emit(_debug_declarations, spv::Undef, {id_of(type_ref(undefined.value)), ids[handle_index(undefined.id)]});
     for (auto const at : body_patches)
         body[at] = resolve(body[at]);
     _debug_declarations.push_back_range(body);

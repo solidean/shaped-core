@@ -82,6 +82,8 @@ private:
     [[nodiscard]] u32 debug_handle() { return k_debug_handle | _debug_handles++; }
     /// The handle of the `uint` constant `value` a debug instruction names.
     [[nodiscard]] u32 debug_literal(u32 value);
+    /// The handle of the `OpUndef` of type `t` a `DebugValue` of a part optimized out names (EMIT-267).
+    [[nodiscard]] u32 debug_undefined(type_ref t);
     /// An `OpExtInst` of the debug set into `out`, its handles noted in `patches` to be numbered at the end.
     void debug_instruction(cc::vector<u32>& out,
                            cc::vector<isize>& patches,
@@ -266,6 +268,8 @@ private:
     cc::vector<debug_variable_info> _debug_variables;
     cc::vector<debug_type_info> _debug_types;
     cc::vector<literal> _debug_literals;
+    /// The `OpUndef`s of the debug info, each its type as `value`, declared with the debug info's constants.
+    cc::vector<literal> _debug_undefined;
     /// `OpString`s of the debug info, by handle, which `declare_debug_info` writes ahead of the names.
     cc::vector<cc::string_view> _debug_string_texts;
     cc::vector<u32> _debug_string_handles;

@@ -36,6 +36,8 @@ SPIR-V has no such joining and no pointer to a run of lanes, so a load per lane 
 The repository's shaders measured that at up to a third more operations, so SPIR-V reads such a vector whole.
 A variable a debugger shows once kept every lane, so a `full` build read other bytes than the build it debugs, and a slowdown or a read out of bounds could hide behind the debugger.
 EMIT-267 holds without exception instead: the build a debugger looks at runs the code that ships, and the lanes it does not load show as optimized out.
+They are stated undefined rather than left unstated, since a debugger keeps a lane's last statement until another replaces it.
+A `var` assigned a whole value and then a narrowed load would otherwise show the old value in the lanes the load left out.
 
 ## EMIT-297
 

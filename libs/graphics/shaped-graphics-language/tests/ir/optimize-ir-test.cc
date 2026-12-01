@@ -82,7 +82,7 @@ TEST("sgl ir remove_unused - a variable whose built value goes is stated by the 
     auto const read = unknown(b);
     auto const unread = b.add(op::fmul, b.float_type, {u32(read), u32(b.two)});
     auto const built = b.add(op::construct, b.float2_type, {u32(unread), u32(read)});
-    b.add(op::debug_value, b.void_type, {0, u32(built), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(built), 0, u32(type_ref::none)});
     b.keep(read);
     b.finish();
     remove_unused(b.p);
@@ -93,6 +93,51 @@ TEST("sgl ir remove_unused - a variable whose built value goes is stated by the 
     auto const operands = b.p.operands_of(stated);
     CHECK(b.p.instructions[operands[1]].code == op::load);
     CHECK(operands[2] == 1u);
+}
+
+TEST("sgl ir remove_unused - a part of a variable whose built value goes is stated undefined where another "
+     "description may have given it a value (EMIT-267)")
+{
+    for (auto const restated : {false, true})
+    {
+        auto b = program_builder();
+        b.p.debug_variables.push_back({.type = b.float2_type, .is_mutable = true});
+        b.blocks(1);
+        b.open(0);
+        auto const read = unknown(b);
+        // an earlier description, which gives lane 0 a value the built one no longer does
+        if (restated)
+            b.add(op::debug_value, b.void_type, {0, u32(read), 0, u32(type_ref::none)});
+        auto const unread = b.add(op::fmul, b.float_type, {u32(read), u32(b.two)});
+        auto const built = b.add(op::construct, b.float2_type, {u32(unread), u32(read)});
+        b.add(op::debug_value, b.void_type, {0, u32(built), 0, u32(type_ref::none)});
+        b.keep(read);
+        b.finish();
+        remove_unused(b.p);
+        require_whole(b.p, control_flow::structured);
+        struct stated
+        {
+            u32 leaf = 0;
+            bool has_value = false;
+            type_ref undefined = type_ref::none;
+        };
+        auto all = cc::vector<stated>();
+        for (auto const& i : b.p.instructions)
+            if (i.code == op::debug_value)
+                all.push_back({.leaf = b.p.operands_of(i)[2],
+                               .has_value = is_valid(value_ref(b.p.operands_of(i)[1])),
+                               .undefined = type_ref(b.p.operands_of(i)[3])});
+        // with no other description, the lane that goes is stated by nothing, as no stale value of it can show
+        REQUIRE(all.size() == (restated ? 3 : 1));
+        auto const& last = all[all.size() - 1];
+        CHECK(last.has_value);
+        CHECK(last.leaf == 1u);
+        if (!restated)
+            continue;
+        CHECK(!all[1].has_value);
+        CHECK(all[1].leaf == 0u);
+        CHECK(all[1].undefined == b.float_type);
+    }
 }
 
 TEST("sgl ir remove_unused - phis that only read each other go, though each is read")
@@ -503,15 +548,15 @@ TEST("sgl ir flatten_branches - a variable the arms assign takes the select, and
     b.branch_if(b.add(op::flt, b.bool_type, {u32(x), u32(b.two)}), 1, 2);
     b.open(1);
     auto const then_value = b.add(op::fadd, b.float_type, {u32(x), u32(b.one)});
-    b.add(op::debug_value, b.void_type, {1, u32(then_value), 0});
-    b.add(op::debug_value, b.void_type, {0, u32(then_value), 0});
+    b.add(op::debug_value, b.void_type, {1, u32(then_value), 0, u32(type_ref::none)});
+    b.add(op::debug_value, b.void_type, {0, u32(then_value), 0, u32(type_ref::none)});
     b.branch(3);
     b.open(2);
-    b.add(op::debug_value, b.void_type, {0, u32(b.two), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(b.two), 0, u32(type_ref::none)});
     b.branch(3);
     b.open(3);
     auto const joined = b.add(op::phi, b.float_type, {u32(then_value), 1, u32(b.two), 2});
-    b.add(op::debug_value, b.void_type, {0, u32(joined), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(joined), 0, u32(type_ref::none)});
     b.keep(joined);
     b.finish();
     require_whole(b.p, control_flow::structured);

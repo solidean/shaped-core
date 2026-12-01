@@ -331,6 +331,71 @@ TEST("slib - SGL's DXIL at full states a narrowed struct's variables by the bits
     }
 }
 
+TEST("slib - SGL's DXIL at full states the parts a narrowed load leaves out of a variable an earlier value described "
+     "as undef, keeps the program and passes the validator (EMIT-267, EMIT-298)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the first load reads `c` and `d` of `p`, the second `a` and `b`, so each leaves the others' values stale
+    constexpr cc::string_view source = "struct four:\n"
+                                       "    a: float\n"
+                                       "    b: float\n"
+                                       "    c: float\n"
+                                       "    d: float\n"
+                                       "binding work:\n"
+                                       "    items: buffer[four]\n"
+                                       "    sink: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun run(@thread_id id: int3){work}:\n"
+                                       "    let mut p = work.items[id.x + 1]\n"
+                                       "    work.sink[id.x] = p.c + p.d\n"
+                                       "    p = work.items[id.x]\n"
+                                       "    work.sink[id.x + 1] = p.a + p.b\n";
+    auto const request = [&](sgl::emit::debug_info level)
+    {
+        return sgl::compile_to_text({.source = source,
+                                     .source_name = "restated.sgl",
+                                     .entry_point = "run",
+                                     .target = sgl::emit::target::hlsl_dx12,
+                                     .native = sgl::emit::native_route::require,
+                                     .native_debug_info = level});
+    };
+    auto const none = request(sgl::emit::debug_info::none);
+    auto const full = request(sgl::emit::debug_info::full);
+    REQUIRE(none.has_value());
+    REQUIRE(full.has_value()).dump("error", full.has_error() ? full.error() : cc::string());
+    auto const refused = compiler.value().validate(full.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+
+    auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+    auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+    REQUIRE(program.has_value());
+    REQUIRE(without.has_value());
+    CHECK(program.value() == without.value());
+
+    // each of `p`'s four floats is stated undefined once, after the load that leaves it out
+    auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+    REQUIRE(debug.has_value());
+    auto const& t = debug.value();
+    constexpr auto undefined_value = cc::string_view("@llvm.dbg.value(metadata float undef, ");
+    auto undefined = isize(0);
+    for (auto at = t.find(undefined_value); at >= 0; at = t.find(undefined_value, at + 1))
+        ++undefined;
+    CHECK(undefined == 4).dump("debug", t);
+    for (auto const bits : {0, 32, 64, 96})
+    {
+        auto const expression = cc::format("var:\"p\" !DIExpression(DW_OP_bit_piece, {}, 32)", bits);
+        auto found = false;
+        for (auto at = t.find(undefined_value); at >= 0 && !found; at = t.find(undefined_value, at + 1))
+        {
+            auto const end = t.find(cc::string_view("\n"), at);
+            found = t.subview({.offset = at, .size = (end >= 0 ? end : t.size()) - at}).contains(expression);
+        }
+        CHECK(found).dump("bits", bits).dump("debug", t);
+    }
+}
+
 TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
 {
     auto compiler = ssc::dxc::compiler::create();

@@ -224,6 +224,15 @@ void writer::write_debug_info()
         for (auto k = isize(0); k < _debug_keys.size(); ++k)
             if (is_valid(_debug_keys[k].constant))
                 _m.set_debug_operand(u32(k), leaf_at(_debug_keys[k].constant, _debug_keys[k].constant_leaf));
+        // a leaf optimized out is an `undef` of its type, which states no use of the type in the module's flags
+        for (auto k = isize(0); k < _debug_keys.size(); ++k)
+            if (auto const t = _debug_keys[k].undefined; is_valid(t))
+            {
+                auto const uses = _uses;
+                auto const type = scalar_type(t);
+                _uses = uses;
+                _m.set_debug_operand(u32(k), _m.constant_undef(type));
+            }
         _m.set_debug_values(cc::move(values));
     }
 
@@ -315,9 +324,14 @@ void writer::describe(instruction const& i)
     if (i.code == op::debug_declare)
         return declare(i);
     auto const value = value_ref(operands[1]);
-    // a value a pass removed is optimized out from here, which no dbg.value is stated for yet
+    // a value a pass removed is optimized out from here: undefined where the pass named its part, else not stated
     if (!is_valid(value))
+    {
+        auto const part = type_ref(operands[3]);
+        if (is_valid(part) && locate_debug(i))
+            describe_undefined(operands[0], operands[2], part);
         return;
+    }
     if (!locate_debug(i))
         return;
     auto const count = leaves_of(_p.type_of(value));
@@ -330,6 +344,16 @@ void writer::describe(instruction const& i)
                                .leaf = operands[2] + k,
                                .constant = is_constant_value ? value : value_ref::none,
                                .constant_leaf = k});
+    }
+}
+
+void writer::describe_undefined(u32 variable, u32 first, type_ref t)
+{
+    auto const count = leaves_of(t);
+    for (auto k = u32(0); k < count; ++k)
+    {
+        _m.debug_value(ll_value::none, u32(_debug_keys.size()));
+        _debug_keys.push_back({.variable = variable, .leaf = first + k, .undefined = scalar_at(t, k)});
     }
 }
 

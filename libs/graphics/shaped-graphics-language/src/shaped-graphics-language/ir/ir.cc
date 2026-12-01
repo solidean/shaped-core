@@ -380,6 +380,15 @@ cc::vector<sgl::ir::block_ref> sgl::ir::blocks_in_order(program const& p)
     return order;
 }
 
+cc::vector<sgl::u32> sgl::ir::description_counts(program const& p)
+{
+    auto counts = cc::vector<u32>::create_filled(p.debug_variables.size(), 0u);
+    for (auto const& i : p.instructions)
+        if (is_debug(i.code) && i.count > 0 && p.operands[i.first] < u32(counts.size()))
+            ++counts[p.operands[i.first]];
+    return counts;
+}
+
 cc::string sgl::ir::dump(program const& p)
 {
     auto out = cc::string();
@@ -424,6 +433,9 @@ cc::string sgl::ir::dump(program const& p)
             auto const operands = p.operands_of(instruction);
             for (auto k = isize(0); k < operands.size(); ++k)
             {
+                // the part a description states optimized out, where it names one (EMIT-267)
+                if (k == 3 && instruction.code == op::debug_value && !is_valid(type_ref(operands[k])))
+                    continue;
                 out += " ";
                 if (k == 0 && (instruction.code == op::stage_load || instruction.code == op::stage_store))
                     out.appendf("e{}", operands[k]);
@@ -434,6 +446,11 @@ cc::string sgl::ir::dump(program const& p)
                 }
                 else if (k == 2 && is_debug(instruction.code))
                     out.appendf("{}", operands[k]);
+                else if (k == 3 && instruction.code == op::debug_value)
+                {
+                    out += "undefined ";
+                    append_type(out, p, type_ref(operands[k]));
+                }
                 else
                     append_value(out, p, value_ref(operands[k]));
             }

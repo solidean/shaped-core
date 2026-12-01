@@ -534,7 +534,8 @@ private:
                     if (local != k_not_slot)
                         for (auto const& d : _declared_as[local])
                         {
-                            u32 const described[] = {d.variable, u32(value), d.leaf + first - _local_slots[local]};
+                            u32 const described[]
+                                = {d.variable, u32(value), d.leaf + first - _local_slots[local], u32(type_ref::none)};
                             (void)emit(op::debug_value, type_ref::none, described);
                         }
                 }
@@ -682,9 +683,10 @@ private:
                     operands.push_back(d.variable);
                     operands.push_back(phi_place[phi_order[k]]);
                     operands.push_back(d.leaf + phi.slot - _local_slots[local]);
+                    operands.push_back(u32(type_ref::none));
                     auto const at_line = _new_count[isize(b)] > 0 ? _body[_new_first[isize(b)]].statement : 0xffffffffu;
                     instructions.push_back(
-                        {.code = op::debug_value, .type = type_ref::none, .first = first, .count = 3, .statement = at_line});
+                        {.code = op::debug_value, .type = type_ref::none, .first = first, .count = 4, .statement = at_line});
                 }
             }
             for (auto i = _new_first[isize(b)]; i < _new_first[isize(b)] + _new_count[isize(b)]; ++i)
