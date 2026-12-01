@@ -392,7 +392,12 @@ binding affine:
 ## Matrices
 
 * **EMIT-42** A matrix is column-major, and a vector stands to its right.
-* **EMIT-43** HLSL declares every matrix member `column_major` and writes a product `mul(a, b)`; WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
+* **EMIT-43** HLSL states the order of every matrix it declares, and writes a product `mul(a, b)` ([why](why/emitting.md#emit-43)).
+  WGSL writes `a * b`, for a matrix times a vector and for a matrix times a matrix.
+  A `mat2`, `mat3` and `mat4` are `column_major`, in whatever HLSL type holds them (EMIT-168, EMIT-175), and an `affine3` is `row_major float3x4` (EMIT-259).
+  That holds of a struct's member, packed or not and in memory or not, a memory form's field, a local, and a variable of workgroup memory.
+  So the text means the same under DXC's `-Zpr` and `-Zpc` and any `#pragma pack_matrix` (EMIT-4).
+  A helper's parameter is a value no memory holds, and is written without one.
 * **EMIT-44** `transform_position(m, p)` is the product of `m` and the four-vector `(p, 1.0)`.
 * **EMIT-45** `transform_direction(m, v)` is the `xyz` of the product of `m` and `(v, 0.0)`.
 * **EMIT-166** `m * h` of a `mat4` and an `hpos4` is their product, an `hpos4`, so a chain of projective matrices keeps the type a position took on its first.
@@ -419,6 +424,16 @@ binding affine:
 * **EMIT-125** An operand of `&`, `|`, `^`, `<<` or `>>` is parenthesized unless it is a name, a call, a literal or a prefix expression, since WGSL takes nothing else there.
   The operation itself is parenthesized wherever it is embedded.
   WGSL writes an `int` count as `u32(count)`, and MSL masks the count, `x << (count & 31)`, since a count past 31 is undefined there.
+* **EMIT-297** HLSL writes `a and b` as `and(a, b)` and `a or b` as `or(a, b)` where `b` is **pure**, and as `a && b` and `a || b` otherwise ([why](why/emitting.md#emit-297)).
+  `b` is pure where evaluating it whether or not `a` decides cannot be told from EVAL-18's skipping it.
+  Every node of it is a value, no resource; it is a literal, a local, a member of a constant block, or a member access, a construction, a `not`, an `and`, an `or` or a builtin call over pure operands.
+  The call has no effect, and it has a value for every argument: no EVAL-84 or EVAL-87 builtin, no conversion that may have none, no load of `bytes`.
+  It takes no derivative and asks nothing of the invocations beside it: no subgroup or quad operation, no uniform load, nothing that differs between invocations, no texture call.
+  An element of an array or a buffer at any index is not pure (EVAL-90), nor is a read of workgroup memory, which another invocation writes.
+  So `selected and s.mode > 0` of a struct `s` copied out of a constant block is `and(selected, s.mode > 0)`, and `d != 0 and 100 / d > 1` stays `d != 0 && 100 / d > 1`.
+  `and` and `or` are HLSL 2021's, DXC's default language version: the text fails to compile under an older one, as EMIT-4 allows, and never means something else.
+  They take SGL's `bool` operands (CHK-116); a vector's comparison reaches them through `any` or `all`.
+  WGSL, MSL and both native routes write the short circuit as they did.
 * **EMIT-126** A maths builtin is the target's function of its name, with these exceptions.
   `inverse_sqrt` is `rsqrt` in HLSL and MSL and `inverseSqrt` in WGSL; `fract` is `frac` in HLSL; `round` is `rint` in MSL, whose `round` is ties-away.
   `ddx` and `ddy` are coarse (EVAL-144): `ddx_coarse` and `ddy_coarse` in HLSL and `dpdxCoarse` and `dpdyCoarse` in WGSL, since the plain names leave coarse or fine to the implementation.

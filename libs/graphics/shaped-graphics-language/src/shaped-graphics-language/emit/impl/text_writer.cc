@@ -271,6 +271,73 @@ struct writer
                 .binds = own};
     }
 
+    /// EMIT-297: HLSL's `and(a, b)` / `or(a, b)` evaluate `b` whether or not `a` decides, which is the short circuit's
+    /// meaning where `b` is pure.
+    static rendered logical_call(cc::string_view name, rendered lhs, rendered rhs)
+    {
+        return {.text = cc::format("{}({}, {})", name, lhs.text, rhs.text), .binds = level::primary};
+    }
+
+    /// A value, rather than a resource, an atomic or a trace: what a pure operand holds at every node.
+    [[nodiscard]] bool is_value_type(type_id type, int depth = 0) const
+    {
+        if (!is_valid(type) || index_of(type) >= p.m.types.size() || depth > check::impl::k_max_depth)
+            return false;
+        auto const& t = p.m.at(type);
+        switch (t.kind)
+        {
+        case type_kind::structure:
+        case type_kind::enumeration:
+            return true;
+        case type_kind::array:
+            return is_value_type(t.element, depth + 1);
+        default:
+            return false;
+        }
+    }
+
+    /// EMIT-297: evaluating `id` where it may be skipped cannot be told from skipping it.
+    /// It has no effect, it has a value for every operand (no EVAL-84 or EVAL-87 builtin, no element at an index, no
+    /// buffer element), it takes no derivative and asks nothing of the invocations beside it, and it reads only
+    /// literals, locals and constant memory, which nothing the left operand does can change.
+    [[nodiscard]] bool is_pure_operand(flat_expr_id id, int depth = 0) const
+    {
+        if (!check::impl::is_known(p.e, id) || depth > check::impl::k_max_depth)
+            return false;
+        auto const& x = p.e.at(id);
+        if (!is_value_type(x.type) || writes_lines(id))
+            return false;
+        auto const operands_pure = [&]
+        {
+            auto result = true;
+            check::impl::for_each_operand(
+                p.e, x, [&](flat_expr_id operand) { result = result && is_pure_operand(operand, depth + 1); });
+            return result;
+        };
+        if (x.node.is<flat_literal>() || x.node.is<flat_int_literal>() || x.node.is<flat_wide_literal>()
+            || x.node.is<flat_bool_literal>() || x.node.is<flat_enum_value>() || x.node.is<flat_local_ref>())
+            return true;
+        // a constant block's member; workgroup memory is another invocation's to write
+        if (auto const* const b = x.node.try_as<flat_binding_member>())
+            return !b->is_workgroup;
+        if (auto const* const c = x.node.try_as<flat_call>())
+        {
+            auto const* const record = p.m.builtin_function(c->intrinsic);
+            if (c->text >= 0 || !c->is_pure || c->is_active_lanes || record == nullptr
+                || record->undefined_when != nullptr || record->bytes_words > 0 || record->uses_derivatives
+                || record->is_texture_call || record->is_barrier || record->is_atomic || record->is_image_store
+                || record->is_bytes_store || record->is_subgroup_operation || record->is_quad_operation
+                || record->is_uniform_load || record->differs_between_invocations || record->takes_element
+                || record->declares_only || record->writes_through != builtins::written_argument::none)
+                return false;
+            return operands_pure();
+        }
+        if (x.node.is<flat_member>() || x.node.is<flat_construct>() || x.node.is<flat_not>() || x.node.is<flat_and>()
+            || x.node.is<flat_or>())
+            return operands_pure();
+        return false;
+    }
+
     /// True when writing `id` puts lines in front of the statement that holds it: a struct built member by member, or
     /// a builtin whose writer says it may in this language.
     /// Such an expression cannot stand where it is evaluated more than once, or behind an `else`.
@@ -1626,8 +1693,18 @@ struct writer
             [&](flat_construct const&) { result = construct(x, is_broken); },
             [&](flat_call const& c) { result = call(c, x.type); }, [&](flat_not const& n)
             { result = {.text = cc::format("!{}", wrapped(expr(n.operand), level::primary)), .binds = level::unary}; },
-            [&](flat_and const& a) { result = logical("&&", level::logical_and, expr(a.lhs), expr(a.rhs)); },
-            [&](flat_or const& o) { result = logical("||", level::logical_or, expr(o.lhs), expr(o.rhs)); },
+            [&](flat_and const& a)
+            {
+                result = d.language() == builtins::language::hlsl && is_pure_operand(a.rhs)
+                           ? logical_call("and", expr(a.lhs), expr(a.rhs))
+                           : logical("&&", level::logical_and, expr(a.lhs), expr(a.rhs));
+            },
+            [&](flat_or const& o)
+            {
+                result = d.language() == builtins::language::hlsl && is_pure_operand(o.rhs)
+                           ? logical_call("or", expr(o.lhs), expr(o.rhs))
+                           : logical("||", level::logical_or, expr(o.lhs), expr(o.rhs));
+            },
             // never in a core tree, which is all that reaches a writer
             [&](flat_block const&) {}, [&](flat_by_target const&) {});
         return result;

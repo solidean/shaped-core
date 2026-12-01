@@ -33,7 +33,8 @@ tg::vec3f apply(slib::gpu_affine3 const& a, tg::vec3f p)
 }
 } // namespace
 
-ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a block, a buffer and a struct (CHK-518)",
+ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a block, a buffer, a struct and a packed "
+                     "one (CHK-518)",
                      (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);
@@ -46,17 +47,21 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
     constexpr auto k_count = 4;
     auto xfs = cc::vector<slib::gpu_affine3>();
     auto items = cc::vector<shaders::affine_memory::placed>::create_defaulted(k_count);
+    auto packed_items = cc::vector<shaders::affine_memory::packed_placed>::create_defaulted(k_count);
     for (auto i = 0; i < k_count; ++i)
     {
         xfs.push_back(map_of(f32(i + 2)));
         items[i].tag = f32(10 * i);
         items[i].xf = map_of(f32(-i - 1));
+        packed_items[i].xf = map_of(f32(i + 1) * 0.5f);
+        packed_items[i].tag = f32(100 * i);
     }
     auto const camera = map_of(0.5f);
 
     auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src;
     auto const xf_buffer = ctx->persistent.create_buffer_from_data(xfs, sg::buffer_usage::readonly_buffer);
     auto const item_buffer = ctx->persistent.create_buffer_from_data(items, sg::buffer_usage::readonly_buffer);
+    auto const packed_buffer = ctx->persistent.create_buffer_from_data(packed_items, sg::buffer_usage::readonly_buffer);
     auto const points = ctx->persistent.create_buffer<tg::vec4f>(k_count, usage);
     auto const written = ctx->persistent.create_buffer<slib::gpu_affine3>(k_count, usage);
 
@@ -67,6 +72,7 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
                                                                .camera = camera,
                                                                .xfs = xf_buffer.as_readonly_buffer(),
                                                                .items = item_buffer.as_readonly_buffer(),
+                                                               .packed_items = packed_buffer.as_readonly_buffer(),
                                                                .points = points.as_readwrite_buffer(),
                                                                .written = written.as_readwrite_buffer(),
                                                            });
@@ -84,8 +90,10 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
     for (auto i = 0; i < k_count; ++i)
     {
         // every value is a small integer or a quarter, so the GPU's products are exact
-        auto const p = apply(camera, apply(xfs[i], apply(items[i].xf, tg::vec3f(1, 2, 3))));
-        CHECK((got_points[i] == tg::vec4f(p[0], p[1], p[2], items[i].tag + 0.25f))).context(cc::format("item {}", i));
+        // the packed map first: DXC without `-Zpr` read a packed affine3 left bare as four columns (EMIT-43)
+        auto const p = apply(camera, apply(xfs[i], apply(items[i].xf, apply(packed_items[i].xf, tg::vec3f(1, 2, 3)))));
+        auto const tag = items[i].tag + packed_items[i].tag + 0.25f;
+        CHECK((got_points[i] == tg::vec4f(p[0], p[1], p[2], tag))).context(cc::format("item {}", i));
         CHECK((got_written[i].rows[0] == xfs[i].rows[2])).context(cc::format("item {}", i));
         CHECK((got_written[i].rows[1] == items[i].xf.rows[0])).context(cc::format("item {}", i));
         CHECK((got_written[i].rows[2] == camera.rows[1])).context(cc::format("item {}", i));

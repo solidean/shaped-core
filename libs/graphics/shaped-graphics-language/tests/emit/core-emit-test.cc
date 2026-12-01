@@ -150,7 +150,7 @@ TEST("sgl emit - every core construct is written in every target")
              "    }\n"
              "    while (true)\n"
              "    {\n"
-             "        if ((10.0 < acc && !(n == 7)) || p.a < 0.0)\n"
+             "        if (or(and(10.0 < acc, !(n == 7)), p.a < 0.0))\n"
              "        {\n"
              "            break;\n"
              "        }\n"

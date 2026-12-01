@@ -23,6 +23,27 @@ An inclusive range steps its counter on the back edge, ahead of the test SPIR-V'
 It steps as a `uint`, which DXIL writes as the same `add` with no mark.
 The prelude's stand-ins for an atomic sum compute in `uint`, as the atomic they stand in for wraps.
 
+## EMIT-297
+
+DXC crashes, `llvm::cast<X>() argument of incompatible type`, on a struct copied whole out of a constant buffer between two short circuits and read in the second one's right operand.
+That is plain HLSL, and every DXC release from 1.8 to the 1.10 preview crashes on it at Shader Model 6.6 and above.
+[The bug's entry](../../../../../../../docs/bugs-external/dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) reduces it.
+The same entry's matrix shows that `and(a, b)` in the second short circuit's place compiles, and that is what this rule writes.
+It is more than a workaround keyed to that one crash: DXC lowers an HLSL 2021 `&&` to a branch around `b` and a phi after it, and `and` to one instruction over two values.
+Where skipping `b` cannot be observed the two mean the same, so the text states the one without control flow, and DXC's bugs in lowering short circuits have nothing to meet.
+
+Pure is what makes skipping unobservable, and it is narrower than LEGAL-19's "no effect".
+LEGAL-19 already writes an `if` for a right operand with an effect, so what reaches the writer has none, but it may still have no value.
+`d != 0 and 100 / d > 1` is the guard idiom, and the division by zero it avoids is a program error (EVAL-84).
+So is an element at an index the left operand bounds (EVAL-90), at a literal index too, since a buffer's length is the host's.
+A derivative or a subgroup operation differs by which invocations reach it, so evaluating it where some would not changes its value for the others.
+A read of workgroup memory may race with a write that the left operand's outcome orders.
+Every one of those keeps `&&`, and the rule errs that way wherever it cannot tell: a call with a target's own body, or of a builtin with no record, is not pure.
+
+HLSL 2021 is DXC's default, and slib's SGL edge passes no `-HV`.
+Under HLSL 2018 `&&` evaluates both operands, which LEGAL-6 keeps from mattering by never leaving an operand with an effect behind one.
+`and` does not exist there, so under 2018 the text refuses to compile rather than mean something else (EMIT-4).
+
 ## EMIT-296
 
 An alpha test, `if alpha < cutoff => discard`, was a branch around `dx.op.discard(i32 82, i1 true)` in SGL's DXIL, where DXC's `clip` writes `dx.op.discard(i32 82, i1 %c)` and no branch.
@@ -133,6 +154,16 @@ Nothing reports the difference: both modules compile, and the shader reads its m
 An offset on every member makes SPIR-V agree with the one layout the host fills, and it is there for the reader too.
 A nested struct states its own members' offsets on its declaration, which is the one struct every use of it shares (EMIT-114).
 dx12 gets no attribute, since DXC warns about a `vk::` attribute it ignores there.
+
+## EMIT-43
+
+EMIT-4 had the order on every `mat4`, `mat3` and memory form's matrix, but an `affine3` carried `row_major` only in a struct that natural layout placed.
+Under `@padding(.none)` its `float3x4` was bare, so DXC's default read a packed buffer's three rows as four columns of three, the same 48 bytes in the wrong order, and nothing reported it.
+A project compiling the text with `-Zpr` met it as the opposite: its `affine3` right, which only a flag the text never names made so.
+A struct's `mat2` outside a constant block was bare too, a `float2x2` that `-Zpr` transposes.
+Stating the order on every declaration closes both, and costs a word where it changes nothing.
+A local and a variable of workgroup memory take it as well, though DXC holds a local as a value whatever its order, so a reader never has to know which declarations a flag could reach.
+A helper's parameter is the one place left without: it is the value of a call the text itself writes, and no memory holds it.
 
 ## EMIT-46
 
