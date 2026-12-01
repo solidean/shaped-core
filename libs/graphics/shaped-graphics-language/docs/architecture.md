@@ -251,6 +251,8 @@ The parts not loaded are stated optimized out: a `debug_value` of none naming th
 Each writer states such a part undefined, DXIL an `undef` per lane and SPIR-V an `OpUndef` only the debug info names.
 Where the variable has no other description it names no type, and the writers state nothing, since nothing stale can show.
 Below them the DXIL module sweeps only what exists once a value is its lanes: `share_common_values`, `merge_buffer_loads` and `remove_unused` of `llvm_passes.cc`.
+Its `remove_unused` keeps the `llvm.dbg.value` of a lane it removes where the writer's `remove_unused_values` asks, since the variable has another description.
+The writer states that lane an `undef` of its type, made with the debug info's constants; elsewhere the `llvm.dbg.value` goes with its lane.
 [native-parity.md](native-parity.md) is how both routes measure against DXC's, and what is left between them.
 It reads the same `plan` a text target does, so it decides no name and no address, and it hangs off `emit_entry_point` rather than being a target of its own.
 A program is flat tables of small ids, an operation being 24 bytes, because this path exists to be fast.

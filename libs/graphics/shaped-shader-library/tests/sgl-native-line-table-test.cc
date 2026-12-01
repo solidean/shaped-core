@@ -503,6 +503,90 @@ TEST("slib - SGL's DXIL at full states a part undefined of a type the program co
     }
 }
 
+TEST("slib - SGL's DXIL at full states undefined a lane the DXIL module's cleanup removes from a variable an earlier "
+     "value described, keeps the program and passes the validator (EMIT-267)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    struct described
+    {
+        cc::string_view name;
+        cc::string_view source;
+        /// The bits of `p` each `llvm.dbg.value` of a `float undef` states.
+        cc::vector<int> undefined;
+    };
+    // SGL's passes keep the product whole, since a lane of it is read; the DXIL module computes it lane by lane and
+    // removes the lanes no one reads, `y` and `z`
+    auto const cases = cc::vector<described>{
+        {"var",
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let mut p = float3(work.sink[0], work.sink[1], work.sink[2])\n"
+         "    work.sink[3] = p.x + p.y + p.z\n"
+         "    p = p * work.sink[4]\n"
+         "    work.sink[5] = p.x\n",
+         {32, 64}},
+        // one statement states the same lanes each time it runs, so nothing stale can show
+        {"let",
+         "binding work:\n    sink: mut buffer[float]\n"
+         "@compute(64) fun run(@thread_id id: int3){work}:\n"
+         "    let p = float3(work.sink[0], work.sink[1], work.sink[2]) * work.sink[4]\n"
+         "    work.sink[5] = p.x\n",
+         {}},
+    };
+    for (auto const& c : cases)
+    {
+        auto const request = [&](sgl::emit::debug_info level)
+        {
+            return sgl::compile_to_text({.source = c.source,
+                                         .source_name = "cleaned.sgl",
+                                         .entry_point = "run",
+                                         .target = sgl::emit::target::hlsl_dx12,
+                                         .native = sgl::emit::native_route::require,
+                                         .native_debug_info = level});
+        };
+        auto const none = request(sgl::emit::debug_info::none);
+        auto const full = request(sgl::emit::debug_info::full);
+        REQUIRE(none.has_value()).dump("case", c.name);
+        REQUIRE(full.has_value()).dump("case", c.name).dump("error", full.has_error() ? full.error() : cc::string());
+        auto const refused = compiler.value().validate(full.value().dxil);
+        CHECK(!refused.has_value()).dump("case", c.name).dump("validator", refused.value_or(cc::string()));
+
+        auto const program = compiler.value().disassemble(part_as_program(full.value().dxil, "DXIL"));
+        auto const without = compiler.value().disassemble(part_as_program(none.value().dxil, "DXIL"));
+        REQUIRE(program.has_value());
+        REQUIRE(without.has_value());
+        CHECK(program.value() == without.value()).dump("case", c.name);
+        // the product is computed for `x` alone, so the module did remove the other lanes
+        auto multiplies = isize(0);
+        for (auto at = program.value().find(cc::string_view("fmul")); at >= 0;
+             at = program.value().find(cc::string_view("fmul"), at + 1))
+            ++multiplies;
+        CHECK(multiplies == 1).dump("case", c.name).dump("program", program.value());
+
+        auto const debug = compiler.value().disassemble(part_as_program(full.value().dxil, "ILDB"));
+        REQUIRE(debug.has_value());
+        auto const& t = debug.value();
+        constexpr auto undefined_value = cc::string_view("@llvm.dbg.value(metadata float undef, ");
+        auto undefined = isize(0);
+        for (auto at = t.find(undefined_value); at >= 0; at = t.find(undefined_value, at + 1))
+            ++undefined;
+        CHECK(undefined == c.undefined.size()).dump("case", c.name).dump("debug", t);
+        for (auto const bits : c.undefined)
+        {
+            auto const expression = cc::format("var:\"p\" !DIExpression(DW_OP_bit_piece, {}, 32)", bits);
+            auto found = false;
+            for (auto at = t.find(undefined_value); at >= 0 && !found; at = t.find(undefined_value, at + 1))
+            {
+                auto const end = t.find(cc::string_view("\n"), at);
+                found = t.subview({.offset = at, .size = (end >= 0 ? end : t.size()) - at}).contains(expression);
+            }
+            CHECK(found).dump("case", c.name).dump("bits", bits).dump("debug", t);
+        }
+    }
+}
+
 TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's fields and a vector's file (EMIT-267)")
 {
     auto compiler = ssc::dxc::compiler::create();

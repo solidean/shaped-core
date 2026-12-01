@@ -336,6 +336,9 @@ private:
     /// EMIT-267: an `llvm.dbg.value` of `undef` for each leaf of a part of type `t` from leaf `first` of `variable` on,
     /// stated optimized out; at the location `locate_debug` set.
     void describe_undefined(u32 variable, u32 first, type_ref t);
+    /// The module's `remove_unused`, where a leaf whose value goes is stated undefined from there on (EMIT-267), as a
+    /// part `ir::remove_unused` drops is: where its variable has another description, which may have given it a value.
+    void remove_unused_values();
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
     /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
@@ -572,6 +575,9 @@ private:
         /// The scalar type of a leaf stated optimized out, an `undef` of it made with the debug info's constants like
         /// a constant's; `none` for a leaf stated with a value.
         type_ref undefined = type_ref::none;
+        /// The type of a leaf whose value the module's `remove_unused` removed, stated optimized out by an `undef` of it
+        /// made as `undefined`'s is; `none` for every other leaf.
+        ll_type removed = ll_type::none;
         /// An `llvm.dbg.declare` of the variable's memory, which names the variable from `leaf` on, `declared_leaves` of
         /// them: all of them, or the piece of it a split local holds.
         bool is_declare = false;

@@ -233,6 +233,8 @@ void writer::write_debug_info()
                 _uses = uses;
                 operands[k] = _m.constant_undef(type);
             }
+            else if (_debug_keys[k].removed != ll_type::none)
+                operands[k] = _m.constant_undef(_debug_keys[k].removed);
         _m.set_debug_operands(operands);
         _m.set_debug_values(cc::move(values));
     }
@@ -356,6 +358,21 @@ void writer::describe_undefined(u32 variable, u32 first, type_ref t)
         _m.debug_value(ll_value::none, u32(_debug_keys.size()));
         _debug_keys.push_back({.variable = variable, .leaf = first + k, .undefined = scalar_at(t, k)});
     }
+}
+
+void writer::remove_unused_values()
+{
+    // counted on the program written, before the module's pass changes any description
+    auto undefines = cc::vector<bool>::create_filled(_debug_keys.size(), false);
+    if (!_debug_keys.empty())
+    {
+        auto const counts = ir::description_counts(_p);
+        for (auto k = isize(0); k < _debug_keys.size(); ++k)
+            undefines[k] = !_debug_keys[k].is_declare && ir::states_undefined(counts, _debug_keys[k].variable);
+    }
+    auto const removed = _m.remove_unused(undefines);
+    for (auto k = isize(0); k < removed.size(); ++k)
+        _debug_keys[k].removed = removed[k];
 }
 
 void writer::debug_leaves(type_ref t, cc::vector<u32>& offsets, cc::vector<u32>& sizes, u32& offset)

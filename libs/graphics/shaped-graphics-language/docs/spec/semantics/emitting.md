@@ -748,6 +748,7 @@ fn main_ps(p: pixel_input) -> target_ {
   Its value is stated where the source gives it one, and follows it wherever a pass moves or splits it; where the value no longer exists, it reads as optimized out.
   A part of it optimized out is stated undefined from there on, so a debugger shows no value an earlier statement gave that part.
   That holds wherever a pass drops a part: one EMIT-298 does not load, one a dead construct held, or a whole value nothing reads.
+  It holds below them too, where DXIL's module removes a lane of a value it computes lane by lane that nothing reads.
   A variable stated in one place alone is stated nothing for such a part, since that one statement states the same parts each time it runs.
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
   Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.

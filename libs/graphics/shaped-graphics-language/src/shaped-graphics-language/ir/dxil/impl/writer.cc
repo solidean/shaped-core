@@ -436,7 +436,7 @@ void writer::run()
     _m.share_common_values();
     _m.merge_buffer_loads(k_dx_ops[isize(dx_op::raw_buffer_load)].number);
     _m.share_common_values();
-    _m.remove_unused();
+    remove_unused_values();
     if (is_control)
         write_hull_function();
     if (!is_library())
