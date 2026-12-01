@@ -1,0 +1,112 @@
+// PROTOTYPE (docs/spec/incubator/autodiff.md): a for unrolled in part by `@unroll(n)` (CHK-578) means what the loop means
+// without the attribute, so its derivatives are the loop's. Forward mode follows every loop, so a bound known only at run
+// time is differentiated too; going backward a loop of constant bounds is walked back as any other.
+
+// an accumulator overwritten each value, its step reading the value: 8 values by 3 are 2 trips and 2 values left
+fun rippled(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(3)
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun rippled_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    for i in 1 ..< end:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun rippled_of9(x: float2) => rippled(x, 9)
+fun looped_of9(x: float2) => rippled_looped(x, 9)
+fun rippled_of7(x: float2) => rippled(x, 7)
+fun looped_of7(x: float2) => rippled_looped(x, 7)
+fun rippled_of2(x: float2) => rippled(x, 2)
+fun looped_of2(x: float2) => rippled_looped(x, 2)
+
+// a `continue` in a copy, and a `break` in the values left: 0 to 10 by 4 leaves 8, 9 and 10
+fun skipping(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    @unroll(4)
+    for i in 0 ..= end:
+        if i % 3 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 9 => break
+    return y
+
+fun skipping_looped(x: float2, n: int) -> float:
+    let end = n
+    let mut y = x.x
+    for i in 0 ..= end:
+        if i % 3 == 1 => continue
+        y = y * 0.9 + x.y * cos(y + float(i))
+        if i == 9 => break
+    return y
+
+fun skipping_of10(x: float2) => skipping(x, 10)
+fun skipping_looped_of10(x: float2) => skipping_looped(x, 10)
+
+fun forward_agrees(unrolled: int, x: float2, axis: float2) -> bool:
+    let h = 1e-3
+    let mut ours = 0.0
+    let mut theirs = 0.0
+    let mut numeric = 0.0
+    if unrolled == 9:
+        ours = fwd_diff(rippled_of9, x, axis)
+        theirs = fwd_diff(looped_of9, x, axis)
+        numeric = (rippled_of9(x + axis * h) - rippled_of9(x - axis * h)) / (2.0 * h)
+    else if unrolled == 7:
+        ours = fwd_diff(rippled_of7, x, axis)
+        theirs = fwd_diff(looped_of7, x, axis)
+        numeric = (rippled_of7(x + axis * h) - rippled_of7(x - axis * h)) / (2.0 * h)
+    else if unrolled == 2:
+        ours = fwd_diff(rippled_of2, x, axis)
+        theirs = fwd_diff(looped_of2, x, axis)
+        numeric = (rippled_of2(x + axis * h) - rippled_of2(x - axis * h)) / (2.0 * h)
+    else:
+        ours = fwd_diff(skipping_of10, x, axis)
+        theirs = fwd_diff(skipping_looped_of10, x, axis)
+        numeric = (skipping_of10(x + axis * h) - skipping_of10(x - axis * h)) / (2.0 * h)
+    let tolerance = 1e-3 + 1e-2 * abs(numeric)
+    return nearly_equal(ours, theirs, within = 1e-5 + 1e-5 * abs(theirs)) and nearly_equal(ours, numeric, within = tolerance)
+
+// forward mode over a bound known only at run time: the main loop and the values left, one value, and the exits
+test forward_agrees(9, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(9, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(7, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(7, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(2, float2(0.6, 0.9), float2(1.0, 0.0)) and forward_agrees(2, float2(0.6, 0.9), float2(0.0, 1.0))
+test forward_agrees(0, float2(0.4, 0.7), float2(1.0, 0.0)) and forward_agrees(0, float2(0.4, 0.7), float2(0.0, 1.0))
+
+// the values themselves are the loop's
+test rippled(float2(0.6, 0.9), 9) == rippled_looped(float2(0.6, 0.9), 9)
+test skipping(float2(0.4, 0.7), 10) == skipping_looped(float2(0.4, 0.7), 10)
+
+// over constant bounds holding more values than n, both modes, against the loop without the attribute
+fun swept(x: float2) -> float:
+    let mut y = x.x
+    @unroll(3)
+    for i in 1 ..< 9:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun swept_looped(x: float2) -> float:
+    let mut y = x.x
+    for i in 1 ..< 9:
+        y = y * x.y + 0.1 * sin(y * float(i))
+    return y
+
+fun swept_agrees(x: float2, axis: float2) -> bool:
+    let h = 1e-3
+    let numeric = (swept(x + axis * h) - swept(x - axis * h)) / (2.0 * h)
+    let mut gradient = float2(0.0)
+    bwd_diff(swept, x, mut gradient, 1.0)
+    let mut gradient_looped = float2(0.0)
+    bwd_diff(swept_looped, x, mut gradient_looped, 1.0)
+    let tolerance = 1e-3 + 1e-2 * abs(numeric)
+    return nearly_equal(fwd_diff(swept, x, axis), numeric, within = tolerance)
+        and nearly_equal(dot(gradient, axis), numeric, within = tolerance)
+        and nearly_equal(dot(gradient, axis), dot(gradient_looped, axis), within = 1e-5)
+
+test swept_agrees(float2(0.6, 0.9), float2(1.0, 0.0))
+test swept_agrees(float2(0.6, 0.9), float2(0.0, 1.0))

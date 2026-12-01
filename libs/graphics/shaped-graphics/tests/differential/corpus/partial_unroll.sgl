@@ -1,0 +1,91 @@
+// differential: setup words
+// Loops unrolled in part by `@unroll(n)` (CHK-578) over bounds read from the input, so known only at run time: the int
+// extremes among them, empty ranges, `continue`, `break` from either loop, a walk and `@max_iterations`.
+// The last word says whether each loop ran as the loop without the attribute does.
+// No bound is computed by an addition that wraps: DXC's compile of SGL's HLSL takes `x <= x + 18` as true even where
+// the sum wraps, with or without the attribute, so such a range runs on dx12's text route alone.
+use diff_words
+
+/// Each value folded into the hash in order, at most 48 of them.
+fun through_by_three(a: int, b: int) -> uint:
+    let mut h = 0u
+    let mut seen = 0
+    @unroll(3)
+    for i in a ..= b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 48 => break
+    return h
+
+fun through_looped(a: int, b: int) -> uint:
+    let mut h = 0u
+    let mut seen = 0
+    for i in a ..= b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 48 => break
+    return h
+
+/// The values whose low two bits are not 1, of at most the first 48.
+fun below_by_four(a: int, b: int) -> uint:
+    let mut h = 0u
+    let mut seen = 0
+    @unroll(4)
+    for i in a ..< b:
+        seen += 1
+        if seen > 48 => break
+        if (i & 3) == 1 => continue
+        h = h * 31u + (i as uint)
+    return h
+
+fun below_looped(a: int, b: int) -> uint:
+    let mut h = 0u
+    let mut seen = 0
+    for i in a ..< b:
+        seen += 1
+        if seen > 48 => break
+        if (i & 3) == 1 => continue
+        h = h * 31u + (i as uint)
+    return h
+
+/// Every third value from the last, at most 20 of them.
+fun walked_by_five(a: int, b: int) -> uint:
+    let mut h = 0u
+    @unroll(5)
+    @max_iterations(20)
+    for i in (a ..= b).by(3).reversed:
+        h = h * 31u + (i as uint)
+    return h
+
+fun walked_looped(a: int, b: int) -> uint:
+    let mut h = 0u
+    @max_iterations(20)
+    for i in (a ..= b).by(3).reversed:
+        h = h * 31u + (i as uint)
+    return h
+
+@compute(64) fun partial_unrolls(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let x = diff_words.io.input[i] as int
+    let y = diff_words.io.input[(i * 37 + 11) & 255] as int
+    // from 6 before to 25 past, held at the int extremes
+    let reach = ((diff_words.io.input[255 - i] & 31u) as int) - 6
+    let mut last = 0
+    if reach > 0 and x > 2147483647 - reach => last = 2147483647
+    else if reach < 0 and x < -2147483647 - 1 - reach => last = -2147483647 - 1
+    else => last = x + reach
+    // a walk's bounds no further apart than the int range allows, and from 4 before to 59 past
+    let low = max(min(x, 2147483000), -2147483000)
+    let high = low + ((diff_words.io.input[(i + 128) & 255] & 63u) as int) - 4
+
+    let through = through_by_three(x, last)
+    let below = below_by_four(x, y)
+    let walked = walked_by_five(low, high)
+    diff_words.io.output[4 * i] = through
+    diff_words.io.output[4 * i + 1] = below
+    diff_words.io.output[4 * i + 2] = walked
+    let mut agree = 0u
+    if through == through_looped(x, last) => agree = agree | 1u
+    if below == below_looped(x, y) => agree = agree | 2u
+    if walked == walked_looped(low, high) => agree = agree | 4u
+    diff_words.io.output[4 * i + 3] = agree

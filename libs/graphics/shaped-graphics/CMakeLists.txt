@@ -463,6 +463,7 @@ if(SC_BUILD_TESTS)
             tests/compute/compute-double-maths-test.cc
             tests/compute/compute-pack-routes-test.cc
             tests/compute/compute-array-equality-test.cc
+            tests/compute/compute-partial-unroll-test.cc
             tests/compute/compute-struct-arrays-test.cc
             tests/compute/compute-native-dxil-test.cc
             tests/compute/compute-native-spirv-test.cc
@@ -564,6 +565,7 @@ if(SC_BUILD_TESTS)
                 sixty_four_bit_min_max.sgl:*
                 double_maths.sgl:*
                 array_equality.sgl:*
+                partial_unroll.sgl:*
                 struct_arrays.sgl:*
                 matrix_arithmetic.sgl:*
                 float_atomics.sgl:*

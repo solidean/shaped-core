@@ -439,3 +439,104 @@ TEST("slib - every back edge of an @unroll(false) loop names its loop's node, an
     run(k_hinted, k_hinted_entries);
     run(k_shapes, k_shape_entries);
 }
+
+namespace
+{
+/// `@unroll(n)` (CHK-578) over bounds no constant, constants holding more values than n, a walk, a bounded loop and a nest.
+constexpr cc::string_view k_partial = "binding io:\n"
+                                      "    source: buffer[float]\n"
+                                      "    size: buffer[int]\n"
+                                      "    target: mut buffer[float]\n"
+                                      "\n"
+                                      "@compute(64) fun below(@thread_id id: int3){io}:\n"
+                                      "    let mut total = 0.0\n"
+                                      "    @unroll(3)\n"
+                                      "    for i in io.size[0] ..< io.size[1]:\n"
+                                      "        if io.source[i] < 0.0 => continue\n"
+                                      "        total += io.source[i]\n"
+                                      "        if total > 9.0 => break\n"
+                                      "    io.target[id.x] = total\n"
+                                      "\n"
+                                      "@compute(64) fun through(@thread_id id: int3){io}:\n"
+                                      "    let reach = io.size[0]\n"
+                                      "    let mut widest = 0.0\n"
+                                      "    @unroll(4)\n"
+                                      "    for y in -reach ..= reach:\n"
+                                      "        widest = max(widest, io.source[id.x + y])\n"
+                                      "    io.target[id.x] = widest\n"
+                                      "\n"
+                                      "@compute(64) fun constants(@thread_id id: int3){io}:\n"
+                                      "    let mut total = 0.0\n"
+                                      "    @unroll(4)\n"
+                                      "    for i in 0 ..= 9:\n"
+                                      "        total += io.source[id.x + i]\n"
+                                      "    io.target[id.x] = total\n"
+                                      "\n"
+                                      "@compute(64) fun walked(@thread_id id: int3){io}:\n"
+                                      "    let mut total = 0.0\n"
+                                      "    @unroll(2)\n"
+                                      "    for i in (0 ..< io.size[0]).by(3).reversed:\n"
+                                      "        total += io.source[i]\n"
+                                      "    io.target[id.x] = total\n"
+                                      "\n"
+                                      "@compute(64) fun bounded(@thread_id id: int3){io}:\n"
+                                      "    let mut total = 0.0\n"
+                                      "    @unroll(5)\n"
+                                      "    @max_iterations(12)\n"
+                                      "    for i in io.size[0] ..= io.size[1]:\n"
+                                      "        total += io.source[i]\n"
+                                      "    io.target[id.x] = total\n"
+                                      "\n"
+                                      "@compute(64) fun nested(@thread_id id: int3){io}:\n"
+                                      "    let mut total = 0.0\n"
+                                      "    @unroll(3)\n"
+                                      "    for a in 0 ..< io.size[0]:\n"
+                                      "        @unroll(2)\n"
+                                      "        for b in 0 ..< io.size[1]:\n"
+                                      "            total += io.source[a * 8 + b]\n"
+                                      "    io.target[id.x] = total\n";
+
+constexpr cc::string_view k_partial_names[] = {"below", "through", "constants", "walked", "bounded", "nested"};
+} // namespace
+
+TEST("slib - SGL's DXIL of an @unroll(n) loop carries no llvm.loop, nor does DXC's compile of its text (CHK-578)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    for (auto const name : k_partial_names)
+    {
+        auto const native = sgl::compile_to_text({.source = k_partial,
+                                                  .entry_point = name,
+                                                  .target = sgl::emit::target::hlsl_dx12,
+                                                  .native = sgl::emit::native_route::require});
+        REQUIRE(native.has_value()).dump("entry", name).dump("error", native.has_error() ? native.error() : "");
+        REQUIRE(!native.value().dxil.empty());
+        auto const refused = compiler.value().validate(native.value().dxil);
+        CHECK(!refused.has_value()).dump("entry", name).dump("validator", refused.value_or(cc::string()));
+        auto const ours = compiler.value().disassemble(native.value().dxil);
+        REQUIRE(ours.has_value());
+        CHECK(occurrences(ours.value(), "llvm.loop") == 0).dump("entry", name).dump("ours", ours.value());
+        check_back_edges(name, ours.value(), 0);
+
+        auto const text = sgl::compile_to_text({.source = k_partial,
+                                                .entry_point = name,
+                                                .target = sgl::emit::target::hlsl_dx12,
+                                                .native = sgl::emit::native_route::text});
+        REQUIRE(text.has_value());
+        CHECK(!text.value().text.contains("[unroll")).dump("entry", name).dump("text", text.value().text);
+        CHECK(!text.value().text.contains("[loop]")).dump("entry", name).dump("text", text.value().text);
+#ifdef CC_OS_WINDOWS // DXC compiles DXIL only on Windows, where its reflection is
+        auto const built = compiler.value().compile({.source = text.value().text,
+                                                     .entry_point = text.value().entry_point,
+                                                     .stage = sg::shader_stage::compute,
+                                                     .model = ssc::dxc::shader_model::sm_6_6});
+        REQUIRE(built.has_value())
+            .dump("entry", name)
+            .dump("dxc", built.has_error() ? built.error().to_string() : cc::string());
+        auto const theirs = compiler.value().disassemble(built.value().bytecode);
+        REQUIRE(theirs.has_value());
+        CHECK(occurrences(theirs.value(), "llvm.loop.unroll") == 0).dump("entry", name).dump("theirs", theirs.value());
+#endif
+    }
+}

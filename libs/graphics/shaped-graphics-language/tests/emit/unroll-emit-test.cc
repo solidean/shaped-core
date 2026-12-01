@@ -685,3 +685,106 @@ TEST("sgl emit - @unroll(n) whose n + 1 copies pass the limit is an ordinary loo
              "of the unrolled loops around it, and unrolling by 3 inside 65 copies would write 260, so it is written "
              "as a loop\n");
 }
+
+namespace
+{
+/// The shapes `@unroll(n)` takes beside the dilate pass's: bounds no constant, constants holding more values than n, walks
+/// and a bounded loop, each in an entry point of its own.
+constexpr cc::string_view k_partial_shapes = "binding io:\n"
+                                             "    source: buffer[float]\n"
+                                             "    size: buffer[int]\n"
+                                             "    target: mut buffer[float]\n"
+                                             "\n"
+                                             "@compute(64) fun below(@thread_id id: int3){io}:\n"
+                                             "    let mut total = 0.0\n"
+                                             "    @unroll(3)\n"
+                                             "    for i in io.size[0] ..< io.size[1]:\n"
+                                             "        if io.source[i] < 0.0 => continue\n"
+                                             "        total += io.source[i]\n"
+                                             "        if total > 9.0 => break\n"
+                                             "    io.target[id.x] = total\n"
+                                             "\n"
+                                             "@compute(64) fun constants(@thread_id id: int3){io}:\n"
+                                             "    let mut total = 0.0\n"
+                                             "    @unroll(4)\n"
+                                             "    for i in 0 ..= 9:\n"
+                                             "        total += io.source[id.x + i]\n"
+                                             "    io.target[id.x] = total\n"
+                                             "\n"
+                                             "@compute(64) fun walked(@thread_id id: int3){io}:\n"
+                                             "    let mut total = 0.0\n"
+                                             "    @unroll(2)\n"
+                                             "    for i in (0 ..< io.size[0]).by(3).reversed:\n"
+                                             "        total += io.source[i]\n"
+                                             "    io.target[id.x] = total\n"
+                                             "\n"
+                                             "@compute(64) fun bounded(@thread_id id: int3){io}:\n"
+                                             "    let mut total = 0.0\n"
+                                             "    @unroll(5)\n"
+                                             "    @max_iterations(12)\n"
+                                             "    for i in io.size[0] ..= io.size[1]:\n"
+                                             "        total += io.source[i]\n"
+                                             "    io.target[id.x] = total\n"
+                                             "\n"
+                                             "@compute(64) fun nested(@thread_id id: int3){io}:\n"
+                                             "    let mut total = 0.0\n"
+                                             "    @unroll(3)\n"
+                                             "    for a in 0 ..< io.size[0]:\n"
+                                             "        @unroll(2)\n"
+                                             "        for b in 0 ..< io.size[1]:\n"
+                                             "            total += io.source[a * 8 + b]\n"
+                                             "    io.target[id.x] = total\n";
+
+constexpr cc::string_view k_partial_shape_names[] = {"below", "constants", "walked", "bounded", "nested"};
+} // namespace
+
+TEST("sgl emit - @unroll(n) writes its body n + 1 times for any n, on every target, with no hint (CHK-578)")
+{
+    for (auto const n : {2, 3, 5, 7, 16})
+        for (cc::string_view const range : {"a ..= b", "a ..< b"})
+            for (auto const t : sgl::emit::all_targets())
+            {
+                auto const text = text_of(partial_source(range, n), t);
+                CHECK(occurrences(text, "total = total + io_source[") == n + 1)
+                    .dump("n", n)
+                    .dump("range", range)
+                    .dump("text", text);
+                CHECK(!text.contains("[unroll")).dump("n", n);
+                CHECK(!text.contains("[loop]")).dump("n", n);
+                CHECK(!text.contains("#pragma unroll")).dump("n", n);
+            }
+}
+
+TEST("sgl emit - every shape of @unroll(n) asks nothing of a target's unrolling, on SGL's SPIR-V and DXIL and in HLSL "
+     "(CHK-578)")
+{
+    auto const validates = has_spirv_val();
+    for (auto index = isize(0); index < isize(CC_ARRAY_COUNT_OF(k_partial_shape_names)); ++index)
+    {
+        auto const name = k_partial_shape_names[index];
+        for (auto const t : sgl::emit::all_targets())
+        {
+            auto const e = emit_source(k_partial_shapes, index, t);
+            CHECK(sgl::emit::dump_errors(e) == "").dump("target", int(t));
+            CHECK(!e.text.contains("[unroll")).dump("entry", name).dump("text", e.text);
+            CHECK(!e.text.contains("[loop]")).dump("entry", name).dump("text", e.text);
+        }
+
+        // every loop's control is None: a main loop and a loop of the values left, or the two of each loop in a nest
+        auto const spirv = native_of(k_partial_shapes, name, target::hlsl_vulkan);
+        REQUIRE(spirv.has_value()).dump("entry", name).dump("error", spirv.has_error() ? spirv.error() : cc::string());
+        auto const controls = loop_controls(spirv.value().spirv);
+        CHECK(controls.size() >= 2).dump("entry", name);
+        for (auto k = isize(0); k < controls.size(); ++k)
+            CHECK(controls[k] == k_none).dump("entry", name).dump("loop", k);
+        if (validates)
+            CHECK(spirv_val_takes(spirv.value().spirv, name)).dump("entry", name);
+
+        auto const dxil = native_of(k_partial_shapes, name, target::hlsl_dx12);
+        REQUIRE(dxil.has_value()).dump("entry", name).dump("error", dxil.has_error() ? dxil.error() : cc::string());
+        REQUIRE(!dxil.value().dxil.empty());
+        CHECK(occurrences(dxil.value().text, " rolled\n") == 0).dump("entry", name).dump("program", dxil.value().text);
+    }
+    if (!validates)
+        SKIP("no spirv-val on the path");
+}
