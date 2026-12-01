@@ -476,7 +476,7 @@ sgl::check::legalize_options               // { skip_pinning, skip_flag_tests }:
 
 #include <shaped-graphics-language/interpret/interpret.hh>
 auto const o = sgl::check::interpret(m, e, {.parameter = value, .bindings = {…}}, {.fuel = 1'000'000});
-                                           // runs BOTH forms; left to right, each operand once; f32 and wrapping i32
+                                           // runs BOTH forms; left to right, each operand once; f32 and i32 that wraps where EVAL-150 has no value
 o.status                                   // ok, out_of_fuel, fell_off_the_end, type_error, uninitialized_read,
                                            // assertion_failed: never asserts
 o.result  o.trace  o.detail                // value { type, leaves }; trace = every print, and every call with an effect

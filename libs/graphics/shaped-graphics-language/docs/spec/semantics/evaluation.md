@@ -16,14 +16,16 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-3** The result and the trace are the whole **behaviour** of a run; nothing else about a run can be observed.
 * **EVAL-4** Two trees **behave the same** when every input gives them the same result and the same trace.
 * **EVAL-5** An implementation may produce anything that behaves the same as the structured form: this is the **as-if rule** ([why](why/evaluation.md#eval-5)).
-* **EVAL-6** A `float` is a 32-bit IEEE number, an `int` is 32 bits, signed, and its arithmetic wraps, and a `bool` is true or false.
+* **EVAL-6** A `float` is a 32-bit IEEE number, an `int` is 32 bits, signed, and a `bool` is true or false.
+  An `int`'s sum, difference and product overflow as EVAL-150 says, and a `uint`, 32 bits unsigned, wraps.
   That is a float's exact meaning, which the interpreter computes; on a GPU an entry point's `@float` level licenses a target to depart from it (CHK-435).
   At `.fast` a target may assume no NaN or infinity arises, ignore the sign of zero, reassociate, contract into a fused multiply-add, divide through a reciprocal and flush denormals.
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
   `.specials` keeps NaNs, infinities and signed zeros, `.precise` keeps the order of evaluation as well, and `.ieee` keeps denormals too.
   At every level a builtin is as precise as its target states.
-* **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits whose arithmetic wraps (CHK-381).
-  An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and an integer to its low 16 bits.
+* **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
+  An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
+  A `short` sum, difference or product outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
   So `+`, `-`, `*`, `/` and `sqrt` of halves are exactly binary16's own, and a builtin of several steps, such as `mix` or `dot`, rounds once where a GPU may round each step.
   At `.fast` and `.specials`, the levels that may contract, a GPU may skip a half's rounding and carry a float's precision instead, an operation's and a conversion's alike.
   Apple's compiler does under Metal's fast math, and Mesa and NVIDIA's vulkan driver take `(x as half) as float` for `x`.
@@ -44,7 +46,8 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   The interpreter computes it from the exact value, so a half's rounds straight to a half and never to a float on the way.
   A NaN and an infinity are IEEE's: an infinity times a zero is a NaN, and a finite product plus an infinity is that infinity, however large the product.
   On a GPU it is as precise as its target states (EVAL-6), and EMIT-254 says which round once: a target may round the product first.
-* **EVAL-104** A `long` and a `ulong` are 64 bits whose arithmetic wraps, and a `double` is a 64-bit IEEE number, each operation rounded once to nearest, ties to even (CHK-450).
+* **EVAL-104** A `long` and a `ulong` are 64 bits, and a `double` is a 64-bit IEEE number, each operation rounded once to nearest, ties to even (CHK-450).
+  A `ulong`'s arithmetic wraps, and a `long`'s overflows as EVAL-150 says.
   Their bits work as EVAL-86 says of 32, a shift using the low six bits of its count.
   An integer `/` and `%` of them have no value where EVAL-84 says so of an `int`: a zero divisor, and the most negative long divided by -1.
   A conversion that has a 64-bit side converts the value exactly where the other side holds it: an `int` sign-extends, a `uint` zero-extends, and a `long` to an `int` keeps its low 32 bits.
@@ -80,6 +83,13 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   A target rounds each of its products and sums, and the interpreter computes in f64 and rounds to float at the end, so the two agree exactly where every step is exact, as with small integers.
 * **EVAL-89** A `discard` ends the run with no result, as the status `discarded`: nothing after it runs, and nothing it would have printed or stored after it happens.
 * **EVAL-84** An integer `/` or `%` by zero, and the most negative `int` divided by `-1`, have no value: a run that reaches one has no behaviour past it ([why](why/evaluation.md#eval-84)).
+* **EVAL-150** A signed integer overflow has no value, as EVAL-84's operations have none ([why](why/evaluation.md#eval-150)).
+  That is a sum, a difference or a product of two `int`s, `short`s or `long`s whose exact value its type does not hold.
+  So a target may compile it on the assumption that none arises, as C and HLSL do: `x + 1 > x` may be true for every `x`.
+  A `uint`, a `ushort` and a `ulong` wrap, and code that means to wrap computes in one and converts, whose bits stay (CHK-197): `((a as uint) + (b as uint)) as int`.
+  No check finds one yet ([feat-sgl-signed-overflow-checks](../../issues/feat-sgl-signed-overflow-checks.md)).
+  The interpreter runs it as the wrapped value rather than as EVAL-85's `program-error`, and no robustness profile guards it.
+  `-x` and `abs(x)` of the most negative value give it back, as before, and a left shift keeps its rule (EVAL-86).
 * **EVAL-7** A struct value is one value per field, in field order.
 * **EVAL-64** An enum value is the `int` value of one of its type's cases, and `==` and `!=` over two of them compare those `int`s.
   `bool` is the exception: it is a `@builtin` enum (CHK-218), and its value is `false` or `true`, compared by the prelude's `==`.
@@ -222,7 +232,7 @@ fun graded(a: float) -> float:
 * **EVAL-55** An `if` / `else if` / `else` chain is an `if` whose `else` holds the rest of the chain.
 * **EVAL-56** `while`, `for … in first ..< end` and `loop:` are the loops of the same names; `break` is `leave $loop` and `continue` is `continue $loop`, of the innermost loop.
 * **EVAL-101** `for … in first ..= last` runs over `first` to `last`, `last` included, each bound evaluated once, `first` before `last`.
-  It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would wrap and run none.
+  It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would overflow (EVAL-150).
   With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.

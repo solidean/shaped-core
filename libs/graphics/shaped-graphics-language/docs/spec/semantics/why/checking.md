@@ -128,7 +128,7 @@ Two blocks beside each other share nothing, so the same name in both is fine: th
 
 ## CHK-115
 
-`..=` would be `end + 1` in the flat tree's `for`, which wraps where `end` is the last `int`.
+`..=` would be `end + 1` in the flat tree's `for`, which overflows where `end` is the last `int`.
 A rule that is wrong for one value is no rule, so the closed range waits for a flat `for` that can say it.
 
 ## CHK-116

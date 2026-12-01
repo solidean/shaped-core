@@ -12,8 +12,8 @@ using leaves = cc::span<scalar const>;
 using result = cc::vector<scalar>;
 
 // Every evaluator here reads its width and its kind off `in`, so one serves `long`, `ulong3` and `double4` alike.
-// An integer computes on its 64 bits unsigned, which is two's-complement wrapping for a long and plain wrapping for a
-// ulong, and is no undefined behaviour of the interpreter.
+// An integer computes on its 64 bits unsigned, which is plain wrapping for a ulong, and for a long two's-complement
+// wrapping, the interpreter's value where a long overflows and has none (EVAL-150), and no undefined behaviour of its own.
 
 constexpr u64 k_long_min_bits = u64(1) << 63;
 

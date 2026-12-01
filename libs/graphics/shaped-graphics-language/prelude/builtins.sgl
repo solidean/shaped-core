@@ -84,7 +84,7 @@
 @shadowable(false)
 @builtin struct bool32
 
-/// 32 bits, signed; its arithmetic wraps.
+/// 32 bits, signed; a sum, difference or product past its range has no value (EVAL-150).
 @shadowable(false)
 @builtin struct int
 
@@ -175,7 +175,7 @@
     z: half
     w: half
 
-/// 16 bits, signed; its arithmetic wraps.
+/// 16 bits, signed; a sum, difference or product past its range has no value (EVAL-150).
 @shadowable(false)
 @builtin struct short
 
@@ -221,7 +221,7 @@
 
 // the 64-bit families (CHK-450), each needing a feature of the device (CHK-451); no value of one
 // crosses a stage edge (CHK-383)
-/// 64 bits, signed; its arithmetic wraps.
+/// 64 bits, signed; a sum, difference or product past its range has no value (EVAL-150).
 @shadowable(false)
 @builtin struct long
 
@@ -558,7 +558,7 @@
 @builtin @pure @operator("/") fun divide_half4(a: half4, b: half4) -> half4
 @builtin @pure @operator("%") fun remainder_half4(a: half4, b: half4) -> half4
 
-// integer vectors wrap componentwise, and divide componentwise as their scalars do
+// integer vectors compute componentwise, overflow and divide as their scalars do
 @builtin @pure @operator("+") fun add_int2(a: int2, b: int2) -> int2
 @builtin @pure @operator("-") fun subtract_int2(a: int2, b: int2) -> int2
 @builtin @pure @operator("*") fun multiply_int2(a: int2, b: int2) -> int2

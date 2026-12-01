@@ -42,10 +42,10 @@ test:
     (300i16 as half) as float == 300.0
     (70000 as uint as ushort) == 4464u16
 
-// short and ushort wrap at 16 bits, as int and uint do at 32
+// ushort wraps at 16 bits, as uint does at 32, where a short that overflows has no value, as an int has none (EVAL-150)
 test:
-    let s = 32767i16
-    s + 1i16 == -32768i16
+    let s = 32766i16
+    s + 1i16 == 32767i16
     let u = 65535u16
     u + 1u16 == 0u16 and 0u16 - 1u16 == 65535u16
     300u16 * 300u16 == 24464u16

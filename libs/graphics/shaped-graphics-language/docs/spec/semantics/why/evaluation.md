@@ -83,6 +83,17 @@ Defining it everywhere would cost a compare and a select on every division those
 A shader is not where performance is given up for nothing, so the value is left undefined, and the machine reports the run instead of inventing one.
 A test that reaches it fails loudly, which is the check a correct program needs; a debug build checking live shaders is the [shader-logging](../../incubator/shader-logging.md) incubator's to add.
 
+## EVAL-150
+
+SGL defined `int` arithmetic to wrap, and its HLSL text never kept that promise: DXC compiles HLSL as C compiles C, marks a signed add `nsw`, and folds on it.
+With `x` the largest int, `for k in x ..= x + 18` ran 19 values on dx12 through DXC, which folds `x <= x + 18` to true, and none on every other route, which wrapped `x + 18` below `x`.
+Keeping the promise would have meant writing every signed sum on that route as a `uint` one and converting, and giving up what DXC gains from the assumption, for a result no correct shader asks for.
+So an overflow has no value, as in HLSL and C and as SPIR-V's `NoSignedWrap` states it, and every backend is free to optimise on it; WGSL defines the wrap, which is one of the behaviours an undefined result allows.
+Unsigned arithmetic still wraps on every target, which is how code that means to wrap says so, through two conversions that keep the bits.
+The checks that would find an overflow, in the interpreter, in constant folding and in a checked build, may be expensive and want design.
+So they wait ([feat-sgl-signed-overflow-checks](../../../issues/feat-sgl-signed-overflow-checks.md)).
+Until then a test that overflows sees the wrapped value, and the hole is accepted.
+
 ## EVAL-88
 
 No two libraries agree on the last bit of `sin`, and no GPU promises to match any of them, so exactness here would be a promise nothing keeps.

@@ -5,10 +5,11 @@
 test (1 << 30) == 1073741824 and (-1 << 31) == -2147483647 - 1
 test (0 as uint) - 1 == 0xffff'ffff and ~(0 as uint) + 1 == 0
 
-// a runtime value keeps EVAL's wrapping: only a constant is refused
+// a runtime uint keeps EVAL's wrapping, and only a constant one past an int is refused; an int that overflows at run
+// time has no value (EVAL-150), so wrapping on purpose is a uint's, converted back
 test:
     let big = 2147483647
-    big + 1 == -2147483647 - 1
+    ((big as uint) + 1u) as int == -2147483647 - 1
 
 // over literals alone the operator folds first (CHK-394), and an int does not hold the literal it folds to
 @expect(error = "literal-not-representable")
