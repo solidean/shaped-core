@@ -690,7 +690,12 @@ cc::vector<adapter_info> enumerate_vulkan_adapters()
     };
     VkInstance instance = VK_NULL_HANDLE;
     auto out = cc::vector<adapter_info>();
-    if (vkCreateInstance(&instance_info, nullptr, &instance) != VK_SUCCESS)
+    auto const created = [&]
+    {
+        device_driver_barrier const barrier; // see vulkan_forward_waits.hh
+        return vkCreateInstance(&instance_info, nullptr, &instance);
+    }();
+    if (created != VK_SUCCESS)
         return out;
     for (auto device : physical_devices(instance))
     {
@@ -808,15 +813,17 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     };
 
     VkInstance instance = VK_NULL_HANDLE;
-    if (config.create_instance)
+    auto const instance_created = [&]
     {
-        if (VkResult r = config.create_instance(instance_info, instance); r != VK_SUCCESS)
-            return vulkan_error(r, "vulkan_config::create_instance failed");
-        if (instance == VK_NULL_HANDLE)
-            return cc::error("vulkan_config::create_instance reported success and created no instance");
-    }
-    else if (VkResult r = vkCreateInstance(&instance_info, nullptr, &instance); r != VK_SUCCESS)
-        return vulkan_error(r, "vkCreateInstance failed");
+        device_driver_barrier const barrier; // see vulkan_forward_waits.hh
+        return config.create_instance ? config.create_instance(instance_info, instance)
+                                      : vkCreateInstance(&instance_info, nullptr, &instance);
+    }();
+    if (instance_created != VK_SUCCESS)
+        return vulkan_error(instance_created, config.create_instance ? "vulkan_config::create_instance failed"
+                                                                     : "vkCreateInstance failed");
+    if (instance == VK_NULL_HANDLE)
+        return cc::error("vulkan_config::create_instance reported success and created no instance");
 
     // The standalone messenger is created after the context below, so it can carry it as user data and a caller can
     // redirect messages with set_message_callback.

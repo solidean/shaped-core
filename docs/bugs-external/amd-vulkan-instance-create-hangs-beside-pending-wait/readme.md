@@ -1,47 +1,90 @@
-# AMD Vulkan: a second context's instance creation never returns while the first device has a wait pending
+# AMD Vulkan: vkCreateInstance deadlocks against a pending wait-before-signal with work behind it
 
-**Status:** not reduced to a standalone repro; reproduced in shaped-graphics' own test, every run; not yet filed upstream.
+**Status:** open, reproduced standalone, not yet filed upstream, worked around in shaped-graphics; measured on 2026-12-01.
 **Affects:** an AMD Radeon iGPU (RDNA 2), AMD's proprietary Vulkan driver 2.0.353 (2026.04.17), Windows 11.
-The same test passes on the Intel Arc B580's Vulkan driver.
-**Found by:** `sg vulkan - a device create waits for a stream a submitted list is waiting on`, the first time a run was moved onto the iGPU with `SC_GPU`; measured on 2026-12-01.
+**Found by:** `sg vulkan - a device create waits for a stream a submitted list is waiting on`, the first time a run was moved onto the iGPU with `SC_GPU`.
 
 ## What happens
 
-The test is the guard for [nvidia-device-create-vs-pending-wait-deadlock](../nvidia-device-create-vs-pending-wait-deadlock/readme.md).
-A context's queue waits on a timeline value that only a stream's source can release.
-A second thread then creates a second context, and the test releases the source once that thread is inside sg's `device_driver_barrier`.
+A device's queue holds a submission that waits on a timeline value nobody has signalled yet, and carries work.
+That is legal Vulkan, and it is what an engine does when a list waits on a transfer another thread submits later.
+While it is pending, another thread calls `vkCreateInstance`.
 
-On the AMD iGPU the second thread never reaches the barrier.
-It stops inside `vkCreateInstance`, in a kernel escape (`NtGdiDdDDIEscape`) under the iGPU driver's `amdvlk64.dll` (`u0390451.inf`), beneath its `vk_icdNegotiateLoaderICDInterfaceVersion`.
-The test waits for the barrier, the barrier is never raised, and the source is never released: three runs out of three, the test alone or in its binary.
-
-**The process cannot be terminated afterwards.**
-A forced stop leaves one thread in a kernel `Executive` wait, and the process stays until the next reboot.
+`vkCreateInstance` never returns, and nothing can signal the value any more: a queue submit that would signal it never returns either.
+The creating thread sits in a kernel escape (`NtGdiDdDDIEscape`) under the driver's `amdvlk64.dll`, beneath its `vk_icdNegotiateLoaderICDInterfaceVersion`.
+**The process cannot be terminated afterwards**: one thread stays in a kernel `Executive` wait until the next reboot, holding the executable open.
 No display-driver reset or error is logged, and every adapter still creates devices beside it.
 
-## What the standalone attempts ruled out
+It is the shape of [nvidia-device-create-vs-pending-wait-deadlock](../nvidia-device-create-vs-pending-wait-deadlock/readme.md), with instance creation in place of NVIDIA's device creation.
 
-[nvidia-device-create-vs-pending-wait-deadlock](../nvidia-device-create-vs-pending-wait-deadlock/readme.md)'s `repro.cc`, extended, on the same iGPU and driver.
-The second thread creates its instance and device in 10 to 150 ms in each, and the wait is released 3 s later:
+## The trigger
 
-| variant | result |
+`repro.cc` is `<vulkan/vulkan.h>` and the C++ standard library.
+Device A is on the iGPU; the second thread starts about 150 ms after the wait is queued, and the signal is submitted 3 s later.
+
+| case | result |
 |---|---|
-| a pending wait on the universal queue, a second device on the same instance | ok |
-| the same, the second thread making its own instance first | ok |
-| the same with the validation layer | ok |
-| the same with another thread blocked in `vkWaitSemaphores` on the waited value | ok |
-| the pending wait on a transfer-only queue family instead | ok |
+| the wait alone, nobody creates anything | ok |
+| a wait with **no work** behind it, a second instance | ok, created in 10 to 150 ms |
+| a wait with work, a second **device** on the same instance | ok, created in 5 ms |
+| a wait with work, only `vkEnumerateInstanceExtensionProperties` and `...LayerProperties` | ok |
+| a wait with work, `vkDestroyInstance` of an instance made earlier | ok |
+| a wait with work, the signal **submitted before** the second instance is created | ok |
+| a wait with work on the **Intel Arc B580** instead, a second instance | ok |
+| **a wait with work, a second instance** | **HUNG**: no instance, and the signal's `vkQueueSubmit` never returns |
 
-So a pending wait-before-signal alone does not stop AMD's instance creation, unlike NVIDIA's device creation.
-sg's first context carries more than these: descriptor buffers, sync validation, transfer actors and their host waits, and its readback.
-Which of them the driver needs is the open question, and each attempt in sg leaves a process only a reboot clears.
+So the bug needs exactly two things:
+
+- **A queued wait-before-signal with a command buffer behind it.** A submission of the wait alone, with no command buffer, does not trigger it.
+- **`vkCreateInstance` while that wait is unmatched.** Device creation, instance destruction and the instance-level enumerations do not; once the signal is submitted, instance creation is safe again.
+
+The validation layer, a host thread blocked in `vkWaitSemaphores`, and the wait sitting on a transfer-only queue were tried without work behind the wait, and change nothing there.
+
+## Why it is not our bug
+
+`repro.cc` uses nothing beyond the Vulkan loader, and every step is legal Vulkan.
+Two threads each make one driver call, and neither returns.
+The same program on Intel's driver, and on this driver with the signal submitted first, finishes in under 250 ms.
+
+## Reproducing it
+
+    uv run run.py [--device N] [--vulkan-sdk <dir>]
+
+It builds `repro.cc` with clang-cl into one stable directory under the temp folder, runs the three controls, then the case.
+`--device` is the physical device in the loader's order; by default the first AMD one reporting Vulkan 1.4 or newer.
+On the machine above that is the iGPU under its current driver, rather than the RX 580's older driver, which lists the iGPU a second time.
+It exits 1 when the case hangs and every control finishes, and 0 when the case finishes.
+**Each run that reproduces leaves one process only a reboot clears**, and `run.py` never waits on it past its deadline.
 
 ## What we do about it
 
-The one test skips on AMD's proprietary Vulkan driver through the known issue of this name, in shaped-graphics' `known_issues.cc`.
-Nothing else in sg is changed: a process of ours on that driver that creates a Vulkan context while a stream withholds a waited value may hang the same way.
+**sg's vulkan backend creates its instances inside its `device_driver_barrier`**, which already kept device creation and teardown clear of NVIDIA's deadlock.
+The barrier holds new wait-before-signal back and waits until every queued one is matched by a submitted signal, which is the state the table shows safe.
+[vulkan_forward_waits.hh](../../../libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_forward_waits.hh) explains it.
+`create_vulkan_context` and `enumerate_vulkan_adapters` take it around their instance creation.
+The barrier applies on every vendor, since no vendor is known before an instance exists, and it costs nothing while no wait is pending.
+The test that found it runs again on the iGPU, and passes.
+
+What it does not cover: a process's own `vkCreateInstance` outside sg beside sg's pending waits, and the cross-API cases.
+A D3D12 device created beside the pending wait, and an instance created beside a D3D12 queue's wait, were not measured.
+Neither was the RX 580 under its older driver.
+
+## Draft upstream report
+
+Not posted.
+
+> **Title:** vkCreateInstance deadlocks while another device has a queued wait-before-signal with work behind it
+>
+> **System:** AMD Radeon iGPU (RDNA 2), Vulkan driver 2.0.353 (Adrenalin 2026.04.17), Windows 11 (10.0.26300).
+>
+> **Problem:** device A queues a `vkQueueSubmit` that waits on a timeline semaphore value not yet signalled, with one command buffer.
+> Another thread then calls `vkCreateInstance`, which never returns, inside a `D3DKMTEscape` under `amdvlk64.dll`.
+> The `vkQueueSubmit` that would signal the value, from a second queue of device A, never returns either, so the process deadlocks and cannot be terminated.
+> Without the command buffer, or with the signal submitted before the instance is created, everything finishes in milliseconds.
+>
+> **Reproduction:** one C++ file, attached; `repro.exe --device <iGPU>` hangs, `--no-work` and `--signal-first` finish.
 
 ## Re-check when
 
-AMD ships a Vulkan driver after 2.0.353, or the reduction finds the trigger.
-`uv run dev.py test --known-issues "a device create waits for a stream"` with `SC_GPU=Radeon(TM)` runs the test anyway, and leaves an unkillable process where the bug remains.
+AMD ships a Vulkan driver after 2.0.353: run `uv run run.py`, ideally right before a reboot.
+Once it exits 0, the barrier around instance creation can go, unless NVIDIA's entry still needs it for its own reasons, which it does not: NVIDIA's deadlock is in device creation alone.

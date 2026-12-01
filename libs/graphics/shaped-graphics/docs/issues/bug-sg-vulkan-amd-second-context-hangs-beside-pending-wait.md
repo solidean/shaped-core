@@ -10,11 +10,13 @@ claimed-at: 2026-12-01T10:24Z
 
 # AMD's vulkan driver hangs a second context's creation beside a pending stream wait; not reduced
 
-On an AMD Radeon iGPU (RDNA 2) with AMD's proprietary Vulkan driver 2.0.353, the test above hangs every run, alone or in its binary.
-The second context's thread stops in `vkCreateInstance`, in a kernel escape under the iGPU driver's `amdvlk64.dll`, and the process cannot be terminated until a reboot.
-Measured on 2026-12-01; [the external entry](../../../../../docs/bugs-external/amd-vulkan-instance-create-hangs-beside-pending-wait/readme.md) has the evidence.
+On an AMD Radeon iGPU (RDNA 2) with AMD's proprietary Vulkan driver 2.0.353, the test above hung every run, alone or in its binary.
+The second context's thread stopped in `vkCreateInstance`, and the process could not be terminated until a reboot.
 
-Five standalone variants of the NVIDIA entry's repro did not hang, so what sg's first context adds is the open question.
-The test skips through the known issue of the same name until it is reduced.
-What is left: reduce it to a standalone repro, file it with AMD, and decide whether sg's `device_driver_barrier` must also cover instance creation on that driver.
-Each attempt that hangs leaves a process only a reboot clears, so attempts are best batched right before one.
+Reduced on 2026-12-01: `vkCreateInstance` deadlocks against a queued wait-before-signal that has a command buffer behind it.
+A wait with no work behind it does not trigger it, which is why the first five standalone variants never hung.
+Device creation, instance destruction and the instance-level enumerations are safe; so is instance creation once the signal is submitted.
+[The external entry](../../../../../docs/bugs-external/amd-vulkan-instance-create-hangs-beside-pending-wait/readme.md) has the repro and the matrix.
+
+Fixed in sg: both of the vulkan backend's instance creations run inside `device_driver_barrier`, which waits for exactly that state.
+The test runs again on the iGPU, without a skip, and passes.

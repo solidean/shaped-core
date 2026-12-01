@@ -78,9 +78,6 @@ ASYNC_TEST("sg vulkan - a device create waits for a stream a submitted list is w
     if (ctx == nullptr)
         SKIP("no Vulkan device on this host");
     REQUIRE(ctx != nullptr);
-    // its run cannot be stopped there, so it never starts
-    if (auto const* issue = sg::known_issue_affecting(*ctx, "amd-vulkan-instance-create-hangs-beside-pending-wait"))
-        nx::skip_known_issue(issue->id, issue->symptom);
 
     auto second = sg::backend::vulkan::vulkan_context_handle();
     {

@@ -73,15 +73,6 @@ constexpr sg::known_issue registry[] = {
          return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
              && ctx.metrics.adapter().driver_name != "radv";
      }},
-    {.id = "amd-vulkan-instance-create-hangs-beside-pending-wait",
-     .symptom = "AMD's vulkan driver never returns from a second context's instance creation while the first context "
-                "has a wait pending on a stream's value",
-     .affects =
-         [](sg::context const& ctx)
-     {
-         return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
-             && ctx.metrics.adapter().driver_name != "radv";
-     }},
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},

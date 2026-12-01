@@ -3,19 +3,22 @@
 #include <clean-core/fwd.hh>
 #include <shaped-graphics/backends/vulkan/fwd.hh>
 
-// Keeping Vulkan device creation and teardown clear of pending wait-before-signal.
+// Keeping Vulkan instance creation, and device creation and teardown, clear of pending wait-before-signal.
 //
 // This exists for a driver bug, not for anything sg's own design requires.
 // NVIDIA's vkCreateDevice waits for the GPU to go idle while holding a lock that every way of signalling needs.
 // A queue already waiting on a value nobody has submitted a signal for can then never go idle, and the process deadlocks
 // in the kernel: docs/bugs-external/nvidia-device-create-vs-pending-wait-deadlock reproduces it with nothing of ours.
 // The hang does not cross APIs, so only this backend reports here.
+// AMD's proprietary driver deadlocks the same way in vkCreateInstance, against a queued wait that has work behind it:
+// docs/bugs-external/amd-vulkan-instance-create-hangs-beside-pending-wait reproduces that one.
 //
 // sg makes such waits routinely.
 // An async transfer reserves its completion value at enqueue, and a later submission — a command list, or the other
 // transfer actor — waits on it before the actor that owns it has submitted the copy that signals it.
 // So each completion timeline carries a forward_wait_state, every submission that waits on one says so first, every
-// signal is reported once queued, and the driver's device create and destroy calls run inside a device_driver_barrier.
+// signal is reported once queued, and the driver's instance create and device create and destroy calls run inside a
+// device_driver_barrier.
 //
 // The barrier never makes a signaller wait.
 // While one is up, a submission that would wait on an unsignalled value holds itself back until that value's signal
@@ -55,7 +58,7 @@ struct sg::backend::vulkan::forward_wait_state
     u64 signal_submitted = 0; // the highest value whose signal has been queued
 };
 
-/// Around the driver's own device creation or destruction call, under a device_lifecycle_hold.
+/// Around the driver's own instance creation, or device creation or destruction call, under a device_lifecycle_hold.
 /// Construction holds new wait-before-signal back and waits until every one already queued is matched by its signal.
 /// A wait of more than a few seconds is logged as a warning, since it is usually a stream whose source is stalled.
 /// Without threads nothing else can submit those signals, so it drives the transfer actors itself through
