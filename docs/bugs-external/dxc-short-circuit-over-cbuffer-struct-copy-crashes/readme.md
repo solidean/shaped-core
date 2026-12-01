@@ -1,7 +1,9 @@
 # DXC: a short circuit over a struct copied out of a constant buffer crashes the compiler
 
 **Status:** open, not yet filed upstream (the draft report below waits for review); SGL's HLSL writes around it (EMIT-297).
-**Affects:** DXC 1.9.2602.24 (shaped-core's fetched dxc), 1.9.2607 (1.9.0.5402), 1.9.2609.5 (the newest release, 2026-09-29, and the Vulkan SDK 1.4.363.0's build of the same commit), 1.10.2605.37 (the Shader Model 6.10 preview) and 1.8.2502.11 (Windows SDK 10.0.26100.0), DXIL at `ps_6_6` and above.
+**Affects:** DXIL at `ps_6_6` and above, from every DXC tried:
+1.9.2602.24 (shaped-core's fetched dxc), 1.9.2607 (1.9.0.5402) and 1.9.2609.5 (the newest release, 2026-09-29);
+the Vulkan SDK 1.4.363.0's build of that same commit, 1.10.2605.37 (the Shader Model 6.10 preview) and 1.8.2502.11 (Windows SDK 10.0.26100.0).
 **Found by:** a project's G-buffer pixel shader, compiled from SGL's HLSL text through DXC.
 
 ## What happens
@@ -59,11 +61,13 @@ So each remaining piece is needed:
 
 - **The first short circuit** is control flow ahead of the copy: a plain comparison, or `or()`, which DXC's front end lowers without a branch, hides the crash.
 - **The copy after it**: moved ahead of the first short circuit, the copy no longer sits in a block the branch created.
-- **A whole-struct copy out of constant memory**: reading the member in place or copying the scalar alone compiles, and so does the same copy out of a structured buffer; a `cbuffer` block's struct crashes like `ConstantBuffer<T>`'s.
+- **A whole-struct copy out of constant memory**: reading the member in place or copying the scalar alone compiles.
+  So does the same copy out of a structured buffer, while a `cbuffer` block's struct crashes like `ConstantBuffer<T>`'s.
 - **The second short circuit an `&&` reading the copy**: an `||` there, or `and()`, compiles.
 - **HLSL 2021's short circuits under optimization at shader model 6.6 or above**: `-HV 2018`, which evaluates both operands, `-Od` and shader model 6.5 compile, as does the SPIR-V backend.
 
-Shader model 6.6 is where DXIL starts annotating resource handles, which suggests the pass that lowers the copy of a constant buffer's struct meets a value of a type it does not expect once the branches have split the copy's block.
+Shader model 6.6 is where DXIL starts annotating resource handles.
+That suggests the pass lowering the copy of a constant buffer's struct meets a value of a type it does not expect, once the branches have split the copy's block.
 That is a guess from the matrix, not a reading of DXC's source.
 
 ## Reproducing it
@@ -76,11 +80,14 @@ The newer releases were measured from their GitHub release zips, extracted to a 
 
 ## What we do about it in the tree
 
-SGL's HLSL text writes `and(a, b)` and `or(a, b)` wherever the right operand is pure, so evaluating it regardless means the same as the short circuit: EMIT-297 in [emitting.md](../../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md), written by `is_pure_operand` in the HLSL text writer, [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc).
+SGL's HLSL text writes `and(a, b)` and `or(a, b)` wherever the right operand is pure, so evaluating it regardless means the same as the short circuit.
+That is EMIT-297 in [emitting.md](../../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md).
+`is_pure_operand` in [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc) decides it.
 The crash's right operand is a member of a constant block's struct, which is pure, so the shape no longer reaches DXC.
-A right operand that may have no value, such as a division or a buffer element, keeps `&&`; that shape over a struct copy would still crash DXC, and nothing in the tree has met it.
+A right operand that may have no value, such as a division or a buffer element, keeps `&&`; such an operand over a struct copy may still meet the crash, and nothing in the tree has yet.
 SGL's own DXIL and SPIR-V never go through DXC and are not affected.
-`slib sgl compiler - the short circuits DXC crashes on as && compile through every edge` in [sgl_compiler-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles the shape from SGL through DXC.
+[sgl_compiler-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles the shape from SGL through DXC:
+`slib sgl compiler - the short circuits DXC crashes on as && compile through every edge`.
 
 ## What to re-check after a DXC update
 
@@ -89,7 +96,8 @@ Once it exits 0, EMIT-297 is no longer needed for the crash, though its `and()` 
 
 ## Draft upstream report
 
-Not filed: for review first. To go to https://github.com/microsoft/DirectXShaderCompiler/issues.
+Not filed: it waits for review first.
+It goes to https://github.com/microsoft/DirectXShaderCompiler/issues.
 
 **Title:** Crash "llvm::cast<X>() argument of incompatible type" on `&&` over a struct copied from a constant buffer after another short circuit (SM 6.6+)
 
@@ -136,7 +144,10 @@ The shader compiles, as it does at `ps_6_5` or with `-Od`.
 **What changes the outcome** (each row changes one thing):
 
 - Crashes: `-O1` and `-O3`; `ps_6_6` through `ps_6_9`; the struct in a `cbuffer` block instead of `ConstantBuffer<T>`.
-- Compiles: `ps_6_5` and below; `-Od`; `-HV 2018`; `-spirv`; the first short circuit replaced by a plain comparison or by `or(kind == 3, kind == 8)`; the copy moved above the first short circuit; reading `settings.mode` directly; copying only `int mode = settings.mode`; the second operator `||` or `and(selected, copy.mode > 0)`; the struct read from a `StructuredBuffer<Settings>`.
+- Compiles: `ps_6_5` and below; `-Od`; `-HV 2018`; `-spirv`.
+- Compiles: the first short circuit replaced by a plain comparison or by `or(kind == 3, kind == 8)`, or the copy moved above it.
+- Compiles: reading `settings.mode` directly; copying only `int mode = settings.mode`; the struct read from a `StructuredBuffer<Settings>`.
+- Compiles: the second operator `||`, or `and(selected, copy.mode > 0)`.
 
 **Environment**
 
