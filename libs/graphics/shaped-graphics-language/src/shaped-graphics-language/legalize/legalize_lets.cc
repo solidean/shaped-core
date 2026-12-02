@@ -33,6 +33,48 @@ local_id root_local_of(flat_entry_point const& e, flat_expr_id id)
     return local_id::none;
 }
 
+/// Whether `name` is `stem`, or `stem` with the suffix of its type, `min_double`.
+bool is_named(cc::string_view name, cc::string_view stem)
+{
+    return name == stem || (name.starts_with(stem) && name.size() > stem.size() && name[stem.size()] == '_');
+}
+
+/// -1 where `s`, a float or a double, is -0.0, 1 where it is +0.0, and 0 for any other value.
+int zero_sign_of(check::scalar const& s)
+{
+    auto const bits = s.kind == check::value_kind::scalar_double ? s.wide_bits() << 1 >> 1 : u64(s.bits & 0x7fffffffu);
+    if (bits != 0 || (s.kind != check::value_kind::scalar_float && s.kind != check::value_kind::scalar_double))
+        return 0;
+    auto const is_negative = s.kind == check::value_kind::scalar_double ? (s.high >> 31) != 0 : (s.bits >> 31) != 0;
+    return is_negative ? -1 : 1;
+}
+
+/// Whether a target decides what `record` gives of `arguments` where IEEE 754 does not: SGL states no sign for the
+/// zero `min` and `max` give of two zeros of different sign, nor for the zero `sign` gives of -0.0, and targets differ.
+bool leaves_zero_sign_to_target(cc::string_view name, cc::span<check::scalar const> arguments)
+{
+    if ((is_named(name, "min") || is_named(name, "max")) && arguments.size() == 2)
+        return zero_sign_of(arguments[0]) * zero_sign_of(arguments[1]) < 0;
+    return is_named(name, "sign") && arguments.size() == 1 && zero_sign_of(arguments[0]) < 0;
+}
+
+/// Whether `s` is a float, a half or a double that is a NaN or an infinity, which no fold makes or reads.
+bool is_non_finite(check::scalar const& s)
+{
+    using check::value_kind;
+    switch (s.kind)
+    {
+    case value_kind::scalar_float:
+        return (s.bits & 0x7f800000u) == 0x7f800000u;
+    case value_kind::scalar_half:
+        return (s.bits & 0x7c00u) == 0x7c00u;
+    case value_kind::scalar_double:
+        return (s.high & 0x7ff00000u) == 0x7ff00000u;
+    default:
+        return false;
+    }
+}
+
 /// Rules F1 and F2, before L1 and L2: what substitution made constant is the literal it is, and a branch on one is
 /// the side it takes.
 struct constant_folder
@@ -65,9 +107,17 @@ struct constant_folder
             return n->is_unsigned ? scalar::of_uint(u32(n->value)) : scalar::of(n->value);
         if (auto const* const b = x.node.try_as<flat_bool_literal>())
             return scalar::of(b->value);
-        if (auto const* const f = x.node.try_as<flat_literal>();
-            f != nullptr && scalar_kind_of(x.type) == value_kind::scalar_float)
-            return scalar::of(f32(f->value));
+        if (auto const* const f = x.node.try_as<flat_literal>())
+        {
+            auto const kind = scalar_kind_of(x.type);
+            if (kind == value_kind::scalar_float)
+                return scalar::of(f32(f->value));
+            if (kind == value_kind::scalar_half)
+                return scalar::of_half(f->value);
+            if (kind == value_kind::scalar_double)
+                return scalar::of_double(f->value);
+            return cc::nullopt;
+        }
         if (auto const* const v = x.node.try_as<flat_enum_value>(); v != nullptr && m().is_plain_enum(x.type))
         {
             auto const cases = m().at(m().at(x.type).cases);
@@ -106,29 +156,38 @@ struct constant_folder
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return cc::nullopt;
-        // only an integer or a bool result: a float would be rounded here where a target rounds on its own
+        // an integer or a bool result, and a float one where IEEE fixes it: anything else a target computes as
+        // precisely as it states, which no fold here may decide for it
         auto const result_kind = scalar_kind_of(x.type);
+        auto const is_float_result = result_kind == value_kind::scalar_float || result_kind == value_kind::scalar_half
+                                  || result_kind == value_kind::scalar_double;
         if (result_kind != value_kind::scalar_int && result_kind != value_kind::scalar_uint
-            && result_kind != value_kind::boolean)
+            && result_kind != value_kind::boolean
+            && !(is_float_result && builtins::is_ieee_fixed(*m().builtins, *record)))
             return cc::nullopt;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e().at(call->arguments))
         {
             auto const value = value_of(a, depth + 1);
-            if (!value.has_value())
+            // a NaN or an infinity stays the named constant it is (CHK-563), which a target writes through its bits
+            if (!value.has_value() || (is_float_result && is_non_finite(value.value())))
                 return cc::nullopt;
-            arguments.push_back(value.value());
+            // as the interpreter does: an evaluator computes at 32 bits, and a 16-bit result rounds once (EVAL-96)
+            arguments.push_back(value.value().widened());
         }
-        if (arguments.empty())
+        if (arguments.empty() || (is_float_result && leaves_zero_sign_to_target(record->name, arguments)))
             return cc::nullopt;
         // a call with no value for these arguments stays, so a run still meets it (EVAL-84)
         if (record->undefined_when != nullptr && !record->undefined_when(arguments).empty())
             return cc::nullopt;
         auto result = cc::vector<scalar>();
         record->evaluate(arguments, result);
-        if (result.size() != 1 || result[0].kind != result_kind)
+        if (result.size() != 1)
             return cc::nullopt;
-        return result[0];
+        auto const value = result[0].narrowed_to(result_kind);
+        if (value.kind != result_kind || is_non_finite(value))
+            return cc::nullopt;
+        return value;
     }
 
     /// F1 at `id` and below it: an operation that is constant is its literal, written in place, since that is what
@@ -143,8 +202,15 @@ struct constant_folder
             if (auto const value = value_of(id, 0); value.has_value())
             {
                 auto& folded = out.e.exprs[index_of(id)];
-                if (value.value().kind == check::value_kind::boolean)
-                    folded.node = flat_bool_literal{.value = value.value().as_bool()};
+                auto const& v = value.value();
+                if (v.kind == check::value_kind::boolean)
+                    folded.node = flat_bool_literal{.value = v.as_bool()};
+                else if (v.kind == check::value_kind::scalar_float)
+                    folded.node = flat_literal{.value = f64(v.as_float())};
+                else if (v.kind == check::value_kind::scalar_half)
+                    folded.node = flat_literal{.value = f64(v.widened().as_float())};
+                else if (v.kind == check::value_kind::scalar_double)
+                    folded.node = flat_literal{.value = v.as_double()};
                 else
                     folded.node = flat_int_literal{.value = value.value().as_int(),
                                                    .is_unsigned = value.value().kind == check::value_kind::scalar_uint};

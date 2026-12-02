@@ -7,6 +7,7 @@ project(shaped-graphics-language LANGUAGES CXX)
 # The syntactic half, the AST pass, the check pass and the emitters need clean-core and nothing else.
 # It must stay that way: an editor integration links this to parse, and should not pull in a graphics API to do it.
 add_library(shaped-graphics-language
+    src/shaped-graphics-language/float_environment.cc
     src/shaped-graphics-language/fwd.cc
 
     src/shaped-graphics-language/source/diagnostic.cc
@@ -295,6 +296,7 @@ target_sources(shaped-graphics-language
     TYPE HEADERS
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES
+    src/shaped-graphics-language/float_environment.hh
     src/shaped-graphics-language/fwd.hh
 
     src/shaped-graphics-language/source/diagnostic.hh
@@ -551,6 +553,7 @@ if(SC_BUILD_TESTS)
         tests/legalize/short-long-division-guard-test.cc
         tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
+        tests/legalize/power-forms-test.cc
         tests/legalize/selected-array-test.cc
         tests/legalize/buffer-guard-test.cc
         tests/legalize/workgroup-guard-test.cc
@@ -625,6 +628,7 @@ if(SC_BUILD_TESTS)
         tests/driver/compile-profile-test.cc
         tests/driver/options-test.cc
         tests/driver/float-guarantee-test.cc
+        tests/driver/constant-folding-test.cc
         tests/driver/compile-target-test.cc
         tests/driver/target-text-test.cc
         tests/driver/target-type-test.cc

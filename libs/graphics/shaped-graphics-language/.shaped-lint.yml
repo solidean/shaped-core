@@ -12,7 +12,12 @@ rules:
   - kind: allow-include
     value: <cstdlib>
     reason: std::system runs spirv-val over each module the SPIR-V route writes; clean-core runs no process yet
-    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc]
+    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc, tests/legalize/power-forms-test.cc]
+
+  - kind: allow-include
+    value: [<xmmintrin.h>, <intrin.h>]
+    reason: constant folding sets the thread's float environment to IEEE defaults (no flush-to-zero, round to nearest) and restores it; clean-core has no float environment API
+    files: [src/shaped-graphics-language/float_environment.cc, tests/driver/constant-folding-test.cc]
 
   - kind: allow-include
     value: <filesystem>

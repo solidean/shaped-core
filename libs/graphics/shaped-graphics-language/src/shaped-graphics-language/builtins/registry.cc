@@ -252,6 +252,27 @@ builtin_type_id registry::find_type(cc::string_view name) const
     return builtin_type_id::none;
 }
 
+bool sgl::builtins::is_ieee_fixed(registry const& r, function_record const& record)
+{
+    cc::string_view const name = record.name;
+    // a conversion, and a construction, which only places its operands
+    if (name.starts_with("convert_") || is_valid(r.find_type(name)))
+        return true;
+    // a product of matrices sums products, which IEEE 754 does not fix as one operation
+    if (name.starts_with("multiply_mat"))
+        return false;
+    // each name stands alone or with the suffix of its type, `add_half` or `min_scalar_double2`
+    for (auto const exact :
+         {cc::string_view("add"), cc::string_view("subtract"), cc::string_view("multiply"), cc::string_view("divide"),
+          cc::string_view("negate"), cc::string_view("identity"), cc::string_view("sqrt"),
+          cc::string_view("nearest_sqrt"), cc::string_view("fma"), cc::string_view("abs"), cc::string_view("floor"),
+          cc::string_view("ceil"), cc::string_view("trunc"), cc::string_view("round"), cc::string_view("min"),
+          cc::string_view("max"), cc::string_view("sign")})
+        if (name == exact || (name.starts_with(exact) && name.size() > exact.size() && name[exact.size()] == '_'))
+            return true;
+    return false;
+}
+
 builtin_id registry::find_function(cc::string_view name,
                                    cc::span<cc::string_view const> parameters,
                                    cc::span<cc::string_view const> named_only) const
