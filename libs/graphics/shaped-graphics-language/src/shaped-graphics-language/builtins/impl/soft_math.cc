@@ -169,7 +169,8 @@ f32 impl::written_power(f32 x, written_exponent w, bool is_half)
     auto r = multiplied_power(x, w.n, is_half);
     if (w.has_half)
     {
-        auto const root = rounded(f32(soft_sqrt(f64(x))));
+        // the interpreter's `sqrt`, correctly rounded, which F1 folds a constant base's root with too (EVAL-153)
+        auto const root = rounded(f32(correctly_rounded_sqrt(f64(x))));
         r = w.n == 0 ? root : rounded(r * root);
         // `+ 0` makes the power of ±0 +0, as IEEE's pow is, and changes no other value; a negative power has none at 0
         if (!w.is_negative)
