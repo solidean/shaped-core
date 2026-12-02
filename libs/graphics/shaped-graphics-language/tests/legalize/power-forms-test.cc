@@ -468,6 +468,14 @@ TEST("sgl legalize - at .ieee an exponent made constant only by a builtin IEEE 7
         {"pow(p.b, -(1.0 / 2.0) * 3.0)", true},
         {"float(pow(half(p.b), half(0.25) + half(0.25)))", true},
         {"pow(float2(p.b), float2(sqrt(2.25))).y", true},
+        // the exact operations, and a float `%`, which rounds its quotient
+        {"pow(p.b, abs(-1.5))", true},
+        {"pow(p.b, floor(2.7) + 0.5)", true},
+        {"pow(p.b, ceil(-1.2) - 0.5)", true},
+        {"pow(p.b, trunc(-2.9) + round(0.5))", true},
+        {"pow(p.b, min(2.5, 3.0) - max(0.0, -1.0))", true},
+        {"pow(p.b, sign(-3.0) * 0.5)", true},
+        {"pow(p.b, 5.5 % 2.0)", false},
     };
     for (auto const level : k_levels)
         for (auto const& c : cases)

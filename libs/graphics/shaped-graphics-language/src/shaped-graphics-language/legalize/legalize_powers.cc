@@ -88,12 +88,17 @@ struct power_finder
         return kind == value_kind::scalar_float || kind == value_kind::scalar_half || kind == value_kind::scalar_double;
     }
 
-    /// Whether IEEE 754 fixes the result of `record` to the bit: `+`, `-`, `*`, `/`, `sqrt`, `fma` and a conversion.
+    /// Whether IEEE 754 fixes the result of `record` to the bit: `+`, `-`, `*`, `/`, `sqrt`, `fma`, a conversion, and
+    /// the exact `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max` and `sign`.
+    /// A float `%` is not: it is `a - b * trunc(a / b)` (EVAL-83), which rounds the quotient, where fmod is exact.
     [[nodiscard]] bool is_ieee_operation(builtins::function_record const& record) const
     {
         auto const& name = record.name;
         if (name == "sqrt" || name == "fma" || name.starts_with("convert_") || is_valid(m.builtins->find_type(name)))
             return true;
+        for (auto const exact : {"abs", "floor", "ceil", "trunc", "round", "min", "max", "sign"})
+            if (name == exact)
+                return true;
         for (auto const op : {cc::string_view("add"), cc::string_view("subtract"), cc::string_view("multiply"),
                               cc::string_view("divide"), cc::string_view("negate")})
             if (name == op || (name.starts_with(op) && name.size() > op.size() && name[op.size()] == '_'))
