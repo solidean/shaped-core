@@ -6,8 +6,9 @@
 using namespace cc::primitive_defines;
 
 // EMIT-296: an `if` with no `else` whose one effect is a `discard` is DXIL's `dx.op.discard(i32 82, i1 %c)` with no
-// branch around it, on both of D3D12's routes, as DXC compiles HLSL's `clip`.
-// SGL's own DXIL folds it in `flatten_branches`; SGL's text for dx12 writes `clip(c ? -1.0 : 1.0);`, which DXC folds.
+// branch around it, on both of D3D12's routes, as DXC compiles HLSL's `clip`, where nothing costly may follow it.
+// Where a sample, a buffer's read, an atomic or a loop may, it stays a branch around `dx.op.discard(i32 82, i1 true)`.
+// SGL's own DXIL decides in `flatten_branches`; SGL's text for dx12 writes `clip(c ? -1.0 : 1.0);`, which DXC folds.
 // Which pixels it keeps is sg's differential corpus, discard.sgl, on every route.
 
 namespace
@@ -20,8 +21,13 @@ constexpr cc::string_view k_discards
       "binding pass:\n"
       "    cutoff: float\n"
       "    edge: float\n"
+      "    fade: float\n"
+      "    layers: int\n"
       "    lost: mut buffer[atomic[uint]]\n"
+      "    weights: buffer[float]\n"
       "    albedo: texture_2d[float4]\n"
+      "    normals: texture_2d[float4]\n"
+      "    dither: texture_2d[float4]\n"
       "    sampler linear:\n"
       "        filter = .linear\n"
       "\n"
@@ -40,6 +46,12 @@ constexpr cc::string_view k_discards
       "    if c.w < pass.cutoff or p.uv.x > edge => discard\n"
       "    return c\n"
       "\n"
+      "@pixel fun shaded_ps(p: varyings){pass} -> float4:\n"
+      "    let c = pass.albedo.sample(p.uv, pass.linear)\n"
+      "    if c.w < pass.cutoff => discard\n"
+      "    let lit = c.xyz * (0.25 + 0.75 * saturate(p.uv.y * pass.edge))\n"
+      "    return float4(lit.x, lit.y, lit.z, ddx(p.uv.x))\n"
+      "\n"
       "@pixel fun nested_ps(p: varyings){pass} -> float4:\n"
       "    let cutoff = pass.cutoff\n"
       "    let mut total = float4(0.0)\n"
@@ -50,10 +62,39 @@ constexpr cc::string_view k_discards
       "        total += c\n"
       "    return total\n"
       "\n"
+      "@pixel fun looped_ps(p: varyings){pass} -> float4:\n"
+      "    let c = pass.albedo.sample(p.uv, pass.linear)\n"
+      "    if c.w < pass.cutoff => discard\n"
+      "    let mut total = c\n"
+      "    for i in 0 ..< pass.layers:\n"
+      "        total = total * 0.5 + float4(p.uv.x)\n"
+      "    return total\n"
+      "\n"
       "@pixel fun derivative_ps(p: varyings){pass} -> float4:\n"
       "    let c = pass.albedo.sample(p.uv, pass.linear)\n"
       "    if c.w < pass.cutoff => discard\n"
       "    return float4(ddx(p.uv.x), ddy(p.uv.y), 0.0, 1.0) + pass.albedo.sample(p.uv * 2.0, pass.linear)\n"
+      "\n"
+      "@pixel fun weighted_ps(p: varyings){pass} -> float4:\n"
+      "    let c = pass.albedo.sample(p.uv, pass.linear)\n"
+      "    if c.w < pass.cutoff => discard\n"
+      "    return c * pass.weights[(p.position.x as int) & 7]\n"
+      "\n"
+      "@pixel fun materials_ps(p: varyings){pass} -> float4:\n"
+      "    let a = pass.albedo.sample(p.uv, pass.linear)\n"
+      "    if a.w < pass.cutoff => discard\n"
+      "    let n = pass.normals.sample(p.uv, pass.linear)\n"
+      "    return a * n.z\n"
+      "\n"
+      "@pixel fun gbuffer_ps(p: varyings){pass} -> float4:\n"
+      "    let a = pass.albedo.sample(p.uv, pass.linear)\n"
+      "    let n = pass.normals.sample(p.uv, pass.linear)\n"
+      "    if a.w < pass.cutoff => discard\n"
+      "    let fading = pass.dither.sample(p.position.xy / 4.0, pass.linear, bias = -7.0).x\n"
+      "    if fading < pass.fade => discard\n"
+      "    let stipple = pass.dither.sample(p.position.xy / 4.0 + float2(0.5, 0.25), pass.linear, bias = -7.0).x\n"
+      "    if stipple < pass.edge => discard\n"
+      "    return float4(a.x * n.z, a.y * n.z, a.z, 1.0)\n"
       "\n"
       "@pixel fun else_ps(p: varyings){pass} -> float4:\n"
       "    let c = pass.albedo.sample(p.uv, pass.linear)\n"
@@ -71,23 +112,35 @@ constexpr cc::string_view k_discards
       "        discard\n"
       "    return c\n";
 
-/// Each entry point of `k_discards`, and whether both routes write its discard with the condition, with no branch.
+/// Each entry point of `k_discards`, and how many of its discards both routes write with the condition and no branch,
+/// and how many behind a branch.
 struct discard_entry
 {
     cc::string_view name;
-    bool is_flat = true;
+    isize flat = 1;
+    isize branched = 0;
 };
 constexpr discard_entry k_entries[] = {
+    // the nature shadow pass's shape: nothing after the cut
     {"shadow_ps"},
+    // the result, arithmetic, a constant, an `or` and a derivative are not costly
     {"cutout_ps"},
-    // an `or`, and a discard in an `if` in a loop, which folds into the outer `if`'s condition too
     {"compound_ps"},
-    {"nested_ps"},
-    {"derivative_ps"},
+    {"shaded_ps"},
+    // a loop around the discard, or after it, is
+    {"nested_ps", 0, 1},
+    {"looped_ps", 0, 1},
+    // and so are a sample and a buffer's read
+    {"derivative_ps", 0, 1},
+    {"weighted_ps", 0, 1},
+    // an alpha cut, then the material's taps
+    {"materials_ps", 0, 1},
+    // the nature gbuffer stage's shape: its taps first, a dither tap after each of the first two cuts, then nothing
+    {"gbuffer_ps", 1, 2},
     // an `else` with work of its own keeps its branch
-    {"else_ps", false},
+    {"else_ps", 0, 1},
     // and so does an arm with an effect of its own beside the discard
-    {"counted_ps", false},
+    {"counted_ps", 0, 1},
 };
 
 [[nodiscard]] isize occurrences(cc::string_view text, cc::string_view part)
@@ -98,11 +151,16 @@ constexpr discard_entry k_entries[] = {
     return count;
 }
 
-/// Whether `disassembly` discards, every time of a condition: a discard of `true` is what a branch guards.
-[[nodiscard]] bool discards_flat(cc::string_view disassembly)
+/// The discards of a condition in `disassembly`.
+[[nodiscard]] isize flat_discards(cc::string_view disassembly)
 {
-    return occurrences(disassembly, "call void @dx.op.discard(i32 82, i1 %") > 0
-        && occurrences(disassembly, "call void @dx.op.discard(i32 82, i1 true)") == 0;
+    return occurrences(disassembly, "call void @dx.op.discard(i32 82, i1 %");
+}
+
+/// The discards of `true` in `disassembly`, which a branch guards.
+[[nodiscard]] isize branched_discards(cc::string_view disassembly)
+{
+    return occurrences(disassembly, "call void @dx.op.discard(i32 82, i1 true)");
 }
 
 /// The number of conditional branches of `disassembly`.
@@ -112,8 +170,8 @@ constexpr discard_entry k_entries[] = {
 }
 } // namespace
 
-TEST("slib - a discard an if alone guards is DXIL's discard of the condition with no branch, on both dx12 routes "
-     "(EMIT-296)")
+TEST("slib - a discard an if alone guards is DXIL's discard of the condition with no branch where nothing costly "
+     "follows it, on both dx12 routes (EMIT-296)")
 {
     auto compiler = ssc::dxc::compiler::create();
     if (compiler.has_error())
@@ -130,20 +188,22 @@ TEST("slib - a discard an if alone guards is DXIL's discard of the condition wit
         CHECK(!refused.has_value()).dump("entry", entry.name).dump("validator", refused.value_or(cc::string()));
         auto const ours = compiler.value().disassemble(native.value().dxil);
         REQUIRE(ours.has_value());
-        CHECK(discards_flat(ours.value()) == entry.is_flat).dump("entry", entry.name).dump("ours", ours.value());
-        // the loop's own test is the one branch a flat discard leaves
-        if (entry.is_flat)
-            CHECK(branches(ours.value()) == (entry.name == "nested_ps" ? 1 : 0))
-                .dump("entry", entry.name)
-                .dump("ours", ours.value());
+        CHECK(flat_discards(ours.value()) == entry.flat).dump("entry", entry.name).dump("ours", ours.value());
+        CHECK(branched_discards(ours.value()) == entry.branched).dump("entry", entry.name).dump("ours", ours.value());
+        // a flat discard leaves no branch of its own
+        if (entry.branched == 0)
+            CHECK(branches(ours.value()) == 0).dump("entry", entry.name).dump("ours", ours.value());
 
-        // SGL's text for dx12 says `clip`, which DXC compiles to the same flat discard
+        // SGL's text for dx12 says `clip` where its DXIL is flat, which DXC compiles to the same flat discard
         auto const text = sgl::compile_to_text({.source = k_discards,
                                                 .entry_point = entry.name,
                                                 .target = sgl::emit::target::hlsl_dx12,
                                                 .native = sgl::emit::native_route::text});
         REQUIRE(text.has_value()).dump("entry", entry.name).dump("error", text.has_error() ? text.error() : "");
-        CHECK(text.value().text.contains("clip(") == entry.is_flat).dump("entry", entry.name).dump("text", text.value().text);
+        CHECK(occurrences(text.value().text, "clip(") == entry.flat).dump("entry", entry.name).dump("text", text.value().text);
+        CHECK(occurrences(text.value().text, "discard;") == entry.branched)
+            .dump("entry", entry.name)
+            .dump("text", text.value().text);
 #ifdef CC_OS_WINDOWS // DXC compiles DXIL only on Windows, where its reflection is
         auto const built = compiler.value().compile({.source = text.value().text,
                                                      .entry_point = text.value().entry_point,
@@ -154,7 +214,11 @@ TEST("slib - a discard an if alone guards is DXIL's discard of the condition wit
             .dump("dxc", built.has_error() ? built.error().to_string() : cc::string());
         auto const theirs = compiler.value().disassemble(built.value().bytecode);
         REQUIRE(theirs.has_value());
-        CHECK(discards_flat(theirs.value()) == entry.is_flat)
+        CHECK(flat_discards(theirs.value()) == entry.flat)
+            .dump("entry", entry.name)
+            .dump("text", text.value().text)
+            .dump("theirs", theirs.value());
+        CHECK(branched_discards(theirs.value()) == entry.branched)
             .dump("entry", entry.name)
             .dump("text", text.value().text)
             .dump("theirs", theirs.value());
@@ -171,7 +235,7 @@ TEST("slib - a discard an if alone guards is DXIL's discard of the condition wit
     }
 }
 
-TEST("slib - SGL's own SPIR-V keeps a discard behind its branch, as a demote (EMIT-296)")
+TEST("slib - SGL's own SPIR-V keeps every discard behind its branch, as a demote, whatever follows it (EMIT-296)")
 {
     for (auto const& entry : k_entries)
     {
@@ -190,14 +254,14 @@ TEST("slib - SGL's own SPIR-V keeps a discard behind its branch, as a demote (EM
             demotes += opcode == 5380 ? 1 : 0;     // OpDemoteToHelperInvocation
             conditionals += opcode == 250 ? 1 : 0; // OpBranchConditional
         }
-        CHECK(demotes == 1).dump("entry", entry.name);
-        CHECK(conditionals >= 1).dump("entry", entry.name);
+        CHECK(demotes == entry.flat + entry.branched).dump("entry", entry.name);
+        CHECK(conditionals >= entry.flat + entry.branched).dump("entry", entry.name);
     }
 }
 
-TEST("slib - a discard in each copy @unroll(n) makes is flat on both dx12 routes (EMIT-296, CHK-578)")
+TEST("slib - a discard in each copy @unroll(n) makes keeps its branch, since a loop holds it (EMIT-296, CHK-578)")
 {
-    // n + 1 copies of the body, each a discard an if alone guards
+    // n + 1 copies of the body, each a discard an if alone guards, each in a loop
     constexpr cc::string_view k_unrolled
         = "struct varyings:\n"
           "    @position position: hpos4\n"
@@ -231,18 +295,16 @@ TEST("slib - a discard in each copy @unroll(n) makes is flat on both dx12 routes
     CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
     auto const ours = compiler.value().disassemble(native.value().dxil);
     REQUIRE(ours.has_value());
-    CHECK(discards_flat(ours.value())).dump("ours", ours.value());
-    CHECK(occurrences(ours.value(), "call void @dx.op.discard(i32 82, i1 %") == 3).dump("ours", ours.value());
-    // the two loops' own tests are the branches left, none around a discard: the copies' trips, tested ahead of the
-    // first trip and on each back edge, then the values left
-    CHECK(branches(ours.value()) == 3).dump("ours", ours.value());
+    CHECK(flat_discards(ours.value()) == 0).dump("ours", ours.value());
+    CHECK(branched_discards(ours.value()) == 3).dump("ours", ours.value());
 
     auto const text = sgl::compile_to_text({.source = k_unrolled,
                                             .entry_point = "layered_ps",
                                             .target = sgl::emit::target::hlsl_dx12,
                                             .native = sgl::emit::native_route::text});
     REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : "");
-    CHECK(occurrences(text.value().text, "clip(") == 3).dump("text", text.value().text);
+    CHECK(occurrences(text.value().text, "clip(") == 0).dump("text", text.value().text);
+    CHECK(occurrences(text.value().text, "discard;") == 3).dump("text", text.value().text);
 #ifdef CC_OS_WINDOWS
     auto const built = compiler.value().compile({.source = text.value().text,
                                                  .entry_point = text.value().entry_point,
@@ -251,6 +313,6 @@ TEST("slib - a discard in each copy @unroll(n) makes is flat on both dx12 routes
     REQUIRE(built.has_value()).dump("dxc", built.has_error() ? built.error().to_string() : cc::string());
     auto const theirs = compiler.value().disassemble(built.value().bytecode);
     REQUIRE(theirs.has_value());
-    CHECK(discards_flat(theirs.value())).dump("text", text.value().text).dump("theirs", theirs.value());
+    CHECK(flat_discards(theirs.value()) == 0).dump("text", text.value().text).dump("theirs", theirs.value());
 #endif
 }

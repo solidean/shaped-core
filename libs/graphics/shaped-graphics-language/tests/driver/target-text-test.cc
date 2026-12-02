@@ -810,3 +810,81 @@ TEST("sgl target text - HLSL for dx12 writes an if whose one statement is a disc
             CHECK((other.contains("discard;") || other.contains("discard_fragment();"))).dump("text", other);
         }
 }
+
+TEST("sgl target text - HLSL for dx12 keeps an if that only discards a branch where costly work may follow it "
+     "(EMIT-296)")
+{
+    constexpr auto source = "struct varyings:\n"
+                            "    @position position: hpos4\n"
+                            "    uv: float2\n"
+                            "\n"
+                            "binding pass:\n"
+                            "    cutoff: float\n"
+                            "    layers: int\n"
+                            "    weights: buffer[float]\n"
+                            "    albedo: texture_2d[float4]\n"
+                            "    sampler linear:\n"
+                            "        filter = .linear\n"
+                            "\n"
+                            "fun brighten(x: float) -> float:\n"
+                            "    const if target_language == .hlsl:\n"
+                            "        \"hlsl\n"
+                            "            $result = $x * 2.0;\n"
+                            "        \"\n"
+                            "    else:\n"
+                            "        return x * 2.0\n"
+                            "\n"
+                            "@pixel fun sampled_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    return pass.albedo.sample(p.uv, pass.linear)\n"
+                            "\n"
+                            "@pixel fun weighted_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    return float4(pass.weights[1])\n"
+                            "\n"
+                            "@pixel fun looped_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    let mut total = 0.0\n"
+                            "    for i in 0 ..< pass.layers:\n"
+                            "        total += p.uv.y\n"
+                            "    return float4(total)\n"
+                            "\n"
+                            "@pixel fun in_loop_ps(p: varyings){pass} -> float4:\n"
+                            "    for i in 0 ..< pass.layers:\n"
+                            "        if p.uv.x < (i as float) * pass.cutoff => discard\n"
+                            "    return float4(1.0)\n"
+                            "\n"
+                            "@pixel fun texted_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    return float4(brighten(p.uv.y))\n"
+                            "\n"
+                            "@pixel fun plain_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    return float4(p.uv.y * pass.cutoff, ddx(p.uv.x), 0.0, 1.0)\n"
+                            "\n"
+                            "@pixel fun returned_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.y > 0.5:\n"
+                            "        if p.uv.x < pass.cutoff => discard\n"
+                            "        return float4(0.0)\n"
+                            "    return pass.albedo.sample(p.uv, pass.linear, level = 0.0)\n";
+    struct expected
+    {
+        cc::string_view entry;
+        bool is_flat = false;
+    };
+    // a sample, a buffer's element, a loop after it or around it, and a body in the target's own text are costly; a
+    // constant, a derivative, arithmetic and the result are not, nor what only a path past a `return` reaches
+    constexpr expected k_entries[] = {
+        {"sampled_ps"}, {"weighted_ps"},    {"looped_ps"},         {"in_loop_ps"},
+        {"texted_ps"},  {"plain_ps", true}, {"returned_ps", true},
+    };
+    for (auto const& e : k_entries)
+    {
+        auto const emitted
+            = sgl::compile_to_text({.source = source, .entry_point = e.entry, .target = target::hlsl_dx12});
+        REQUIRE(emitted.has_value()).dump("entry", e.entry).dump("error", emitted.has_error() ? emitted.error() : "");
+        auto const& text = emitted.value().text;
+        CHECK(text.contains("clip(") == e.is_flat).dump("entry", e.entry).dump("text", text);
+        CHECK(text.contains("discard;") == !e.is_flat).dump("entry", e.entry).dump("text", text);
+    }
+}

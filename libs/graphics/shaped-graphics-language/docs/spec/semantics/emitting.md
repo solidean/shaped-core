@@ -496,11 +496,17 @@ binding affine:
   On dx12 a pixel stage writing `.greater_equal` or `.less_equal` takes its `@position` as `noperspective centroid`, which DXIL requires of one.
 * **EMIT-117** A `discard` is `discard;` in HLSL and WGSL, and `discard_fragment();` in MSL.
   HLSL's goes on as a helper rather than ending the function, so an entry point with a value whose path may end in one ends in `return (T)0;`, which only such a path reaches, past all its work.
-* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip` ([why](why/emitting.md#emit-296)).
+* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip`.
+  It does so where nothing costly may follow it ([why](why/emitting.md#emit-296)).
+  Costly is what may run after the discard, on any path to the entry point's end: a texture's sample, load, gather or level query, a read of a buffer's element or of `bytes`.
+  So are an atomic, a ray query, a body in the target's own text, and a loop, the one around the discard included.
+  A read of a binding's plain member, arithmetic, and the stores of the result are not.
+  Each such `if` is judged on its own, on the program its route writes: SGL's DXIL after the passes that move operations, and the text as written.
   SGL's DXIL writes `dx.op.discard(i32 82, i1 %c)` in place of the branch, where the arm holds nothing else but what a branch's flattening already runs on either path.
   A discard so written in an arm of another such `if` takes the `and` of both conditions, and one on a branch's false way the `not` of its condition.
   HLSL for dx12 writes an `if` whose one statement is a `discard` as `clip(c ? -1.0 : 1.0);`, which DXC writes as that same operation.
-  An arm with another effect, or an `if` whose `else` has work, keeps its branch, and so do SPIR-V, HLSL for vulkan, WGSL and MSL.
+  An `if` with costly work after it, an arm with another effect, or an `if` whose `else` has work keeps its branch.
+  So do SPIR-V, HLSL for vulkan, WGSL and MSL, which have one form of a discard: SPIR-V's demote takes no condition.
   The meaning is EMIT-117's either way: DXIL's discard of a condition is its discard of `true` behind a branch on it, and the invocation goes on as a helper after both.
 * **EMIT-289** `@early_depth_test` (CHK-564) is `[earlydepthstencil]` in HLSL and `[[early_fragment_tests]]` on MSL's fragment function, and WGSL writes nothing (CHK-567).
   A native route states it as DXC compiles the attribute: the `ForceEarlyDepthStencil` shader flag on DXIL, and `OpExecutionMode EarlyFragmentTests` on SPIR-V.

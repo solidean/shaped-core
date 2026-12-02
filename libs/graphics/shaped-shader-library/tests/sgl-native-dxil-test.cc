@@ -408,8 +408,8 @@ TEST("slib - a pixel stage's surface is DXIL's own operations, and a binding arr
     CHECK(!compiler.value().validate(e.value().dxil).has_value());
     auto const text = compiler.value().disassemble(e.value().dxil);
     REQUIRE(text.has_value());
-    // the discard its `if` alone guards takes the condition (EMIT-296)
-    CHECK(text.value().contains("@dx.op.discard(i32 82, i1 %")).dump("text", text.value());
+    // the discard its `if` alone guards keeps its branch, since a texture's load follows it (EMIT-296)
+    CHECK(text.value().contains("@dx.op.discard(i32 82, i1 true)")).dump("text", text.value());
     CHECK(text.value().contains("@dx.op.unary.f32(i32 83,"));
     // the second argument after the binding is the index, and the last says it differs between invocations
     CHECK(text.value().contains(", i1 true)  ; CreateHandleFromBinding"));

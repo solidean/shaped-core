@@ -88,6 +88,22 @@ SPIR-V's demote is an instruction with no condition, and DXC's SPIR-V keeps a br
 An arm with another effect keeps its branch, and so does one with more work than the flattening runs on every path for values alone.
 That trade is already decided, and a discard is no reason to widen it.
 
+The flat form is not faster everywhere.
+Quest3D's nature gbuffer pixel stage, on the same RTX 5080 under D3D12, cuts with three discards.
+Its five material taps come before them, and the two dither taps of the screendoor clips after the first.
+Branched, it took 4.47 ms, and flat 5.26 ms, 18% more; the shadow pass, flat, was 10 to 15% faster than branched.
+The shadow pass does almost nothing after its discard, and the gbuffer stage samples after its first.
+The likely mechanism is that a branch around `discard(true)` lets the driver stop a lost pixel, where a flat discard keeps it running through what follows.
+That is unconfirmed: NVIDIA's compiled code was not read, and DXIL has no other discard to tell the two apart.
+So the rule writes a discard flat where nothing costly may follow it, and keeps its branch where something may.
+Costly is what has latency or loops: a texture's or a buffer's read, an atomic, a ray query, a loop.
+A target's own text is costly too, since nothing sees into it.
+The stores of the result are not, nor arithmetic, nor a read of a binding's plain member, which a GPU holds as constant data.
+It names no GPU, since only an operation's kind decides, and a measurement on other hardware moves the line rather than the shape.
+A discard inside a loop meets the loop again, which is work of its own.
+The judgement stands where the program is final, in DXIL's flattening, after which no pass moves an operation across a discard (LEGAL-54).
+An author who knows better has no way to say so yet: that is [feat-sgl-explicit-discard-form](../../../issues/feat-sgl-explicit-discard-form.md).
+
 ## EMIT-295
 
 NVIDIA's D3D12 driver loses a value a raygen's candidate loop carries out when the raygen traces after the loop and the query's constant flags hold `skip_procedural`.

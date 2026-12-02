@@ -283,9 +283,108 @@ private:
         return true;
     }
 
+    /// EMIT-296: work a pixel a discard lost would spend for nothing, which a branch around the discard may spare it.
+    [[nodiscard]] bool is_costly(instruction const& i) const
+    {
+        switch (i.code)
+        {
+        case op::sample_lod:
+        case op::sample_implicit:
+        case op::sample_bias:
+        case op::sample_grad:
+        case op::sample_compare:
+        case op::sample_compare_zero:
+        case op::image_fetch:
+        case op::image_gather:
+        case op::image_gather_compare:
+        case op::image_query_lod:
+        case op::image_read:
+        case op::atomic_load:
+        case op::atomic_store:
+        case op::atomic_exchange:
+        case op::atomic_compare_exchange:
+        case op::atomic_iadd:
+        case op::atomic_isub:
+        case op::atomic_smin:
+        case op::atomic_umin:
+        case op::atomic_smax:
+        case op::atomic_umax:
+        case op::atomic_and:
+        case op::atomic_or:
+        case op::atomic_xor:
+        case op::atomic_fadd:
+        case op::ray_query_begin:
+        case op::ray_query_trace:
+        case op::ray_query_proceed:
+        case op::ray_query_commit_triangle:
+        case op::ray_query_commit_procedural:
+        case op::ray_query_abort:
+        case op::ray_query_read:
+        case op::trace_ray:
+        case op::execute_callable:
+        case op::hit_object_trace:
+        case op::trace_reorder_execute:
+        case op::hit_object_invoke:
+            return true;
+        case op::load:
+        {
+            // a buffer's element or an image's texel, where a binding's plain member is constant data
+            auto const space = _p.at(_p.type_of(value_ref(current(_p.operands[i.first])))).space;
+            return space == storage::storage_buffer || space == storage::image;
+        }
+        default:
+            return false;
+        }
+    }
+
+    /// EMIT-296: whether what may run after the discard at `at`, in `b`, before the entry point ends holds an operation
+    /// `is_costly` names, or a loop, the one around the discard included.
+    [[nodiscard]] bool costly_follows(isize b, u32 at)
+    {
+        for (auto i = _next[at]; i != k_nothing; i = _next[i])
+            if (is_costly(_p.instructions[i]))
+                return true;
+        // the blocks `b` reaches, `b` itself among them
+        auto is_reached = cc::vector<bool>::create_filled(_block_count, false);
+        auto reached = cc::vector<u32>();
+        is_reached[b] = true;
+        reached.push_back(u32(b));
+        for (auto k = isize(0); k < reached.size(); ++k)
+            each_successor(isize(reached[k]),
+                           [&](u32 to)
+                           {
+                               if (!is_reached[to])
+                               {
+                                   is_reached[to] = true;
+                                   reached.push_back(to);
+                               }
+                           });
+        for (auto k = isize(1); k < reached.size(); ++k)
+            for (auto i = _head[reached[k]]; i != k_nothing; i = _next[i])
+                if (is_costly(_p.instructions[i]))
+                    return true;
+        // a loop among them: what peeling each block no other of them leads into leaves behind
+        auto ways_in = cc::vector<u32>::create_filled(_block_count, 0u);
+        for (auto const r : reached)
+            each_successor(isize(r), [&](u32 to) { ++ways_in[to]; });
+        auto peeled = cc::vector<u32>();
+        for (auto const r : reached)
+            if (ways_in[r] == 0)
+                peeled.push_back(r);
+        for (auto k = isize(0); k < peeled.size(); ++k)
+            each_successor(isize(peeled[k]),
+                           [&](u32 to)
+                           {
+                               if (--ways_in[to] == 0)
+                                   peeled.push_back(to);
+                           });
+        return peeled.size() < reached.size();
+    }
+
     /// EMIT-296: the one `discard` of `b`'s body, where a target writes a discard with its condition, the body holds
-    /// nothing else with an effect and the rest is as small as `body_is_small` asks; nothing otherwise.
-    [[nodiscard]] u32 lone_discard(isize b) const
+    /// nothing else with an effect, the rest is as small as `body_is_small` asks, and nothing costly may follow it
+    /// (`costly_follows`); nothing otherwise.
+    [[nodiscard]] u32 lone_discard(isize b)
     {
         if (!_conditional_discards)
             return k_nothing;
@@ -307,6 +406,8 @@ private:
             if (cost > k_most_speculated)
                 return k_nothing;
         }
+        if (found != k_nothing && costly_follows(b, found))
+            return k_nothing;
         return found;
     }
 
