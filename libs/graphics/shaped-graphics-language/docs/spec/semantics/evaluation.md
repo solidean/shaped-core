@@ -33,9 +33,15 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   So `.precise`'s bits are no reference: they may differ between a loop kept and the same loop unrolled (CHK-414), and between versions of SGL as folding improves.
   An operation IEEE 754 fixes the result of folds alike at every level: `+`, `-`, `*`, `/`, a negation, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
   The zero `min` and `max` give of two zeros of different sign, and `sign` of `-0.0`, SGL does not state, and targets differ there: such a call runs on the target.
-  One it leaves to an implementation has no IEEE value, and runs on the target at `.ieee`.
-  That is `sin`, `cos`, `tan`, `exp`, `exp2`, `log`, `log2`, `pow` of its exponential form and the other transcendentals.
-  At `.precise` and freer it may fold, correctly rounded; SGL folds none such today but SGL's own routes at `.fast`, which fold it as precisely as a target states (EMIT-301).
+  One IEEE 754 has no operation for has no IEEE value: a target computes it only as precisely as it states, at every level.
+  That is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `exp2`, `log`, `log2`, `inverse_sqrt` and `pow` of its exponential form.
+  A fold of one of a `float` or a `half` may give any value within that precision, rounded to its type right after the call, at every level, `.ieee` included.
+  What uses its value folds as above, so at `.ieee` `exp2(24.0) + 1.0 + 1.0` is 2^24 as a float, each sum rounded.
+  SGL folds them through its soft maths: f64 within 2^-44 of the exact value, relative, rounded once, so within 0.5 + 2^-20 of the float's or the half's last place.
+  That is inside what each target states, D3D's 2^-21 relative and Vulkan's 3 ULP or more of `exp` and `log`, and 2^-11 absolute or more of `sin` and `cos`.
+  The soft maths is f64 arithmetic alone, so every host folds the same bits; no route promises a transcendental's last bit equal to another's, at any level.
+  The soft maths does not keep a zero's sign, so a call whose result's sign follows a `-0.0` runs on the target.
+  That is `sin`, `tan`, `asin`, `atan`, `sinh` and `tanh` of `-0.0`, `atan2` of a `y` of `-0.0` and `pow` of a base of `-0.0`; `cos(-0.0)` is 1 and folds.
   A fold computes in IEEE 754's default environment, whatever rounding or flushing of denormals the host's thread set.
   A fold makes and reads no NaN and no infinity: a named one stays the constant it is (CHK-563), and arithmetic that gives one from constants is CHK-312's error.
   The check pass's literals (CHK-394) and F1 (LEGAL-58) fold the one tree every route is written from, so a constant they fold is one value on every route, the interpreter's included.

@@ -2,12 +2,15 @@
 
 #include <shaped-graphics-language/fwd.hh>
 
-// The transcendental functions the interpreter evaluates builtins with, written out rather than taken from a libm.
+// The transcendental functions the interpreter evaluates builtins with, and F1 folds them with, written out rather
+// than taken from a libm.
 //
 // A host's libm differs from another's in the last bit, and two runs of one tree must meet the same bits on every
-// machine, since a test's verdict and the editor's marks are compared across them.
-// So each is plain f64 arithmetic: a range reduction and a series, correct to a few ULP of f32, which is what a
-// result is rounded to and what no GPU promises to match anyway.
+// machine, since a test's verdict, the editor's marks and a folded constant are compared across them.
+// So each is plain f64 arithmetic, compiled without contraction: a range reduction and a series.
+// Of a float's or a half's argument, sin, cos, tan, exp, log, atan and what register_math builds of them measured within
+// 2^-44 of the exact value, relative, against 200-bit references over every half and floats of every binade.
+// So one rounding to a float or a half lands within 0.5 + 2^-20 of its last place, correctly rounded wherever measured.
 
 namespace sgl::builtins::impl
 {
@@ -27,6 +30,14 @@ namespace sgl::builtins::impl
 [[nodiscard]] f64 soft_atan(f64 x);
 /// The angle of (x, y) in -pi..pi, and 0 at the origin.
 [[nodiscard]] f64 soft_atan2(f64 y, f64 x);
+/// `exp(x * ln 2)`, `log(x) / ln 2` and `1 / sqrt(x)`: what the interpreter's `exp2`, `log2` and `inverse_sqrt` are,
+/// and SGL's own routes fold them with, so a run and a fold meet the same bits.
+[[nodiscard]] f64 soft_exp2(f64 x);
+[[nodiscard]] f64 soft_log2(f64 x);
+[[nodiscard]] f64 soft_inverse_sqrt(f64 x);
+/// `pow` as every target computes it: EMIT-294's or EMIT-300's written form where `y` is one, each step rounded to a
+/// float, or to a half where `is_half`; `exp(y * log(x))` elsewhere, and 0 at an `x` of 0.
+[[nodiscard]] f64 soft_pow(f64 x, f64 y, bool is_half);
 
 /// Integral parts; NaN, an infinity and anything past 2^52 are returned as they are.
 [[nodiscard]] f64 soft_floor(f64 x);

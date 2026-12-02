@@ -16,8 +16,8 @@ using sgl::emit::native_route;
 using sgl::emit::target;
 
 // EVAL-153: a fold of float constants gives what a target may give at the operation's float guarantee, an operation
-// IEEE 754 fixes folded alike at every level as one IEEE operation of its own type, and one it leaves to an
-// implementation run on the target at `.ieee`; CHK-394 and F1 (LEGAL-58) fold before the routes part.
+// IEEE 754 fixes folded alike at every level as one IEEE operation of its own type, and one it has no operation for
+// rounded once to its type from SGL's soft maths; CHK-394 and F1 (LEGAL-58) fold before the routes part.
 
 namespace
 {
@@ -201,23 +201,23 @@ TEST("sgl folding - a product that lands below the normal floats keeps its denor
     }
 }
 
-TEST("sgl folding - sqrt of a literal folds at every level, and cos of one runs on the target at .ieee and .precise")
+TEST("sgl folding - sqrt and cos of literals fold at every level, cos rounded once to a float from SGL's soft maths")
 {
-    // IEEE 754 fixes a square root, correctly rounded, and leaves a cosine to an implementation; the cosine's argument,
-    // a product, folds as any product does
+    // IEEE 754 fixes a square root, correctly rounded, and has no operation for a cosine, which a target computes only
+    // as precisely as it states, so a value rounded once to its float is one any level allows (EVAL-153)
     for (auto const entry : {"ieee_roots", "precise_roots"})
     {
         for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
         {
             auto const text = compiled(entry, t).text;
-            CHECK(text.contains("cos(0.009250244)")).dump("entry", entry).dump("text", text);
-            CHECK(text.contains("2.236068")).dump("entry", entry).dump("text", text);
+            CHECK(text.contains("] = 3.2360253;")).dump("entry", entry).dump("text", text);
+            CHECK(!text.contains("cos")).dump("entry", entry).dump("text", text);
             CHECK(!text.contains("sqrt")).dump("entry", entry).dump("text", text);
         }
         auto const spirv = compiled(entry, target::hlsl_vulkan, native_route::require).spirv;
-        CHECK(extended_calls(spirv, 14) == 1).dump("entry", entry); // Cos
+        CHECK(extended_calls(spirv, 14) == 0).dump("entry", entry); // Cos
         CHECK(extended_calls(spirv, 31) == 0).dump("entry", entry); // Sqrt
-        CHECK(holds_constant(spirv, 0x400f1bbdu)).dump("entry", entry);
+        CHECK(holds_constant(spirv, 0x404f1b0au)).dump("entry", entry);
     }
 }
 
@@ -426,6 +426,208 @@ TEST("sgl folding - min, max and sign of literals fold, but where the sign of a 
     CHECK(text.contains("max(0.0, -0.0)")).dump("text", text);
     CHECK(count_of(text, "sign(") == 1).dump("text", text);
     CHECK(text.contains("] = 0.0;")).dump("text", text);
+}
+
+namespace
+{
+constexpr cc::string_view k_transcendentals
+    = "require float_specials, float_denormals, shader_f16\n"
+      "\n"
+      "binding work:\n"
+      "    values: mut buffer[float]\n"
+      "binding narrow:\n"
+      "    halves: mut buffer[half2]\n"
+      "\n"
+      "fun calls(id: int3){work, narrow}:\n"
+      "    work.values[16 * id.x] = sin(0.5)\n"
+      "    work.values[16 * id.x + 1] = cos(0.5)\n"
+      "    work.values[16 * id.x + 2] = tan(0.5)\n"
+      "    work.values[16 * id.x + 3] = exp(0.5)\n"
+      "    work.values[16 * id.x + 4] = exp2(0.3)\n"
+      "    work.values[16 * id.x + 5] = log(0.5)\n"
+      "    work.values[16 * id.x + 6] = log2(0.5)\n"
+      "    work.values[16 * id.x + 7] = sin(1.0e10)\n"
+      "    work.values[16 * id.x + 8] = cos(1.0e10)\n"
+      "    work.values[16 * id.x + 9] = exp2(24.0) + 1.0 + 1.0\n"
+      "    narrow.halves[id.x] = half2(sin(0.2093505859375 as half), cos(0.0584716796875 as half))\n"
+      "\n"
+      "@float(.ieee) @compute(64) fun ieee_calls(@thread_id id: int3){work, narrow}:\n"
+      "    calls(id)\n"
+      "\n"
+      "@float(.precise) @compute(64) fun precise_calls(@thread_id id: int3){work, narrow}:\n"
+      "    calls(id)\n"
+      "\n"
+      "@compute(64) fun fast_calls(@thread_id id: int3){work, narrow}:\n"
+      "    calls(id)\n";
+
+/// A call of `k_transcendentals` and the float SGL folds it to, correctly rounded, as its text and as its bits.
+struct folded_call
+{
+    cc::string_view call;
+    cc::string_view text;
+    u32 bits = 0;
+};
+constexpr folded_call k_folded_calls[] = {
+    {.call = "sin(0.5)", .text = "] = 0.47942555;", .bits = 0x3ef57744u},
+    {.call = "cos(0.5)", .text = "] = 0.87758255;", .bits = 0x3f60a940u},
+    {.call = "tan(0.5)", .text = "] = 0.5463025;", .bits = 0x3f0bda7bu},
+    {.call = "exp(0.5)", .text = "] = 1.6487212;", .bits = 0x3fd3094cu},
+    {.call = "exp2(0.3)", .text = "] = 1.2311444;", .bits = 0x3f9d9624u},
+    {.call = "log(0.5)", .text = "] = -0.6931472;", .bits = 0xbf317218u},
+    {.call = "log2(0.5)", .text = "] = -1.0;", .bits = 0xbf800000u},
+    // reduced exactly, by the bits of 2 / pi past the argument's units
+    {.call = "sin(1.0e10)", .text = "] = -0.48750603;", .bits = 0xbef99a64u},
+    {.call = "cos(1.0e10)", .text = "] = 0.87311965;", .bits = 0x3f5f84c5u},
+};
+
+sgl::emitted_source compiled_calls(cc::string_view source, cc::string_view entry, target t, native_route native)
+{
+    auto const e = sgl::compile_to_text(
+        {.source = source, .source_name = "calls.sgl", .entry_point = entry, .target = t, .native = native});
+    REQUIRE(e.has_value())
+        .dump("entry", entry)
+        .dump("target", sgl::emit::to_string(t))
+        .dump("error", e.has_error() ? e.error() : cc::string());
+    return e.value();
+}
+
+/// Whether SGL's SPIR-V holds an `OpConstant` whose one word is `bits`, a half's in its low 16.
+bool holds_half_constant(cc::span<u32 const> spirv, u32 bits)
+{
+    for (auto at = isize(5); at < spirv.size() && (spirv[at] >> 16) > 0; at += isize(spirv[at] >> 16))
+        if ((spirv[at] & 0xffffu) == 43 && (spirv[at] >> 16) == 4 && spirv[at + 3] == bits) // OpConstant
+            return true;
+    return false;
+}
+} // namespace
+
+TEST("sgl folding - a transcendental of a literal folds at every level on every route, rounded once to its float")
+{
+    // EVAL-153: IEEE 754 has no operation for sin, cos, tan, exp, exp2, log or log2, so a target computes them only as
+    // precisely as it states; F1 (LEGAL-58) folds them on the one tree every route is written from, through SGL's soft
+    // maths in f64, within a float's last place, rounded once
+    namespace soft = sgl::builtins::impl;
+    // soft_math is f64 arithmetic alone, so these bits are every host's
+    CHECK(cc::bit_cast<u32>(sgl::f32(soft::soft_sin(0.5))) == 0x3ef57744u);
+    CHECK(cc::bit_cast<u32>(sgl::f32(soft::soft_sin(1.0e10))) == 0xbef99a64u);
+    CHECK(cc::bit_cast<u32>(sgl::f32(soft::soft_cos(1.0e10))) == 0x3f5f84c5u);
+    CHECK(cc::bit_cast<u32>(sgl::f32(soft::soft_sin(-1.0e10))) == 0x3ef99a64u);
+    CHECK(cc::bit_cast<u32>(sgl::f32(soft::soft_cos(-1.0e10))) == 0x3f5f84c5u);
+
+    cc::string_view const names[] = {"sin(", "cos(", "tan(", "exp(", "exp2(", "log(", "log2("};
+    auto const check_text = [&](cc::string_view entry, target t)
+    {
+        auto const text = compiled_calls(k_transcendentals, entry, t, native_route::text).text;
+        for (auto const& c : k_folded_calls)
+            CHECK(text.contains(c.text)).dump("entry", entry).dump("call", c.call).dump("text", text);
+        for (auto const name : names)
+            CHECK(!text.contains(name)).dump("entry", entry).dump("name", name).dump("text", text);
+        // after the call each sum is one IEEE operation of floats, rounded to even
+        CHECK(text.contains("] = 16777216.0;")).dump("entry", entry).dump("text", text);
+        CHECK(!text.contains("16777218")).dump("entry", entry).dump("text", text);
+    };
+    for (auto const entry : {"ieee_calls", "precise_calls", "fast_calls"})
+        for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+            check_text(entry, t);
+    for (auto const t : {target::msl, target::wgsl})
+        check_text("fast_calls", t);
+
+    for (auto const entry : {"ieee_calls", "precise_calls", "fast_calls"})
+    {
+        auto const spirv = compiled_calls(k_transcendentals, entry, target::hlsl_vulkan, native_route::require).spirv;
+        for (auto const& c : k_folded_calls)
+            CHECK(holds_constant(spirv, c.bits)).dump("entry", entry).dump("call", c.call);
+        CHECK(holds_constant(spirv, 0x4b800000u)).dump("entry", entry);
+        // GLSL.std.450's Sin, Cos, Tan, Exp, Log, Exp2 and Log2
+        for (auto const instruction : {13u, 14u, 15u, 27u, 28u, 29u, 30u})
+            CHECK(extended_calls(spirv, instruction) == 0).dump("entry", entry).dump("instruction", instruction);
+        // a half's result rounds once from the f64, where a float on the way would land on a half's midpoint
+        CHECK(holds_half_constant(spirv, 0x32a7u)).dump("entry", entry);
+        CHECK(holds_half_constant(spirv, 0x3bfdu)).dump("entry", entry);
+        CHECK(!holds_half_constant(spirv, 0x32a6u)).dump("entry", entry);
+        CHECK(!holds_half_constant(spirv, 0x3bfcu)).dump("entry", entry);
+        CHECK(!compiled_calls(k_transcendentals, entry, target::hlsl_dx12, native_route::require).dxil.empty());
+    }
+    auto const text = compiled_calls(k_transcendentals, "ieee_calls", target::hlsl_dx12, native_route::text).text;
+    CHECK(text.contains("float16_t(0.2078857421875)")).dump("text", text);
+    CHECK(text.contains("float16_t(0.99853515625)")).dump("text", text);
+}
+
+TEST("sgl folding - a transcendental of a NaN, an infinity or -0.0, or one giving an infinity, runs on the target")
+{
+    // a fold makes and reads no NaN and no infinity (EVAL-153), and SGL's soft maths keeps no sign of a zero, which
+    // sin(-0.0) gives a target as -0.0
+    constexpr cc::string_view source = "require float_specials, float_denormals\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "@float(.ieee) @compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[8 * id.x] = sin(float.infinity)\n"
+                                       "    work.values[8 * id.x + 1] = exp(float.nan)\n"
+                                       "    work.values[8 * id.x + 2] = sin(-0.0)\n"
+                                       "    work.values[8 * id.x + 3] = atan(-0.0)\n"
+                                       "    work.values[8 * id.x + 4] = sin(0.0) + atan(0.0)\n";
+    auto const text = compiled_calls(source, "main", target::hlsl_dx12, native_route::text).text;
+    CHECK(count_of(text, "sin(") == 2).dump("text", text);
+    CHECK(text.contains("exp(")).dump("text", text);
+    CHECK(text.contains("sin(-0.0)")).dump("text", text);
+    CHECK(text.contains("atan(-0.0)")).dump("text", text);
+    // +0.0 has a sign every evaluation keeps
+    CHECK(text.contains("] = 0.0;")).dump("text", text);
+    CHECK(!text.contains("sin(0.0)")).dump("text", text);
+}
+
+TEST("sgl folding - SGL's own route folds a vector's builtin at .fast to the interpreter's bits, rounded once")
+{
+    // EMIT-301 folds what lowering leaves of constants through the functions the evaluators are: fma's exact value lies
+    // 2^-60 above the midpoint 1 + 2^-11 + 2^-24, which an f64 sum on the way would land on and round down to even
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    values: mut buffer[float2]\n"
+                                       "\n"
+                                       "fun fused() -> float2 => fma(float2(1.000244140625), float2(1.000244140625), "
+                                       "float2(8.673617379884035e-19))\n"
+                                       "\n"
+                                       "@compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[id.x] = fused()\n";
+    auto const spirv = compiled_calls(source, "main", target::hlsl_vulkan, native_route::require).spirv;
+    CHECK(holds_constant(spirv, 0x3f80'1001u));
+    CHECK(!holds_constant(spirv, 0x3f80'1000u));
+    CHECK(extended_calls(spirv, 50) == 0); // Fma
+}
+
+TEST("sgl folding - of -0.0 only a call whose result's sign follows the zero runs on the target, the rest fold")
+{
+    // an odd function's sign follows its argument's, atan2's its y's and pow's its base's; cos, acos, cosh, exp and
+    // exp2 of -0.0 are 1 or pi / 2 whatever the zero's sign, as is atan2 of an x of -0.0
+    constexpr cc::string_view source = "require float_specials, float_denormals\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "@float(.ieee) @compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[16 * id.x] = cos(-0.0)\n"
+                                       "    work.values[16 * id.x + 1] = acos(-0.0)\n"
+                                       "    work.values[16 * id.x + 2] = cosh(-0.0)\n"
+                                       "    work.values[16 * id.x + 3] = exp(-0.0)\n"
+                                       "    work.values[16 * id.x + 4] = exp2(-0.0)\n"
+                                       "    work.values[16 * id.x + 5] = atan2(1.0, -0.0)\n"
+                                       "    work.values[16 * id.x + 6] = tan(-0.0)\n"
+                                       "    work.values[16 * id.x + 7] = asin(-0.0)\n"
+                                       "    work.values[16 * id.x + 8] = sinh(-0.0)\n"
+                                       "    work.values[16 * id.x + 9] = tanh(-0.0)\n"
+                                       "    work.values[16 * id.x + 10] = atan2(-0.0, 1.0)\n"
+                                       "    work.values[16 * id.x + 11] = pow(-0.0, 0.3)\n";
+    for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+    {
+        auto const text = compiled_calls(source, "main", t, native_route::text).text;
+        for (auto const folded : {"cos(", "acos(", "cosh(", "exp(", "exp2(", "atan2(1.0"})
+            CHECK(!text.contains(folded)).dump("call", folded).dump("text", text);
+        CHECK(count_of(text, "] = 1.0;") == 4).dump("text", text);
+        CHECK(count_of(text, "] = 1.5707964;") == 2).dump("text", text);
+        for (auto const kept : {"tan(-0.0)", "asin(-0.0)", "sinh(-0.0)", "tanh(-0.0)", "atan2(-0.0, 1.0)", "pow(-0.0"})
+            CHECK(text.contains(kept)).dump("call", kept).dump("text", text);
+    }
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
