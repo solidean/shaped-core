@@ -65,9 +65,9 @@ bool leaves_zero_sign_to_target(cc::string_view name, bool is_stated_precision, 
         return zero_sign_of(arguments[0]) * zero_sign_of(arguments[1]) < 0;
     return is_named(name, "sign") && arguments.size() == 1 && zero_sign_of(arguments[0]) < 0;
 }
+} // namespace
 
-/// Whether `s` is a float, a half or a double that is a NaN or an infinity, which no fold makes or reads.
-bool is_non_finite(check::scalar const& s)
+bool impl::is_non_finite(check::scalar const& s)
 {
     using check::value_kind;
     switch (s.kind)
@@ -83,6 +83,16 @@ bool is_non_finite(check::scalar const& s)
     }
 }
 
+bool impl::folds_float_call_of(cc::string_view name, bool is_stated_precision, cc::span<check::scalar const> arguments)
+{
+    for (auto const& a : arguments)
+        if (is_non_finite(a))
+            return false;
+    return !arguments.empty() && !leaves_zero_sign_to_target(name, is_stated_precision, arguments);
+}
+
+namespace
+{
 /// Rules F1 and F2, before L1 and L2: what substitution made constant is the literal it is, and a branch on one is
 /// the side it takes.
 struct constant_folder
@@ -185,8 +195,7 @@ struct constant_folder
             // as the interpreter does: an evaluator computes at 32 bits, and a 16-bit result rounds once (EVAL-96)
             arguments.push_back(value.value().widened());
         }
-        if (arguments.empty()
-            || (is_float_result && leaves_zero_sign_to_target(record->name, is_stated_precision, arguments)))
+        if (arguments.empty() || (is_float_result && !folds_float_call_of(record->name, is_stated_precision, arguments)))
             return cc::nullopt;
         // a call with no value for these arguments stays, so a run still meets it (EVAL-84)
         if (record->undefined_when != nullptr && !record->undefined_when(arguments).empty())

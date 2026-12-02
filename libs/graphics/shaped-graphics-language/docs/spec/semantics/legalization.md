@@ -116,6 +116,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   At `.ieee` a builtin makes a float constant where F1 folds it there: one IEEE 754 fixes to the bit, and one it has no operation for (EVAL-153).
   So `pow(x, exp(0.0) * 0.5)` is EMIT-300's `sqrt(x) + 0` there, and `pow(x, 5.5 % 2.0)` keeps its `pow`, since a float `%` rounds its quotient (EVAL-83).
   At every level an exponent that passes through a NaN or an infinity is no constant, as F1 folds none: `1.0 / exp(float.infinity)` is not 0 here.
+  Nor is one through a call whose zero's sign F1 leaves to the target, by F1's own rule: `sign(atan2(-0.0, -1.0))` is -1 in IEEE 754, 1 in SGL's soft maths.
   The interpreter may still compute such a `pow`, whose exponent is no constant, in EMIT-294's or EMIT-300's written form, as EMIT-294 leaves any `y` that is no constant.
   A base that is a literal, an immutable local or a member of one is read at each use; any other is bound to a `let` first, so it is evaluated once.
   It runs after G1, so a guard's test of the base stands ahead of the chain, and an operand no safe value replaces is a `let`, so the guard keeps a constant exponent constant.

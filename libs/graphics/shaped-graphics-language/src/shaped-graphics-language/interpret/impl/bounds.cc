@@ -387,7 +387,8 @@ void impl::bound_call(builtins::function_record const& record,
                                                       : cc::bit_cast<f64>(0x7ff8'0000'0000'0000ull);
                 auto const reciprocal = shape.is_quotient ? through_reciprocal(record, in, j, results.size())
                                                           : cc::bit_cast<f32>(0x7fc0'0000u);
-                add_result(into[j], out[j].as_float(), product, reciprocal, results[j].kind, shape, licenses);
+                // a half result some evaluators round once from the f64 themselves (EVAL-146, EVAL-153): its value
+                add_result(into[j], value_of(out[j]), product, reciprocal, results[j].kind, shape, licenses);
             }
             else if (out[j].narrowed_to(results[j].kind) != results[j])
                 is_undecided[j] = true;

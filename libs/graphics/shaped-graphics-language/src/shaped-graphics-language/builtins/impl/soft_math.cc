@@ -12,10 +12,12 @@ constexpr f64 k_pi = 3.141592653589793238462643383279502884;
 constexpr f64 k_half_pi = k_pi / 2;
 constexpr f64 k_ln2 = 0.693147180559945309417232121458176568;
 constexpr f64 k_sqrt2 = 1.41421356237309504880168872420969808;
-// pi / 2 split in three, so that `x - n * pi / 2` loses nothing for the n a float argument can have
+// pi / 2 split in three parts of 33 bits, so `n * part` is exact for every `n` under 2^20, and a fourth of 53 bits:
+// the four sum to pi / 2 within 2^-160, so `x - n * pi / 2` loses nothing for the n a reduction by parts has
 constexpr f64 k_half_pi_1 = 1.57079632673412561417e+00;
-constexpr f64 k_half_pi_2 = 6.07710050650619224932e-11;
-constexpr f64 k_half_pi_3 = 2.02226624879595063154e-21;
+constexpr f64 k_half_pi_2 = 6.07710050630396597660e-11;
+constexpr f64 k_half_pi_3 = 2.02226624871116645580e-21;
+constexpr f64 k_half_pi_4 = 8.47842766036889956997e-32;
 /// 2^52: from here on every f64 is an integer.
 constexpr f64 k_integral = 4503599627370496.0;
 
@@ -143,7 +145,7 @@ reduced reduced_exactly(f64 x)
             carry = t >> 32;
         }
     }
-    // the product is `|x| * 2 / pi` times 2^point, where 158 < point <= 190
+    // the product is `|x| * 2 / pi` times 2^point, where 158 < point <= 225, 225 at e of -33
     auto const point = 32 * (first + words) - e;
     auto const bit = [&](int i) { return u32(product[i / 32] >> (i % 32)) & 1u; };
     auto quarter = int(bit(point) | (bit(point + 1) << 1));
@@ -186,7 +188,7 @@ f64 sin_by_quadrant(f64 x, int quarter_turns)
     if (absolute(x) < k_reduced_by_parts)
     {
         auto const n = impl::soft_round(x / k_half_pi);
-        reduction.r = ((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3;
+        reduction.r = (((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3) - n * k_half_pi_4;
         reduction.quarter = int(n - 4.0 * impl::soft_floor(n / 4.0));
     }
     else

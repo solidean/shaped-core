@@ -91,7 +91,8 @@ struct power_finder
     /// The leaves of `id` where it is constant, reading through immutable lets and pure builtins; false elsewhere.
     /// At `.ieee` a float builtin is constant where F1 folds it there: IEEE 754 fixes it, or it has no IEEE operation,
     /// `exp` or `sin`, and is rounded once; a float `%` is neither.
-    /// A NaN or an infinity on the way makes nothing constant, as F1 folds none.
+    /// A NaN or an infinity on the way, or a zero whose sign F1 leaves to the target, makes nothing constant, as F1
+    /// folds none, by its own rule (`folds_float_call_of`).
     [[nodiscard]] bool leaves_of(flat_expr_id id, int depth, cc::vector<scalar>& into) const
     {
         if (!is_known(e, id) || depth > k_max_depth)
@@ -126,14 +127,18 @@ struct power_finder
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return false;
-        if (e.float_guarantee == float_level::ieee && gives_float(*record)
-            && !builtins::is_ieee_fixed(*m.builtins, *record) && !builtins::has_stated_precision(*m.builtins, *record))
+        auto const is_float = gives_float(*record);
+        auto const is_stated_precision = builtins::has_stated_precision(*m.builtins, *record);
+        if (e.float_guarantee == float_level::ieee && is_float && !builtins::is_ieee_fixed(*m.builtins, *record)
+            && !is_stated_precision)
             return false;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e.at(call->arguments))
             if (!leaves_of(a, depth + 1, arguments))
                 return false;
         if (arguments.empty() || (record->undefined_when != nullptr && !record->undefined_when(arguments).empty()))
+            return false;
+        if (is_float && !folds_float_call_of(record->name, is_stated_precision, arguments))
             return false;
         auto result = cc::vector<scalar>();
         record->evaluate(arguments, result);
@@ -145,7 +150,7 @@ struct power_finder
             for (auto& leaf : result)
             {
                 leaf = leaf.narrowed_to(m.builtins->at(record->result).leaf_kind).widened();
-                if (leaf.kind == value_kind::scalar_float && (leaf.bits & 0x7f800000u) == 0x7f800000u)
+                if (is_non_finite(leaf))
                     return false;
             }
         into.push_back_range(result);

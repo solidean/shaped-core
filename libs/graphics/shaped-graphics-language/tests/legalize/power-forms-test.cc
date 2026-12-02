@@ -501,6 +501,28 @@ TEST("sgl legalize - at .ieee an exponent is constant where F1 folds it, a trans
     CHECK(exponential.core == exponential.structured).dump("core", exponential.dump);
 }
 
+TEST("sgl legalize - an exponent through a named NaN or infinity, or a zero sign F1 leaves, keeps its pow (LEGAL-74)")
+{
+    // F1 folds no call of a NaN or an infinity, nor one whose result hangs on a zero's sign it leaves to the target:
+    // atan2(-0.0, -1.0) is -pi in IEEE 754 and pi in SGL's soft maths, so sign() of it is -1 or 1 by who computes it
+    cc::string_view const calls[] = {
+        "pow(p.b, 1.0 / float.infinity)",
+        "pow(p.b, min(float.infinity, 2.0))",
+        "pow(p.b, sign(atan2(-0.0, -1.0)))",
+        "pow(p.b, sign(atan2(min(-0.0, 0.0), -1.0)))",
+    };
+    for (auto const level : k_levels)
+        for (auto const call : calls)
+        {
+            if (call.contains("infinity") && level == float_level::fast)
+                continue;
+            auto const r = run_both(call, level);
+            auto const where = cc::format("{} at level {}", call, u8(level));
+            CHECK(r.dump.contains("(call pow")).dump("case", where).dump("core", r.dump);
+            REQUIRE(r.core.status == run_status::ok).dump("case", where);
+        }
+}
+
 TEST("sgl legalize - pow(x, -0.0) is EMIT-294's 1, with no division (LEGAL-74)")
 {
     for (auto const level : k_levels)

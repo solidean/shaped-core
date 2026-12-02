@@ -494,6 +494,7 @@ if(SC_BUILD_TESTS)
         tests/ast/statement-test.cc
 
         tests/builtins/registry-test.cc
+        tests/builtins/transcendental-accuracy-test.cc
 
         tests/check/check-test-support.hh
         tests/check/autodiff-fuzz-test.cc
