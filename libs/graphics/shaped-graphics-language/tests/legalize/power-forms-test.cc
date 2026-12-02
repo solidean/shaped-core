@@ -299,7 +299,7 @@ TEST("sgl legalize - EMIT-300's forms compute what the interpreter gives pow, at
         }
 }
 
-TEST("sgl legalize - pow(-0, 0.5) is +0 at .ieee alone, and an odd chain times the root keeps -0 (EMIT-300)")
+TEST("sgl legalize - pow(-0, n + 0.5) is +0 at .ieee for odd and even n, and sqrt(-0) below it (EMIT-300)")
 {
     // `-(p.a - p.a)` is -0
     for (auto const level : k_levels)
@@ -315,14 +315,15 @@ TEST("sgl legalize - pow(-0, 0.5) is +0 at .ieee alone, and an odd chain times t
         else
             CHECK(bits == 0x80000000u).dump("level", u8(level)).dump("core", root.dump); // sqrt(-0), as a target gives it
     }
-    // the chain of 1 is -0 and the root +0, so their product is -0 where IEEE's pow is +0
-    auto const odd = run_both("pow(-(p.a - p.a), 1.5)", float_level::ieee);
-    REQUIRE(odd.core.status == run_status::ok);
-    CHECK(cc::bit_cast<u32>(odd.core.result.leaves[0].as_float()) == 0x80000000u).dump("core", odd.dump);
-    CHECK(odd.core == odd.structured).dump("core", odd.dump);
-    auto const even = run_both("pow(-(p.a - p.a), 2.5)", float_level::ieee);
-    REQUIRE(even.core.status == run_status::ok);
-    CHECK(cc::bit_cast<u32>(even.core.result.leaves[0].as_float()) == 0u).dump("core", even.dump);
+    // the chain of an odd n is -0 and of an even one +0, the root -0: the 0 added after the product makes both +0
+    for (auto const call : {"pow(-(p.a - p.a), 1.5)", "pow(-(p.a - p.a), 2.5)", "pow(-(p.a - p.a), 255.5)",
+                            "pow(-(p.a - p.a), 256.5)", "float(pow(-half(p.a - p.a), half(1.5)))"})
+    {
+        auto const r = run_both(call, float_level::ieee);
+        REQUIRE(r.core.status == run_status::ok);
+        CHECK(cc::bit_cast<u32>(r.core.result.leaves[0].as_float()) == 0u).dump("call", call).dump("core", r.dump);
+        CHECK(r.core == r.structured).dump("call", call).dump("core", r.dump);
+    }
 }
 
 TEST("sgl legalize - an exponent EMIT-300 does not write, or a vector of two forms, keeps its pow (LEGAL-74)")

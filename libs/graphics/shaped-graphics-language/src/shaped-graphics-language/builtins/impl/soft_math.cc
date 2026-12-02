@@ -169,11 +169,11 @@ f32 impl::written_power(f32 x, written_exponent w, bool is_half)
     auto r = multiplied_power(x, w.n, is_half);
     if (w.has_half)
     {
-        // `+ 0` makes the root of -0 +0, as IEEE's pow is, and changes no other value; a negative power has none at 0
-        auto root = rounded(f32(soft_sqrt(f64(x))));
-        if (!w.is_negative)
-            root = rounded(root + 0.0f);
+        auto const root = rounded(f32(soft_sqrt(f64(x))));
         r = w.n == 0 ? root : rounded(r * root);
+        // `+ 0` makes the power of ±0 +0, as IEEE's pow is, and changes no other value; a negative power has none at 0
+        if (!w.is_negative)
+            r = rounded(r + 0.0f);
     }
     return w.is_negative ? rounded(1.0f / r) : r;
 }

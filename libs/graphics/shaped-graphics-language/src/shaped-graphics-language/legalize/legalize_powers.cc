@@ -304,13 +304,13 @@ void lower_power(flat_builder& out, power const& p)
         value = p.w.is_negative ? reciprocal(chain()) : chain();
     else if (!p.w.is_negative)
     {
-        // `n + 0.5`: the chain times the square root; at `.ieee` the root plus 0, which makes the root of -0 +0, as
-        // IEEE's pow is, and changes no other value
+        // `n + 0.5`: the chain times the square root; at `.ieee` that plus 0, which makes the power of ±0 +0 for every
+        // `n`, as IEEE's pow is, and changes no other value
         auto const powered = n == 0 ? flat_expr_id::none : chain();
-        auto root = of_base("sqrt");
-        if (level == float_level::ieee)
-            root = binary(add, root, constant_of(out, x.type, 0.0));
+        auto const root = of_base("sqrt");
         value = n == 0 ? root : product(powered, root);
+        if (level == float_level::ieee)
+            value = binary(add, value, constant_of(out, x.type, 0.0));
     }
     else if (is_ordered)
     {

@@ -53,8 +53,8 @@ struct written_exponent
     [[nodiscard]] bool is_written() const { return n >= 0; }
 };
 [[nodiscard]] written_exponent written_exponent_of(f64 y);
-/// `x` to the power `w`, as EMIT-300 writes it at `.ieee`: the chain of `n`, times `sqrt(x) + 0` where `w` has a half
-/// (or that sum alone at `n` of 0); where `w` is negative, 1 divided by the chain times `sqrt(x)`, with no `+ 0`.
+/// `x` to the power `w`, as EMIT-300 writes it at `.ieee`: the chain of `n`, times `sqrt(x)` where `w` has a half (or
+/// the root alone at `n` of 0), plus 0; where `w` is negative, 1 divided by the chain times `sqrt(x)`, with no `+ 0`.
 /// `sqrt` is the interpreter's, and each operation is rounded to f32, or to a half where `is_half`, as the tree a
 /// target computes is.
 [[nodiscard]] f32 written_power(f32 x, written_exponent w, bool is_half = false);

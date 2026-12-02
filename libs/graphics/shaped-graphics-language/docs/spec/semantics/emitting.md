@@ -461,8 +461,8 @@ binding affine:
 * **EMIT-300** `pow(x, y)` of a constant `y` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-294's chain of `n` with a square root and a division ([why](why/emitting.md#emit-300)).
   `n` is an exact integer, 1 to 256 in `-n` and 0 to 256 in the other two, and a vector `y` qualifies as in EMIT-294.
   `-n` is `1 / chain(n)` at every level: the chain first, then one division.
-  `0.5` is `sqrt(x)`, and at `.ieee` `sqrt(x) + 0`, so `pow(-0, 0.5)` is `+0`; the other levels may give `-0`.
-  `n + 0.5` above it is `chain(n) * s`, `s` that form of `0.5`.
+  `0.5` is `sqrt(x)`, and `n + 0.5` above it is `chain(n) * sqrt(x)`.
+  At `.ieee` each is that plus 0, `sqrt(x) + 0` and `chain(n) * sqrt(x) + 0`, so `pow(±0, n + 0.5)` is `+0` for every `n`; the other levels may give `-0`.
   `-0.5` is `rsqrt(x)` at `.fast` and `.specials`, and `1 / sqrt(x)` at `.precise` and `.ieee`.
   `-(n + 0.5)` above it is `(1 / chain(n)) * rsqrt(x)` at `.fast` and `.specials`, and `1 / (chain(n) * sqrt(x))` at `.precise` and `.ieee`.
   A division is marked as its level marks any: a native route lets `.fast` and `.specials` take an approximate reciprocal, and divides fully at `.precise` and `.ieee` (EMIT-281).
