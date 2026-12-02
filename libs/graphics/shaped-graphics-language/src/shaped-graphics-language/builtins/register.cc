@@ -223,13 +223,38 @@ enum class arithmetic : u8
 /// The exact value of `a op b` of two signed 64-bit integers, none where it is outside them.
 cc::optional<i64> exact_long(arithmetic op, i64 a, i64 b)
 {
-    auto result = i64();
-    auto const overflows = op == arithmetic::sum        ? __builtin_add_overflow(a, b, &result)
-                         : op == arithmetic::difference ? __builtin_sub_overflow(a, b, &result)
-                                                        : __builtin_mul_overflow(a, b, &result);
-    if (overflows)
-        return {};
-    return result;
+    auto const ua = u64(a);
+    auto const ub = u64(b);
+    switch (op)
+    {
+    case arithmetic::sum:
+    {
+        auto const r = i64(ua + ub);
+        if (((a ^ r) & (b ^ r)) < 0)
+            return {};
+        return r;
+    }
+    case arithmetic::difference:
+    {
+        auto const r = i64(ua - ub);
+        if (((a ^ b) & (a ^ r)) < 0)
+            return {};
+        return r;
+    }
+    case arithmetic::product:
+    {
+        if (a == 0 || b == 0)
+            return i64(0);
+        auto constexpr min = i64(u64(1) << 63);
+        if ((a == -1 && b == min) || (b == -1 && a == min))
+            return {};
+        auto const r = i64(ua * ub);
+        if (r / b != a)
+            return {};
+        return r;
+    }
+    }
+    return {};
 }
 
 /// True where some signed component of `a op b`, taken exactly, is outside its type: `[low, high]` for an int

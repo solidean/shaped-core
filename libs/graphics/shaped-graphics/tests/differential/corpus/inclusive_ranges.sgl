@@ -34,10 +34,12 @@ use diff_words
     diff_words.io.output[4 * i + 2] = picked
 
     // the inner range starts at the outer value
+    // a plain sum has a closed form, which DXC writes in an i33 that WARP crashes on:
+    // docs/bugs-external/dxc-loop-sum-closed-form-emits-i33
     let mut pairs = 0
     for a in first ..= last:
         for b in a ..= last:
-            pairs += b - a + 1
+            pairs = (pairs * 3 + b - a + 1) & 0xffff
     diff_words.io.output[4 * i + 3] = pairs as uint
 
 // Walks of `first ..= last` (EVAL-102), their bounds no constants: reversed, stepped, both, and under @max_iterations,
