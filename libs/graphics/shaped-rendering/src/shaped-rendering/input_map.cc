@@ -185,6 +185,30 @@ void sr::input_map::mark_edges(cc::function_ref<bool(input_binding const&)> matc
             }
 }
 
+sr::key_modifiers sr::input_map::held_modifiers() const
+{
+    auto held = key_modifiers::none;
+    for (auto const code : {scancode::left_shift, scancode::right_shift, scancode::left_ctrl, scancode::right_ctrl,
+                            scancode::left_alt, scancode::right_alt, scancode::left_super, scancode::right_super})
+        if (_held_keys[isize(code)])
+            held |= modifier_of(code);
+    return held;
+}
+
+bool sr::input_map::modifiers_count(key_binding const& k) const
+{
+    auto const held = held_modifiers();
+    if (!has_all(held, k.modifiers))
+        return false;
+    for (auto const& a : _actions)
+        for (auto const& b : a.bindings)
+            if (auto const* other = b.source.try_as<key_binding>(); other != nullptr && other->key == k.key
+                && other->modifiers != k.modifiers && has_all(other->modifiers, k.modifiers)
+                && has_all(held, other->modifiers))
+                return false;
+    return true;
+}
+
 float sr::input_map::amount_of(input_binding const& binding, cc::span<gamepad_state const> pads) const
 {
     auto pad_max = [&](auto const& reading)
@@ -195,7 +219,8 @@ float sr::input_map::amount_of(input_binding const& binding, cc::span<gamepad_st
         return best;
     };
     return binding.source.visit(
-        [&](key_binding const& k) { return _held_keys[isize(k.key)] ? 1.f : 0.f; }, [&](mouse_button_binding const& m)
+        [&](key_binding const& k)
+        { return _held_keys[isize(k.key)] && modifiers_count(k) ? 1.f : 0.f; }, [&](mouse_button_binding const& m)
         { return (_held_mouse_buttons & mouse_button_bit(m.button)) != 0 ? 1.f : 0.f; }, [](mouse_wheel_binding const&)
         { return 0.f; }, [](mouse_motion_binding const&) { return 0.f; }, [&](gamepad_button_binding const& g)
         { return pad_max([&](gamepad_state const& pad) { return pad.is_held(g.button) ? 1.f : 0.f; }); },
@@ -256,8 +281,10 @@ void sr::input_map::update(cc::span<input_event const> events, cc::span<gamepad_
                 mark_edges(
                     [&](input_binding const& b)
                     {
+                        // a binding with modifiers goes down and up only while they count, else its release is the
+                        // modifiers'
                         auto const* key = b.source.try_as<key_binding>();
-                        return key != nullptr && key->key == k.scancode;
+                        return key != nullptr && key->key == k.scancode && modifiers_count(*key);
                     },
                     k.is_down);
                 if (k.is_down)
