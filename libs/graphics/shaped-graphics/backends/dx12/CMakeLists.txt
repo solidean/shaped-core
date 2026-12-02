@@ -19,6 +19,7 @@ add_library(shaped-graphics-dx12
     src/shaped-graphics/backends/dx12/dx12_completion_group.cc
     src/shaped-graphics/backends/dx12/dx12_buffer.cc
     src/shaped-graphics/backends/dx12/dx12_texture.cc
+    src/shaped-graphics/backends/dx12/dx12_placed_pool.cc
     src/shaped-graphics/backends/dx12/dx12_swapchain.cc
     src/shaped-graphics/backends/dx12/dx12_format.cc
     src/shaped-graphics/backends/dx12/dx12_memory_heap.cc

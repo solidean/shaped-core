@@ -1,5 +1,6 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/record/stat.hh>
 #include <shaped-graphics/binding/binding_group_layout.hh>
 #include <shaped-graphics/binding/impl/portability.hh>
 #include <shaped-graphics/command_list/command_list.hh>
@@ -121,7 +122,10 @@ cc::result<raw_buffer_handle> context_transient_scope::try_create_raw_buffer(isi
                                       { return heap.memory_requirements_for_buffer(size_in_bytes, usage); });
                 CC_RETURN_IF_ERROR(offset);
                 if (offset.value() < 0)
+                {
+                    CC_RECORD_ACCUM("sg.transient.committed", cc::rec::unit_count, 1);
                     return allocation_info{.scope = lifetime_scope::transient}; // over budget: committed fallback
+                }
                 allocation_info a = s.heap->acquire_allocation_for_buffer(size_in_bytes, usage, offset.value());
                 a.scope = lifetime_scope::transient;
                 return a;
@@ -165,7 +169,10 @@ cc::result<raw_texture_handle> context_transient_scope::try_create_raw_texture(t
             auto const offset = reserve(s, memory_heap_contents::textures, [&](memory_heap const& heap)
                                         { return heap.memory_requirements_for_texture(desc); });
             if (!offset.has_value() || offset.value() < 0)
+            {
+                CC_RECORD_ACCUM("sg.transient.committed", cc::rec::unit_count, 1);
                 return allocation_info{.scope = lifetime_scope::transient};
+            }
             allocation_info a = s.heap->acquire_allocation_for_texture(desc, offset.value());
             a.scope = lifetime_scope::transient;
             return a;

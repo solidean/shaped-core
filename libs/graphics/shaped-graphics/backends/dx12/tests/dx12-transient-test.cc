@@ -19,6 +19,67 @@ namespace
 namespace dx12 = sg::backend::dx12;
 } // namespace
 
+// A frame asks for its scratch in the same order each epoch, so each lands where the last epoch's did, with the same description.
+// Once an epoch's GPU work is done, its placed resources go to the pool, and the next epoch takes them instead of creating its own.
+// A taken one is in whatever state its last epoch left it, and must still round-trip, a texture's first barrier discarding from any layout.
+ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the same order each epoch are made once "
+                     "and taken "
+                     "again, and still round-trip",
+                     (dx12::dx12_context_handle const& handle))
+{
+    REQUIRE(handle != nullptr);
+    auto& c = *handle;
+
+    constexpr int W = 8, H = 8, N = W * H;
+    auto const texture_desc = sg::texture_description{.format = sg::pixel_format::r32_float,
+                                                      .dimension = sg::texture_dimension::d2,
+                                                      .width = W,
+                                                      .height = H,
+                                                      .usage = sg::texture_usage::copy_dst | sg::texture_usage::copy_src};
+    auto const taken_before = c._placed_pool->taken();
+    constexpr int epochs = 6;
+    for (int e = 0; e < epochs; ++e)
+    {
+        auto buf = c.transient.create_raw_buffer(256, sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst);
+        auto tex = c.transient.create_raw_texture(texture_desc);
+        REQUIRE(buf != nullptr);
+        REQUIRE(tex != nullptr);
+
+        byte bytes[256];
+        for (int i = 0; i < 256; ++i)
+            bytes[i] = byte((i + e) & 0xFF);
+        float texels[N];
+        for (int i = 0; i < N; ++i)
+            texels[i] = float(i + e) + 0.5f;
+
+        auto cmd = c.create_command_list();
+        REQUIRE(cmd != nullptr);
+        cmd->upload.bytes_to_buffer(buf, cc::span<byte const>(bytes, 256));
+        cmd->upload.bytes_to_texture(tex, cc::as_bytes(cc::span<float const>(texels, N)));
+        auto buffer_future = cmd->download.bytes_from_buffer(buf, 0, 256);
+        auto texture_future = cmd->download.bytes_from_texture(tex);
+        c.submit_command_list(cc::move(cmd));
+
+        auto const got_bytes = co_await buffer_future.bytes();
+        auto const got_texels = co_await texture_future.bytes();
+        REQUIRE(got_bytes.size() == 256);
+        REQUIRE(got_texels.size() == isize(sizeof(texels)));
+        auto same = true;
+        for (int i = 0; i < 256; ++i)
+            same = same && got_bytes[i] == bytes[i];
+        auto const* t = reinterpret_cast<float const*>(got_texels.data());
+        for (int i = 0; i < N; ++i)
+            same = same && t[i] == texels[i];
+        CHECK(same);
+
+        // the epoch retired, so what it placed is in the pool before the next one asks
+        c.advance_epoch();
+        co_await c.idle_completion();
+    }
+    // every epoch but the first takes both; another test's leftovers in the pool may add to it, never take from it
+    CHECK(c._placed_pool->taken() - taken_before >= 2 * (epochs - 1));
+}
+
 // Allocate one transient buffer per epoch for many epochs on a small budget.
 // Each 256-byte buffer occupies a 64 KiB placement (D3D12's default resource alignment), so a 512 KiB budget fits only a handful.
 // Yet the bump head resets every epoch, so successive epochs alias the same storage and every epoch's data still round-trips.
