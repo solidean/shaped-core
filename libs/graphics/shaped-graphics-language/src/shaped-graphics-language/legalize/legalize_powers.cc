@@ -79,7 +79,30 @@ struct power_finder
         for_each_body_of(e, s, [&](ast::range_of<flat_stmt_id> inner) { body(inner, depth + 1); });
     }
 
+    /// Whether `record` gives a float, a half or a double, or a vector of one.
+    [[nodiscard]] bool gives_float(builtins::function_record const& record) const
+    {
+        if (!is_valid(record.result))
+            return false;
+        auto const kind = m.builtins->at(record.result).leaf_kind;
+        return kind == value_kind::scalar_float || kind == value_kind::scalar_half || kind == value_kind::scalar_double;
+    }
+
+    /// Whether IEEE 754 fixes the result of `record` to the bit: `+`, `-`, `*`, `/`, `sqrt`, `fma` and a conversion.
+    [[nodiscard]] bool is_ieee_operation(builtins::function_record const& record) const
+    {
+        auto const& name = record.name;
+        if (name == "sqrt" || name == "fma" || name.starts_with("convert_") || is_valid(m.builtins->find_type(name)))
+            return true;
+        for (auto const op : {cc::string_view("add"), cc::string_view("subtract"), cc::string_view("multiply"),
+                              cc::string_view("divide"), cc::string_view("negate")})
+            if (name == op || (name.starts_with(op) && name.size() > op.size() && name[op.size()] == '_'))
+                return true;
+        return false;
+    }
+
     /// The leaves of `id` where it is constant, reading through immutable lets and pure builtins; false elsewhere.
+    /// At `.ieee` a builtin IEEE 754 does not fix to the bit, `exp` or `sin`, makes no float constant: SGL folds none.
     [[nodiscard]] bool leaves_of(flat_expr_id id, int depth, cc::vector<scalar>& into) const
     {
         if (!is_known(e, id) || depth > k_max_depth)
@@ -113,6 +136,8 @@ struct power_finder
         if (record == nullptr || record->evaluate == nullptr || record->uses_derivatives || record->is_subgroup_operation
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
+            return false;
+        if (e.float_guarantee == float_level::ieee && gives_float(*record) && !is_ieee_operation(*record))
             return false;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e.at(call->arguments))

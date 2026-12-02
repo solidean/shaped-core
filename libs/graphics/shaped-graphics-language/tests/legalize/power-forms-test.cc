@@ -448,6 +448,41 @@ TEST("sgl legalize - EMIT-300 writes an exponent whose value is exactly its form
         }
 }
 
+TEST("sgl legalize - at .ieee an exponent made constant only by a builtin IEEE 754 does not fix keeps its pow "
+     "(LEGAL-74)")
+{
+    struct one_case
+    {
+        cc::string_view call;
+        /// Whether IEEE 754 fixes every operation the exponent takes, so `.ieee` writes it out too.
+        bool is_ieee;
+    };
+    one_case const cases[] = {
+        {"pow(p.b, exp(0.0) * 0.5)", false},
+        {"pow(p.b, sin(0.0) + 1.5)", false},
+        {"pow(p.b, -log2(4.0))", false},
+        {"pow(p.b, pow(2.0, -1.0))", false},
+        {"float(pow(half(p.b), half(exp2(1.0)) + half(0.5)))", false},
+        {"pow(p.b, sqrt(0.25))", true},
+        {"pow(p.b, fma(2.0, 0.5, 0.5))", true},
+        {"pow(p.b, -(1.0 / 2.0) * 3.0)", true},
+        {"float(pow(half(p.b), half(0.25) + half(0.25)))", true},
+        {"pow(float2(p.b), float2(sqrt(2.25))).y", true},
+    };
+    for (auto const level : k_levels)
+        for (auto const& c : cases)
+        {
+            auto const r = run_both(c.call, level);
+            auto const where = cc::format("{} at level {}", c.call, u8(level));
+            auto const is_written = c.is_ieee || level != float_level::ieee;
+            CHECK(r.dump.contains("(call pow") == !is_written).dump("case", where).dump("core", r.dump);
+            REQUIRE(r.core.status == run_status::ok).dump("case", where);
+        }
+    // the square root of a constant is one IEEE 754 fixes: 0.5, whose power is `sqrt(x) + 0` at .ieee
+    auto const root = run_both("pow(p.b, sqrt(0.25))", float_level::ieee);
+    CHECK(root.dump.contains("(call add (call sqrt")).dump("core", root.dump);
+}
+
 TEST("sgl legalize - pow(x, -0.0) is EMIT-294's 1, with no division (LEGAL-74)")
 {
     for (auto const level : k_levels)
