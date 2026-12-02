@@ -6,10 +6,11 @@
 #include <shaped-graphics-language/interpret/scalar.hh>
 
 // EVAL-153: a builtin IEEE 754 has no operation for is computed in f64 by SGL's soft maths and rounded once to its type,
-// which F1 (LEGAL-58) folds and the interpreter runs alike. These are its hard cases, each against the value nearest
-// the exact one, computed beside this file at 120 digits (Python's decimal): arguments nearest a multiple of pi / 2,
-// reduced by parts below 2^19 and exactly above it, the series' switch points, the ends of each domain, overflow,
-// underflow and the subnormals, and the halves whose exact value lies nearest a midpoint of two halves.
+// which F1 (LEGAL-58) folds and the interpreter runs alike.
+// These are its hard cases, each against the value nearest the exact one, computed at 120 digits (Python's decimal):
+// arguments nearest a multiple of pi / 2, reduced by parts below 2^19 and exactly above it, the series' switch points,
+// the ends of each domain, overflow, underflow and the subnormals,
+// and the halves whose exact value lies nearest a midpoint of two halves.
 
 using namespace sgl_test;
 using sgl::check::scalar;
