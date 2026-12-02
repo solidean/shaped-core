@@ -51,13 +51,20 @@ int zero_sign_of(check::scalar const& s)
 
 /// Whether a target decides what `record` gives of `arguments` where IEEE 754 does not: SGL states no sign for the
 /// zero `min` and `max` give of two zeros of different sign, nor for the zero `sign` gives of -0.0, and targets differ.
-/// Nor does SGL's soft maths keep the sign of a zero, so a builtin of stated precision of -0.0 is the target's too.
+/// Nor does SGL's soft maths keep the sign of a zero, so a builtin of stated precision whose result's sign follows a
+/// -0.0 is the target's too: an odd function's of -0.0, `atan2`'s of a `y` of -0.0 and `pow`'s of a base of -0.0.
+/// `cos`, `acos`, `cosh`, `exp` and `exp2` of -0.0 are 1 or pi / 2 either way, and fold.
 bool leaves_zero_sign_to_target(cc::string_view name, bool is_stated_precision, cc::span<check::scalar const> arguments)
 {
     if (is_stated_precision)
     {
-        for (auto const& a : arguments)
-            if (zero_sign_of(a) < 0)
+        auto const is_odd = is_named(name, "sin") || is_named(name, "tan") || is_named(name, "asin")
+                         || is_named(name, "atan") || is_named(name, "sinh") || is_named(name, "tanh");
+        auto const is_binary = is_named(name, "atan2") || is_named(name, "pow");
+        // the lanes of the first argument, `x` or `y`, all of them for a unary
+        auto const first = is_odd ? arguments.size() : is_binary ? arguments.size() / 2 : isize(0);
+        for (auto i = isize(0); i < first; ++i)
+            if (zero_sign_of(arguments[i]) < 0)
                 return true;
         return false;
     }

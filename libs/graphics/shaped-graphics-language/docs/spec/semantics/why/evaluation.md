@@ -37,6 +37,7 @@ Vulkan states 3 + 2|x| ULP for `exp` and `exp2`, 3 ULP for `log` and `log2` outs
 Its `tan`, `asin`, `acos`, `sinh`, `cosh`, `tanh` and `pow` inherit their formulas' errors, and `atan` is 4096 ULP: a fold is inside every one, and its half's inside the half's looser column.
 A large argument is reduced exactly, by the bits of 2 / pi past its units, so `sin(1.0e10)` folds as closely as `sin(0.5)`; where an API states no precision at all a fold is no worse for that.
 SGL's soft maths does not keep the sign of a zero, which IEEE 754's `sin(-0.0)` and a GPU's give as `-0.0`, so such a call is left to the target rather than folded to `0.0`.
+Only a result whose sign follows the zero is: an odd function's, `atan2`'s of its `y` and `pow`'s of its base; `cos(-0.0)` is 1 whatever the zero's sign, and folds.
 
 ## EVAL-15
 

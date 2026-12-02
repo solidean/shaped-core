@@ -30,6 +30,14 @@ namespace sgl::builtins::impl
 [[nodiscard]] f64 soft_atan(f64 x);
 /// The angle of (x, y) in -pi..pi, and 0 at the origin.
 [[nodiscard]] f64 soft_atan2(f64 y, f64 x);
+/// `exp(x * ln 2)`, `log(x) / ln 2` and `1 / sqrt(x)`: what the interpreter's `exp2`, `log2` and `inverse_sqrt` are,
+/// and SGL's own routes fold them with, so a run and a fold meet the same bits.
+[[nodiscard]] f64 soft_exp2(f64 x);
+[[nodiscard]] f64 soft_log2(f64 x);
+[[nodiscard]] f64 soft_inverse_sqrt(f64 x);
+/// `pow` as every target computes it: EMIT-294's or EMIT-300's written form where `y` is one, each step rounded to a
+/// float, or to a half where `is_half`; `exp(y * log(x))` elsewhere, and 0 at an `x` of 0.
+[[nodiscard]] f64 soft_pow(f64 x, f64 y, bool is_half);
 
 /// Integral parts; NaN, an infinity and anything past 2^52 are returned as they are.
 [[nodiscard]] f64 soft_floor(f64 x);

@@ -172,7 +172,9 @@ reduced reduced_exactly(f64 x)
         auto window = u64(0);
         for (auto i = top; i > top - 64; --i)
             window = (window << 1) | (i >= 0 ? bit(i) : 0u);
-        magnitude = scaled(f64(window), top - 63 - point) * k_half_pi;
+        // two halves each exact in an f64, and one IEEE sum that rounds: C++ leaves a u64's rounding to the compiler
+        auto const rounded_window = f64(u32(window >> 32)) * 4294967296.0 + f64(u32(window));
+        magnitude = scaled(rounded_window, top - 63 - point) * k_half_pi;
     }
     // -x is -n turns less the same remainder
     auto const is_remainder_negative = is_negative(x) != is_past_half;
@@ -456,6 +458,30 @@ f64 impl::soft_atan2(f64 y, f64 x)
     if (x > 0.0)
         return base;
     return y < 0.0 ? base - k_pi : base + k_pi;
+}
+
+f64 impl::soft_exp2(f64 x)
+{
+    return soft_exp(x * k_ln2);
+}
+
+f64 impl::soft_log2(f64 x)
+{
+    return soft_log(x) / k_ln2;
+}
+
+f64 impl::soft_inverse_sqrt(f64 x)
+{
+    return 1.0 / soft_sqrt(x);
+}
+
+f64 impl::soft_pow(f64 x, f64 y, bool is_half)
+{
+    if (auto const w = written_exponent_of(y); w.is_written())
+        return f64(written_power(f32(x), w, is_half));
+    if (x == 0.0)
+        return 0.0;
+    return soft_exp(y * soft_log(x));
 }
 
 u32 impl::half_bits_of(f32 x)

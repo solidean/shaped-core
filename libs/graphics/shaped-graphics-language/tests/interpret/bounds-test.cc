@@ -130,6 +130,16 @@ TEST("sgl interpret bounds - a half a builtin rounds once from the f64 bounds th
         CHECK(r.value(0) == 0.4794921875f);
         CHECK(r.value(1) == 1.6484375f);
         CHECK(r.value(2) == -0.25f);
+        // at .fast a target may keep the half at a float's precision, which gives the float the same function rounds
+        // to: sin(0.5)'s and exp(0.5)'s, beyond the half's value; at .ieee the half is the one value
+        if (level == sgl::check::float_level::fast)
+        {
+            CHECK(r.holds(0, cc::bit_cast<f32>(0x3ef5'7744u))).dump("least", r.least(0)).dump("most", r.most(0));
+            CHECK(r.holds(1, cc::bit_cast<f32>(0x3fd3'094cu))).dump("least", r.least(1)).dump("most", r.most(1));
+        }
+        else
+            for (auto const i : {0, 1, 2})
+                CHECK(r.is_exact(i)).dump("i", i);
         // a half's bits read as a float's would be a denormal near 0, which no range of these may reach
         for (auto const i : {0, 1, 2})
             CHECK((r.is_exact(i)

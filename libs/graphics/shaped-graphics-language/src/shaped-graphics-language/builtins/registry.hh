@@ -302,6 +302,9 @@ struct sgl::builtins::function_record
     /// Zero or more whole `///` lines, without the line break of the last one.
     cc::string doc;
     evaluator evaluate = nullptr;
+    /// Of a half overload whose evaluator rounds once from the f64 itself: the same function rounded to a float, what a
+    /// target that keeps a half at a float's precision gives, which a bounding run reaches at `.fast` (EVAL-6).
+    evaluator at_float_precision = nullptr;
     /// Empty for a builtin defined for every argument; otherwise the interpreter asks it before evaluating.
     undefined_check undefined_when = nullptr;
     /// Why WGSL refuses a call whose every argument is constant although EVAL gives it a value, such as an int sum

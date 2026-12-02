@@ -578,6 +578,58 @@ TEST("sgl folding - a transcendental of a NaN, an infinity or -0.0, or one givin
     CHECK(!text.contains("sin(0.0)")).dump("text", text);
 }
 
+TEST("sgl folding - SGL's own route folds a vector's builtin at .fast to the interpreter's bits, rounded once")
+{
+    // EMIT-301 folds what lowering leaves of constants through the functions the evaluators are: fma's exact value lies
+    // 2^-60 above the midpoint 1 + 2^-11 + 2^-24, which an f64 sum on the way would land on and round down to even
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    values: mut buffer[float2]\n"
+                                       "\n"
+                                       "fun fused() -> float2 => fma(float2(1.000244140625), float2(1.000244140625), "
+                                       "float2(8.673617379884035e-19))\n"
+                                       "\n"
+                                       "@compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[id.x] = fused()\n";
+    auto const spirv = compiled_calls(source, "main", target::hlsl_vulkan, native_route::require).spirv;
+    CHECK(holds_constant(spirv, 0x3f80'1001u));
+    CHECK(!holds_constant(spirv, 0x3f80'1000u));
+    CHECK(extended_calls(spirv, 50) == 0); // Fma
+}
+
+TEST("sgl folding - of -0.0 only a call whose result's sign follows the zero runs on the target, the rest fold")
+{
+    // an odd function's sign follows its argument's, atan2's its y's and pow's its base's; cos, acos, cosh, exp and
+    // exp2 of -0.0 are 1 or pi / 2 whatever the zero's sign, as is atan2 of an x of -0.0
+    constexpr cc::string_view source = "require float_specials, float_denormals\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "@float(.ieee) @compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[16 * id.x] = cos(-0.0)\n"
+                                       "    work.values[16 * id.x + 1] = acos(-0.0)\n"
+                                       "    work.values[16 * id.x + 2] = cosh(-0.0)\n"
+                                       "    work.values[16 * id.x + 3] = exp(-0.0)\n"
+                                       "    work.values[16 * id.x + 4] = exp2(-0.0)\n"
+                                       "    work.values[16 * id.x + 5] = atan2(1.0, -0.0)\n"
+                                       "    work.values[16 * id.x + 6] = tan(-0.0)\n"
+                                       "    work.values[16 * id.x + 7] = asin(-0.0)\n"
+                                       "    work.values[16 * id.x + 8] = sinh(-0.0)\n"
+                                       "    work.values[16 * id.x + 9] = tanh(-0.0)\n"
+                                       "    work.values[16 * id.x + 10] = atan2(-0.0, 1.0)\n"
+                                       "    work.values[16 * id.x + 11] = pow(-0.0, 0.3)\n";
+    for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+    {
+        auto const text = compiled_calls(source, "main", t, native_route::text).text;
+        for (auto const folded : {"cos(", "acos(", "cosh(", "exp(", "exp2(", "atan2(1.0"})
+            CHECK(!text.contains(folded)).dump("call", folded).dump("text", text);
+        CHECK(count_of(text, "] = 1.0;") == 4).dump("text", text);
+        CHECK(count_of(text, "] = 1.5707964;") == 2).dump("text", text);
+        for (auto const kept : {"tan(-0.0)", "asin(-0.0)", "sinh(-0.0)", "tanh(-0.0)", "atan2(-0.0, 1.0)", "pow(-0.0"})
+            CHECK(text.contains(kept)).dump("call", kept).dump("text", text);
+    }
+}
+
 #if defined(_M_X64) || defined(__x86_64__)
 TEST("sgl folding - a host thread that flushes denormals folds them as .ieee keeps them, and gets its flags back")
 {

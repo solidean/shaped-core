@@ -92,18 +92,6 @@ f64 tanh_of(f64 x)
     auto const e = soft_exp(2.0 * x);
     return (e - 1.0) / (e + 1.0);
 }
-f64 exp2_of(f64 x)
-{
-    return soft_exp(x * 0.693147180559945309417232121458176568);
-}
-f64 log2_of(f64 x)
-{
-    return soft_log(x) / 0.693147180559945309417232121458176568;
-}
-f64 inverse_sqrt_of(f64 x)
-{
-    return 1.0 / soft_sqrt(x);
-}
 f64 ceil_of(f64 x)
 {
     return -soft_floor(-x);
@@ -120,11 +108,7 @@ f64 sign_of(f64 x)
 template <bool IsHalf>
 f64 pow_of(f64 x, f64 y)
 {
-    if (auto const w = written_exponent_of(y); w.is_written())
-        return f64(written_power(f32(x), w, IsHalf));
-    if (x == 0.0)
-        return 0.0;
-    return soft_exp(y * soft_log(x));
+    return soft_pow(x, y, IsHalf);
 }
 /// HLSL's `x >= edge`, so a NaN on either side gives 0.
 f64 step_of(f64 edge, f64 x)
@@ -779,12 +763,14 @@ void add(registry& r,
          spelling write,
          undefined_check undefined_when = nullptr,
          bool uses_derivatives = false,
-         cc::string_view doc = {})
+         cc::string_view doc = {},
+         evaluator at_float_precision = nullptr)
 {
     r.add(function_record{
         .signature = cc::string(signature),
         .doc = doc,
         .evaluate = evaluate,
+        .at_float_precision = at_float_precision,
         .undefined_when = undefined_when,
         .write = cc::move(write),
         .uses_derivatives = uses_derivatives,
@@ -814,13 +800,13 @@ void sgl::builtins::register_math(registry& r)
         {.name = "cosh", .evaluate = unary_per_width<cosh_of>},
         {.name = "tanh", .evaluate = unary_per_width<tanh_of>},
         {.name = "exp", .evaluate = unary_per_width<soft_exp>},
-        {.name = "exp2", .evaluate = unary_per_width<exp2_of>},
+        {.name = "exp2", .evaluate = unary_per_width<soft_exp2>},
         {.name = "log", .evaluate = unary_per_width<soft_log>},
-        {.name = "log2", .evaluate = unary_per_width<log2_of>},
+        {.name = "log2", .evaluate = unary_per_width<soft_log2>},
         // correctly rounded to a double, from which a float's and a half's root rounds correctly once more
         {.name = "sqrt", .evaluate = unary_per_width<correctly_rounded_sqrt>},
         {.name = "inverse_sqrt",
-         .evaluate = unary_per_width<inverse_sqrt_of>,
+         .evaluate = unary_per_width<soft_inverse_sqrt>,
          .write = {.hlsl = "rsqrt", .wgsl = "inverseSqrt", .msl = "rsqrt"}},
         {.name = "floor", .evaluate = unary_per_width<soft_floor>},
         {.name = "ceil", .evaluate = unary_per_width<ceil_of>},
@@ -837,7 +823,8 @@ void sgl::builtins::register_math(registry& r)
         auto const is_half = t.starts_with("half");
         for (auto const& f : unaries)
             add(r, cc::format("@pure fun {}(x: {}) -> {}", f.name, t, t),
-                is_half ? f.evaluate.of_half : f.evaluate.of_float, f.write, f.undefined_when);
+                is_half ? f.evaluate.of_half : f.evaluate.of_float, f.write, f.undefined_when, false, {},
+                is_half ? f.evaluate.of_float : nullptr);
         add(r, cc::format("@pure fun sign(x: {}) -> {}", t, t), is_half ? unary<sign_of, true> : unary<sign_of>,
             {.kind = spelling_kind::custom,
              .custom = write_sign,
@@ -848,9 +835,11 @@ void sgl::builtins::register_math(registry& r)
             nullptr, false, "/// -1, 0 or 1, by the sign of each component.");
         add(r, cc::format("@pure fun atan2(y: {0}, x: {0}) -> {0}", t),
             is_half ? binary<soft_atan2, true> : binary<soft_atan2>, {}, atan2_undefined, false,
-            "/// The angle of (x, y), in -pi to pi; `y` comes first, as in every target.");
+            "/// The angle of (x, y), in -pi to pi; `y` comes first, as in every target.",
+            is_half ? binary<soft_atan2> : nullptr);
         add(r, cc::format("@pure fun pow(x: {0}, y: {0}) -> {0}", t),
-            is_half ? binary<pow_of<true>, true> : binary<pow_of<false>>, {}, pow_undefined);
+            is_half ? binary<pow_of<true>, true> : binary<pow_of<false>>, {}, pow_undefined, false, {},
+            is_half ? binary<pow_of<false>> : nullptr);
         add(r, cc::format("@pure fun step(edge: {0}, x: {0}) -> {0}", t),
             is_half ? binary<step_of, true> : binary<step_of>, {}, nullptr, false,
             "/// 0 where `x` is below `edge`, and 1 from it on.");
@@ -865,7 +854,8 @@ void sgl::builtins::register_math(registry& r)
         // EMIT-254: HLSL's `fma` takes a double alone, and `mad` is its float's, which DXIL leaves free to fuse
         add(r, cc::format("@pure fun fma(a: {0}, b: {0}, c: {0}) -> {0}", t),
             t.starts_with("half") ? evaluator(fma<true>) : evaluator(fma<false>), {.hlsl = "mad"}, nullptr, false,
-            "/// `a * b + c`, rounded once on the interpreter; a GPU may round the product first (EVAL-146).");
+            "/// `a * b + c`, rounded once on the interpreter; a GPU may round the product first (EVAL-146).",
+            is_half ? evaluator(fma<false>) : nullptr);
     }
 
     r.add_comment("// whether a float or a half is a NaN or an infinity, per component; read from its bits on every\n"

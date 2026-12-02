@@ -407,7 +407,7 @@ A target's compiler folds the copies too: these rules are for the reader of the 
   That is EVAL-153's list: an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
   It leaves out `min` and `max` of two zeros of different sign, and `sign` of `-0.0`.
   So is one whose value is a `half` or a `float` that IEEE 754 has no operation for, EVAL-153's `sin` to `pow`, at every float level too.
-  Its value is SGL's soft maths in f64, rounded once to its type; it leaves out such a call of `-0.0`, whose zero's sign the soft maths does not keep.
+  Its value is SGL's soft maths in f64, rounded once to its type; it leaves out one whose result's sign follows a `-0.0` (EVAL-153), which the soft maths does not keep.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
   The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
   Any other float result is left to the target, `mix`, `smoothstep` and a float `%`, which are IEEE operations a fold would take one at a time.
