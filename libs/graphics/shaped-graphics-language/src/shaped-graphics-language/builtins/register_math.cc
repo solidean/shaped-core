@@ -85,12 +85,12 @@ f64 sign_of(f64 x)
 {
     return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0;
 }
-// the chain every target computes for a constant exponent, and so for any exponent that is such an integer
+// what every target computes for a constant exponent EMIT-294 or EMIT-300 writes out, and so for any such exponent
 template <bool IsHalf>
 f64 pow_of(f64 x, f64 y)
 {
-    if (auto const n = multiplied_exponent(y); n >= 0)
-        return f64(multiplied_power(f32(x), n, IsHalf));
+    if (auto const w = written_exponent_of(y); w.is_written())
+        return f64(written_power(f32(x), w, IsHalf));
     if (x == 0.0)
         return 0.0;
     return soft_exp(y * soft_log(x));

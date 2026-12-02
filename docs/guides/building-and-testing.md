@@ -868,6 +868,8 @@ A type with a large `sum` and a small `span` is already parallel and not the thi
 `env` is the worked example, and it is what the summary above was captured before.
 8.8 s of a 135 s run at `1.0x`, all of it re-deriving the same MSVC environment, because configure and build each asked for it independently once per preset.
 It is cached on `(toolset, arch)` now and shows up as a single capture, so a run like that one reads `env 1 2.6 s`.
+Across runs it is cached too, one file per user under `%LOCALAPPDATA%/shaped-core/dev/`, so it costs milliseconds until the install or the environment it rests on changes;
+`visual_studio.cached_developer_env` says what is checked.
 [notes/build-times.md](../notes/build-times.md) carries that measurement and the others it came with — read it before optimizing anything here, since it says which scenario each cost belongs to.
 
 ### What becomes a job

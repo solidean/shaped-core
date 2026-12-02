@@ -143,6 +143,40 @@ sanim::pose sanim::blend(pose const& a, pose const& b, float weight)
     return p;
 }
 
+sanim::pose sanim::blend(pose const& a, pose const& b, cc::span<float const> weights)
+{
+    CC_ASSERT(a.locals.size() == b.locals.size(), "blended poses must be of one skeleton");
+    CC_ASSERT(weights.size() == a.locals.size(), "a blend by joint takes one weight a joint");
+    auto p = pose();
+    p.locals.reserve(a.locals.size());
+    for (auto i = isize(0); i < a.locals.size(); ++i)
+    {
+        auto const w = cc::clamp(weights[i], 0.f, 1.f);
+        auto const& x = a.locals[i];
+        auto const& y = b.locals[i];
+        p.locals.push_back({.translation = lerp3(x.translation, y.translation, w),
+                            .rotation = nlerp(x.rotation, y.rotation, w),
+                            .scale = lerp3(x.scale, y.scale, w)});
+    }
+    return p;
+}
+
+cc::vector<float> sanim::subtree_weights(skeleton const& s, i32 root, float weight)
+{
+    CC_ASSERT(root >= 0 && root < s.size(), "the subtree's root must be a joint of the skeleton");
+    auto weights = cc::vector<float>::create_filled(s.size(), 0.f);
+    // parents come before their children, so one pass reaches every joint below the root
+    auto inside = cc::vector<bool>::create_filled(s.size(), false);
+    for (auto j = isize(0); j < s.size(); ++j)
+    {
+        auto const parent = s.joints[j].parent;
+        inside[j] = j == root || (parent >= 0 && inside[parent]);
+        if (inside[j])
+            weights[j] = weight;
+    }
+    return weights;
+}
+
 cc::vector<tg::mat4f> sanim::model_matrices(skeleton const& s, pose const& p)
 {
     CC_ASSERT(p.locals.size() == s.size(), "the pose must be of this skeleton");

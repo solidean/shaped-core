@@ -128,13 +128,6 @@ f64 impl::soft_floor(f64 x)
     return t > x ? t - 1.0 : t;
 }
 
-i32 impl::multiplied_exponent(f64 y)
-{
-    if (!(y >= 0.0 && y <= f64(k_max_multiplied_exponent)) || soft_floor(y) != y)
-        return -1;
-    return i32(y);
-}
-
 f32 impl::multiplied_power(f32 x, i32 n, bool is_half)
 {
     auto const rounded = [&](f32 v) { return is_half ? float_of_half_bits(half_bits_of(v)) : v; };
@@ -151,6 +144,38 @@ f32 impl::multiplied_power(f32 x, i32 n, bool is_half)
             r = rounded(r * x);
     }
     return r;
+}
+
+impl::written_exponent impl::written_exponent_of(f64 y)
+{
+    auto const magnitude = y < 0.0 ? -y : y;
+    if (!(magnitude <= f64(k_max_multiplied_exponent) + 0.5))
+        return {};
+    auto const whole = soft_floor(magnitude);
+    if (whole != magnitude && magnitude - whole != 0.5)
+        return {};
+    auto const result = written_exponent{.n = i32(whole), .has_half = whole != magnitude, .is_negative = y < 0.0};
+    // `-0` is the `n` of 0, and 257 of no half lies past the chain
+    if (!result.has_half && result.n > k_max_multiplied_exponent)
+        return {};
+    return result;
+}
+
+f32 impl::written_power(f32 x, written_exponent w, bool is_half)
+{
+    auto const rounded = [&](f32 v) { return is_half ? float_of_half_bits(half_bits_of(v)) : v; };
+    if (!w.is_written())
+        return 0.0f;
+    auto r = multiplied_power(x, w.n, is_half);
+    if (w.has_half)
+    {
+        auto const root = rounded(f32(soft_sqrt(f64(x))));
+        r = w.n == 0 ? root : rounded(r * root);
+        // `+ 0` makes the power of ±0 +0, as IEEE's pow is, and changes no other value; a negative power has none at 0
+        if (!w.is_negative)
+            r = rounded(r + 0.0f);
+    }
+    return w.is_negative ? rounded(1.0f / r) : r;
 }
 
 f64 impl::soft_round(f64 x)
