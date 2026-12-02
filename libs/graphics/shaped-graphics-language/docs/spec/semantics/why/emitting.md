@@ -17,11 +17,14 @@ No DXC switch reaches the pass, so the text has to keep the shape from it.
 
 The closed form exists where the sum is a polynomial of degree two or more in the trip count, which is where the step itself changes from one iteration to the next.
 A `min` with the type's largest value is an identity that DXC writes as one `IMin` or `UMin` and does not fold away, and LLVM's analysis cannot see through it, so the loop stays a loop.
-That costs one integer `min` an iteration, against a closed form DXIL cannot hold.
-A constant step's closed form is a plain product, which fits, so the rule leaves it alone.
+That costs one integer `min` an iteration, so the rule is kept to the steps LLVM can follow.
+A constant step's closed form is a plain product, which fits.
+A step through a load, a bitwise operation or any call is opaque to the analysis, so it never has a closed form, and a `min` there would cost and buy nothing.
 
-"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares, which errs towards writing the `min`.
+"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares.
 A step that only an outer loop changes counts, since the outer loop then sums the inner one's sums.
+
+It costs only entry points that take DXC's route: on a default dx12 context, those SGL has no DXIL of its own for yet.
 Only dx12's text reaches DXC's LLVM passes: vulkan's goes through its SPIR-V backend, and SGL's own DXIL never meets DXC.
 
 ## EMIT-299
