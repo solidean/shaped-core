@@ -62,12 +62,13 @@ private:
                 auto const else_from = body(i.else_body, after, broken, in_loop);
                 return costly(i.condition) || then_from || else_from;
             },
-            [&](flat_loop const& l) { return loop(l.body); }, //
-            [&](flat_while const& w) { return loop(w.body); }, [&](flat_for const& f) { return loop(f.body); },
+            [&](flat_loop const& l) { return loop(l.body, false, after, in_loop); },
+            [&](flat_while const& w) { return costly(w.condition) || loop(w.body, true, after, in_loop); },
+            [&](flat_for const& f) { return costly(f.first) || costly(f.end) || loop(f.body, true, after, in_loop); },
             // a loop's alone, which is work of its own
             [&](flat_continue const&) { return true; },
-            // nothing of the pixel's own runs after it
-            [&](flat_discard const&) { return false; }, [&](flat_once const& o)
+            // a lost pixel goes on as a helper on every target, so what follows the discard runs
+            [&](flat_discard const&) { return after; }, [&](flat_once const& o)
             { return body(o.body, after, after, in_loop); }, [&](flat_break const&) { return broken; },
             [&](flat_switch const& sw)
             {
@@ -78,16 +79,66 @@ private:
             },
             [&](flat_return const& r) { return check::is_valid(r.value) && costly(r.value); },
             // the structured form's alone, which no text writes: what may hold anything is taken for work
-            [&](flat_block const& b) { return loop(b.body); }, //
-            [&](flat_check const& c) { return loop(c.body); }, [&](auto const&) { return true; });
+            [&](flat_block const& b) { return unknown(b.body); }, //
+            [&](flat_check const& c) { return unknown(c.body); }, [&](auto const&) { return true; });
     }
 
-    /// Every discard in the loop's body meets the loop again, which is work of its own; a body this judge cannot follow
-    /// is taken for one.
-    [[nodiscard]] bool loop(ast::range_of<flat_stmt_id> range)
+    /// Every discard in the loop's body meets the loop again, which is work of its own.
+    /// A body that ends in a `break` or a `return` and holds no `continue` of its own runs at most once, and SGL's own
+    /// IR keeps no loop of it: it is judged as a `once`, which `may_skip` says the loop's test may pass by.
+    [[nodiscard]] bool loop(ast::range_of<flat_stmt_id> range, bool may_skip, bool after, bool in_loop)
+    {
+        if (runs_once(range))
+            return body(range, after, after, in_loop) || (may_skip && after);
+        return unknown(range);
+    }
+
+    /// What may hold anything is taken for work, and so is every discard in it.
+    [[nodiscard]] bool unknown(ast::range_of<flat_stmt_id> range)
     {
         (void)body(range, true, true, true);
         return true;
+    }
+
+    [[nodiscard]] bool runs_once(ast::range_of<flat_stmt_id> range) const
+    {
+        if (!impl::is_known(_e, range))
+            return false;
+        auto const ids = _e.at(range);
+        if (ids.empty() || !impl::is_known(_e, ids.back()))
+            return false;
+        auto const& last = _e.at(ids.back()).node;
+        return (last.is<flat_break>() || last.is<flat_return>()) && !continues(range);
+    }
+
+    /// Whether a `continue` in `range` starts the loop around it again; a nested loop's is that loop's.
+    [[nodiscard]] bool continues(ast::range_of<flat_stmt_id> range) const
+    {
+        if (!impl::is_known(_e, range))
+            return true;
+        for (auto const id : _e.at(range))
+        {
+            if (!impl::is_known(_e, id))
+                return true;
+            auto const& node = _e.at(id).node;
+            // the structured form's, which no text writes, may hold one
+            if (node.is<flat_continue>() || node.is<flat_block>() || node.is<flat_check>())
+                return true;
+            if (auto const* const i = node.try_as<flat_if>())
+                if (continues(i->then_body) || continues(i->else_body))
+                    return true;
+            if (auto const* const o = node.try_as<flat_once>(); o != nullptr && continues(o->body))
+                return true;
+            if (auto const* const sw = node.try_as<flat_switch>())
+            {
+                if (continues(sw->default_body))
+                    return true;
+                for (auto const& arm : _e.at(sw->arms))
+                    if (continues(arm.body))
+                        return true;
+            }
+        }
+        return false;
     }
 
     [[nodiscard]] bool discards_alone(flat_if const& i) const
@@ -106,7 +157,9 @@ private:
             return true;
         auto const& x = _e.at(id);
         if (auto const* const element = x.node.try_as<flat_buffer_element>())
-            return costly(element->index, depth + 1);
+            return costly(element->buffer, depth + 1) || costly(element->index, depth + 1);
+        if (auto const* const element = x.node.try_as<flat_element>())
+            return costly_place(element->object, depth + 1) || costly(element->index, depth + 1);
         if (auto const* const member = x.node.try_as<flat_member>())
             return costly_place(member->object, depth + 1);
         return false;

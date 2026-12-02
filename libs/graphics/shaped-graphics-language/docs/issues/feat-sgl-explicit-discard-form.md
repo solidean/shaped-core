@@ -48,7 +48,8 @@ Terminate on Vulkan has no measurement at all.
 ## The rule an explicit form overrides
 
 EMIT-296: a discard an `if` alone guards is flat on dx12 where nothing costly may follow it before the entry point ends.
-Costly is a texture's sample, load, gather or level query, a read of a buffer's element or of `bytes`, an atomic, a ray query, a target's own text, or a loop, the one around the discard included.
+Costly is a texture's sample, load, gather or level-of-detail query, a read of a buffer's element or of `bytes`.
+So are an atomic, a ray query, a target's own text, and a loop, the one around the discard included.
 A read of a binding's plain member, arithmetic and the stores of the result are not.
 
 ## Open questions

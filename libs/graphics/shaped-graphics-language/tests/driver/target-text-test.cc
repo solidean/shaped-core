@@ -866,7 +866,26 @@ TEST("sgl target text - HLSL for dx12 keeps an if that only discards a branch wh
                             "    if p.uv.y > 0.5:\n"
                             "        if p.uv.x < pass.cutoff => discard\n"
                             "        return float4(0.0)\n"
-                            "    return pass.albedo.sample(p.uv, pass.linear, level = 0.0)\n";
+                            "    return pass.albedo.sample(p.uv, pass.linear, level = 0.0)\n"
+                            "\n"
+                            "@pixel fun lost_then_sampled_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    if p.uv.y > 0.5:\n"
+                            "        discard\n"
+                            "        return pass.albedo.sample(p.uv, pass.linear, level = 0.0)\n"
+                            "    return float4(0.0)\n"
+                            "\n"
+                            "@pixel fun stored_index_ps(p: varyings){pass} -> float4:\n"
+                            "    if p.uv.x < pass.cutoff => discard\n"
+                            "    @indexed(.memory) let mut values = [p.uv.x, p.uv.y]\n"
+                            "    values[(pass.weights[0] as int) & 1] = 1.0\n"
+                            "    return float4(values[0], values[1], 0.0, 1.0)\n"
+                            "\n"
+                            "@pixel fun once_ps(p: varyings){pass} -> float4:\n"
+                            "    loop:\n"
+                            "        if p.uv.x < pass.cutoff => discard\n"
+                            "        break\n"
+                            "    return float4(1.0)\n";
     struct expected
     {
         cc::string_view entry;
@@ -874,9 +893,11 @@ TEST("sgl target text - HLSL for dx12 keeps an if that only discards a branch wh
     };
     // a sample, a buffer's element, a loop after it or around it, and a body in the target's own text are costly; a
     // constant, a derivative, arithmetic and the result are not, nor what only a path past a `return` reaches
+    // a path goes on past another discard, a store's index is read, and a loop whose body ends in a `break` is none
     constexpr expected k_entries[] = {
-        {"sampled_ps"}, {"weighted_ps"},    {"looped_ps"},         {"in_loop_ps"},
-        {"texted_ps"},  {"plain_ps", true}, {"returned_ps", true},
+        {"sampled_ps"},      {"weighted_ps"},    {"looped_ps"},         {"in_loop_ps"},
+        {"texted_ps"},       {"plain_ps", true}, {"returned_ps", true}, {"lost_then_sampled_ps"},
+        {"stored_index_ps"}, {"once_ps", true},
     };
     for (auto const& e : k_entries)
     {

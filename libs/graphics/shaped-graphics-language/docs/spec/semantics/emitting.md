@@ -498,9 +498,11 @@ binding affine:
   HLSL's goes on as a helper rather than ending the function, so an entry point with a value whose path may end in one ends in `return (T)0;`, which only such a path reaches, past all its work.
 * **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip`.
   It does so where nothing costly may follow it ([why](why/emitting.md#emit-296)).
-  Costly is what may run after the discard, on any path to the entry point's end: a texture's sample, load, gather or level query, a read of a buffer's element or of `bytes`.
+  Costly is what may run after the discard, on any path to the entry point's end: a texture's sample, load, gather or level-of-detail query, a read of a buffer's element or of `bytes`.
   So are an atomic, a ray query, a body in the target's own text, and a loop, the one around the discard included.
-  A read of a binding's plain member, arithmetic, and the stores of the result are not.
+  A read of a binding's plain member, an element of a constant array among them, is not, nor a texture's size or counts, arithmetic, a derivative, a subgroup operation, or the stores of the result.
+  A path goes on past another `discard`, since a lost pixel goes on as a helper.
+  A loop whose body ends in a `break` or a `return` and holds no `continue` of its own runs at most once, and is no loop.
   Each such `if` is judged on its own, on the program its route writes: SGL's DXIL after the passes that move operations, and the text as written.
   SGL's DXIL writes `dx.op.discard(i32 82, i1 %c)` in place of the branch, where the arm holds nothing else but what a branch's flattening already runs on either path.
   A discard so written in an arm of another such `if` takes the `and` of both conditions, and one on a branch's false way the `not` of its condition.
