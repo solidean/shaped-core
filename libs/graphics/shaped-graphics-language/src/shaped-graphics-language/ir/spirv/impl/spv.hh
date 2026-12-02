@@ -317,6 +317,7 @@ enum decoration : u32
     DescriptorSet = 34,
     Offset = 35,
     NoContraction = 42,
+    NoSignedWrap = 4469,
     PerPrimitiveEXT = 5271,
     NonUniform = 5300,
 };

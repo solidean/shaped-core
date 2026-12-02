@@ -1,0 +1,61 @@
+require shader_int64
+
+// an integer literal, written or folded (CHK-394), that `as T` or `T(...)` converts to an integer type holding it is a
+// literal of T: the conversion states its type (CHK-253, CHK-396); nothing reinterprets bits
+
+const top_bit = 0x8000'0000 as uint
+const shifted_top = (1 << 31) as uint
+
+test:
+    (1 << 31) as uint == 2147483648u and uint(0x8000'0000) == 2147483648u and 0x8000'0000 as uint == 2147483648u
+    uint(1 << 31) == 2147483648u and 0xffff'ffff as uint == 4294967295u
+
+// a literal of T is a constant of T, which a constant context takes
+test:
+    top_bit == 2147483648u and shifted_top == top_bit
+    ((1 << 31) as uint) >> 1 == 1073741824u
+    (top_bit >> 31) == 1u
+
+// a vector's constructor takes each literal at its component's type, as it did
+test:
+    let v = uint2(0x8000'0000, 1 << 31)
+    v.x == v.y and v.x == 2147483648u
+    uint3(0x8000'0000).z == 2147483648u
+
+// every integer type takes one it holds, a width other than the literal's default among them
+test:
+    40000 as ushort == 40000u16 and ushort(0xffff) == 65535u16
+    -32768 as short == -32767i16 - 1i16 and short(-32768) == -32767i16 - 1i16
+    0x8000'0000 as long == 2147483648i64 and long(1 << 31) == 2147483648i64
+    18446744073709551615 as ulong == 18446744073709551615u64 and ulong(0x8000'0000) == 2147483648u64
+
+// one T does not hold is no literal of T: it converts from its default type, as any value does, so an int refuses it
+@expect(error = "literal-not-representable")
+test (1 << 31) as int == 0
+
+@expect(error = "literal-not-representable")
+test int(0x8000'0000) == 0
+
+@expect(error = "literal-not-representable")
+test 0x8000'0000 as int == 0
+
+// and a negative one converted to an unsigned type stays the int it is, whose conversion keeps the bits (CHK-197) and
+// which a constant refuses (CHK-312)
+@expect(error = "constant-not-representable")
+test -1 as uint == 0xffff'ffffu
+
+@expect(error = "constant-not-representable")
+test uint(-1) == 0xffff'ffffu
+
+// an int converts to no ushort, so a literal a ushort does not hold has no conversion
+@expect(error = "no-matching-overload")
+test 70000 as ushort == 0u16
+
+// each target writes the literal as one of T
+binding converted:
+    words: mut buffer[uint]
+    wide: mut buffer[long]
+
+@compute(64) fun write_converted(@thread_id id: int3){converted}:
+    converted.words[id.x] = ((1 << 31) as uint) | uint(0x4000'0000) | (id.x as uint)
+    converted.wide[id.x] = 0x8000'0000 as long

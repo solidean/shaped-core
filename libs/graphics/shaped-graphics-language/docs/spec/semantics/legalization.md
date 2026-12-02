@@ -19,7 +19,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
 * **LEGAL-5** `return` is legal at any depth: it is the exit of the root block.
 * **LEGAL-54** `discard` is legal at any depth, and no pass moves anything across it: it ends the invocation, not a construct around it.
 * **LEGAL-6** The right operand of `and` / `or` has no effect ([why](why/legalization.md#legal-6)).
-* **LEGAL-7** The `end` of a `for` has no effect and reads no mutable local and no buffer element, since a target evaluates it before every iteration.
+* **LEGAL-7** The `end` of a `for` has no effect and reads no mutable local and no buffer element, since a target evaluates it at every iteration's test, before it for `..<` and after it for `..=`.
   It calls no builtin that takes derivatives either: after a divergent `break`, that re-test runs in part of a quad.
 * **LEGAL-55** An assignment whose place has an index with an effect has a value without one, since a target may write the value's effect first (EVAL-14).
 * **LEGAL-8** A tree that is core already is left as it is, but for the let rules L1 and L2.
@@ -38,6 +38,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   The tree then prints nothing; it is the one way it may behave otherwise than its input, and only when the caller asked.
 * **LEGAL-65** (G1) Asked to, legalization first guards each operation that may have no value: the robustness profile `abort`, `report` or `define` (LEGAL-68).
   That is an integer `/` or `%` whose divisor is no literal that cannot fail (EVAL-84), and an array index that is no literal (EVAL-90).
+  A divisor fails where it is zero, and where it is -1 beside the most negative `int`, `short` or `long`, componentwise over their vectors.
   A binding array's own index is one, whatever element it names, a mark staying on the index: by its `N`, or where it is unbounded by CHK-491's length.
   The guard is a block in the operation's place that binds the operands, tests them, and only then runs the operation, so every later rule keeps its order and its short circuits.
   A failed test ends the invocation as an `assert` of LEGAL-64 does, and `report` first prints the operation and its operands as that `assert`'s message.
@@ -48,6 +49,9 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   A loop that holds one has a trip count every invocation of the workgroup shares, so its guards trip in all of them or in none.
   It guards the maths builtins of EVAL-87 too, each by the test the interpreter asks: `pow`, `asin`, `acos`, `atan2`, `smoothstep` and `clamp`, a scalar beside a vector read as every lane of it.
   So is a matrix's `row` or `column` whose index is outside the matrix.
+  So is a `for` over a range `first ..= last` whose `first` is past its `last` (EVAL-101), in every form: a walk of one, one under `@max_iterations`, and `@unroll(n)`'s loops over one (CHK-578).
+  Its guard stands ahead of the loop, or of the block that holds `@unroll(n)`'s two loops, and runs it only where the range holds, so a guard that sets the flag skips it.
+  Without a profile nothing tests the range, since a correct program holds no empty one.
   So is workgroup memory read before any invocation stored it (EVAL-92), by LEGAL-69.
   Wherever the input has a value, the tree behaves as the input does; where it has none, the tree ends the invocation instead.
 * **LEGAL-66** (G1) Where the target reads a buffer's length (EMIT-195), those profiles also guard a buffer index and a `bytes` access, by the length of CHK-460.
@@ -62,9 +66,10 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   A barrier, a derivative and a subgroup operation are never skipped, since every invocation must reach them.
   An atomic whose result a `let` binds runs only where the flag is clear, and the `let` is 0 where it is set.
 * **LEGAL-68** (G1) The profile `define` runs each guard of LEGAL-65 and LEGAL-66 without ending anything: a failed test replaces the operand by its safe value, and the operation runs on it.
-  A divisor of 1, so `x / 0` is `x`, `x % 0` is 0 and `INT_MIN / -1` is `INT_MIN`, which are WGSL's values; an index or an offset of 0.
+  A divisor of 1, so `x / 0` is `x`, `x % 0` is 0 and `INT_MIN / -1` is `INT_MIN`, which are WGSL's values, the most negative short and long alike; an index or an offset of 0.
   A maths builtin of EVAL-87 runs on the operands its deferred guard gives: `pow` on a base of 1, `asin` and `acos` on 0, `atan2` on an `x` of 1.
   `smoothstep` runs on the edges 0 and 1, and `clamp` on a `high` of `low`.
+  A `for` over a range `first ..= last` whose `first` is past its `last` runs no iteration, in every form, both loops of `@unroll(n)` included.
   It prints nothing and needs no flag, since no invocation ends, and the tree has a value wherever the input has one.
   Memory too short for the access has no index or offset that is safe, so the access does not run.
   A read and a `bytes` load are zero of their type, a store is dropped, and an atomic gives zero and changes nothing.
@@ -123,6 +128,7 @@ One row per core construct, one column per target; GLSL has no emitter yet, and 
 | `loop { … }` | `while (true) { … }` | `loop { … }` | `while (true) { … }` | `while (true) { … }` |
 | `while c { … }` | `while (c) { … }` | `while c { … }` | `while (c) { … }` | `while (c) { … }` |
 | `for i in a ..< b { … }` | `for (int i = a; i < b; ++i) { … }` | `for (var i: i32 = a; i < b; i++) { … }` | `for (int i = a; i < b; ++i) { … }` | `for (int i = a; i < b; ++i) { … }` |
+| `for i in a ..= b { … }` | `int i = a; do { … } while (i != b && (++i, true));` | `var i: i32 = a; loop { … continuing { i++; break if i - 1 == b; } }` | as HLSL | as HLSL |
 | `switch v { [a, b] { … } … default { … } }` | `switch (v) { case a: case b: … break; default: … break; }` | `switch v { case a, b: { … } default: { … } }` | as HLSL | as HLSL |
 | `if c { … } else { … }` | `if (c) { … } else { … }` | `if c { … } else { … }` | `if (c) { … } else { … }` | `if (c) { … } else { … }` |
 | `let x : T = v` | `const T x = v;` | `let x: T = v;` | `const T x = v;` | `const T x = v;` |
@@ -392,7 +398,7 @@ A target's compiler folds the copies too: these rules are for the reader of the 
 
 * **LEGAL-58** (F1) A call of a pure builtin, a `not`, an `and` or an `or` whose operands are all literals, and whose value is an `int`, a `uint` or a `bool`, is that value's literal.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
-  The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does at run time.
+  The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
   A float result is left to the target, which rounds each step itself, and so is a call that has no value for its arguments (EVAL-84).
   A builtin that takes derivatives, reads memory, or exchanges values between invocations never folds.
 * **LEGAL-59** (F2) An `if` on a `bool` literal is the side it takes, in its place, and a `while` on `false` is nothing.

@@ -83,6 +83,11 @@ public:
 
     /// A `discard` as a whole statement: `discard;`, or MSL's `discard_fragment();` (EMIT-117).
     [[nodiscard]] virtual cc::string_view discard_statement() const { return "discard;"; }
+    /// EMIT-296: whether an `if` whose one statement is a `discard` is `conditional_discard`, which the target's
+    /// compiler writes as a discard of the condition with no branch; false where it stays an `if`.
+    [[nodiscard]] virtual bool has_conditional_discard() const { return false; }
+    /// That statement, of `condition` already wrapped for a `?:`.
+    [[nodiscard]] virtual cc::string conditional_discard(cc::string_view /*condition*/) const { return {}; }
 
     /// True where a thread sees its own earlier store to an image only after `img.fence();`, which is MSL (EMIT-151).
     [[nodiscard]] virtual bool fences_image_stores() const { return false; }
@@ -90,9 +95,13 @@ public:
     /// The line ahead of a loop that asks the target to keep it a loop, `[loop]`; empty where the target has none.
     [[nodiscard]] virtual cc::string_view rolled_loop_hint() const { return {}; }
 
-    /// The head of a `for` over an int range, without the brace: `for (int i = 0; i < n; ++i)`.
-    virtual void write_for_head(cc::string& out, cc::string_view index, cc::string_view first, cc::string_view end) const
-        = 0;
+    /// The head of a `for` over a range of `type`, an int's or a walk's uint (CHK-415), without the brace:
+    /// `for (int i = 0; i < n; ++i)`.
+    virtual void write_for_head(cc::string& out,
+                                cc::string_view type,
+                                cc::string_view index,
+                                cc::string_view first,
+                                cc::string_view end) const = 0;
 
     /// One constant of an enum, without indentation and with its line break: `static const int light_kind_point = 0;`.
     virtual void write_enum_constant(cc::string& out, cc::string_view name, i32 value) const = 0;

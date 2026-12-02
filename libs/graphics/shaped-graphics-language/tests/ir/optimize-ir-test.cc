@@ -82,7 +82,7 @@ TEST("sgl ir remove_unused - a variable whose built value goes is stated by the 
     auto const read = unknown(b);
     auto const unread = b.add(op::fmul, b.float_type, {u32(read), u32(b.two)});
     auto const built = b.add(op::construct, b.float2_type, {u32(unread), u32(read)});
-    b.add(op::debug_value, b.void_type, {0, u32(built), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(built), 0, u32(type_ref::none)});
     b.keep(read);
     b.finish();
     remove_unused(b.p);
@@ -93,6 +93,51 @@ TEST("sgl ir remove_unused - a variable whose built value goes is stated by the 
     auto const operands = b.p.operands_of(stated);
     CHECK(b.p.instructions[operands[1]].code == op::load);
     CHECK(operands[2] == 1u);
+}
+
+TEST("sgl ir remove_unused - a part of a variable whose built value goes is stated undefined where another "
+     "description may have given it a value (EMIT-267)")
+{
+    for (auto const restated : {false, true})
+    {
+        auto b = program_builder();
+        b.p.debug_variables.push_back({.type = b.float2_type, .is_mutable = true});
+        b.blocks(1);
+        b.open(0);
+        auto const read = unknown(b);
+        // an earlier description, which gives lane 0 a value the built one no longer does
+        if (restated)
+            b.add(op::debug_value, b.void_type, {0, u32(read), 0, u32(type_ref::none)});
+        auto const unread = b.add(op::fmul, b.float_type, {u32(read), u32(b.two)});
+        auto const built = b.add(op::construct, b.float2_type, {u32(unread), u32(read)});
+        b.add(op::debug_value, b.void_type, {0, u32(built), 0, u32(type_ref::none)});
+        b.keep(read);
+        b.finish();
+        remove_unused(b.p);
+        require_whole(b.p, control_flow::structured);
+        struct stated
+        {
+            u32 leaf = 0;
+            bool has_value = false;
+            type_ref undefined = type_ref::none;
+        };
+        auto all = cc::vector<stated>();
+        for (auto const& i : b.p.instructions)
+            if (i.code == op::debug_value)
+                all.push_back({.leaf = b.p.operands_of(i)[2],
+                               .has_value = is_valid(value_ref(b.p.operands_of(i)[1])),
+                               .undefined = type_ref(b.p.operands_of(i)[3])});
+        // with no other description, the lane that goes is stated by nothing, as no stale value of it can show
+        REQUIRE(all.size() == (restated ? 3 : 1));
+        auto const& last = all[all.size() - 1];
+        CHECK(last.has_value);
+        CHECK(last.leaf == 1u);
+        if (!restated)
+            continue;
+        CHECK(!all[1].has_value);
+        CHECK(all[1].leaf == 0u);
+        CHECK(all[1].undefined == b.float_type);
+    }
 }
 
 TEST("sgl ir remove_unused - phis that only read each other go, though each is read")
@@ -503,15 +548,15 @@ TEST("sgl ir flatten_branches - a variable the arms assign takes the select, and
     b.branch_if(b.add(op::flt, b.bool_type, {u32(x), u32(b.two)}), 1, 2);
     b.open(1);
     auto const then_value = b.add(op::fadd, b.float_type, {u32(x), u32(b.one)});
-    b.add(op::debug_value, b.void_type, {1, u32(then_value), 0});
-    b.add(op::debug_value, b.void_type, {0, u32(then_value), 0});
+    b.add(op::debug_value, b.void_type, {1, u32(then_value), 0, u32(type_ref::none)});
+    b.add(op::debug_value, b.void_type, {0, u32(then_value), 0, u32(type_ref::none)});
     b.branch(3);
     b.open(2);
-    b.add(op::debug_value, b.void_type, {0, u32(b.two), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(b.two), 0, u32(type_ref::none)});
     b.branch(3);
     b.open(3);
     auto const joined = b.add(op::phi, b.float_type, {u32(then_value), 1, u32(b.two), 2});
-    b.add(op::debug_value, b.void_type, {0, u32(joined), 0});
+    b.add(op::debug_value, b.void_type, {0, u32(joined), 0, u32(type_ref::none)});
     b.keep(joined);
     b.finish();
     require_whole(b.p, control_flow::structured);
@@ -562,26 +607,165 @@ TEST("sgl ir flatten_branches - neither an effect nor what can trap runs on a pa
     }
 }
 
-TEST("sgl ir flatten_branches - a discard stays behind its branch, and goes on to what follows it")
+namespace
+{
+/// `if x < 2 => discard`, then a derivative of `x`; the arm is block 1, and `in_no` puts it on the branch's other way.
+[[nodiscard]] program_builder guarded_discard(bool in_no = false)
 {
     auto b = program_builder();
     b.blocks(3);
     b.open(0);
     b.select_merge(0, 2);
     auto const x = unknown(b);
-    b.branch_if(b.add(op::flt, b.bool_type, {u32(x), u32(b.two)}), 1, 2);
+    auto const condition = b.add(op::flt, b.bool_type, {u32(x), u32(b.two)});
+    if (in_no)
+        b.branch_if(condition, 2, 1);
+    else
+        b.branch_if(condition, 1, 2);
     b.open(1);
-    b.add(op::discard, type_ref::none, {});
+    mark(b, b.add(op::discard, type_ref::none, {}), 6);
     b.branch(2);
     b.open(2);
     b.keep(b.add(op::derivative, b.float_type, {u32(x)}, u8(derivative::x)));
     b.finish();
+    return b;
+}
+} // namespace
+
+TEST("sgl ir flatten_branches structured - a discard stays behind its branch, and goes on to what follows it")
+{
+    auto b = guarded_discard();
+    remove_unused(b.p);
+    flatten_branches(b.p, control_flow::structured, discard_form::branched);
+    require_whole(b.p, control_flow::structured);
+    CHECK(b.p.blocks.size() == 3);
+    CHECK(only(b.p, op::discard).count == 0);
+    CHECK(count_of(b.p, op::derivative) == 1);
+    // and where an unstructured target keeps a discard behind its branch too
+    auto unstructured = guarded_discard();
+    remove_unused(unstructured.p);
+    flatten_branches(unstructured.p, control_flow::unstructured, discard_form::branched);
+    require_whole(unstructured.p, control_flow::unstructured);
+    CHECK(unstructured.p.blocks.size() == 3);
+}
+
+TEST("sgl ir flatten_branches - a discard a branch alone guards takes its condition, and the derivative after it stays "
+     "after it (EMIT-296)")
+{
+    for (auto const structured : {false, true})
+    {
+        auto b = guarded_discard();
+        remove_unused(b.p);
+        auto const flow = structured ? control_flow::structured : control_flow::unstructured;
+        flatten_branches(b.p, flow, discard_form::conditional);
+        require_whole(b.p, flow);
+        CHECK(b.p.blocks.size() == 1).dump("structured", structured);
+        CHECK(count_of(b.p, op::branch_conditional) == 0);
+        auto const& discard = only(b.p, op::discard);
+        CHECK(discard.statement == 6);
+        REQUIRE(discard.count == 1);
+        // the comparison is the discard's operand, and the discard stands ahead of the derivative
+        auto const condition = value_ref(b.p.operands_of(discard)[0]);
+        REQUIRE(is_operation(condition));
+        CHECK(b.p.instructions[index_of(condition)].code == op::flt);
+        auto const discard_at = &discard - b.p.instructions.data();
+        auto const& derivative_op = only(b.p, op::derivative);
+        CHECK(discard_at < &derivative_op - b.p.instructions.data());
+    }
+}
+
+TEST("sgl ir flatten_branches - a discard on the branch's false way takes the negated condition (EMIT-296)")
+{
+    auto b = guarded_discard(true);
     remove_unused(b.p);
     flatten_branches(b.p);
     require_whole(b.p, control_flow::unstructured);
-    CHECK(b.p.blocks.size() == 3);
-    CHECK(count_of(b.p, op::discard) == 1);
-    CHECK(count_of(b.p, op::derivative) == 1);
+    CHECK(b.p.blocks.size() == 1);
+    auto const& discard = only(b.p, op::discard);
+    REQUIRE(discard.count == 1);
+    auto const condition = value_ref(b.p.operands_of(discard)[0]);
+    REQUIRE(is_operation(condition));
+    auto const& negation = b.p.instructions[index_of(condition)];
+    CHECK(negation.code == op::logical_not);
+    CHECK(negation.statement == 6);
+    CHECK(b.p.instructions[index_of(value_ref(b.p.operands_of(negation)[0]))].code == op::flt);
+}
+
+TEST("sgl ir flatten_branches - a discard in a branch a branch alone guards takes both conditions, with the little the "
+     "inner one computes (EMIT-296)")
+{
+    // if x < 2: if x > 1 => discard
+    auto b = program_builder();
+    b.blocks(5);
+    b.open(0);
+    b.select_merge(0, 4);
+    auto const x = unknown(b);
+    b.branch_if(b.add(op::flt, b.bool_type, {u32(x), u32(b.two)}), 1, 4);
+    b.open(1);
+    b.select_merge(1, 3);
+    b.branch_if(b.add(op::fgt, b.bool_type, {u32(x), u32(b.one)}), 2, 3);
+    b.open(2);
+    b.add(op::discard, type_ref::none, {});
+    b.branch(3);
+    b.open(3);
+    b.branch(4);
+    b.open(4);
+    b.keep(x);
+    b.finish();
+    remove_unused(b.p);
+    flatten_branches(b.p);
+    require_whole(b.p, control_flow::unstructured);
+    CHECK(b.p.blocks.size() == 1);
+    auto const& discard = only(b.p, op::discard);
+    REQUIRE(discard.count == 1);
+    auto const& both = b.p.instructions[index_of(value_ref(b.p.operands_of(discard)[0]))];
+    CHECK(both.code == op::logical_and);
+    auto const operands = b.p.operands_of(both);
+    CHECK(b.p.instructions[index_of(value_ref(operands[0]))].code == op::flt);
+    CHECK(b.p.instructions[index_of(value_ref(operands[1]))].code == op::fgt);
+}
+
+TEST("sgl ir flatten_branches - a discard beside an effect, beside work an else does, or in each arm keeps its branch "
+     "(EMIT-296)")
+{
+    enum class shape
+    {
+        stored,
+        else_work,
+        two_discards,
+    };
+    for (auto const s : {shape::stored, shape::else_work, shape::two_discards})
+    {
+        auto b = program_builder();
+        b.blocks(4);
+        b.open(0);
+        b.select_merge(0, 3);
+        auto const x = unknown(b);
+        b.branch_if(b.add(op::flt, b.bool_type, {u32(x), u32(b.two)}), 1, s == shape::stored ? 3 : 2);
+        b.open(1);
+        if (s == shape::stored)
+            b.keep(x);
+        b.add(op::discard, type_ref::none, {});
+        b.branch(3);
+        b.open(2);
+        auto const doubled = b.add(op::fmul, b.float_type, {u32(x), u32(b.two)});
+        if (s == shape::two_discards)
+            b.add(op::discard, type_ref::none, {});
+        b.branch(3);
+        b.open(3);
+        if (s == shape::stored)
+            b.keep(x);
+        else
+            b.keep(b.add(op::phi, b.float_type, {u32(x), 1, u32(doubled), 2}));
+        b.finish();
+        remove_unused(b.p);
+        flatten_branches(b.p);
+        require_whole(b.p, control_flow::unstructured);
+        CHECK(count_of(b.p, op::branch_conditional) == 1).dump("shape", int(s));
+        for (auto const& i : b.p.instructions)
+            if (i.code == op::discard)
+                CHECK(i.count == 0).dump("shape", int(s));
+    }
 }
 
 TEST("sgl ir flatten_branches - a block with one way in joins it, and what no walk reaches goes with its edges")
@@ -747,7 +931,7 @@ TEST("sgl ir flatten_branches structured - nested selections fold from the insid
     b.keep(b.add(op::phi, b.float_type, {u32(joined), 4, u32(x), 0}));
     b.finish();
     require_whole(b.p, control_flow::structured);
-    flatten_branches(b.p, control_flow::structured);
+    flatten_branches(b.p, control_flow::structured, discard_form::branched);
     require_whole(b.p, control_flow::structured);
     CHECK(b.p.blocks.size() == 1);
     CHECK(b.p.blocks[0].merges == merge_kind::none);
@@ -784,7 +968,7 @@ TEST("sgl ir flatten_branches structured - a selection in a loop folds, and the 
     b.finish();
     b.p.operands[b.p.instructions[index_of(counter)].first + 2] = u32(more);
     require_whole(b.p, control_flow::structured);
-    flatten_branches(b.p, control_flow::structured);
+    flatten_branches(b.p, control_flow::structured, discard_form::branched);
     require_whole(b.p, control_flow::structured);
     CHECK(count_of(b.p, op::select) == 1);
     CHECK(count_of(b.p, op::phi) == 1);
@@ -814,7 +998,7 @@ TEST("sgl ir flatten_branches structured - a phi of a pointer keeps its branch, 
     auto const chosen = b.add(op::phi, b.buffer_pointer, {u32(b.out), 1, u32(held), 2});
     b.keep(b.add(op::load, b.float_type, {u32(chosen)}));
     b.finish();
-    flatten_branches(b.p, control_flow::structured);
+    flatten_branches(b.p, control_flow::structured, discard_form::branched);
     require_whole(b.p, control_flow::structured);
     CHECK(count_of(b.p, op::select) == 0);
     CHECK(count_of(b.p, op::phi) == 1);

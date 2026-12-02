@@ -112,6 +112,13 @@ struct fp_flags
     static constexpr u8 allow_reciprocal = 16;
 };
 
+/// The overflow flags an integer `add`, `sub`, `mul` or `shl` carries, LLVM's `nuw` and `nsw`.
+struct int_flags
+{
+    static constexpr u8 no_unsigned_wrap = 1;
+    static constexpr u8 no_signed_wrap = 2;
+};
+
 /// An attribute of the kinds DXIL declares its functions with: an enum of LLVM's, or a string pair.
 struct ll_attribute
 {
@@ -272,8 +279,9 @@ public:
     /// Declares `llvm.dbg.value` and `llvm.dbg.declare`, and names what each key of `debug_value` and `debug_declare`
     /// stands for, after `begin_debug_metadata`.
     void set_debug_values(cc::vector<debug_value_metadata> values);
-    /// What the `debug_value` of `key` states, for one added with `none` before the constant it states could be made.
-    void set_debug_operand(u32 key, ll_value value);
+    /// What the `debug_value` of each key states, by key, for one added with `none` before the constant it states could
+    /// be made; a key of `none` here, or past its end, keeps what it states.
+    void set_debug_operands(cc::span<ll_value const> by_key);
 
     // ---- the one function body; blocks are written in the order they are added
     /// Marks where the next function body starts: the blocks added from here on are its own.
@@ -330,7 +338,10 @@ public:
     /// Drops every instruction nothing with an effect reads, a loop of phis among them.
     /// Every `ll_value` of an instruction taken before this is void afterwards, and blocks keep their numbers.
     /// A declaration nothing calls any more keeps its value, and `write` leaves it out of the module.
-    void remove_unused();
+    /// EMIT-267: a `debug_value` whose value goes goes with it, unless `undefines` holds its key and the value was a
+    /// scalar: then it stays, stating nothing until `set_debug_operands` gives it an `undef` of that scalar's type.
+    /// Returns, by key of `undefines`, the type of each value so gone, `none` for every other key.
+    [[nodiscard]] cc::vector<ll_type> remove_unused(cc::span<bool const> undefines);
 
     [[nodiscard]] ll_type type_of(ll_value v) const;
     [[nodiscard]] ll_type element_of(ll_type pointer_or_array) const;

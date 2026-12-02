@@ -2,6 +2,25 @@
 
 #include <shaped-graphics-language/fwd.hh>
 
+/// How a target writes a discard that a branch alone guards (EMIT-296).
+enum class sgl::ir::discard_form : sgl::u8
+{
+    /// Behind its branch: SPIR-V's demote, and the other routes'.
+    branched,
+    /// One operation with the branch's condition for its operand, and no branch: DXIL's.
+    conditional,
+};
+
+/// Which lanes of a vector `load_used_parts` reads apart.
+enum class sgl::ir::lane_reads : sgl::u8
+{
+    /// Every lane read, alone: DXIL's writer joins neighbouring reads into one of a run of lanes again.
+    each,
+    /// A lane read alone, and a vector of more than one lane read whole: SPIR-V has no pointer to a run of lanes, and a
+    /// load per lane would be more operations for a driver to join.
+    one_alone,
+};
+
 /// What runs on a program between `construct_ssa` and a writer, each pass in its own right.
 ///
 /// Every one takes a program in SSA form and leaves one, and each operation that stays keeps its statement and its
@@ -13,6 +32,21 @@ namespace sgl::ir
 /// Drops every operation nothing reads and whose running has no effect, phis that only read each other too.
 /// A store into a local nothing reads has none.
 void remove_unused(program& p);
+
+/// Has a read of a storage buffer read only the parts of its value something reads (EMIT-298).
+///
+/// A load whose value is read only by `extract`s and `shuffle`s, its own or those of a `copy_logical` of it, and not
+/// in every part, becomes a load of each part they read, each through an access chain of its own, where the load stood
+/// and in the order the parts lie, each keeping the load's statement and guarantee.
+/// A part all of whose parts are read is read whole; an `extract` reads its part, and a `shuffle` becomes the
+/// `construct` of the lanes it takes, keeping its statement and guarantee.
+/// A read nothing that runs reads asks for nothing, and an operation that reads only what goes goes too.
+/// A debug value that names the load or a copy of it states each part loaded instead, from its leaf on, and the parts
+/// not loaded are optimized out (EMIT-267); so does one that names an extract or a construct of it that nothing runs,
+/// by the parts loaded within it.
+/// A constant block's load stays whole, whose row DXIL reads whole anyway.
+/// The narrowed load, its copies and each read something else now stands for go, and control flow stays as it stood.
+void load_used_parts(program& p, lane_reads lanes);
 
 /// Replaces an operation with an earlier one of the same operands and guarantee that dominates it.
 ///
@@ -46,9 +80,11 @@ void hoist_common_values(program& p);
 /// too, so SPIR-V's merge and continue targets still hold.
 /// It folds only a selection whose arms head nothing, joins a block only into one no construct names, and threads no
 /// edge; a phi of a pointer or a handle keeps its branch, since logical addressing selects neither.
-void flatten_branches(program& p, control_flow flow);
+/// `conditional` folds an arm with no other side whose one effect is a `discard` too, into a discard that takes the
+/// branch's condition as its operand: DXIL's `dx.op.discard(i1 %c)` (EMIT-296).
+void flatten_branches(program& p, control_flow flow, discard_form discards);
 
-/// `flatten_branches` for DXIL, `unstructured`.
+/// `flatten_branches` for DXIL, `unstructured` and `conditional`.
 void flatten_branches(program& p);
 
 /// Gathers the phis a `construct` reads lane by lane back into one phi of the vector, where each way in hands over the

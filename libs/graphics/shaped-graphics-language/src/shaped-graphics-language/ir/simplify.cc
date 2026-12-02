@@ -721,10 +721,12 @@ private:
     }
 
     /// `index`, an integer multiply of `v` by `power`, a power of two, as the shift DXC writes and a driver runs.
-    /// Both wrap alike, signed or not, so the value is the same.
+    /// Both wrap alike, signed or not, so the value is the same; a left shift is never marked as never overflowing
+    /// (EMIT-299), so a product that was loses its mark, `x * int.min` among them, which holds a value for `x` of 1.
     void shift_by(u32 index, value_ref v, u64 power)
     {
         auto& i = _p.instructions[index];
+        i.aux = 0;
         i.code = op::shift_left;
         _p.operands[i.first] = u32(v);
         _p.operands[i.first + 1] = u32(constant_of(i.type, u64(cc::bit_width(power) - 1)));

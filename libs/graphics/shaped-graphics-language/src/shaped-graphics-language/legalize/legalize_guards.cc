@@ -201,7 +201,7 @@ struct guarder
         return out.construct(type, lanes);
     }
 
-    /// Whether a divisor is a literal that can never fail: no zero, and no -1 under an int.
+    /// Whether a divisor is a literal that can never fail: no zero, and no -1 under an int or a short.
     [[nodiscard]] bool is_safe_divisor(flat_expr_id divisor, shape const& dividend) const
     {
         if (auto const* const wide = out.e.at(divisor).node.try_as<flat_wide_literal>())
@@ -209,7 +209,7 @@ struct guarder
         auto const* const literal = out.e.at(divisor).node.try_as<flat_int_literal>();
         if (literal == nullptr || literal->value == 0)
             return false;
-        return literal->is_unsigned || literal->value != -1 || dividend.element != "int";
+        return literal->is_unsigned || literal->value != -1 || (dividend.element != "int" && dividend.element != "short");
     }
 
     /// A safe value a deferring guard assigns to one of the operands it bound.
@@ -269,7 +269,7 @@ struct guarder
     }
 
     /// `call`, an integer `/` or `%`, as a block that ends the invocation where its divisor is zero, or where it divides
-    /// the most negative int by -1 (EVAL-84); `id` itself where it can never fail.
+    /// the most negative int, short or long by -1 (EVAL-84); `id` itself where it can never fail.
     flat_expr_id guard_division(flat_expr_id id)
     {
         auto const x = out.e.at(id);
@@ -295,17 +295,20 @@ struct guarder
         stmts.push_back(out.let(a, dividend));
         auto const b = pinned("divisor", divisor, stmts);
 
-        // a lane fails where its divisor is zero, or where an int's is -1 and its dividend the most negative int
+        // a lane fails where its divisor is zero, or where a signed one's is -1 and its dividend its most negative value;
+        // a short's lane is read as an int (`lane_of`), so its lowest but one is an int literal
         auto const width = a_shape.width > b_shape.width ? a_shape.width : b_shape.width;
         auto bad = flat_expr_id::none;
         for (auto i = 0; i < width; ++i)
         {
             auto const b_lane = lane_of(b, b_shape, b_shape.lanes.empty() ? 0 : i);
             auto lane_bad = compare("equal", b_shape, b_lane, literal_for(b_shape, 0));
-            if (a_shape.element == "int" || a_shape.element == "long")
+            if (is_signed(a_shape))
             {
                 auto const a_lane = lane_of(a, a_shape, a_shape.lanes.empty() ? 0 : i);
-                auto const lowest_but_one = a_shape.element == "int" ? i64(-2147483647) : -i64((u64(1) << 63) - 1);
+                auto const lowest_but_one = a_shape.element == "int"   ? i64(-2147483647)
+                                          : a_shape.element == "short" ? i64(-32767)
+                                                                       : -i64((u64(1) << 63) - 1);
                 auto const overflows
                     = out.and_(compare("equal", b_shape, lane_of(b, b_shape, b_shape.lanes.empty() ? 0 : i),
                                        literal_for(b_shape, -1)),
@@ -332,6 +335,69 @@ struct guarder
         guarded.arguments = out.expr_list(operands);
         stmts.push_back(out.leave(label, out.add_expr(x.type, guarded)));
         return out.block_expr(label, x.type, stmts);
+    }
+
+    /// A fresh copy of `id`, a literal or a read of an immutable local, as a walk's or a bounded loop's range holds.
+    flat_expr_id copied(flat_expr_id id)
+    {
+        auto x = out.e.at(id);
+        out.e.exprs.push_back(cc::move(x));
+        return flat_expr_id(out.e.exprs.size() - 1);
+    }
+
+    /// `loop`, a `for` over `first ..= last` in any form, as a test of the range and the loop where it holds (EVAL-101).
+    /// Where `first` is past `last` the invocation ends, or reports and ends, as a guard's does; `define` and a deferring
+    /// guard skip the loop instead, so it runs no iteration (LEGAL-68).
+    /// A plain inclusive loop's range is its own bounds, each bound once; a walk's or a bounded loop's is the one it
+    /// carries, which no target writes.
+    /// `s` may also be the block of `@unroll(n)`'s loops over such a range (CHK-578), which carries it the same way and
+    /// is skipped whole.
+    flat_stmt_id guard_inclusive_for(flat_stmt const& s)
+    {
+        out.from = s.from;
+        out.inlined_through = s.inlined_through;
+        auto stmts = stmt_list();
+        auto guarded = s;
+        auto* const g = guarded.node.try_as<flat_for>();
+        auto* const b = guarded.node.try_as<flat_block>();
+        auto const range = [&](flat_expr_id first, flat_expr_id last) { return cc::pair(first, last); };
+        auto read = range(flat_expr_id::none, flat_expr_id::none);
+        auto shown = range(flat_expr_id::none, flat_expr_id::none);
+        auto& range_first = g != nullptr ? g->range_first : b->range_first;
+        auto& range_last = g != nullptr ? g->range_last : b->range_last;
+        if (is_known(out.e, range_first) && is_known(out.e, range_last))
+        {
+            read = range(copied(range_first), copied(range_last));
+            shown = range(copied(range_first), copied(range_last));
+            range_first = flat_expr_id::none;
+            range_last = flat_expr_id::none;
+        }
+        else
+        {
+            auto const& loop = *g;
+            // both bounds once, first before last, in the immutable locals a target's loop may read again (LEGAL-7)
+            auto const first = out.add_local(local_kind::temporary, "first", out.e.at(loop.first).type);
+            stmts.push_back(out.let(first, loop.first));
+            auto const last = out.add_local(local_kind::temporary, "last", out.e.at(loop.end).type);
+            stmts.push_back(out.let(last, loop.end));
+            read = range(out.local(first), out.local(last));
+            shown = range(out.local(first), out.local(last));
+            g->first = out.local(first);
+            g->end = out.local(last);
+        }
+        auto const int_shape = shape{.width = 1, .element = builtins::k_int};
+        auto const bad = compare("less", int_shape, read.second, read.first);
+        flat_expr_id const values[] = {shown.first, shown.second};
+        auto pieces = cc::vector<cc::string>{cc::string("`"), cc::string(" ..= "),
+                                             cc::string("` has its first value past its last")};
+        out.e.stmts.push_back(cc::move(guarded));
+        flat_stmt_id const runs[] = {flat_stmt_id(out.e.stmts.size() - 1)};
+        // `define` only skips the loop, which is the test negated
+        if (defines)
+            stmts.push_back(out.if_(out.not_(bad), runs));
+        else
+            stmts.push_back(out.if_(bad, failed(cc::move(pieces), values, {}), runs));
+        return out.block(out.add_label("guard"), stmts);
     }
 
     /// The call of `nonuniform i` or `uniform i`, where `index` is one; a mark is read only where it indexes (CHK-300).
@@ -1789,7 +1855,11 @@ struct guarder
             n->else_body = body(n->else_body, depth, changed);
         }
         else if (auto* const n = copy.node.try_as<flat_block>())
+        {
             n->body = body(n->body, depth, changed);
+            if (guards && is_known(out.e, n->range_first))
+                return guard_inclusive_for(copy);
+        }
         else if (auto* const n = copy.node.try_as<flat_leave>())
             value(n->value);
         else if (auto* const n = copy.node.try_as<flat_loop>())
@@ -1804,6 +1874,8 @@ struct guarder
             value(n->first);
             value(n->end);
             n->body = left_once_aborted(n->label, body(n->body, depth, changed), changed);
+            if (guards && (n->is_inclusive || is_known(out.e, n->range_first)))
+                return guard_inclusive_for(copy);
         }
         else if (auto* const n = copy.node.try_as<flat_once>())
             n->body = body(n->body, depth, changed);

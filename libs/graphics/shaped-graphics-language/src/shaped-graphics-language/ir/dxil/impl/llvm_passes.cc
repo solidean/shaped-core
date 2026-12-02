@@ -428,7 +428,7 @@ void module_builder::share_common_values()
                 _args[inst.first + k] = current(_args[inst.first + k]);
 }
 
-void module_builder::remove_unused()
+cc::vector<ll_type> module_builder::remove_unused(cc::span<bool const> undefines)
 {
     auto is_live = cc::vector<bool>::create_filled(_instructions.size(), false);
     auto stack = cc::vector<u32>();
@@ -457,12 +457,31 @@ void module_builder::remove_unused()
         for_each_value(_instructions[at], mark);
     }
     // EMIT-267: a variable's value is no use, so it stays while what it states does, and goes with it
+    // or, where `undefines` asks, stays to state its scalar undefined from there on, an `undef` made with the debug info
+    auto undefined = cc::vector<ll_type>::create_filled(undefines.size(), ll_type::none);
+    auto const is_scalar = [&](ll_type t)
+    {
+        auto const code = _types[isize(t)].code;
+        return code == type_code::integer || code == type_code::half || code == type_code::float_
+            || code == type_code::double_;
+    };
     for (auto i = isize(0); i < _instructions.size(); ++i)
         if (_instructions[i].code == inst_code::debug_value || _instructions[i].code == inst_code::debug_declare)
         {
-            auto const v = ll_value(_args[_instructions[i].first]);
+            auto const& inst = _instructions[i];
+            auto const v = ll_value(_args[inst.first]);
             is_live[i] = ll_is_constant(v) || ll_is_global(v) || ll_is_argument(v) || v == ll_value::none
                       || (u32(v) < _results.size() && is_live[_results[u32(v)]]);
+            auto const key = _args[inst.first + 1];
+            if (is_live[i] || inst.code != inst_code::debug_value || key >= u32(undefines.size())
+                || !undefines[isize(key)] || u32(v) >= _results.size())
+                continue;
+            auto const type = _instructions[_results[u32(v)]].type;
+            if (!is_scalar(type))
+                continue;
+            undefined[isize(key)] = type;
+            _args[inst.first] = u32(ll_value::none);
+            is_live[i] = true;
         }
 
     // the results that are left, numbered as they come
@@ -501,4 +520,5 @@ void module_builder::remove_unused()
     _instructions = cc::move(kept);
     _results = cc::move(kept_results);
     _call_points.clear();
+    return undefined;
 }

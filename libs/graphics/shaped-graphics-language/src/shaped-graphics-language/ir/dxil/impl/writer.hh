@@ -333,6 +333,12 @@ private:
     void write_debug_info();
     /// EMIT-267: a `debug_value` as one `llvm.dbg.value` a leaf, each keyed to its variable and leaf in `_debug_keys`.
     void describe(instruction const& i);
+    /// EMIT-267: an `llvm.dbg.value` of `undef` for each leaf of a part of type `t` from leaf `first` of `variable` on,
+    /// stated optimized out; at the location `locate_debug` set.
+    void describe_undefined(u32 variable, u32 first, type_ref t);
+    /// The module's `remove_unused`, where a leaf whose value goes is stated undefined from there on (EMIT-267), as a
+    /// part `ir::remove_unused` drops is: where its variable has another description, which may have given it a value.
+    void remove_unused_values();
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
     /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
@@ -534,7 +540,7 @@ private:
                  cc::function_ref<void(cc::vector<ll_value>&)> tail,
                  isize offsets = 3,
                  value_ref offset = value_ref::none);
-    void discard();
+    void discard(instruction const& i);
     void derivative_lanes(u32 index, instruction const& i);
     /// Which lanes the module's final operations touch, once nothing more can go.
     void read_usage();
@@ -566,6 +572,12 @@ private:
         /// program's own constants what they are without it; `none` for a value the program computes.
         value_ref constant = value_ref::none;
         u32 constant_leaf = 0;
+        /// The scalar type of a leaf stated optimized out, an `undef` of it made with the debug info's constants like
+        /// a constant's; `none` for a leaf stated with a value.
+        type_ref undefined = type_ref::none;
+        /// The type of a leaf whose value the module's `remove_unused` removed, stated optimized out by an `undef` of it
+        /// made as `undefined`'s is; `none` for every other leaf.
+        ll_type removed = ll_type::none;
         /// An `llvm.dbg.declare` of the variable's memory, which names the variable from `leaf` on, `declared_leaves` of
         /// them: all of them, or the piece of it a split local holds.
         bool is_declare = false;

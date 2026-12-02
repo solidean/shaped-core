@@ -279,6 +279,29 @@ sgl::u32 sgl::ir::program::leaves_of(type_ref t) const
     }
 }
 
+bool sgl::ir::program::is_plain_data(type_ref t) const
+{
+    auto const& info = at(t);
+    switch (info.kind)
+    {
+    case type_kind::bool_:
+    case type_kind::int_:
+    case type_kind::float_:
+        return true;
+    case type_kind::vector:
+    case type_kind::matrix:
+    case type_kind::array:
+        return is_plain_data(info.element);
+    case type_kind::structure:
+        for (auto i = u32(0); i < info.member_count; ++i)
+            if (!is_plain_data(members[info.first_member + i].type))
+                return false;
+        return true;
+    default:
+        return false;
+    }
+}
+
 sgl::ir::operand sgl::ir::operand_role(op code, isize at)
 {
     switch (code)
@@ -380,6 +403,15 @@ cc::vector<sgl::ir::block_ref> sgl::ir::blocks_in_order(program const& p)
     return order;
 }
 
+cc::vector<sgl::u32> sgl::ir::description_counts(program const& p)
+{
+    auto counts = cc::vector<u32>::create_filled(p.debug_variables.size(), 0u);
+    for (auto const& i : p.instructions)
+        if (is_debug(i.code) && i.count > 0 && p.operands[i.first] < u32(counts.size()))
+            ++counts[p.operands[i.first]];
+    return counts;
+}
+
 cc::string sgl::ir::dump(program const& p)
 {
     auto out = cc::string();
@@ -416,9 +448,17 @@ cc::string sgl::ir::dump(program const& p)
             if (instruction.code == op::math || instruction.code == op::subgroup
                 || instruction.code == op::control_barrier)
                 out.appendf(".{}", int(instruction.sub));
+            // EMIT-299: a signed operation that never overflows, which the native writers mark so
+            if (instruction.aux == k_ir_no_signed_wrap
+                && (instruction.code == op::iadd || instruction.code == op::isub || instruction.code == op::imul
+                    || instruction.code == op::ineg))
+                out += " nsw";
             auto const operands = p.operands_of(instruction);
             for (auto k = isize(0); k < operands.size(); ++k)
             {
+                // the part a description states optimized out, where it names one (EMIT-267)
+                if (k == 3 && instruction.code == op::debug_value && !is_valid(type_ref(operands[k])))
+                    continue;
                 out += " ";
                 if (k == 0 && (instruction.code == op::stage_load || instruction.code == op::stage_store))
                     out.appendf("e{}", operands[k]);
@@ -429,6 +469,11 @@ cc::string sgl::ir::dump(program const& p)
                 }
                 else if (k == 2 && is_debug(instruction.code))
                     out.appendf("{}", operands[k]);
+                else if (k == 3 && instruction.code == op::debug_value)
+                {
+                    out += "undefined ";
+                    append_type(out, p, type_ref(operands[k]));
+                }
                 else
                     append_value(out, p, value_ref(operands[k]));
             }

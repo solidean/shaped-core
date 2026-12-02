@@ -114,7 +114,7 @@ TEST("sgl interpret - a for evaluates its bounds once, and a while meets its con
     CHECK(run(b) == "ok 0 | print 0 | print 1 | print 1 | print 3");
 }
 
-TEST("sgl interpret - a member of a var is assigned in place, and int arithmetic wraps")
+TEST("sgl interpret - a member of a var is assigned in place, and uint arithmetic wraps")
 {
     auto const checked = flat_test_module();
     auto b = float_function(checked.module);
@@ -124,10 +124,12 @@ TEST("sgl interpret - a member of a var is assigned in place, and int arithmetic
         s.stmt,
         b.assign(b.member(b.local(s.local), "y"), b.literal(20.0)),
         b.print(b.local(s.local)),
-        b.print(b.call("add_int", {b.int_literal(2147483647), b.int_literal(1)})),
+        // an int that overflows has no value (EVAL-150), so the wrap is a uint's
+        b.print(b.call("add_uint", {b.call("convert_int_to_uint", {b.int_literal(-1)}),
+                                    b.call("convert_int_to_uint", {b.int_literal(2)})})),
         b.leave(b.e.root, b.member(b.local(s.local), "y")),
     });
-    CHECK(run(b) == "ok 20 | print 1 20 3 | print -2147483648");
+    CHECK(run(b) == "ok 20 | print 1 20 3 | print 1u");
 }
 
 TEST("sgl interpret - a conversion truncates and saturates a float, and keeps the bits between int and uint")

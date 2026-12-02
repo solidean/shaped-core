@@ -1676,6 +1676,9 @@ struct checker
     [[nodiscard]] cc::vector<candidate_match> best_of(cc::vector<candidate_match> matches) const;
     /// True where number literal `n` holds exactly in the prelude's numeric type `to` (CHK-253).
     [[nodiscard]] bool holds(number_literal const& n, type_id to) const;
+    /// CHK-253: an integer literal, written or folded (CHK-394), that a conversion to `to` takes at `to` itself:
+    /// `to` is an integer scalar type that holds it exactly.
+    [[nodiscard]] bool converts_literal_at_target(number_literal const& n, type_id to) const;
     /// The prelude's `float`, `int` or `uint` by name, as a literal's conversion knows them; `none` for another name.
     [[nodiscard]] type_id prelude_type(cc::string_view name) const;
     /// What a number literal `expr` holds, or an operator over number literals alone folds to (CHK-394); `is_number`

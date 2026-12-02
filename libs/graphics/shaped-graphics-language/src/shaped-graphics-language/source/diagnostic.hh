@@ -224,6 +224,8 @@ enum class sgl::diagnostic_kind : sgl::u8
     shift_out_of_range,
     /// A call of constants that has no value, or an integer divided by a constant zero: wrong on every run.
     constant_without_value,
+    /// A `for` over `first ..= last` whose constant `first` is past its constant `last`, which has no behaviour (CHK-579).
+    empty_inclusive_range,
     /// A constant whose value its type cannot hold, which WGSL refuses when it creates the shader.
     constant_not_representable,
     /// A texture method called without its sampler, on a texture whose binding member names none by `@sampler`.

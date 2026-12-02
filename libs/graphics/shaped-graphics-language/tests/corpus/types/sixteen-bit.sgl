@@ -37,15 +37,19 @@ test:
     (-2.75 as half as short) as int == -2
     // a float past a short saturates in the interpreter, which no target is held to (CHK-197)
     (40000.0 as half) as short == 32767i16
-    (-1i16 as ushort) == 65535u16
-    (65535u16 as short) == -1i16
     (300i16 as half) as float == 300.0
-    (70000 as uint as ushort) == 4464u16
+    // at run time a conversion between the integers keeps the low bits; a constant keeps its value or is refused (CHK-312)
+    let minus_one = -1i16
+    let all_ones = 65535u16
+    let wide = 70000 as uint
+    (minus_one as ushort) == 65535u16
+    (all_ones as short) == -1i16
+    (wide as ushort) == 4464u16
 
-// short and ushort wrap at 16 bits, as int and uint do at 32
+// ushort wraps at 16 bits, as uint does at 32, where a short that overflows has no value, as an int has none (EVAL-150)
 test:
-    let s = 32767i16
-    s + 1i16 == -32768i16
+    let s = 32766i16
+    s + 1i16 == 32767i16
     let u = 65535u16
     u + 1u16 == 0u16 and 0u16 - 1u16 == 65535u16
     300u16 * 300u16 == 24464u16

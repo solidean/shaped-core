@@ -504,12 +504,17 @@ void lowering::for_(flat_for const& s)
     // both bounds once, `first` before `end`, ahead of the first iteration
     auto const first = expr(s.first);
     auto const end = expr(s.end);
-    auto const counter = add_local(_int, _e.at(s.index).name);
+    // a walk counts in uint (CHK-415), every other `for` in int
+    auto const counted = value_type(_e.at(s.index).type);
+    auto const is_uint = counted == _uint;
+    auto const counter = add_local(counted, _e.at(s.index).name);
     add(op::store, type_ref::none, {counter, first});
     describe(s.index, counter, true);
 
+    // EVAL-101: `..=` is a do-while, its test on the back edge: the body runs at `first`, and the loop leaves where
+    // the value was `end`, its last, so one ending at the largest int needs no value past it
     auto const header = new_block();
-    auto const test = new_block();
+    auto const test = s.is_inclusive ? block_ref::none : new_block();
     auto const body = new_block();
     auto const next = new_block();
     auto const merge = new_block();
@@ -518,25 +523,50 @@ void lowering::for_(flat_for const& s)
     open_block(header);
     set_merge(merge_kind::loop, merge, next);
     hint_loop(s.label);
-    branch(test);
-
-    open_block(test);
-    auto const at = add(op::load, _int, {counter});
-    branch_if(add(op::slt, _bool, {at, end}), body, merge);
+    if (s.is_inclusive)
+        branch(body);
+    else
+    {
+        branch(test);
+        open_block(test);
+        auto const at = add(op::load, counted, {counter});
+        branch_if(add(is_uint ? op::ult : op::slt, _bool, {at, end}), body, merge);
+    }
 
     _breaks.push_back(merge);
     _continues.push_back(next);
     open_block(body);
-    _locals[index_of(s.index)] = add(op::load, _int, {counter});
+    _locals[index_of(s.index)] = add(op::load, counted, {counter});
     statements(s.body);
     branch(next);
     _breaks.pop_back();
     _continues.pop_back();
 
     open_block(next);
-    auto const before = add(op::load, _int, {counter});
-    add(op::store, type_ref::none, {counter, add(op::iadd, _int, {before, int_constant(1)})});
-    branch(header);
+    auto const before = add(op::load, counted, {counter});
+    auto const one = is_uint ? uint_constant(1) : int_constant(1);
+    if (s.is_inclusive)
+    {
+        // `..=` steps before its test on the back edge, which SPIR-V's continue construct ends in, so the last step
+        // passes `last`: one ending at the largest int steps past it, so an int counter steps as a uint, whose sum
+        // wraps and is never marked as never overflowing (EMIT-299), and its value is never read
+        auto stepped = value_ref::none;
+        if (is_uint)
+            stepped = add(op::iadd, counted, {before, one});
+        else
+        {
+            // a `for` counts an int or a walk's uint (CHK-415), 32 bits either way
+            auto const bits = add(op::bitcast, _uint, {before});
+            stepped = add(op::bitcast, counted, {add(op::iadd, _uint, {bits, uint_constant(1)})});
+        }
+        add(op::store, type_ref::none, {counter, stepped});
+        branch_if(add(op::ieq, _bool, {before, end}), merge, header);
+    }
+    else
+    {
+        add(op::store, type_ref::none, {counter, add(op::iadd, counted, {before, one})});
+        branch(header);
+    }
     open_block(merge);
 }
 
@@ -750,8 +780,9 @@ void lowering::state(local_id id, value_ref held, bool is_variable, u32 leaf)
     _out.debug_variables[_variable_of[position]].is_mutable |= is_variable;
     _describing = false;
     // a piece held in a variable, an array a split let holds among them, declares that variable from its first leaf on
-    u32 const operands[] = {_variable_of[position], u32(held), leaf};
-    add(is_variable ? op::debug_declare : op::debug_value, type_ref::none, operands);
+    u32 const operands[] = {_variable_of[position], u32(held), leaf, u32(type_ref::none)};
+    add(is_variable ? op::debug_declare : op::debug_value, type_ref::none,
+        cc::span<u32 const>(operands).subspan({.offset = 0, .size = is_variable ? 3 : 4}));
     _statement = statement;
 }
 

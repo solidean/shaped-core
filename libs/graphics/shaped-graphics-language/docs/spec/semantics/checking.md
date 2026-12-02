@@ -855,6 +855,13 @@ fun shade(k: float) -> float:
   A float type takes a float literal rounded to nearest within its range, and an integer literal it holds exactly.
   A float literal converts to no integer type.
   A literal that meets one expected type which does not hold it is the normal error `literal-not-representable`, and in a call its candidate does not match.
+* **CHK-580** An integer literal, written or folded (CHK-394), that `x as T` converts to an integer type `T` holding it is a literal of `T` ([why](why/checking.md#chk-580)).
+  The conversion states the type, as an expected type states it, so `0x8000'0000 as uint` and `(1 << 31) as uint` are the `uint` 2147483648.
+  It holds for `int`, `uint`, `short`, `ushort`, `long` and `ulong`: `40000 as ushort` and `0x8000'0000 as long` are literals of their types too.
+  Nothing reinterprets bits: a literal `T` does not hold converts from its default type, as any value does.
+  So `(1 << 31) as int` stays `literal-not-representable`, `-1 as uint` stays CHK-197's conversion of an `int`, which a constant refuses (CHK-312), and `70000 as ushort` has no conversion.
+  A float literal and a float `T` are not this rule's: `1.5 as int` truncates the `float` 1.5.
+  An integer literal converted to a float type converts as before, so `16777217 as float` converts the `int`.
 * **CHK-254** Of two matching candidates, one is **better** when its chain is no longer for any argument and shorter for at least one ([why](why/checking.md#chk-254)).
   The best is better than every other.
   A default costs nothing, so `f(x)` beside `f(x, y = 1)` leaves `f(v)` without a best.
@@ -872,10 +879,14 @@ fun shade(k: float) -> float:
   One that stands in a prelude body is reported at the program's call that reached it, since a program cannot fix the prelude.
 * **CHK-312** A call of constants whose value its type cannot hold is the normal error `constant-not-representable`, which WGSL folds exactly and refuses.
   That is an `int` sum, difference, product, negation, absolute value or left shift outside the `int`s, and a `uint` shifted left past its top bit.
+  It is the same of a `short` and a `long`, whose overflow has no value (EVAL-150), though WGSL has neither: one outside the `short`s or the `long`s, and a `ulong` shifted left past its top bit.
   It is also a negative `int` converted to `uint`, and a `float` result that is infinite or NaN that arithmetic or a conversion makes from finite operands: an overflow, `0.0 / 0.0`.
+  So is a constant integer converted to an integer type that does not hold its value, by `as` or by `T(x)` ([why](why/checking.md#chk-312)).
+  `short(-40000)`, `100000 as short`, `int(3000000000u)` and `ushort(-1i16)` are refused, and `short(-32768)` and `uint(5u64)` keep their values.
+  A conversion at run time keeps CHK-197's low bits, as it did.
   A call of constants with `T.nan`, `T.infinity` or one made of them among its operands stands (CHK-563), such as `T.infinity * 2.0` and `min(c, T.infinity)`, and EMIT-287 writes it.
   `T.from_bits` of a constant whose result is non-finite stays refused, so a NaN or an infinity is written by its name.
-  A `uint` sum, difference and product wrap, as WGSL folds them.
+  A `uint` sum, difference and product wrap, as WGSL folds them, and so do a `ushort`'s and a `ulong`'s.
 * **CHK-563** `T.nan` and `T.infinity` are constants of `T` for `half`, `float` and `double` ([why](why/checking.md#chk-563)).
   `T.nan` is a NaN, whose bits are `0x7E00`, `0x7FC00000` and `0x7FF8000000000000`; a program that needs other bits, a payload, writes `from_bits` of a `let`.
   `T.infinity` is positive infinity, and `-T.infinity` negative.
@@ -937,6 +948,8 @@ fun shade(k: float) -> float:
   Each is a function of `T`'s name beside its constructors (CHK-240), so a literal meets the overload of its own type.
   `float(1)` converts the `int` 1, and `uint(-1)` is `constant-not-representable` as `(-1) as uint` is.
   A literal meets these functions at its default type alone, as it meets `as`: `short(1.5)` and `half(1)` are `no-matching-overload`, since `1.5 as short` and `1 as half` are.
+  An integer literal that an integer `T` holds is the exception, as with `as` (CHK-580): it meets the function that takes a `T` alone.
+  So `uint(0x8000'0000)` is the `uint` 2147483648, and `int(0x8000'0000)` stays `literal-not-representable`.
   A type `as` does not convert takes no such call: `float(true)` and `int2(v)` of a `float3` are `no-matching-overload`, and a `bool` or a `bool32` converts by `as` alone.
 
 ```sgl
@@ -2000,8 +2013,8 @@ hit_group textured for path_rays:
   `value` is of the type of `place`, or it is `type-mismatch`.
 * **CHK-113** `place op= value` is `place = place op value`: the operator resolves by CHK-70 to CHK-73, and its result is of the type of `place`.
 * **CHK-114** The condition of an `if` and of a `while` is a `bool`, or it is `type-mismatch`.
-* **CHK-115** `for name in first ..< end` runs over `int`: both bounds are `int`, and `name` is an immutable `int` local of the body.
-  A type on the variable is `int`; a range that is not `..<`, and anything else behind `in`, is `unsupported-yet`, but a query's `candidates` (CHK-555) ([why](why/checking.md#chk-115)).
+* **CHK-115** `for name in first ..< end` and `for name in first ..= last` run over `int`: both bounds are `int`, and `name` is an immutable `int` local of the body.
+  A type on the variable is `int`; anything else behind `in` is `unsupported-yet`, but a walk (CHK-415) and a query's `candidates` (CHK-555) ([why](why/checking.md#chk-115)).
 * **CHK-116** `and`, `or` and `not` are the language's own: their operands are `bool` and so is their value, and no function declares them ([why](why/checking.md#chk-116)).
 * **CHK-117** In a comparison chain each operator resolves over its two neighbours by CHK-70 to CHK-73 and gives a `bool`, and the chain is a `bool`.
 * **CHK-118** A `loop:` that is a statement is left by `break`, and one that is a value by `break value`.
@@ -2029,10 +2042,44 @@ hit_group textured for path_rays:
   That is `unroll-too-long` as well, and its detail names the outer loop.
   Outside an unrolled loop that stays a loop, a bound that is no constant stays `invalid-constant-argument`.
   On any statement but a `for` the attribute is `unsupported-yet`, by CHK-39.
-  So are arguments, such as the count of `@unroll(4)`, which would unroll the loop in part.
+  Its one argument is CHK-414's `false` or CHK-578's count.
 * **CHK-414** `@unroll(false)` on a `for` asks the target to keep it a loop, and changes nothing of what it means: a hint, never a promise.
   HLSL writes `[loop]` ahead of it, SGL's own DXIL and SPIR-V state it as EMIT-291 says, and MSL and WGSL have no spelling for it, so there it is nothing.
-  Every other argument of `@unroll` is `unsupported-yet`, a count among them.
+  A count is CHK-578's, and any other argument of `@unroll` is CHK-578's `invalid-constant-argument`.
+* **CHK-578** `@unroll(n)` on a `for` writes a loop that runs n copies of its body per trip, then a loop that runs one copy per value left ([why](why/checking.md#chk-578)).
+  The loop means what it means without the attribute: only the shape a target is given changes, and no target's text holds an unroll hint.
+  Of the `count` values the loop runs, the first loop runs `count / n` trips and the second `count % n`, each copy taking the next value in order.
+  The bounds need not be constants, and are evaluated once, `first` before `last`; an empty `..<` range runs neither loop, and a `..=` range holds a value (EVAL-101), which nothing tests (CHK-579).
+  The count is exact for every range, a range ending at the largest `int` and the whole `int` range of EVAL-101 among them.
+  A walk (CHK-415) runs its values in its order, a copy stepping by its step, and `@max_iterations(m)` (CHK-528) runs at most the first m values.
+  In each copy the variable is that copy's value, which is no constant, as it is in the loop, so no rule judges it as one.
+  `continue` leaves the copy it stands in and goes on to the next copy, and `break` leaves both loops.
+  With `@max_iterations(m)` both are `for` loops over constant bounds whose bodies start by leaving them once their trips are run, as EVAL-147 writes a bounded loop.
+  The first runs over `0 ..< m / n`, and is not written where m is below n; the second over `0 ..< min(n - 1, m)`.
+  So reverse mode follows them by DIFF-21, as it follows the loop without the attribute.
+  The trips are counted and each copy's value is formed with no `int` arithmetic that overflows, for every range, its last trip stepping past the largest `int` among them.
+  Where both bounds are constants and the loop runs no more than n values, those its walk and `@max_iterations` leave, it is CHK-389's `@unroll`, which writes a copy per value.
+  So `@unroll(8)` over `(0 ..< 40).by(8)` runs 5 copies, and `@unroll(4)` with `@max_iterations(3)` over `30 ..< 100` runs 3, each copy's index its literal.
+  `n` is an int constant of at least 2, a literal, a `const` or an option, and anything else is `invalid-constant-argument`.
+  The body is written n + 1 times, once where `@max_iterations(m)` states an m below n, and counts as n + 1 copies toward CHK-389's limit, once per copy of every unrolled loop around it.
+  A loop that would write more is the warning `unroll-too-long`, and stays an ordinary loop, while the unrolled loops around it still unroll.
+* **CHK-579** A `for` over a range `first ..= last` whose bounds are constants and whose `first` is past its `last` is the normal error `empty-inclusive-range` (EVAL-101).
+  So is a walk of one, one under `@max_iterations`, and one under `@unroll` or `@unroll(n)`.
+  The bounds are judged as constants are (CHK-310), on the flat tree of each entry point and each test, so a literal argument and an unrolled copy's index count.
+  Bounds computed at run time are not checked, and no target tests them ([why](why/evaluation.md#eval-101)).
+  A run that reaches an empty range has no behaviour, which the interpreter reports (EVAL-151) and the robustness profiles guard (LEGAL-65).
+
+```sgl sketch
+fun total_over(first: int, last: int) -> int:
+    let mut total = 0
+    for i in first ..= last:
+        total += i
+    return total
+
+@expect(error = "empty-inclusive-range")
+test total_over(4, 1) == 0
+```
+
 * **CHK-415** A `for` runs over an int range, or over a walk of one ([EVAL-102](evaluation.md#from-the-source)): `.reversed` and `.by(step)` after the range, in any number and order.
   A step is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   There is no float range: an int range and a conversion keep the number of iterations exact.
@@ -2041,7 +2088,7 @@ hit_group textured for path_rays:
   So a derivative walking the loop back sees the loop that ran, and keeps it on a tape of n slots ([autodiff](../incubator/autodiff.md)).
   `n` is an int constant of at least 1, a literal or a `const`, and anything else is `invalid-constant-argument`.
   Over constant bounds it lowers the end to `first + n` where the range holds more, `@unroll` included.
-  With `@unroll` the bounds must still be constants, as CHK-389 says.
+  With `@unroll` the bounds must still be constants, as CHK-389 says, and with `@unroll(n)` they need not be, its loops then over constant bounds as this one's (CHK-578).
   On any other statement the attribute is `unsupported-yet`, by CHK-39, a `loop:` among them: `@max_iterations(n) while true:` says the same.
 * **CHK-375** An `if` with an `else` stands where a value is expected ([AST-154](../syntax/ast.md#if-and-else)), and runs the branch its condition takes and no other ([why](why/checking.md#chk-375)).
   Its condition is a `bool` by CHK-114, and its branches are judged as the arms of a `case` expression are, by CHK-164 to CHK-168: each produces a value of its one type or exits.
@@ -2311,9 +2358,10 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `literal-needs-type` | CHK-257, CHK-313 |
 | `shift-out-of-range` | CHK-270, CHK-452 |
 | `constant-without-value` | CHK-311 |
+| `empty-inclusive-range` | CHK-579 |
 | `constant-not-representable` | CHK-312, CHK-396 |
 | `missing-sampler` | CHK-279 |
-| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553 |
+| `invalid-constant-argument` | CHK-280, CHK-285, CHK-299, CHK-309, CHK-378, CHK-389, CHK-425, CHK-426, CHK-433, CHK-553, CHK-578 |
 | `non-uniform-control-flow` | CHK-282, CHK-298, CHK-374, CHK-377, CHK-379, CHK-431 |
 | `non-uniform-index` | CHK-300, CHK-401 |
 | `needless-nonuniform` | CHK-300, CHK-401 |
@@ -2322,7 +2370,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `uniform-index-varies` | CHK-400, CHK-401 |
 | `non-uniform-per-draw` | CHK-393 |
 | `invalid-option` | CHK-354 |
-| `unroll-too-long` | CHK-389 |
+| `unroll-too-long` | CHK-389, CHK-578 |
 | `invalid-target-text` | CHK-427, CHK-428, CHK-432, CHK-522, CHK-529 |
 
 ## Open

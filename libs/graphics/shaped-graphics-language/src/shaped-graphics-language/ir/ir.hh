@@ -409,9 +409,11 @@ enum class sgl::ir::op : sgl::u16
     stage_load,
     /// Operands: a position in `program::stage_elements` as a literal, the value, then an index likewise.
     stage_store,
-    /// Operands: a position in `program::debug_variables` as a literal, the value, then the variable's first leaf it
-    /// gives as a literal (EMIT-267).
+    /// Operands: a position in `program::debug_variables` as a literal, the value, the variable's first leaf it gives
+    /// as a literal, then the type of the part it gives as a literal where the value is `none` (EMIT-267).
     /// From here on the variable holds the value, at its leaves from that one; a value of `none` is optimized out.
+    /// A part optimized out that has a type the writers state undefined, so a debugger drops what an earlier
+    /// description gave it; one of type `none` they state nothing of, as where no other description of it exists.
     /// Nothing reads it and its value is no use, `operand::debug`, so no other operation changes for it.
     debug_value,
     /// Operands: a position in `program::debug_variables` as a literal, the local that holds the variable, then the
@@ -437,6 +439,8 @@ enum class sgl::ir::op : sgl::u16
     /// `sub` is a `barrier`.
     control_barrier,
     /// A pixel is lost, and the invocation goes on as a helper, so a neighbour's derivatives stay whole: no terminator.
+    /// Operands: none, or a bool that loses the pixel where it is true, which only DXIL's `flatten_branches` writes
+    /// (EMIT-296).
     discard,
     /// A geometry stage appends the output elements as they stand, which leaves them undefined.
     emit_vertex,
@@ -543,6 +547,13 @@ enum class sgl::ir::op : sgl::u16
 inline constexpr sgl::u8 k_ir_nonuniform = 1;
 /// The `sub` of a narrowing `f_resize` a driver must not fold with the conversion back, EMIT-282's.
 inline constexpr sgl::u8 k_ir_kept_rounding = 1;
+/// The `aux` of an `iadd`, `isub`, `imul` or `ineg` of a signed integer that a program's operator wrote, a left shift's
+/// never, as DXC marks none,
+/// whose overflow has no value (EVAL-150): the native writers mark it `nsw` and `NoSignedWrap` (EMIT-299).
+/// Only lowering sets it, on the operation in the place it stood; a pass that moves an operation where it may run with
+/// operands its place never saw, ahead of a branch or to a dominator, clears it, and so does a rewrite that changes
+/// which operands overflow, as SGL's own arithmetic meant to wrap never carries it.
+inline constexpr sgl::u8 k_ir_no_signed_wrap = 2;
 
 /// One operation; its position is the value it gives, where it gives one.
 struct sgl::ir::instruction
@@ -978,6 +989,15 @@ struct sgl::ir::program
     }
     /// The scalars a value of `t` is made of, which a debug value counts its leaves in (EMIT-267).
     [[nodiscard]] u32 leaves_of(type_ref t) const;
+    /// Whether `t` is made of bools, integers and floats alone, the parts a `debug_value` may state optimized out (EMIT-267).
+    [[nodiscard]] bool is_plain_data(type_ref t) const;
+    /// The part a `debug_value` gives, a value's type or the type of the part it states optimized out; none for one
+    /// optimized out whose part no type names (EMIT-267).
+    [[nodiscard]] type_ref stated_type(instruction const& debug_value) const
+    {
+        auto const o = operands_of(debug_value);
+        return is_valid(value_ref(o[1])) ? type_of(value_ref(o[1])) : type_ref(o[3]);
+    }
 };
 
 namespace sgl::ir
@@ -1041,4 +1061,19 @@ namespace sgl::ir
 
 /// The program as text, one operation a line, for a reader and for a test to compare.
 [[nodiscard]] cc::string dump(program const& p);
+
+/// EMIT-267: whether a pass that states a part of a debug variable optimized out names the part's type, so the writers
+/// state it undefined.
+/// It does where the variable has another description, a `debug_value` or a `debug_declare` besides the one restated,
+/// which may have given the part a value; one description states the same parts each time it runs, so its variable
+/// holds no stale value of a part it leaves out.
+/// `counts` is `description_counts` of the program before the pass changes any description.
+[[nodiscard]] inline bool states_undefined(cc::span<u32 const> counts, u32 variable)
+{
+    return variable < u32(counts.size()) && counts[variable] > 1;
+}
+
+/// EMIT-267: how many `debug_value`s and `debug_declare`s name each of `program::debug_variables`, in reachable blocks
+/// or not.
+[[nodiscard]] cc::vector<u32> description_counts(program const& p);
 } // namespace sgl::ir

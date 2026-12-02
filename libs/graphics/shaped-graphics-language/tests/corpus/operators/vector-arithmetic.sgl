@@ -44,10 +44,10 @@ test (vec3(1.0, 2.0, 3.0) + 1.0).x == 2.0
 @expect(error = "constant-without-value")
 test (int2(4, 4) / 0).x == 0
 
-// a signed vector negates per component, wrapping the most negative int at run time as its scalar does
+// a signed vector negates per component; the most negative int has no negation, as its scalar has none (EVAL-150)
 test:
-    let low = int2(-2147483647 - 1, 1)
-    -low == int2(-2147483647 - 1, -1)
+    let low = int2(-2147483647, 1)
+    -low == int2(2147483647, -1)
 
 // and a constant one is refused there, as WGSL refuses it
 @expect(error = "constant-not-representable")

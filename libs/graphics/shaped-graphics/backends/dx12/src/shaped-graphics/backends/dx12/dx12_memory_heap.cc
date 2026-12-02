@@ -4,6 +4,7 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/profiling.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/error/optional.hh>
 #include <shaped-graphics/backends/dx12/dx12_buffer.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
@@ -58,7 +59,7 @@ sg::memory_requirements dx12_memory_heap::query_buffer_requirements(isize size_i
 #if SG_HAS_AGILITY
     desc.Flags &= ~D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
 #endif
-    D3D12_RESOURCE_ALLOCATION_INFO const info = _device->GetResourceAllocationInfo(0, 1, &desc);
+    D3D12_RESOURCE_ALLOCATION_INFO const info = allocation_info_of(desc);
     return {.alignment_in_bytes = isize(info.Alignment), .size_in_bytes = isize(info.SizeInBytes)};
 }
 
@@ -69,11 +70,43 @@ sg::memory_requirements dx12_memory_heap::query_texture_requirements(sg::texture
         return {.placeable = false};
 
     D3D12_RESOURCE_DESC const rdesc = texture_resource_desc(desc);
-    D3D12_RESOURCE_ALLOCATION_INFO const info = _device->GetResourceAllocationInfo(0, 1, &rdesc);
+    D3D12_RESOURCE_ALLOCATION_INFO const info = allocation_info_of(rdesc);
     // UINT64_MAX is the device rejecting the description outright.
     if (info.SizeInBytes == UINT64_MAX)
         return {.placeable = false};
     return {.alignment_in_bytes = isize(info.Alignment), .size_in_bytes = isize(info.SizeInBytes)};
+}
+
+D3D12_RESOURCE_ALLOCATION_INFO dx12_memory_heap::allocation_info_of(D3D12_RESOURCE_DESC const& desc) const
+{
+    // compared member by member, since the struct has padding no copy need keep
+    auto const same = [](D3D12_RESOURCE_DESC const& a, D3D12_RESOURCE_DESC const& b)
+    {
+        return a.Dimension == b.Dimension && a.Alignment == b.Alignment && a.Width == b.Width && a.Height == b.Height
+            && a.DepthOrArraySize == b.DepthOrArraySize && a.MipLevels == b.MipLevels && a.Format == b.Format
+            && a.SampleDesc.Count == b.SampleDesc.Count && a.SampleDesc.Quality == b.SampleDesc.Quality
+            && a.Layout == b.Layout && a.Flags == b.Flags;
+    };
+    constexpr auto most_known = isize(256);
+    auto const known = _known.lock(
+        [&](cc::vector<known_allocation>& k) -> cc::optional<D3D12_RESOURCE_ALLOCATION_INFO>
+        {
+            for (auto const& e : k)
+                if (same(e.desc, desc))
+                    return e.info;
+            return cc::nullopt;
+        });
+    if (known.has_value())
+        return known.value();
+    D3D12_RESOURCE_ALLOCATION_INFO const info = _device->GetResourceAllocationInfo(0, 1, &desc);
+    _known.lock(
+        [&](cc::vector<known_allocation>& k)
+        {
+            if (k.size() >= most_known)
+                k.clear();
+            k.push_back({.desc = desc, .info = info});
+        });
+    return info;
 }
 
 cc::result<dx12_memory_heap_handle> dx12_context::create_dx12_memory_heap(isize size_in_bytes,

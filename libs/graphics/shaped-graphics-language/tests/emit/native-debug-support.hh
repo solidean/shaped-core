@@ -12,6 +12,7 @@ using namespace cc::primitive_defines;
 
 struct debug_variables;
 
+constexpr u32 k_op_undef = 1;
 constexpr u32 k_op_source_continued = 2;
 constexpr u32 k_op_source = 3;
 constexpr u32 k_op_string = 7;
@@ -46,7 +47,8 @@ constexpr u32 k_op_fmul = 133;
 }
 
 /// The module's instructions after its header, with the debug ones left out.
-/// The debug info's ids come after every other (EMIT-267), so what takes an id from its import on is the debug info's.
+/// The debug info's ids come after every other (EMIT-267), so what takes an id from its import on is the debug info's:
+/// its constants, and the `OpUndef` of each part a `DebugValue` states optimized out.
 [[nodiscard]] inline cc::vector<u32> without_lines(cc::span<u32 const> words)
 {
     auto const set = debug_set_of(words);
@@ -57,7 +59,7 @@ constexpr u32 k_op_fmul = 133;
             return false;
         if (opcode == k_op_ext_inst_import || opcode == k_op_type_int)
             return words[at + 1] >= set;
-        return (opcode == k_op_ext_inst || opcode == k_op_constant) && words[at + 2] >= set;
+        return (opcode == k_op_ext_inst || opcode == k_op_constant || opcode == k_op_undef) && words[at + 2] >= set;
     };
     auto kept = cc::vector<u32>();
     for (auto at = isize(5); at < words.size();)
@@ -131,6 +133,9 @@ struct sgl_test::native::debug_variables
         bool is_declare = false;
         /// Past the value: the indexes down to the part of the variable it gives.
         u32 indexes = 0;
+        /// The id of the value it states, and of its first index's constant where it has one.
+        u32 value = 0;
+        u32 first_index = 0;
     };
     cc::vector<variable> variables;
     cc::vector<statement> statements;
@@ -201,10 +206,55 @@ namespace sgl_test::native
                 result.functions.push_back({.id = words[at + 2], .name = text_of(words[at + 5])});
             // DebugValue and DebugDeclare: variable, value, expression, indexes
             if (instruction == k_debug_value || instruction == k_debug_declare)
-                result.statements.push_back(
-                    {.variable = words[at + 5], .is_declare = instruction == k_debug_declare, .indexes = u32(count - 8)});
+                result.statements.push_back({.variable = words[at + 5],
+                                             .is_declare = instruction == k_debug_declare,
+                                             .indexes = u32(count - 8),
+                                             .value = words[at + 6],
+                                             .first_index = count > 8 ? words[at + 8] : 0u});
         }
         at += count;
+    }
+    return result;
+}
+
+/// The first index of each `DebugValue` that states a part of variable `name` optimized out, as an `OpUndef`, in the
+/// order they stand (EMIT-267); a part with no index states the variable whole, and reads as 0.
+[[nodiscard]] inline cc::vector<u32> undefined_indexes_of(cc::span<u32 const> words, cc::string_view name)
+{
+    struct constant
+    {
+        u32 id;
+        u32 value;
+    };
+    auto constants = cc::vector<constant>();
+    auto undefined = cc::vector<u32>();
+    for (auto at = isize(5); at < words.size();)
+    {
+        auto const count = isize(words[at] >> 16);
+        if (count == 0)
+            break;
+        auto const opcode = words[at] & 0xffffu;
+        if (opcode == k_op_constant && count == 4)
+            constants.push_back({words[at + 2], words[at + 3]});
+        if (opcode == k_op_undef)
+            undefined.push_back(words[at + 2]);
+        at += count;
+    }
+    auto const described = debug_variables_of(words);
+    auto const* const v = described.named(name);
+    auto result = cc::vector<u32>();
+    for (auto const& s : described.statements)
+    {
+        auto is_undefined = false;
+        for (auto const id : undefined)
+            is_undefined = is_undefined || id == s.value;
+        if (v == nullptr || s.variable != v->id || s.is_declare || !is_undefined)
+            continue;
+        auto index = u32(0);
+        for (auto const& c : constants)
+            if (c.id == s.first_index)
+                index = c.value;
+        result.push_back(index);
     }
     return result;
 }

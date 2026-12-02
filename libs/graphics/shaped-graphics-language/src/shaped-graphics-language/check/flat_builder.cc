@@ -264,9 +264,17 @@ flat_stmt_id flat_builder::for_(label_id label,
                                 local_id index,
                                 flat_expr_id first,
                                 flat_expr_id end,
-                                cc::span<flat_stmt_id const> body)
+                                cc::span<flat_stmt_id const> body,
+                                bool is_inclusive,
+                                bool counts_values)
 {
-    return add_stmt(flat_for{.label = label, .index = index, .first = first, .end = end, .body = stmt_list(body)});
+    return add_stmt(flat_for{.label = label,
+                             .index = index,
+                             .first = first,
+                             .end = end,
+                             .body = stmt_list(body),
+                             .is_inclusive = is_inclusive,
+                             .counts_values = counts_values});
 }
 
 flat_stmt_id flat_builder::continue_(label_id target)

@@ -1,0 +1,78 @@
+// `@unroll(n)` (CHK-578) as the GPU runs it: each thread reads a pair of bounds, known only at run time, and walks the
+// range with and without the attribute. The loop means what it means without it, so each pair of results is equal, and
+// equal to what the host counts. Each loop stops after 64 values, so a range of 2^32 values ends early.
+
+binding partial_unroll:
+    bounds: buffer[int]
+    results: mut buffer[uint]
+
+@compute(64) fun walk_ranges(@thread_id id: int3){partial_unroll}:
+    let a = partial_unroll.bounds[id.x * 2]
+    let b = partial_unroll.bounds[id.x * 2 + 1]
+    let at = id.x * 8
+
+    // `..=` by 3, and the loop without the attribute
+    let mut h = 0u
+    let mut seen = 0
+    @unroll(3)
+    for i in a ..= b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at] = h
+    h = 0u
+    seen = 0
+    for i in a ..= b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at + 1] = h
+
+    // `..<` by 4
+    h = 0u
+    seen = 0
+    @unroll(4)
+    for i in a ..< b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at + 2] = h
+    h = 0u
+    seen = 0
+    for i in a ..< b:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at + 3] = h
+
+    // a walk by 5: every third value, from the last
+    h = 0u
+    seen = 0
+    @unroll(5)
+    for i in (a ..= b).by(3).reversed:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at + 4] = h
+    h = 0u
+    seen = 0
+    for i in (a ..= b).by(3).reversed:
+        h = h * 31u + (i as uint)
+        seen += 1
+        if seen == 64 => break
+    partial_unroll.results[at + 5] = h
+
+    // by 2, a `continue` leaving its copy, and `@max_iterations(40)`
+    h = 0u
+    @unroll(2)
+    @max_iterations(40)
+    for i in a ..= b:
+        if (i & 3) == 1 => continue
+        h = h * 31u + (i as uint)
+    partial_unroll.results[at + 6] = h
+    h = 0u
+    @max_iterations(40)
+    for i in a ..= b:
+        if (i & 3) == 1 => continue
+        h = h * 31u + (i as uint)
+    partial_unroll.results[at + 7] = h

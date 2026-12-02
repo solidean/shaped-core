@@ -44,7 +44,38 @@ fun sum_to(a: int, b: int) -> int:
         total += i
     return total
 
-test sum_to(1, 4) == 10 and sum_to(3, 3) == 3 and sum_to(4, 1) == 0
+test sum_to(1, 4) == 10 and sum_to(3, 3) == 3 and sum_to(-3, -1) == -6
+
+// over bounds no constant, which a `let` holds
+fun sum_between(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut total = 0
+    for i in a ..= b:
+        total += i
+    return total
+
+test sum_between(1, 4) == 10 and sum_between(3, 3) == 3 and sum_between(-5, -2) == -14
+
+// a `break` leaves at once
+test:
+    let first = 3
+    let mut seen = 0
+    for i in first ..= 9:
+        if i == 7 => break
+        seen = seen * 10 + i
+    seen == 3456
+
+// nested, the inner range starting at the outer value
+fun pairs(n: int) -> int:
+    let top = n
+    let mut count = 0
+    for i in 1 ..= top:
+        for j in i ..= top:
+            count += 1
+    return count
+
+test pairs(4) == 10 and pairs(1) == 1
 
 // a continue reaches the next value, as in a `..<` loop
 test:
@@ -54,10 +85,50 @@ test:
         odd += 1
     odd == 3
 
-// a range ending at the largest int runs whole: no `last + 1` wraps it away
-test sum_to(2147483646, 2147483647) == -3
+// a range ending at the largest int ends there, a `continue` on its last value included: no `last + 1` overflows
+// it away
+fun offsets_to(a: int, b: int) -> int:
+    let mut total = 0
+    for i in a ..= b:
+        total = total * 10 + (i - a) + 1
+    return total
 
-// a constant range is the `..<` one past it, which @unroll writes out
+test offsets_to(2147483645, 2147483647) == 123
+
+test:
+    let first = 2147483645
+    let mut count = 0
+    for i in first ..= 2147483647:
+        count += 1
+        if i == 2147483647 => continue
+    count == 3
+
+// the whole int range starts at its first value: nothing tests it ahead of its body, and no `last + 1` wraps it away
+test:
+    let mut seen = 0
+    for i in -2147483647 - 1 ..= 2147483647:
+        seen += 1
+        if i == -2147483647 + 3 => break
+    seen == 5
+
+test:
+    let low = -2147483647 - 1
+    let high = 2147483647
+    let mut seen = 0
+    for i in low ..= high:
+        seen += 1
+        if i == low + 4 => break
+    seen == 5
+
+// constant bounds whose first is past their last are refused (CHK-579)
+@expect(error = "empty-inclusive-range")
+test:
+    let mut n = 0
+    for i in 5 ..= 3:
+        n += 1
+    n == 0
+
+// a constant range unrolls
 test:
     let mut s = 0
     @unroll
@@ -110,6 +181,74 @@ fun walked_sum(first: int, last: int) -> int:
 test walked_sum(3, 8) == 70503
 test walked_sum(5, 5) == 0 and walked_sum(6, 2) == 0
 
+// a walk of `..=` whose bounds are no constants: its range holds a value (EVAL-101), so it takes at least one
+fun walked_through(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut total = 0
+    for i in (a ..= b).by(3).reversed:
+        total = total * 100 + i
+    return total
+
+test walked_through(1, 9) == 70401
+test walked_through(4, 4) == 4
+test walked_through(-5, -1) == -205
+
+// one ending at the largest int takes it, and computes no value past it
+fun down_from_top(first: int) -> int:
+    let a = first
+    let mut count = 0
+    for i in (a ..= 2147483647).reversed:
+        count += 1
+    return count
+
+test down_from_top(2147483645) == 3
+
+// a walk over more values than the largest int counts: the index of its last value is past the largest int too
+fun first_two_down(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut seen = 0
+    for i in (a ..= b).reversed:
+        seen += 1
+        if seen == 2 => break
+    return seen
+
+test first_two_down(-2000000000, 2000000000) == 2
+test first_two_down(-2147483647 - 1, 2147483647) == 2
+
+fun stepped_across(first: int, last: int) -> int:
+    let a = first
+    let b = last
+    let mut seen = 0
+    for i in (a ..= b).by(1000000000):
+        seen = seen * 10 + (i / 1000000000 + 2)
+    return seen
+
+// -2e9, -1e9, 0, 1e9 and 2e9
+test stepped_across(-2000000000, 2000000000) == 1234
+
+test:
+    let mut seen = 0
+    for i in (-2000000000 ..= 2000000000).by(1000000000):
+        seen = seen * 10 + (i / 1000000000 + 2)
+    seen == 1234
+
+// the whole int range, every 2^30-th value
+test:
+    let mut seen = 0
+    for i in (-2147483647 - 1 ..= 2147483647).by(1073741824):
+        seen += 1
+    seen == 4
+
+// a walk of constant bounds whose first is past the last is refused, as the range is (CHK-579)
+@expect(error = "empty-inclusive-range")
+test:
+    let mut n = 0
+    for i in (5 ..= 3).reversed:
+        n += 1
+    n == 0
+
 // unrolled, each copy reads its value of the walk as a literal
 test:
     let mut seen = 0
@@ -132,3 +271,31 @@ test:
     for i in (0 ..< 8).by(0):
         n += 1
     n == 0
+
+// an unrolled range up to the largest int writes its copies, with no value past it
+test:
+    let mut count = 0
+    @unroll
+    for i in 2147483645 ..= 2147483647:
+        count += 1
+    count == 3
+
+// an unrolled `..=` whose last bound is no constant is refused, as `..<` is (CHK-389)
+@expect(error = "invalid-constant-argument")
+test:
+    let b = 3
+    let mut n = 0
+    @unroll
+    for i in 0 ..= b:
+        n += 1
+    n == 4
+
+// an unrolled walk of more values than an int counts stays a loop, and says so
+@expect(warning = "unroll-too-long")
+test:
+    let mut n = 0
+    @unroll
+    for i in (-2147483647 - 1 ..= 2147483647).reversed:
+        n += 1
+        if n == 3 => break
+    n == 3

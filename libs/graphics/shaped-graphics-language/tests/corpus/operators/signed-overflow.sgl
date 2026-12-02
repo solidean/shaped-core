@@ -1,0 +1,66 @@
+// a signed integer overflow has no value (EVAL-150): a sum, difference, product, negation, `abs` or left shift of an
+// int, a short or a long whose exact value its type does not hold, componentwise over their vectors
+
+// the interpreter runs one as the wrapped value, and checks nothing: no program-error, no guard
+test:
+    let top = 2147483647
+    let bottom = -2147483647 - 1
+    top + 1 == bottom and bottom - 1 == top and top * 2 == -2
+    -bottom == bottom and abs(bottom) == bottom
+    let one = 1
+    let three = 3
+    one << 31 == bottom and three << 31 == bottom and top << 1 == -2
+
+test:
+    let low = int2(-2147483647 - 1, 1)
+    -low == int2(-2147483647 - 1, -1) and abs(low) == int2(-2147483647 - 1, 1)
+    let ones = int2(1, -1)
+    ones << int2(31, 31) == int2(-2147483647 - 1, -2147483647 - 1)
+
+test:
+    let s = -32767i16 - 1i16
+    -s == s and abs(s) == s
+    let top = 32767i16
+    top + 1i16 == s
+
+test:
+    let l = -9223372036854775807i64 - 1i64
+    -l == l and abs(l) == l
+    let one = 1i64
+    let three = 3i64
+    one << 63 == l and three << 63 == l
+
+// the values next to them are defined: every exact value an int holds
+test:
+    let near = -2147483647
+    -near == 2147483647 and abs(near) == 2147483647 and abs(-2147483647 - 1 + 1) == 2147483647
+    let s = -32767i16
+    -s == 32767i16 and abs(s) == 32767i16
+    let l = -9223372036854775807i64
+    -l == 9223372036854775807i64 and abs(l) == 9223372036854775807i64
+
+// a left shift's exact value is `x` times 2 to the count: a negative x shifts to the most negative int and no further
+test:
+    let minus_one = -1
+    let minus_three = -3
+    let one = 1
+    let zero = 0
+    minus_one << 1 == -2 and minus_three << 4 == -48 and one << 30 == 1073741824
+    minus_one << 31 == -2147483647 - 1 and zero << 31 == 0
+    let minus_one_long = -1i64
+    minus_one_long << 63 == -9223372036854775807i64 - 1i64
+
+// its count is the count's low five bits (EVAL-86), so `x << 33` is `x << 1`
+test:
+    let minus_one = -1
+    let count = 33
+    minus_one << count == -2
+
+// a uint keeps the low 32 bits of the shifted value, and moving bits into the sign bit is a uint's, converted (CHK-197)
+test:
+    let one = 1u
+    let three = 3u
+    one << 31 == 2147483648u and three << 31 == 2147483648u
+    ((one << 31) as int) == -2147483647 - 1
+    let minus_one = -1
+    ((minus_one as uint) << 31) as int == -2147483647 - 1

@@ -198,45 +198,109 @@ cc::string_view impl::integer_division_undefined(cc::span<scalar const> in)
     return {};
 }
 
-namespace
-{
-/// True where some int component of `a op b`, taken exactly, is outside the ints; a uint component never is.
-template <class Op>
-bool is_outside_ints(cc::span<scalar const> in, Op&& op)
+cc::string_view impl::short_division_undefined(cc::span<scalar const> in)
 {
     auto const width = in.size() / 2;
     for (auto i = isize(0); i < width; ++i)
     {
+        if (in[width + i].bits == 0)
+            return "an integer divided by zero";
+        if (in[i].kind == value_kind::scalar_int && in[i].as_int() == -32768 && in[width + i].as_int() == -1)
+            return "the most negative short divided by -1";
+    }
+    return {};
+}
+
+namespace
+{
+enum class arithmetic : u8
+{
+    sum,
+    difference,
+    product,
+};
+
+/// The exact value of `a op b` of two signed 64-bit integers, none where it is outside them.
+cc::optional<i64> exact_long(arithmetic op, i64 a, i64 b)
+{
+    auto result = i64();
+    auto const overflows = op == arithmetic::sum        ? __builtin_add_overflow(a, b, &result)
+                         : op == arithmetic::difference ? __builtin_sub_overflow(a, b, &result)
+                                                        : __builtin_mul_overflow(a, b, &result);
+    if (overflows)
+        return {};
+    return result;
+}
+
+/// True where some signed component of `a op b`, taken exactly, is outside its type: `[low, high]` for an int
+/// component, an int's range or a widened short's, and the longs for a long one; a uint or a ulong component never is.
+bool is_outside(cc::span<scalar const> in, arithmetic op, i64 low, i64 high)
+{
+    auto const width = in.size() / 2;
+    for (auto i = isize(0); i < width; ++i)
+    {
+        if (in[i].kind == value_kind::scalar_long)
+        {
+            if (!exact_long(op, in[i].as_long(), in[width + i].as_long()).has_value())
+                return true;
+            continue;
+        }
         if (in[i].kind != value_kind::scalar_int)
             continue;
-        auto const exact = op(i64(in[i].as_int()), i64(in[width + i].as_int()));
-        if (exact < -2147483648ll || exact > 2147483647ll)
+        // two ints' sum, difference and product are exact in 64 bits
+        auto const exact = exact_long(op, i64(in[i].as_int()), i64(in[width + i].as_int())).value();
+        if (exact < low || exact > high)
             return true;
     }
     return false;
 }
+
+/// Whether `in` holds a long, to name the type a diagnostic speaks of.
+bool has_long(cc::span<scalar const> in)
+{
+    for (auto const& x : in)
+        if (x.kind == value_kind::scalar_long)
+            return true;
+    return false;
+}
+
+constexpr i64 k_int_low = -2147483648ll;
+constexpr i64 k_int_high = 2147483647ll;
+constexpr i64 k_short_low = -32768;
+constexpr i64 k_short_high = 32767;
+constexpr u64 k_long_min_bits = u64(1) << 63;
 } // namespace
 
 cc::string_view impl::sum_unrepresentable(cc::span<scalar const> in)
 {
-    return is_outside_ints(in, [](i64 a, i64 b) { return a + b; }) ? "an int sum outside the ints" : "";
+    if (!is_outside(in, arithmetic::sum, k_int_low, k_int_high))
+        return {};
+    return has_long(in) ? "a long sum outside the longs" : "an int sum outside the ints";
 }
 
 cc::string_view impl::difference_unrepresentable(cc::span<scalar const> in)
 {
-    return is_outside_ints(in, [](i64 a, i64 b) { return a - b; }) ? "an int difference outside the ints" : "";
+    if (!is_outside(in, arithmetic::difference, k_int_low, k_int_high))
+        return {};
+    return has_long(in) ? "a long difference outside the longs" : "an int difference outside the ints";
 }
 
 cc::string_view impl::product_unrepresentable(cc::span<scalar const> in)
 {
-    return is_outside_ints(in, [](i64 a, i64 b) { return a * b; }) ? "an int product outside the ints" : "";
+    if (!is_outside(in, arithmetic::product, k_int_low, k_int_high))
+        return {};
+    return has_long(in) ? "a long product outside the longs" : "an int product outside the ints";
 }
 
 cc::string_view impl::negation_unrepresentable(cc::span<scalar const> in)
 {
     for (auto const& x : in)
+    {
         if (x.kind == value_kind::scalar_int && x.bits == k_int_min_bits)
             return "the most negative int negated";
+        if (x.kind == value_kind::scalar_long && x.wide_bits() == k_long_min_bits)
+            return "the most negative long negated";
+    }
     return {};
 }
 
@@ -245,16 +309,56 @@ cc::string_view impl::shift_left_unrepresentable(cc::span<scalar const> in)
     auto const width = in.size() / 2;
     for (auto i = isize(0); i < width; ++i)
     {
-        auto const count = in[width + i].bits & 31u;
-        if (in[i].kind == value_kind::scalar_int)
+        auto const& x = in[i];
+        if (x.kind == value_kind::scalar_long || x.kind == value_kind::scalar_ulong)
         {
-            auto const exact = i64(in[i].as_int()) * (i64(1) << count);
-            if (exact < -2147483648ll || exact > 2147483647ll)
+            // a 64-bit operand's count is its low six bits (EVAL-104)
+            auto const count = in[width + i].wide_bits() & 63u;
+            if (x.kind == value_kind::scalar_long)
+            {
+                // the exact value, x times 2 to the count, is a long where shifting it back gives x
+                auto const shifted = i64(x.wide_bits() << count);
+                if (shifted >> count != x.as_long())
+                    return "a long shifted left past its sign";
+            }
+            else if (count > 0 && x.wide_bits() >> (64u - count) != 0)
+                return "a ulong shifted left past its top bit";
+            continue;
+        }
+        auto const count = in[width + i].bits & 31u;
+        if (x.kind == value_kind::scalar_int)
+        {
+            auto const exact = i64(x.as_int()) * (i64(1) << count);
+            if (exact < k_int_low || exact > k_int_high)
                 return "an int shifted left past its sign";
         }
-        else if ((u64(in[i].bits) << count) >> 32 != 0)
+        else if ((u64(x.bits) << count) >> 32 != 0)
             return "a uint shifted left past its top bit";
     }
+    return {};
+}
+
+cc::string_view impl::short_sum_unrepresentable(cc::span<scalar const> in)
+{
+    return is_outside(in, arithmetic::sum, k_short_low, k_short_high) ? "a short sum outside the shorts" : "";
+}
+
+cc::string_view impl::short_difference_unrepresentable(cc::span<scalar const> in)
+{
+    return is_outside(in, arithmetic::difference, k_short_low, k_short_high) ? "a short difference outside the shorts"
+                                                                             : "";
+}
+
+cc::string_view impl::short_product_unrepresentable(cc::span<scalar const> in)
+{
+    return is_outside(in, arithmetic::product, k_short_low, k_short_high) ? "a short product outside the shorts" : "";
+}
+
+cc::string_view impl::short_negation_unrepresentable(cc::span<scalar const> in)
+{
+    for (auto const& x : in)
+        if (x.kind == value_kind::scalar_int && x.as_int() == k_short_low)
+            return "the most negative short negated";
     return {};
 }
 

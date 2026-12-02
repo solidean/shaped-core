@@ -107,12 +107,14 @@ struct flattener
         source_span where;
     };
     cc::optional<looped_unroll> looped_around;
-    /// A walk of a range (CHK-415): the next `for` runs `k` over `0 ..< count`, and its variable is `start + k * step`.
+    /// A walk of a range (CHK-415): the next `for` runs `k` over its own range, and its variable is `start + k * step`.
     /// Taken by the `for` it was set for before anything in its body is flattened.
+    /// `start` is an `int`, or a `uint` holding its bits, and `step` is a value or the bits of one modulo 2^32: the
+    /// variable is computed in `uint` wherever `int` arithmetic could overflow on the way to it (EVAL-6).
     struct walk_mapping
     {
         flat_expr_id start = flat_expr_id::none;
-        i32 step = 1;
+        i64 step = 1;
     };
     cc::optional<walk_mapping> pending_walk;
     /// A `for` stated to run at most n times over bounds that are no constants (CHK-528): `k` runs over `0 ..< n`,
@@ -125,6 +127,14 @@ struct flattener
         bool is_inclusive = false;
     };
     cc::optional<range_guard> pending_guard;
+    /// The `..=` range the next `for` counts the values of, a walk's or a bounded loop's: `flat_for::range_first` and
+    /// `range_last`, each a literal or a read of an immutable local; taken like `pending_walk`.
+    struct counted_range
+    {
+        flat_expr_id first = flat_expr_id::none;
+        flat_expr_id last = flat_expr_id::none;
+    };
+    cc::optional<counted_range> pending_range;
     /// A pixel entry point's minted `@pixel struct`, which each of its own returns builds of the one color it gives
     /// (CHK-418); none for every other tree.
     type_id pixel_targets = type_id::none;
@@ -923,23 +933,70 @@ struct flattener
     /// `i` is that index's literal.
     /// A `break` leaves the outer block and a `continue` the copy it stands in, which is what they do in the loop.
     /// A range whose copies would pass the limit is the loop it would be without the attribute, and a warning says so.
-    void flatten_unrolled_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, flat_expr_id first, flat_expr_id end);
+    /// With `is_inclusive` the range is `first ..= end`, which it only ever unrolls with no constant bound: refused, or
+    /// inside a loop that fell back, the inclusive loop itself; `counts_values` is a walk's counting loop.
+    void flatten_unrolled_for(origin from,
+                              ast::stmt_id id,
+                              ast::for_stmt const& loop,
+                              flat_expr_id first,
+                              flat_expr_id end,
+                              bool is_inclusive = false,
+                              bool counts_values = false);
 
-    /// An unrolled `for` written as a loop, which the unrolled `for`s inside it see.
-    void flatten_fallen_back_for(origin from,
-                                 ast::stmt_id id,
-                                 ast::for_stmt const& loop,
-                                 flat_expr_id first,
-                                 flat_expr_id end);
+    /// CHK-389's copies of the body for the `count` values from `low`, in a block, or `as_loop` where they would pass
+    /// the limit; a walk pending for the loop maps each value.
+    void unroll_copies(origin from,
+                       ast::stmt_id id,
+                       ast::for_stmt const& loop,
+                       i32 low,
+                       i64 count,
+                       type_id type,
+                       cc::function_ref<void()> as_loop);
+
+    /// An unrolled `for` written as a loop by `as_loop`, which the unrolled `for`s inside it see.
+    void flatten_fallen_back_for(ast::for_stmt const& loop, cc::function_ref<void()> as_loop);
+
+    /// CHK-578: `@unroll(n) for i in a ..< b`, or `a ..= b` where `is_inclusive`: a loop running n copies of the body per
+    /// trip, then one running a copy per value left, both in one block that a `break` leaves.
+    /// With `@max_iterations(m)` both are `for` loops over constant bounds that leave once their trips are run (EVAL-147),
+    /// and no step of either form overflows an int.
+    /// `end` is an int, a walk's count among them (`first` its literal 0).
+    /// With `counts_values` it is a walk's counting loop over `0 ..= end`, `end` read as a `uint` (EVAL-102), and the walk's
+    /// range is pending as `pending_range`.
+    /// Over `..=` nothing tests the range before the loops: it holds a value (EVAL-101), which the block around them
+    /// carries for the interpreter and the robustness profiles alone (LEGAL-65).
+    /// A range of constants whose loop runs no more than n values is CHK-389's copies, and a loop whose n + 1 copies
+    /// would pass CHK-389's limit is `as_loop`, the loop it would be without the attribute, and a warning says so.
+    void flatten_partial_for(origin from,
+                             ast::stmt_id id,
+                             ast::for_stmt const& loop,
+                             flat_expr_id first,
+                             flat_expr_id end,
+                             bool is_inclusive,
+                             i32 n,
+                             cc::function_ref<void()> as_loop,
+                             bool counts_values = false);
 
     /// `@unroll(false)` on the loop `id`, which stays a loop and asks its target to keep it one (CHK-414).
     [[nodiscard]] bool is_rolled(ast::stmt_id id) const;
 
-    /// `@unroll` on the loop `id`, written without `false` (CHK-389).
+    /// `@unroll` on the loop `id`, written without `false` (CHK-389), a count among them.
     [[nodiscard]] bool is_unrolled(ast::stmt_id id) const;
 
+    /// The n of `@unroll(n)` on the loop `id` (CHK-578), none for any other form of the attribute and without one.
+    [[nodiscard]] cc::optional<i32> unroll_count(ast::stmt_id id);
+
     /// `for i in a ..< b` as a loop of the flat tree, whose bounds `first` and `end` are flattened already.
-    void flatten_looped_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, flat_expr_id first, flat_expr_id end);
+    /// With `is_inclusive` it is `for i in a ..= b`, `end` being the last value: the flat tree's do-while (EVAL-101).
+    /// With `counts_values` it is a walk's counting loop over `0 ..= end`, `end` read as a `uint`, whose index is a
+    /// `uint` unless `end` is a constant an int holds, so no step past the largest int overflows (EVAL-102, EVAL-150).
+    void flatten_looped_for(origin from,
+                            ast::stmt_id id,
+                            ast::for_stmt const& loop,
+                            flat_expr_id first,
+                            flat_expr_id end,
+                            bool is_inclusive = false,
+                            bool counts_values = false);
 
     /// The n of `@max_iterations(n)` on the loop `id` (CHK-528), none without one.
     [[nodiscard]] cc::optional<i32> max_iterations_of(ast::stmt_id id);
@@ -965,23 +1022,58 @@ struct flattener
     /// `@max_iterations(n) while c`: `for k in 0 ..< n` whose body starts by leaving where `c` is false.
     void flatten_bounded_while(origin from, ast::while_stmt const& loop, i32 bound);
 
-    /// `for i in a ..= b`: the `for` over `a ..< b + 1` where `b` is a constant below the largest int, and otherwise a
-    /// loop that tests after its body, so `b + 1` is never computed and a range up to the largest int runs whole.
-    /// A `continue` leaves the body's block and reaches the test, as it reaches the next index of a `for`.
+    /// `for i in a ..= b` (EVAL-101): the `for` over `a ..< b + 1` where both are constants and `b` is below the largest
+    /// int, and otherwise the flat tree's inclusive `for`, a do-while that leaves after its value `b`.
+    /// Constant bounds whose `a` is past `b` are `empty-inclusive-range` (CHK-579).
     void flatten_inclusive_for(origin from,
                                ast::stmt_id id,
                                ast::for_stmt const& loop,
                                flat_expr_id first,
                                flat_expr_id last);
 
+    /// `for i in a ..= b` with no `@unroll(n)`, whose bounds are not both constants below the largest int: the
+    /// unrolled copies of a constant range up to the largest int, the bounded loop of `@max_iterations`, or the flat
+    /// tree's inclusive `for`.
+    void flatten_inclusive_loop(origin from,
+                                ast::stmt_id id,
+                                ast::for_stmt const& loop,
+                                flat_expr_id first,
+                                flat_expr_id last);
+
+    /// A range or a walk whose values pass what an unrolled `for` writes, warned and written as its loop (CHK-389).
+    void fall_back_inclusive(origin from,
+                             ast::stmt_id id,
+                             ast::for_stmt const& loop,
+                             flat_expr_id first,
+                             flat_expr_id last,
+                             bool counts_values,
+                             cc::string_view what);
+
+    /// A walk of `first ..= last` (EVAL-102), its bounds flattened and held already: the flat tree's inclusive `for` over
+    /// the index of its last value, which carries the range for the checks (EVAL-101), or `@unroll(n)`'s loops over it.
+    void flatten_inclusive_walk(origin from,
+                                ast::stmt_id id,
+                                ast::for_stmt const& loop,
+                                checker::range_walk const& walk,
+                                flat_expr_id first,
+                                flat_expr_id last);
+
     /// The walk set for the `for` being flattened, which no `for` inside its body sees.
     [[nodiscard]] cc::optional<walk_mapping> take_walk();
 
     /// `start + k * step`, folded where its parts are constants, so a walk over a constant range reads as one.
+    /// It is `int` arithmetic where no step on the way can overflow, and `uint` arithmetic converted to `int` elsewhere.
     flat_expr_id walked(walk_mapping const& walk, flat_expr_id k, ast::expr_id where);
 
-    /// CHK-415: a range walked in reverse or in steps, as a `for` of `k` over `0 ..< count` whose variable is the
-    /// walk's `k`-th value; every part is an int, its bounds evaluated once, first before last.
+    /// The bits of a constant `int` or `uint`, for arithmetic that folds in `uint`; none for anything else.
+    [[nodiscard]] cc::optional<u32> constant_bits(flat_expr_id value) const;
+
+    /// CHK-415: a range walked in reverse or in steps, its bounds evaluated once, first before last (EVAL-102).
+    /// A walk over `..=` is `flatten_inclusive_walk`'s. A `..<` walk of step 1 is the range's own `for`, its variable
+    /// `first + end - 1 - k` where it runs in reverse, unless `@unroll(n)` or a stated bound counts it.
+    /// Any other runs `k` over `0 ..< count`, its variable the walk's `k`-th value, and counts in `uint`, since a range
+    /// whose bounds are more than the largest int apart holds more values than an int counts: `k` is a `uint` there,
+    /// and an `int` where `count` is a constant an int holds, or `@max_iterations` bounds it.
     void flatten_walked_for(origin from, ast::stmt_id id, ast::for_stmt const& loop, checker::range_walk const& walk);
 
     void flatten_for(origin from, ast::stmt_id id, ast::for_stmt const& loop);

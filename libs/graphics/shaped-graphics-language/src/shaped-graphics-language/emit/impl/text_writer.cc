@@ -271,6 +271,73 @@ struct writer
                 .binds = own};
     }
 
+    /// EMIT-297: HLSL's `and(a, b)` / `or(a, b)` evaluate `b` whether or not `a` decides, which is the short circuit's
+    /// meaning where `b` is pure.
+    static rendered logical_call(cc::string_view name, rendered lhs, rendered rhs)
+    {
+        return {.text = cc::format("{}({}, {})", name, lhs.text, rhs.text), .binds = level::primary};
+    }
+
+    /// A value, rather than a resource, an atomic or a trace: what a pure operand holds at every node.
+    [[nodiscard]] bool is_value_type(type_id type, int depth = 0) const
+    {
+        if (!is_valid(type) || index_of(type) >= p.m.types.size() || depth > check::impl::k_max_depth)
+            return false;
+        auto const& t = p.m.at(type);
+        switch (t.kind)
+        {
+        case type_kind::structure:
+        case type_kind::enumeration:
+            return true;
+        case type_kind::array:
+            return is_value_type(t.element, depth + 1);
+        default:
+            return false;
+        }
+    }
+
+    /// EMIT-297: evaluating `id` where it may be skipped cannot be told from skipping it.
+    /// It has no effect, it has a value for every operand (no EVAL-84 or EVAL-87 builtin, no element at an index, no
+    /// buffer element), it takes no derivative and asks nothing of the invocations beside it, and it reads only
+    /// literals, locals and constant memory, which nothing the left operand does can change.
+    [[nodiscard]] bool is_pure_operand(flat_expr_id id, int depth = 0) const
+    {
+        if (!check::impl::is_known(p.e, id) || depth > check::impl::k_max_depth)
+            return false;
+        auto const& x = p.e.at(id);
+        if (!is_value_type(x.type) || writes_lines(id))
+            return false;
+        auto const operands_pure = [&]
+        {
+            auto result = true;
+            check::impl::for_each_operand(
+                p.e, x, [&](flat_expr_id operand) { result = result && is_pure_operand(operand, depth + 1); });
+            return result;
+        };
+        if (x.node.is<flat_literal>() || x.node.is<flat_int_literal>() || x.node.is<flat_wide_literal>()
+            || x.node.is<flat_bool_literal>() || x.node.is<flat_enum_value>() || x.node.is<flat_local_ref>())
+            return true;
+        // a constant block's member; workgroup memory is another invocation's to write
+        if (auto const* const b = x.node.try_as<flat_binding_member>())
+            return !b->is_workgroup;
+        if (auto const* const c = x.node.try_as<flat_call>())
+        {
+            auto const* const record = p.m.builtin_function(c->intrinsic);
+            if (c->text >= 0 || !c->is_pure || c->is_active_lanes || record == nullptr
+                || record->undefined_when != nullptr || record->bytes_words > 0 || record->uses_derivatives
+                || record->is_texture_call || record->is_barrier || record->is_atomic || record->is_image_store
+                || record->is_bytes_store || record->is_subgroup_operation || record->is_quad_operation
+                || record->is_uniform_load || record->differs_between_invocations || record->takes_element
+                || record->declares_only || record->writes_through != builtins::written_argument::none)
+                return false;
+            return operands_pure();
+        }
+        if (x.node.is<flat_member>() || x.node.is<flat_construct>() || x.node.is<flat_not>() || x.node.is<flat_and>()
+            || x.node.is<flat_or>())
+            return operands_pure();
+        return false;
+    }
+
     /// True when writing `id` puts lines in front of the statement that holds it: a struct built member by member, or
     /// a builtin whose writer says it may in this language.
     /// Such an expression cannot stand where it is evaluated more than once, or behind an `else`.
@@ -1626,8 +1693,18 @@ struct writer
             [&](flat_construct const&) { result = construct(x, is_broken); },
             [&](flat_call const& c) { result = call(c, x.type); }, [&](flat_not const& n)
             { result = {.text = cc::format("!{}", wrapped(expr(n.operand), level::primary)), .binds = level::unary}; },
-            [&](flat_and const& a) { result = logical("&&", level::logical_and, expr(a.lhs), expr(a.rhs)); },
-            [&](flat_or const& o) { result = logical("||", level::logical_or, expr(o.lhs), expr(o.rhs)); },
+            [&](flat_and const& a)
+            {
+                result = d.language() == builtins::language::hlsl && is_pure_operand(a.rhs)
+                           ? logical_call("and", expr(a.lhs), expr(a.rhs))
+                           : logical("&&", level::logical_and, expr(a.lhs), expr(a.rhs));
+            },
+            [&](flat_or const& o)
+            {
+                result = d.language() == builtins::language::hlsl && is_pure_operand(o.rhs)
+                           ? logical_call("or", expr(o.lhs), expr(o.rhs))
+                           : logical("||", level::logical_or, expr(o.lhs), expr(o.rhs));
+            },
             // never in a core tree, which is all that reaches a writer
             [&](flat_block const&) {}, [&](flat_by_target const&) {});
         return result;
@@ -1639,9 +1716,18 @@ struct writer
             statement(p.e.at(id));
     }
 
+    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which a target may write as one statement.
+    [[nodiscard]] bool discards_alone(flat_if const& s) const
+    {
+        auto const then_body = p.e.at(s.then_body);
+        return p.e.at(s.else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
+    }
+
     /// `is_chained` writes `else if` onto the `if` before it.
     void branch(flat_if const& s, bool is_chained)
     {
+        if (!is_chained && d.has_conditional_discard() && discards_alone(s))
+            return line(d.conditional_discard(wrapped(expr(s.condition), level::logical_or)));
         auto const head = condition_text(is_chained ? "else if" : "if", expr(s.condition).text);
         if (is_chained)
             reopen(head);
@@ -1654,7 +1740,9 @@ struct writer
             return close();
         // `else if` reads better than an `if` nested in an `else`, as long as the condition writes no line of its own
         auto const* const nested = else_body.size() == 1 ? p.e.at(else_body[0]).node.try_as<flat_if>() : nullptr;
-        if (nested != nullptr && !writes_lines(nested->condition))
+        // a discard alone is written whole in the `else`, where the target writes it as one statement (EMIT-296)
+        if (nested != nullptr && !writes_lines(nested->condition)
+            && !(d.has_conditional_discard() && discards_alone(*nested)))
             return branch(*nested, true);
         reopen("else");
         body(s.else_body);
@@ -1685,6 +1773,40 @@ struct writer
         close();
         body(s.body);
         close();
+    }
+
+    /// EVAL-101: `for i in first ..= last` as a do-while, its test on the back edge, where a `continue` reaches it.
+    /// HLSL and MSL test the value, then step it only where it was not `last`, so no step passes `last`: DXC and clang
+    /// mark a signed step as never wrapping, which then holds for every range, one ending at the largest int among them.
+    /// WGSL steps first, as `break if` must end the continuing block, and its i32 wraps by definition.
+    void inclusive_for(flat_for const& f)
+    {
+        auto const index = cc::string_view(p.locals[index_of(f.index)]);
+        auto const first = expr(f.first).text;
+        auto const last = wrapped(expr(f.end), level::additive);
+        // an int's index, or a walk's uint (CHK-415)
+        auto const type = type_text(p, d, p.e.at(f.index).type);
+        // the plan names each local of a function apart, so the index needs no block of its own
+        if (d.is_c_like())
+        {
+            line(cc::format("{} {} = {};", type, index, first));
+            hint_rolled(f.label);
+            open("do");
+            body(f.body);
+            close(cc::format(" while ({} != {} && (++{}, true));", index, last, index));
+        }
+        else
+        {
+            line(cc::format("var {}: {} = {};", index, type, first));
+            open("loop");
+            body(f.body);
+            // `break if` ends the continuing block, so the test reads the stepped value back, wrapping as WGSL's i32 does
+            open("continuing");
+            line(cc::format("{}++;", index));
+            line(cc::format("break if {} - 1 == {};", index, last));
+            close();
+            close();
+        }
     }
 
     void once(flat_once const& s)
@@ -1876,10 +1998,12 @@ struct writer
             [&](flat_while const& w) { loop_while(w); },
             [&](flat_for const& f)
             {
+                if (f.is_inclusive)
+                    return inclusive_for(f);
                 auto const first = expr(f.first).text;
                 auto const end = wrapped(expr(f.end), level::additive);
                 auto head = cc::string();
-                d.write_for_head(head, p.locals[index_of(f.index)], first, end);
+                d.write_for_head(head, type_text(p, d, p.e.at(f.index).type), p.locals[index_of(f.index)], first, end);
                 hint_rolled(f.label);
                 open(head);
                 body(f.body);

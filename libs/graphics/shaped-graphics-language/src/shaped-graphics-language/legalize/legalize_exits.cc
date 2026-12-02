@@ -272,7 +272,7 @@ struct block_dissolver
             {
                 auto const body = dissolve(ids_of(out.e, f->body), depth + 1);
                 out.from = s.from;
-                result.push_back(out.for_(f->label, f->index, f->first, f->end, body));
+                result.push_back(out.for_(f->label, f->index, f->first, f->end, body, f->is_inclusive, f->counts_values));
             }
             else if (auto const* const sw = s.node.try_as<flat_switch>())
             {
@@ -478,8 +478,9 @@ struct exit_lowering
                 construct(s, w->label, true, w->body, result, depth,
                           [&](stmt_list const& body) { return out.while_(w->label, w->condition, body); });
             else if (auto const* const f = s.node.try_as<flat_for>())
-                construct(s, f->label, true, f->body, result, depth,
-                          [&](stmt_list const& body) { return out.for_(f->label, f->index, f->first, f->end, body); });
+                construct(
+                    s, f->label, true, f->body, result, depth, [&](stmt_list const& body)
+                    { return out.for_(f->label, f->index, f->first, f->end, body, f->is_inclusive, f->counts_values); });
             else if (auto const* const branch = s.node.try_as<flat_if>())
             {
                 auto const then_body = lower(ids_of(out.e, branch->then_body), depth + 1);
@@ -588,7 +589,13 @@ struct compactor
                                 n.then_body = body(ids_of(in, n.then_body), depth + 1);
                                 n.else_body = body(ids_of(in, n.else_body), depth + 1);
                             },
-                            [&](flat_block& n) { n.body = body(ids_of(in, n.body), depth + 1); },
+                            [&](flat_block& n)
+                            {
+                                // the range a guard checked, which the core form holds no more (LEGAL-65)
+                                n.range_first = flat_expr_id::none;
+                                n.range_last = flat_expr_id::none;
+                                n.body = body(ids_of(in, n.body), depth + 1);
+                            },
                             [&](flat_leave& n) { n.value = optional_expr(n.value, 0); },
                             [&](flat_loop& n) { n.body = body(ids_of(in, n.body), depth + 1); },
                             [&](flat_while& n)
@@ -600,6 +607,9 @@ struct compactor
                             {
                                 n.first = expr(n.first, 0);
                                 n.end = expr(n.end, 0);
+                                // the range a guard checked, which the core form holds no more (LEGAL-65)
+                                n.range_first = flat_expr_id::none;
+                                n.range_last = flat_expr_id::none;
                                 n.body = body(ids_of(in, n.body), depth + 1);
                             },
                             [&](flat_continue&) {},                                                                   //

@@ -16,14 +16,17 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-3** The result and the trace are the whole **behaviour** of a run; nothing else about a run can be observed.
 * **EVAL-4** Two trees **behave the same** when every input gives them the same result and the same trace.
 * **EVAL-5** An implementation may produce anything that behaves the same as the structured form: this is the **as-if rule** ([why](why/evaluation.md#eval-5)).
-* **EVAL-6** A `float` is a 32-bit IEEE number, an `int` is 32 bits, signed, and its arithmetic wraps, and a `bool` is true or false.
+* **EVAL-6** A `float` is a 32-bit IEEE number, an `int` is 32 bits, signed, and a `bool` is true or false.
+  An `int`'s sum, difference, product, negation, `abs` and left shift overflow as EVAL-150 says, and a `uint`, 32 bits unsigned, wraps.
   That is a float's exact meaning, which the interpreter computes; on a GPU an entry point's `@float` level licenses a target to depart from it (CHK-435).
   At `.fast` a target may assume no NaN or infinity arises, ignore the sign of zero, reassociate, contract into a fused multiply-add, divide through a reciprocal and flush denormals.
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
   `.specials` keeps NaNs, infinities and signed zeros, `.precise` keeps the order of evaluation as well, and `.ieee` keeps denormals too.
   At every level a builtin is as precise as its target states.
-* **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits whose arithmetic wraps (CHK-381).
-  An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and an integer to its low 16 bits.
+* **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
+  An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
+  A `short` sum, difference, product, negation, `abs` or left shift outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
+  Its `/` and `%` have no value where EVAL-84 says so: a zero divisor, and the most negative short divided by -1.
   So `+`, `-`, `*`, `/` and `sqrt` of halves are exactly binary16's own, and a builtin of several steps, such as `mix` or `dot`, rounds once where a GPU may round each step.
   At `.fast` and `.specials`, the levels that may contract, a GPU may skip a half's rounding and carry a float's precision instead, an operation's and a conversion's alike.
   Apple's compiler does under Metal's fast math, and Mesa and NVIDIA's vulkan driver take `(x as half) as float` for `x`.
@@ -44,7 +47,8 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   The interpreter computes it from the exact value, so a half's rounds straight to a half and never to a float on the way.
   A NaN and an infinity are IEEE's: an infinity times a zero is a NaN, and a finite product plus an infinity is that infinity, however large the product.
   On a GPU it is as precise as its target states (EVAL-6), and EMIT-254 says which round once: a target may round the product first.
-* **EVAL-104** A `long` and a `ulong` are 64 bits whose arithmetic wraps, and a `double` is a 64-bit IEEE number, each operation rounded once to nearest, ties to even (CHK-450).
+* **EVAL-104** A `long` and a `ulong` are 64 bits, and a `double` is a 64-bit IEEE number, each operation rounded once to nearest, ties to even (CHK-450).
+  A `ulong`'s arithmetic wraps, and a `long`'s overflows as EVAL-150 says.
   Their bits work as EVAL-86 says of 32, a shift using the low six bits of its count.
   An integer `/` and `%` of them have no value where EVAL-84 says so of an `int`: a zero divisor, and the most negative long divided by -1.
   A conversion that has a 64-bit side converts the value exactly where the other side holds it: an `int` sign-extends, a `uint` zero-extends, and a `long` to an `int` keeps its low 32 bits.
@@ -53,7 +57,8 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   A float `%` is `a - b * trunc(a / b)`, with the sign of `a` the same way.
 * **EVAL-86** `&`, `|`, `^` and `~` work on the 32 bits of an `int` or a `uint`, componentwise over their vectors.
   A shift uses the low five bits of its count, `x << 33` of a count computed as 33 is `x << 1`, and `>>` is arithmetic for an `int` and logical for a `uint`.
-  `<<` of an `int` shifts its 32 bits whatever its sign, and keeps the low 32, as for a `uint`.
+  `<<` of a `uint` keeps the low 32 bits of the shifted value, and `<<` of an `int` is `x` times 2 to the count, which has no value where an `int` does not hold it (EVAL-150).
+  So `-1 << 1` is `-2`, and `1 << 31` of an `int` computed at run time has no value: bits are moved into the sign bit on a `uint`, converted where an `int` is wanted (CHK-197).
 * **EVAL-87** A maths builtin has no value where a target leaves its result indeterminate, and a run that reaches one is EVAL-85's `program-error`.
   That is `pow` of a negative base or of zero to a power that is not positive, `asin` and `acos` outside -1 to 1, and `smoothstep` whose low edge is not below its high one.
   It is also `atan2` of a zero `y` and a zero `x`, which HLSL gives as pi / 2 and SPIR-V leaves undefined.
@@ -79,7 +84,17 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   It is defined for every argument: a matrix two of whose columns are equal gives 0, and an element that is a NaN or an infinity gives what float arithmetic makes of it.
   A target rounds each of its products and sums, and the interpreter computes in f64 and rounds to float at the end, so the two agree exactly where every step is exact, as with small integers.
 * **EVAL-89** A `discard` ends the run with no result, as the status `discarded`: nothing after it runs, and nothing it would have printed or stored after it happens.
-* **EVAL-84** An integer `/` or `%` by zero, and the most negative `int` divided by `-1`, have no value: a run that reaches one has no behaviour past it ([why](why/evaluation.md#eval-84)).
+* **EVAL-84** An integer `/` or `%` by zero, and the most negative `int`, `short` or `long` divided by `-1`, have no value ([why](why/evaluation.md#eval-84)).
+  A run that reaches one has no behaviour past it.
+* **EVAL-150** A signed integer overflow has no value, as EVAL-84's operations have none ([why](why/evaluation.md#eval-150)).
+  That is a sum, a difference, a product, a negation, an `abs` or a left shift of an `int`, a `short` or a `long` whose exact value its type does not hold, componentwise over their vectors.
+  A left shift's exact value is `x` times 2 to the count, the count being the low bits EVAL-86 and EVAL-104 use.
+  So `-x` and `abs(x)` of the most negative value have none, and neither has `x << 31` of an `int` `x` other than 0 and -1.
+  So a target may compile it on the assumption that none arises, as C and HLSL do: `x + 1 > x` may be true for every `x`.
+  A `uint`, a `ushort` and a `ulong` wrap, and code that means to wrap computes in one and converts, whose bits stay (CHK-197): `((a as uint) + (b as uint)) as int`.
+  An atomic's add and subtract wrap for every integer type (EVAL-93).
+  No check finds one yet ([feat-sgl-signed-overflow-checks](../../issues/feat-sgl-signed-overflow-checks.md)).
+  The interpreter runs it as the wrapped value rather than as EVAL-85's `program-error`, and no robustness profile guards it.
 * **EVAL-7** A struct value is one value per field, in field order.
 * **EVAL-64** An enum value is the `int` value of one of its type's cases, and `==` and `!=` over two of them compare those `int`s.
   `bool` is the exception: it is a `@builtin` enum (CHK-218), and its value is `false` or `true`, compared by the prelude's `==`.
@@ -148,6 +163,7 @@ This prints 11: the left operand is read while `x` is 1, and the block to its ri
 * **EVAL-34** `while $l c { … }` evaluates `c` before every iteration and ends when it is false.
 * **EVAL-35** `for $l i in first ..< end { … }` evaluates `first` and then `end`, **once**, before the first iteration ([why](why/evaluation.md#eval-35)).
 * **EVAL-36** It runs once per `int` from `first` up to and excluding `end`, and `i` is an immutable local that holds that `int`.
+  Bounds that are `uint`s, as a walk's count is (EVAL-102), run it once per `uint` the same way.
 * **EVAL-37** `leave $l` ends the loop `$l`, from any depth inside it.
 * **EVAL-38** `continue $l` ends the current iteration of `$l` from any depth inside it, and the loop goes on as after any other iteration.
 * **EVAL-39** So after a `continue`, a `while` evaluates its condition again, and a `for` takes its next `int`.
@@ -220,17 +236,39 @@ fun graded(a: float) -> float:
   Its second read of the place goes through the index EVAL-14 evaluated, and evaluates nothing again.
 * **EVAL-55** An `if` / `else if` / `else` chain is an `if` whose `else` holds the rest of the chain.
 * **EVAL-56** `while`, `for … in first ..< end` and `loop:` are the loops of the same names; `break` is `leave $loop` and `continue` is `continue $loop`, of the innermost loop.
-* **EVAL-101** `for … in first ..= last` runs over `first` to `last`, `last` included, each bound evaluated once, `first` before `last`.
-  It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would wrap and run none.
-  With `last` a constant below the largest `int` it is that `..<` range, `@unroll` included (CHK-389).
+* **EVAL-101** A range `first ..= last` that a `for` runs over holds each `int` from `first` to `last` in increasing order, both included ([why](why/evaluation.md#eval-101)).
+  Its `first` must not be past its `last`.
+  That is `for … in first ..= last` in every form: a walk of it (EVAL-102), a loop with `@max_iterations` (EVAL-147) and the loops of `@unroll(n)` (CHK-578).
+  A range that no `for` runs over, such as a field's `sides: int in 1 ..= 2` (CHK-549), is not this rule's.
+  A range whose `first` is past its `last` has no value, as EVAL-84's operations have none: a run that reaches one has no behaviour past it.
+  With constant bounds it is the error `empty-inclusive-range` (CHK-579).
+  With bounds computed at run time no target tests it: the interpreter reports it (EVAL-151), and the robustness profiles guard it (LEGAL-65, LEGAL-68).
+  In `for x in first ..= last`, `x` is each value of the range, one iteration per value.
+  Each bound is evaluated once, `first` before `last`.
+  It takes no `int` past `last`, so a range ending at the largest `int` runs whole, where `first ..< last + 1` would overflow (EVAL-150).
+  So `int.min ..= int.max` runs once for each of the 2^32 `int`s, and `last ..= last` once.
+  A `..<` range is unchanged: `first ..< end` with `first` not below `end` runs no iteration (EVAL-56).
 * **EVAL-102** A range followed by `.reversed` or `.by(step)` is a walk: its values are the range's in reverse, or every `step`-th from the first, and the two compose in the order written.
   So `(0 ..< 8).reversed` is 7 down to 0, `(0 ..< 8).by(3)` is 0, 3 and 6, and `(0 ..< 8).by(3).reversed` is 6, 3 and 0.
+  A walk of `first ..= last` is over a range of EVAL-101, so `(a ..= b).reversed` has no behaviour where `a` is past `b`.
+  A walk takes those values however far apart its bounds are ([why](why/evaluation.md#eval-102)).
+  So `(-2000000000 ..< 2000000000).by(2)` runs 2,000,000,000 times, and `(2000000000 ..< -2000000000).reversed` none.
+  A walk of `first ..= last` is a `for` of a fresh `k` over `0 ..= span`, as EVAL-101 runs it, whose variable is the walk's `k`-th value.
+  Its `span`, the index of its last value, is `uint(last) - uint(first)` divided by `step`, `step` being every `by` multiplied, and nothing tests the range.
+  A walk of `first ..< end` and step 1 is its range's `for`, in reverse the variable `first + end - 1 - k` of a `k` that runs over the range.
+  Any other is tested on its bounds first, and is a `for` of a fresh `k` over `0 ..< count`, whose variable is the walk's `k`-th value.
+  Its `count` is `span / step + 1`, where `span` is `uint(end) - uint(first) - 1`.
+  `k`, `span` and `count` are `uint`s, since a walk may take more values than an int holds; `k` is an int where its last value is a constant one holds.
+  The first value of a walk in reverse and the variable are computed in `uint` and converted, wherever an `int` step on the way could overflow.
 * **EVAL-147** A loop with `@max_iterations(n)` (CHK-528) is `for $l k in 0 ..< n` whose body starts by leaving `$l` once the loop is done.
   For a `while` that is `if not c { leave $l }`, so its condition is evaluated before every iteration and never an n+1-th time.
   For a `for` over bounds that are no constants, both are evaluated once into locals, and the variable is `first + k`.
   Its body leaves once `first + k` reaches `end`, or for `..=` once the last value was `last`, so no value past it is computed.
+  Over `..=` the range is one of EVAL-101, so its `first` is not past its `last`.
   A `continue` reaches the next `k`, and with it the test.
+  With `@unroll(n)` it is CHK-578's two loops, each a `for` over constant bounds whose body starts by leaving it once its trips are run.
   It is a `for` of a fresh `k` over `0 ..< count`, whose variable is `start + k * step`; the bounds are evaluated once, `first` before `last`.
+  `count` is EVAL-102's, held to n, so it is an `int`.
 * **EVAL-57** A `loop:` that is a value is `block $loop_value { loop $loop { … } }`, and its `break value` is `leave $loop_value value`.
 * **EVAL-58** `a < b <= c` is `a < b and b <= c` with `b` evaluated once: each inner operand is bound to a local where it first stands, and read from it after that.
 * **EVAL-59** So a chain stops at its first comparison that is false, and evaluates no operand behind it.
@@ -268,6 +306,7 @@ fun graded(a: float) -> float:
 * **EVAL-85** An operation that has no value for its operands, by EVAL-84 and its like, is the status `program-error`, which names the operation ([why](why/evaluation.md#eval-84)).
 * **EVAL-90** An index outside `0 ..< length` of an array, or past the end of a buffer, is the status `program-error` as well.
   No target agrees on what one does, and a correct program has none, so no target pays to define it ([why](why/evaluation.md#eval-84)).
+* **EVAL-151** A `for` that reaches `first ..= last` with `first` past `last` is the status `program-error` as well (EVAL-101).
 * **EVAL-91** A square literal evaluates its elements in the order written, and so does a construction.
 * **EVAL-97** A load or store of `bytes` at an offset that is no multiple of 4, or reaching a word past the end of the memory, is the status `program-error`.
   No target agrees on a word that straddles two, and EVAL-90 already says why none defines one past the end.
@@ -276,6 +315,7 @@ fun graded(a: float) -> float:
 * **EVAL-93** An atomic's update names its place first, then evaluates its other arguments, then reads, updates and writes the atomic in one step, giving the value it read.
   The lanes of a run run one after another, so no other update ever falls between (EVAL-142).
   A strong compare-exchange stores `desired` exactly where the value it read is `expected`.
+  An atomic's add and subtract of an `int`, a `short` or a `long` wrap, as a `uint`'s do and as every target's atomics do, an exception to EVAL-150 ([why](why/evaluation.md#eval-93)).
 * **EVAL-100** A weak compare-exchange that reads `expected` fails spuriously every other time, the first time first: it stores nothing, and gives `exchanged` false.
   Each call of the source counts on its own, wherever it was inlined, and one that reads anything else fails as a strong one does ([why](why/evaluation.md#eval-100)).
   `run_limits::fails_weak_exchanges` false makes every one strong, for a driver that wants none.

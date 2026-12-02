@@ -63,6 +63,8 @@ void negate_int(leaves in, result& out)
 {
     out.push_back(scalar::of(i32(0u - in[0].bits)));
 }
+// a signed overflow has no value (EVAL-150), and the interpreter gives the wrapped one, checking nothing yet
+// issue: feat-sgl-signed-overflow-checks
 void add_int(leaves in, result& out)
 {
     out.push_back(scalar::of(i32(in[0].bits + in[1].bits)));
@@ -228,7 +230,7 @@ void sgl::builtins::register_scalar_math(registry& r)
         r.functions.back().unrepresentable_when_constant = unrepresentable;
         r.functions.back().judged_last = judged;
     };
-    // short has no constant rule of WGSL's, which has no short (EMIT-109)
+    // WGSL has no short (EMIT-109), and a short's constant outside the shorts has no value alike (EVAL-150)
     for (auto const type : {cc::string_view("int"), cc::string_view("short")})
     {
         auto const is_int = type == "int";
@@ -237,17 +239,17 @@ void sgl::builtins::register_scalar_math(registry& r)
         auto const written = [&](cc::string_view op, custom_writer narrow)
         { return is_int ? infix(op) : spelling{.kind = spelling_kind::custom, .custom = narrow, .data = data}; };
         add_operator(r, "*", named("multiply"), type, type, type, multiply_int, written("*", write_narrow<2>));
-        constant_rule(is_int ? product_unrepresentable : nullptr);
+        constant_rule(is_int ? product_unrepresentable : short_product_unrepresentable);
         add_operator(r, "/", named("divide"), type, type, type, divide_integers, written("/", write_narrow<3>),
-                     integer_division_undefined);
+                     is_int ? integer_division_undefined : short_division_undefined);
         constant_rule(nullptr, judged_operand::divisor);
         add_operator(r, "%", named("remainder"), type, type, type, remainder_integers, written("%", write_narrow<4>),
-                     integer_division_undefined);
+                     is_int ? integer_division_undefined : short_division_undefined);
         constant_rule(nullptr, judged_operand::divisor);
         add_operator(r, "+", named("add"), type, type, type, add_int, written("+", write_narrow<0>));
-        constant_rule(is_int ? sum_unrepresentable : nullptr);
+        constant_rule(is_int ? sum_unrepresentable : short_sum_unrepresentable);
         add_operator(r, "-", named("subtract"), type, type, type, subtract_int, written("-", write_narrow<1>));
-        constant_rule(is_int ? difference_unrepresentable : nullptr);
+        constant_rule(is_int ? difference_unrepresentable : short_difference_unrepresentable);
         if (is_int)
             add_negate(r, named("negate"), type, negate_int);
         else
@@ -256,9 +258,9 @@ void sgl::builtins::register_scalar_math(registry& r)
                 .evaluate = negate_int,
                 .write = {.kind = spelling_kind::custom, .custom = write_narrow_negate, .data = data},
             });
-        constant_rule(is_int ? negation_unrepresentable : nullptr);
+        constant_rule(is_int ? negation_unrepresentable : short_negation_unrepresentable);
         add_function(r, "abs", {"x", type}, type, abs_int);
-        constant_rule(is_int ? negation_unrepresentable : nullptr);
+        constant_rule(is_int ? negation_unrepresentable : short_negation_unrepresentable);
         add_function(r, "min", {"a", type, "b", type}, type, min_int);
         add_function(r, "max", {"a", type, "b", type}, type, max_int);
         add_function(r, "clamp", {"x", type, "low", type, "high", type}, type, clamp_int, {}, {}, clamp_undefined);
