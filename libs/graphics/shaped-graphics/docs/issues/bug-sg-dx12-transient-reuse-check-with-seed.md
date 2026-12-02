@@ -15,7 +15,8 @@ The same binary passes with another seed, run alone.
 
 What the run reports (measured):
 
-- `c._placed_pool->taken() - taken_before >= 2 * (epochs - 1)` fails as `9 >= 10` in "sg dx12 - transient buffers and textures asked for in the same order each epoch are made once", on the hardware backend.
+- `c._placed_pool->taken() - taken_before >= 2 * (epochs - 1)` fails as `9 >= 10`, on the hardware backend.
+  The test is "sg dx12 - transient buffers and textures asked for in the same order each epoch are made once".
 - Beside it, a context creation fails with "no adapter has the LUID ffffffffffffffff (hr=0x887A0002)", `dx12_context.create.cc`; the all-ones LUID looks like one never filled in.
 - Tests ran side by side, among them "sg cached PSO - a persisted blob accelerates a later context".
 
