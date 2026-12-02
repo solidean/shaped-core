@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -199,3 +200,157 @@ def load_developer_env(vsdevcmd: Path, args: str, arch: str) -> dict[str, str] |
         "so linking would fail on kernel32.lib.\n"
         "Install the Windows SDK, or repair it, through the Visual Studio Installer."
     )
+
+
+# ---------------------------------------------------------------------------
+# The developer environment, cached across runs
+# ---------------------------------------------------------------------------
+
+# Bumped whenever an entry's shape changes, so a file an older driver wrote is captured again rather than misread.
+_CACHE_VERSION = 1
+
+
+def default_env_cache_file() -> Path:
+    """Where developer environments are cached: one file per user, shared by every checkout, since what it holds depends on the machine alone."""
+    root = os.environ.get("LOCALAPPDATA")
+    return (Path(root) if root else Path.home() / ".cache") / "shaped-core" / "dev" / "msvc-env.json"
+
+
+def environment_delta(parent: Mapping[str, str], captured: Mapping[str, str]) -> dict[str, list[str]]:
+    """What vsdevcmd did to `parent` to leave `captured`, one operation per variable it touched, named in captured's case.
+
+    `["wrap", before, after]` puts text around the variable's own value, as vsdevcmd prepends to PATH, INCLUDE and LIB.
+    `["copy", "PATH"]` takes the PATH it started from, as `__VSCMD_PREINIT_PATH` does.
+    `["set", value]` and `["unset"]` are the rest.
+    """
+    folded = {k.casefold(): v for k, v in parent.items()}
+    path = folded.get("path", "")
+    delta: dict[str, list[str]] = {}
+    for k, v in captured.items():
+        old = folded.get(k.casefold())
+        if old == v:
+            continue
+        if old and old in v:
+            before, _, after = v.partition(old)
+            delta[k] = ["wrap", before, after]
+        elif path and v == path:
+            delta[k] = ["copy", "PATH"]
+        else:
+            delta[k] = ["set", v]
+    kept = {k.casefold() for k in captured}
+    for k in parent:
+        if k.casefold() not in kept:
+            delta[k] = ["unset"]
+    return delta
+
+
+def apply_environment_delta(parent: Mapping[str, str], delta: Mapping[str, list[str]]) -> dict[str, str]:
+    """`parent` with `delta` applied, every name matched without case, as Windows does."""
+    env = dict(parent)
+    names = {k.casefold(): k for k in env}
+    for k, (op, *args) in delta.items():
+        old = env.pop(names.pop(k.casefold(), k), None)
+        if op == "wrap":
+            env[k] = args[0] + (old or "") + args[1]
+        elif op == "copy":
+            env[k] = _env_get(parent, args[0])
+        elif op == "set":
+            env[k] = args[0]
+        if k in env:
+            names[k.casefold()] = k
+    return env
+
+
+def _ambient_inputs(parent: Mapping[str, str], delta: Mapping[str, list[str]]) -> dict[str, str]:
+    """The ambient values a delta rests on: those of the variables it sets outright or removes.
+
+    A wrapped variable is not among them, since the delta wraps whatever value it has.
+    """
+    return {k.casefold(): _env_get(parent, k) for k, (op, *_) in delta.items() if op in ("set", "unset")}
+
+
+def _install_stamps(vsdevcmd: Path, env: Mapping[str, str]) -> dict[str, str]:
+    """What changes when the install does: vsdevcmd itself, the instance's default toolset and its toolsets, and the SDK versions.
+
+    vsdevcmd picks the newest of each, so one installed beside the captured one changes its answer while the captured one still exists.
+    """
+
+    def listing(d: Path) -> str:
+        try:
+            return ";".join(sorted(p.name for p in d.iterdir()))
+        except OSError:
+            return ""
+
+    def text(p: Path) -> str:
+        try:
+            return p.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return ""
+
+    try:
+        vsdevcmd_mtime = str(vsdevcmd.stat().st_mtime_ns)
+    except OSError:
+        vsdevcmd_mtime = ""
+    install = vsdevcmd.parents[2]
+    sdk = _env_get(env, "WindowsSdkDir")
+    return {
+        "vsdevcmd": vsdevcmd_mtime,
+        "default_toolset": text(install / "VC" / "Auxiliary" / "Build" / "Microsoft.VCToolsVersion.default.txt"),
+        "toolsets": listing(install / "VC" / "Tools" / "MSVC"),
+        "sdk_versions": listing(Path(sdk) / "Include") if sdk else "",
+    }
+
+
+def _read_cache(cache_file: Path) -> dict:
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != _CACHE_VERSION or not isinstance(data.get("entries"), dict):
+        return {}
+    return data["entries"]
+
+
+def _write_cache(cache_file: Path, entries: dict) -> None:
+    """Replaces the file whole, so a concurrent reader sees the old one or the new one; a failure only costs the next run a capture."""
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"version": _CACHE_VERSION, "entries": entries}, indent=1), encoding="utf-8")
+        os.replace(tmp, cache_file)
+    except OSError:
+        pass
+
+
+def cached_developer_env(vsdevcmd: Path, args: str, arch: str, cache_file: Path) -> dict[str, str] | None:
+    """`load_developer_env`, answered from `cache_file` while a capture of the same vsdevcmd and arguments still holds.
+
+    vsdevcmd takes seconds, which every dev.py run would otherwise pay before its first step.
+    The cache keeps what vsdevcmd changed, never a whole environment, and applies it over the current one.
+    An entry holds while the install's stamps and the ambient values it rests on are unchanged, cl is on its PATH and the SDK's kernel32.lib exists.
+    Otherwise vsdevcmd runs again and replaces the entry; a failed capture is never cached.
+    """
+    parent = dict(os.environ)
+    key = f"{vsdevcmd}|{args}|{arch}"
+    entries = _read_cache(cache_file)
+    entry = entries.get(key)
+    if isinstance(entry, dict):
+        try:
+            env = apply_environment_delta(parent, entry["delta"])
+            if (
+                entry["ambient"] == _ambient_inputs(parent, entry["delta"])
+                and entry["stamps"] == _install_stamps(vsdevcmd, env)
+                and shutil.which("cl", path=_env_get(env, "PATH")) is not None
+                and windows_sdk_lib_dir(env, arch) is not None
+            ):
+                return env
+        except (AttributeError, KeyError, TypeError, ValueError):  # an entry an older or broken write left
+            pass
+
+    env = load_developer_env(vsdevcmd, args, arch)
+    if env is None:
+        return None
+    delta = environment_delta(parent, env)
+    entries[key] = {"delta": delta, "ambient": _ambient_inputs(parent, delta), "stamps": _install_stamps(vsdevcmd, env)}
+    _write_cache(cache_file, entries)
+    return env
