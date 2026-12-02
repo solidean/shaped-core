@@ -407,7 +407,8 @@ TEST("sr - input_map: every input's text names it back, and text of no input nam
           == "key:ctrl+alt+enter");
     CHECK(source_name_of({.source = gamepad_axis_binding{gamepad_axis::left_y, false}}) == "axis:left_y-");
 
-    for (auto const text : {"", "key:", "key:unknown", "key:shift", "key:alt+", "key:+enter", "key:meta+enter", "pad", "axis:left_y", "stick:middle", "motion:x"})
+    for (auto const text : {"", "key:", "key:unknown", "key:shift", "key:alt+", "key:+enter", "key:meta+enter", "pad",
+                            "axis:left_y", "stick:middle", "motion:x"})
         CHECK(!parse_binding_source(text).has_value()).dump("text", text);
 }
 

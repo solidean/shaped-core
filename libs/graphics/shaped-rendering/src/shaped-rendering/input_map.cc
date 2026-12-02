@@ -202,9 +202,9 @@ bool sr::input_map::modifiers_count(key_binding const& k) const
         return false;
     for (auto const& a : _actions)
         for (auto const& b : a.bindings)
-            if (auto const* other = b.source.try_as<key_binding>(); other != nullptr && other->key == k.key
-                && other->modifiers != k.modifiers && has_all(other->modifiers, k.modifiers)
-                && has_all(held, other->modifiers))
+            if (auto const* other = b.source.try_as<key_binding>();
+                other != nullptr && other->key == k.key && other->modifiers != k.modifiers
+                && has_all(other->modifiers, k.modifiers) && has_all(held, other->modifiers))
                 return false;
     return true;
 }
@@ -219,8 +219,8 @@ float sr::input_map::amount_of(input_binding const& binding, cc::span<gamepad_st
         return best;
     };
     return binding.source.visit(
-        [&](key_binding const& k)
-        { return _held_keys[isize(k.key)] && modifiers_count(k) ? 1.f : 0.f; }, [&](mouse_button_binding const& m)
+        [&](key_binding const& k) { return _held_keys[isize(k.key)] && modifiers_count(k) ? 1.f : 0.f; },
+        [&](mouse_button_binding const& m)
         { return (_held_mouse_buttons & mouse_button_bit(m.button)) != 0 ? 1.f : 0.f; }, [](mouse_wheel_binding const&)
         { return 0.f; }, [](mouse_motion_binding const&) { return 0.f; }, [&](gamepad_button_binding const& g)
         { return pad_max([&](gamepad_state const& pad) { return pad.is_held(g.button) ? 1.f : 0.f; }); },
