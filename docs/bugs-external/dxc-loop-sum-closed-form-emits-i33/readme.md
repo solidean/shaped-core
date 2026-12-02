@@ -1,6 +1,6 @@
 # DXC: a loop summing its counter is written as a closed form in i33, which WARP crashes on
 
-**Status:** open, not yet filed upstream; the differential corpus writes around it.
+**Status:** open, not yet filed upstream; SGL's HLSL for dx12 writes around it (EMIT-302).
 **Affects:** DXIL from DXC 1.9.2602.24 (shaped-core's fetched dxc) and 1.9.2602.17 (Windows SDK 10.0.28000.0), whose validator lets the module through.
 The Vulkan SDK 1.4.363.1's dxc (1.9.0.5512, 01b62ad47) writes the same i33 and its own validator refuses it: `Int type 'i33' has an invalid width`.
 **Crashes:** the pinned WARP 1.0.21 (`Microsoft.Direct3D.WARP` from NuGet), with an access violation while it compiles the compute pipeline.
@@ -65,19 +65,21 @@ It exits 1 when any of them writes an illegal width for the shader as written, 0
 
 ## What we do about it in the tree
 
-The nested range in [inclusive_ranges.sgl](../../../libs/graphics/shaped-graphics/tests/differential/corpus/inclusive_ranges.sgl) names this entry.
-It accumulates `(pairs * 3 + b - a + 1) & 0xffff` rather than summing, which has no closed form.
-What the loop tests, an inner range starting at the outer value, is unchanged.
+SGL's HLSL for dx12 writes such a sum through `min` with its type's largest value, an identity LLVM cannot see through, so DXC keeps the loop.
+That is EMIT-302 in [emitting.md](../../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md).
+`is_loop_sum` in [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc) decides it.
+[sgl_compiler-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles sums of each integer width through DXC and reads the DXIL's types back:
+`slib sgl compiler - a loop's sum reaches DXIL through DXC in DXIL's integer types (EMIT-302)`.
+The differential corpus's [inclusive_ranges.sgl](../../../libs/graphics/shaped-graphics/tests/differential/corpus/inclusive_ranges.sgl), which first met the crash, runs the shape on CI's WARP.
 
-Nothing else in the tree avoids the shape.
-Any shader that sums its loop counter and goes through DXC, from HLSL or from SGL's HLSL text, still reaches WARP with an i33.
+HLSL written by hand still meets it, since nothing rewrites a shader's text but SGL's writer.
 SGL's own DXIL never goes through DXC and is not affected.
 
 ## What to re-check after a DXC update
 
 Run `uv run run.py`.
 A dxc whose validator refuses the module, as the Vulkan SDK's does, turns the WARP crash into a compile error, which is no fix.
-Once it exits 0, the corpus may sum again.
+Once it exits 0, EMIT-302 is no longer needed, and its `min` may go.
 
 ## Draft upstream report
 
