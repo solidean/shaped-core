@@ -403,7 +403,8 @@ A target's compiler folds the copies too: these rules are for the reader of the 
 
 * **LEGAL-58** (F1) A call of a pure builtin, a `not`, an `and` or an `or` whose operands are all literals, and whose value is an `int`, a `uint` or a `bool`, is that value's literal.
   So is one whose value is a `half`, a `float` or a `double` where IEEE 754 fixes it (EVAL-153), at every float level.
-  That is EVAL-153's list: an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion, but `min` and `max` of two zeros of different sign and `sign` of `-0.0`.
+  That is EVAL-153's list: an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
+  It leaves out `min` and `max` of two zeros of different sign, and `sign` of `-0.0`.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
   The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
   Any other float result is left to the target, as precise as it states, and so is one that reads or gives a NaN or an infinity, and a call that has no value for its arguments (EVAL-84).
