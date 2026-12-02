@@ -7,6 +7,7 @@ project(shaped-graphics-language LANGUAGES CXX)
 # The syntactic half, the AST pass, the check pass and the emitters need clean-core and nothing else.
 # It must stay that way: an editor integration links this to parse, and should not pull in a graphics API to do it.
 add_library(shaped-graphics-language
+    src/shaped-graphics-language/float_environment.cc
     src/shaped-graphics-language/fwd.cc
 
     src/shaped-graphics-language/source/diagnostic.cc
@@ -295,6 +296,7 @@ target_sources(shaped-graphics-language
     TYPE HEADERS
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES
+    src/shaped-graphics-language/float_environment.hh
     src/shaped-graphics-language/fwd.hh
 
     src/shaped-graphics-language/source/diagnostic.hh

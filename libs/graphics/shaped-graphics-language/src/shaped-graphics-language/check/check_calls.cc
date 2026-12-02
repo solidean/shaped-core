@@ -1,3 +1,4 @@
+#include <clean-core/math/bit.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/check/impl/expr_helpers.hh>
 
@@ -194,15 +195,34 @@ number_literal folded(cc::string_view op, number_literal const& a, number_litera
     {
         return op == "+" ? x + y : op == "-" ? x - y : op == "*" ? x * y : x / y;
     };
-    auto const as_half = [](number_literal const& n)
+    // CHK-253: an integer operand converts to the fold's type only where that type holds it exactly; where it does
+    // not, that type's fold is a NaN, which no type holds, so the literal ending up as it is `literal-not-representable`
+    auto const nan = cc::bit_cast<f64>(0x7ff8000000000000ull);
+    auto const as_double = [&](number_literal const& n)
     {
-        return f64(
-            builtins::impl::float_of_half_bits(n.is_integer ? builtins::impl::half_bits_of(f64(n.integer)) : n.half));
+        if (!n.is_integer)
+            return n.real;
+        auto const d = f64(n.integer);
+        return d < 9223372036854775808.0 && i64(d) == n.integer ? d : nan;
+    };
+    auto const as_single = [&](number_literal const& n)
+    {
+        if (!n.is_integer)
+            return n.single;
+        return f64(f32(n.integer)) == as_double(n) ? f32(n.integer) : f32(nan);
+    };
+    auto const as_half = [&](number_literal const& n)
+    {
+        if (!n.is_integer)
+            return f64(builtins::impl::float_of_half_bits(n.half));
+        auto const d = as_double(n);
+        auto const h = builtins::impl::half_bits_of(d);
+        return (h & 0x7c00u) != 0x7c00u && f64(builtins::impl::float_of_half_bits(h)) == d ? d : nan;
     };
     return {
         .is_number = true,
-        .real = apply(a.is_integer ? f64(a.integer) : a.real, b.is_integer ? f64(b.integer) : b.real),
-        .single = apply(a.is_integer ? f32(a.integer) : a.single, b.is_integer ? f32(b.integer) : b.single),
+        .real = apply(as_double(a), as_double(b)),
+        .single = apply(as_single(a), as_single(b)),
         // a double holds a sum, a difference and a product of two halves exactly, and rounds their quotient once to
         // 53 bits, from which rounding again to a half's 11 cannot differ
         .half = builtins::impl::half_bits_of(apply(as_half(a), as_half(b))),

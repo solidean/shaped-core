@@ -32,3 +32,29 @@ fun fused(a: half, b: half, c: half) => fma(a, b, c)
 
 test fma(0.000488758087158203125 as half, 0.9990234375 as half, 1.0009765625 as half) == 1.0009765625 as half
 test fused(0.000488758087158203125 as half, 0.9990234375 as half, 1.0009765625 as half) == 1.0009765625 as half
+
+// an integer operand of a float fold converts by CHK-253: a type that does not hold it exactly does not hold the fold
+// (CHK-394), where rounding it first would give 2048, and the exact sum 2050
+@expect(error = "literal-not-representable")
+test:
+    let x: half = 0.5 + 2049
+    x == 2048.0 as half
+
+@expect(error = "literal-not-representable")
+test:
+    let x: float = 16777217 + 0.5
+    x == 16777216.0
+
+@expect(error = "literal-not-representable")
+test:
+    let x: double = 9007199254740993 + 0.5
+    x == 9007199254740992.0
+
+// one it holds is the operand it is, and the sum rounds as the type's own sum: 2048.5 is no half, and ties to even
+test:
+    let x: half = 0.5 + 2048
+    x == 2048.0 as half
+
+test:
+    let x: float = 16777216 + 0.5
+    x == 16777216.0

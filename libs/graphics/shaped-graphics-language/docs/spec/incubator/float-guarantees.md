@@ -83,6 +83,5 @@ dx12's `-Gis` is per compile and Metal's math mode is per text, which is why the
   A text could hand such a call an operand DXC cannot see through; how is not decided.
 * **A correctly rounded fold of a transcendental** at `.precise` and freer, which EVAL-153 allows and SGL does not do.
   It needs an error bound for each of SGL's soft maths and Ziv's test that the bound's interval rounds to one float; without both, the call stays the target's.
-* **A host that flushes denormals** folds them away where `.ieee` keeps them: the check pass and F1 compute on the host's floats, and a host thread with FTZ or DAZ set changes them.
 * **A driver that miscompiles the strict text** is outside the promise, which is what the toolchain is asked for.
   Intel's dx12 driver returned 0 for a strict `0 * inf` under `-Gis`, and such a finding belongs in docs/bugs-external once reproduced standalone.

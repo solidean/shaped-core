@@ -10,6 +10,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/emit/impl/layout.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 
 using namespace sgl;
@@ -972,6 +973,8 @@ sgl::driver::impl::entry_interface sgl::driver::impl::entry_interface_of(check::
 
 cc::result<sgl::module_description, cc::string> sgl::describe(describe_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     CC_RECORD_SCOPE("sgl.describe");
     // A module is described through a program that joins it, which is its every file and nothing else.
     auto const is_module = !request.module.empty();

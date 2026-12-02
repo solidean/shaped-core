@@ -901,6 +901,7 @@ fun shade(k: float) -> float:
   It converts by CHK-253 where it is used, as a written literal does.
   It folds an integer in 64 bits where every operand is one, exactly, and a float wherever one operand is, as the IEEE operations of the type it ends up with (EVAL-153).
   Each literal of a float fold is rounded once to that type, and each operator is one operation of it, so `16777216.0 + 1.0 + 1.0` is 16777216.0 as a `float` and 16777218.0 as a `double`.
+  An integer literal among its operands converts by CHK-253, so a type that does not hold it exactly does not hold the fold: `0.5 + 2049` is no `half`, and `16777217 + 0.5` no `float`.
   `+`, `-`, `*`, `&`, `|`, `^`, `<<`, `>>`, a prefix `-` and `~` fold over integers, and `+`, `-`, `*` and `/` over floats.
   An integer `/` or `%` is CHK-313's error and folds to nothing, nor does a float `%`, a shift whose count CHK-270 refuses, or a sum past 64 bits.
   The type a folded literal ends up with holds its value, or it is `literal-not-representable`: `2147483647 + 1` is no `int`, and is a `uint`.

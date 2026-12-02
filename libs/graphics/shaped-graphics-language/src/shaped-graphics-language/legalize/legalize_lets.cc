@@ -33,22 +33,29 @@ local_id root_local_of(flat_entry_point const& e, flat_expr_id id)
     return local_id::none;
 }
 
-/// Whether IEEE 754 fixes what a builtin of floats gives, each result correctly rounded: the arithmetic, the square
-/// root, the fused multiply-add, the magnitude, the roundings to an integer and a conversion, which F1 folds wherever
-/// the operands are literals, at every float guarantee (LEGAL-58).
-/// The functions IEEE leaves to an implementation, `sin` or `exp`, are no such builtin, and run on the target.
-bool is_correctly_rounded(cc::string_view name)
+/// Whether `name` is `stem`, or `stem` with the suffix of its type, `min_double`.
+bool is_named(cc::string_view name, cc::string_view stem)
 {
-    if (name.starts_with("convert_"))
-        return true;
-    for (auto const suffix : {cc::string_view("_half"), cc::string_view("_double")})
-        if (name.ends_with(suffix))
-            name = name.subview({.offset = 0, .size = name.size() - suffix.size()});
-    for (auto const exact : {"add", "subtract", "multiply", "divide", "negate", "identity", "sqrt", "nearest_sqrt",
-                             "fma", "abs", "floor", "ceil", "trunc", "round", "float", "half", "double"})
-        if (name == exact)
-            return true;
-    return false;
+    return name == stem || (name.starts_with(stem) && name.size() > stem.size() && name[stem.size()] == '_');
+}
+
+/// -1 where `s`, a float or a double, is -0.0, 1 where it is +0.0, and 0 for any other value.
+int zero_sign_of(check::scalar const& s)
+{
+    auto const bits = s.kind == check::value_kind::scalar_double ? s.wide_bits() << 1 >> 1 : u64(s.bits & 0x7fffffffu);
+    if (bits != 0 || (s.kind != check::value_kind::scalar_float && s.kind != check::value_kind::scalar_double))
+        return 0;
+    auto const is_negative = s.kind == check::value_kind::scalar_double ? (s.high >> 31) != 0 : (s.bits >> 31) != 0;
+    return is_negative ? -1 : 1;
+}
+
+/// Whether a target decides what `record` gives of `arguments` where IEEE 754 does not: SGL states no sign for the
+/// zero `min` and `max` give of two zeros of different sign, nor for the zero `sign` gives of -0.0, and targets differ.
+bool leaves_zero_sign_to_target(cc::string_view name, cc::span<check::scalar const> arguments)
+{
+    if ((is_named(name, "min") || is_named(name, "max")) && arguments.size() == 2)
+        return zero_sign_of(arguments[0]) * zero_sign_of(arguments[1]) < 0;
+    return is_named(name, "sign") && arguments.size() == 1 && zero_sign_of(arguments[0]) < 0;
 }
 
 /// Whether `s` is a float, a half or a double that is a NaN or an infinity, which no fold makes or reads.
@@ -155,7 +162,8 @@ struct constant_folder
         auto const is_float_result = result_kind == value_kind::scalar_float || result_kind == value_kind::scalar_half
                                   || result_kind == value_kind::scalar_double;
         if (result_kind != value_kind::scalar_int && result_kind != value_kind::scalar_uint
-            && result_kind != value_kind::boolean && !(is_float_result && is_correctly_rounded(record->name)))
+            && result_kind != value_kind::boolean
+            && !(is_float_result && builtins::is_ieee_fixed(*m().builtins, *record)))
             return cc::nullopt;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e().at(call->arguments))
@@ -167,7 +175,7 @@ struct constant_folder
             // as the interpreter does: an evaluator computes at 32 bits, and a 16-bit result rounds once (EVAL-96)
             arguments.push_back(value.value().widened());
         }
-        if (arguments.empty())
+        if (arguments.empty() || (is_float_result && leaves_zero_sign_to_target(record->name, arguments)))
             return cc::nullopt;
         // a call with no value for these arguments stays, so a run still meets it (EVAL-84)
         if (record->undefined_when != nullptr && !record->undefined_when(arguments).empty())

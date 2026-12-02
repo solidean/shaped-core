@@ -10,6 +10,7 @@
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/check/impl/relocate.hh>
+#include <shaped-graphics-language/float_environment.hh>
 
 using namespace sgl;
 using namespace sgl::check;
@@ -93,6 +94,8 @@ checked_module sgl::check::check(cc::span<module_file const> prelude,
                                  cc::span<option_value const> options,
                                  compile_target const& target)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto result = check_files_once(prelude, library, program, builtins, options, target);
     // CHK-577: an allowance this compile does not meet may be met by another
     judge_allowances_elsewhere(result, options, target,
@@ -611,6 +614,8 @@ checked_module sgl::check::check(checked_prelude const& prelude,
                                  cc::span<option_value const> options,
                                  compile_target const& target)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const once = [&](cc::span<option_value const> given, compile_target const& for_target) -> checked_module
     {
         CC_ASSERT(layer_serves_options(prelude, given), "a compile that sets a layered module's option checks it "

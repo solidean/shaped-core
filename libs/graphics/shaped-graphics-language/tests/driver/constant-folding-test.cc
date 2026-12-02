@@ -7,6 +7,10 @@
 #include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
 using namespace sgl_test;
 using sgl::emit::native_route;
 using sgl::emit::target;
@@ -393,3 +397,58 @@ TEST("sgl folding - abs, a double's conversion to a half and a half's fma fold a
     CHECK(has_half);
     CHECK(!holds_constant(spirv, 0x80000000u));
 }
+
+TEST("sgl folding - min, max and sign of literals fold, but where the sign of a zero is the target's")
+{
+    // IEEE 754 fixes min, max and sign but for the zero of two zeros of different sign, and sign's zero of -0.0, which
+    // SGL does not state and targets give differently (EVAL-153)
+    constexpr cc::string_view source = "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "\n"
+                                       "@float(.ieee) @compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    work.values[8 * id.x] = min(1.5, 2.0)\n"
+                                       "    work.values[8 * id.x + 1] = max(-3.0, -2.25)\n"
+                                       "    work.values[8 * id.x + 2] = sign(-7.0)\n"
+                                       "    work.values[8 * id.x + 3] = max(-0.0, -0.0)\n"
+                                       "    work.values[8 * id.x + 4] = min(-0.0, 0.0)\n"
+                                       "    work.values[8 * id.x + 5] = max(0.0, -0.0)\n"
+                                       "    work.values[8 * id.x + 6] = sign(-0.0)\n"
+                                       "    work.values[8 * id.x + 7] = sign(0.0)\n";
+    auto const e = sgl::compile_to_text(
+        {.source = source, .source_name = "zeros.sgl", .entry_point = "main", .target = target::hlsl_dx12});
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const& text = e.value().text;
+    CHECK(text.contains("] = 1.5;")).dump("text", text);
+    CHECK(text.contains("] = -2.25;")).dump("text", text);
+    CHECK(text.contains("] = -1.0;")).dump("text", text);
+    CHECK(text.contains("] = -0.0;")).dump("text", text);
+    CHECK(text.contains("min(-0.0, 0.0)")).dump("text", text);
+    CHECK(text.contains("max(0.0, -0.0)")).dump("text", text);
+    CHECK(count_of(text, "sign(") == 1).dump("text", text);
+    CHECK(text.contains("] = 0.0;")).dump("text", text);
+}
+
+#if defined(_M_X64) || defined(__x86_64__)
+TEST("sgl folding - a host thread that flushes denormals folds them as .ieee keeps them, and gets its flags back")
+{
+    // EVAL-153: SGL folds in IEEE 754's default environment whatever the thread set; with flush to zero and denormals
+    // are zero on, 1e-38 * 1e-3 would fold to 0
+    auto const host = _mm_getcsr();
+    auto const flushing = host | 0x8040u; // flush to zero, denormals are zero
+    _mm_setcsr(flushing);
+    auto const text = sgl::compile_to_text(
+        {.source = k_folds, .source_name = "folds.sgl", .entry_point = "ieee_tiny", .target = target::hlsl_dx12});
+    auto const spirv = sgl::compile_to_text({.source = k_folds,
+                                             .source_name = "folds.sgl",
+                                             .entry_point = "ieee_tiny",
+                                             .target = target::hlsl_vulkan,
+                                             .native = native_route::require});
+    auto const after = _mm_getcsr();
+    _mm_setcsr(host);
+    CHECK(after == flushing);
+    REQUIRE(text.has_value());
+    REQUIRE(spirv.has_value());
+    CHECK(text.value().text.contains("] = 1.0e-41;")).dump("text", text.value().text);
+    CHECK(holds_constant(spirv.value().spirv, 0x1be0u));
+}
+#endif
