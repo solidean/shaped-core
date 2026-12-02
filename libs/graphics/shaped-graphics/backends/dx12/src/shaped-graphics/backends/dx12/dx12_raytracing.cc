@@ -374,7 +374,7 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
             iflags |= inst.opaque_override.value() ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE
                                                    : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
         d.Flags = UINT(iflags);
-        d.AccelerationStructure = dx_blas->_address;
+        d.AccelerationStructure = dx_blas->_dx12_storage->gpu_virtual_address();
 
         instance_descs.push_back(d);
     }
