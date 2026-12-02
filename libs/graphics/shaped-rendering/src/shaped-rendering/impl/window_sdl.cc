@@ -241,6 +241,43 @@ void window::set_size(tg::vec2i size)
     CC_ASSERT(ok, "SDL_SetWindowSize failed");
 }
 
+void window::set_mode(window_mode mode)
+{
+    _system->assert_owning_thread();
+    if (_system->is_headless())
+    {
+        _mode = mode;
+        return;
+    }
+
+    auto* const sdl_window = as_sdl(_native_window);
+    // SDL's fullscreen mode null is borderless; a display mode is exclusive, the desktop's leaving the resolution as it is
+    auto exclusive = SDL_DisplayMode{};
+    auto const* fullscreen_mode = static_cast<SDL_DisplayMode const*>(nullptr);
+    if (mode == window_mode::exclusive_fullscreen)
+    {
+        auto const* const desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(sdl_window));
+        if (desktop == nullptr)
+        {
+            CC_LOG_WARNING("no exclusive fullscreen, for the window's display has no desktop mode: {}", last_sdl_error());
+            return;
+        }
+        exclusive = *desktop;
+        fullscreen_mode = &exclusive;
+    }
+    if (mode != window_mode::windowed && !SDL_SetWindowFullscreenMode(sdl_window, fullscreen_mode))
+    {
+        CC_LOG_WARNING("the window's fullscreen mode is refused: {}", last_sdl_error());
+        return;
+    }
+    if (!SDL_SetWindowFullscreen(sdl_window, mode != window_mode::windowed))
+    {
+        CC_LOG_WARNING("the window's switch to or from fullscreen is refused: {}", last_sdl_error());
+        return;
+    }
+    _mode = mode;
+}
+
 void window::focus()
 {
     _system->assert_owning_thread();

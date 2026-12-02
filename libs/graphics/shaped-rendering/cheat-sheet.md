@@ -47,6 +47,7 @@ win->pixel_density();             // -> float, pixels per logical unit: 2 on Ret
 win->display_scale();             // -> float, pixel_density × the display's content_scale: what a UI scales its sizes by
 win->position();                  // -> tg::pos2i, desktop coords (logical units), may be negative on a multi-monitor desktop
 win->set_position(tg::pos2i(x, y));  win->set_size(tg::vec2i(w, h));  // logical units; write-through: the getter reads it back at once
+win->set_mode(sr::window_mode::borderless_fullscreen);  // or windowed, exclusive_fullscreen; write-through, mode() reads it back
 win->is_focused();                // -> bool, as of the last poll_events;  win->focus() asks for it
 win->send_to_back();              // the opposite of focus(): behind everything, focus untouched. Windows-only, best-effort
 wsys->is_background();            // -> bool; is this system keeping its windows out of the way

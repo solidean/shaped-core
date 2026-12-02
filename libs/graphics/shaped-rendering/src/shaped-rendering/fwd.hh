@@ -118,6 +118,7 @@ struct window_system_description; // value type — input to window_system::crea
 class window;
 class window_system;
 enum class cursor_shape : u8; // the pointer's shape, set on the system (see window_system::set_cursor)
+enum class window_mode : u8;  // windowed, borderless fullscreen or exclusive fullscreen (see window::set_mode)
 
 // Input (see input.hh) — what poll_events collected, drained through window_system::events().
 enum class scancode : u16;

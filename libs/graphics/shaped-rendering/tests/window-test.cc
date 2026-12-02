@@ -51,6 +51,19 @@ TEST("sr - window position and size read back without an intervening poll", main
     CHECK(win->height() == 600);
 }
 
+TEST("sr - a window starts windowed, and its mode reads back as set", main_thread, exclusive("sr-window-system"))
+{
+    auto const wsys = sr::window_system::create({.headless = true});
+    auto const win = wsys->create_window({.title = "moded"});
+    CHECK(win->mode() == sr::window_mode::windowed);
+    win->set_mode(sr::window_mode::borderless_fullscreen);
+    CHECK(win->mode() == sr::window_mode::borderless_fullscreen);
+    win->set_mode(sr::window_mode::exclusive_fullscreen);
+    CHECK(win->mode() == sr::window_mode::exclusive_fullscreen);
+    win->set_mode(sr::window_mode::windowed);
+    CHECK(win->mode() == sr::window_mode::windowed);
+}
+
 TEST("sr - the display list is never empty and its work area fits inside its bounds",
      main_thread,
      exclusive("sr-window-system"))
