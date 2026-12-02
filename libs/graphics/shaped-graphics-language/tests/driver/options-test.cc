@@ -147,6 +147,12 @@ TEST("sgl options - a float or a uint option is set by a literal of its type, an
     CHECK(text(negative).has_error());
     sgl::check::option_value const past[] = {{.name = "strength", .value = "1e40"}};
     CHECK(text(past).has_error());
+    // a float rounds once from the decimal (CHK-253): just above the midpoint 1 + 2^-24, which a double holds and
+    // rounds to even, down to 1
+    sgl::check::option_value const trap[] = {{.name = "strength", .value = "1.0000000596046447753906251"}};
+    auto const trapped = text(trap);
+    REQUIRE(trapped.has_value());
+    CHECK(trapped.value().text.contains("1.0000001")).dump("text", trapped.value().text);
 
     // describe spells each as a compile reads it back, a float always with a point or an exponent
     auto const described = sgl::describe({.source = source, .options = set});

@@ -1,5 +1,10 @@
 #include "../check/check-test-support.hh"
 
+#include <clean-core/math/bit.hh>
+#include <clean-core/string/from_string.hh>
+#include <clean-core/string/to_string.hh>
+#include <shaped-graphics-language/builtins/impl/soft_math.hh>
+#include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
 
 using namespace sgl_test;
@@ -210,4 +215,181 @@ TEST("sgl folding - sqrt of a literal folds at every level, and cos of one runs 
         CHECK(extended_calls(spirv, 31) == 0).dump("entry", entry); // Sqrt
         CHECK(holds_constant(spirv, 0x400f1bbdu)).dump("entry", entry);
     }
+}
+
+namespace
+{
+/// The exact decimal of a dyadic `x`, its mantissa and its exponent apart, `1.00048828125000` and `e+00`; `digits`
+/// must be at least the significant digits `x` has.
+struct decimal_text
+{
+    cc::string mantissa;
+    cc::string exponent;
+};
+
+decimal_text exact_decimal(sgl::f64 x, int digits)
+{
+    char buffer[1024];
+    auto const n = cc::to_chars(cc::span<char>(buffer, 1024), x, cc::float_notation::scientific, digits);
+    auto const text = cc::string_view(buffer, n);
+    auto const e = text.find('e');
+    return {.mantissa = cc::string(text.subview({.offset = 0, .size = e})), .exponent = cc::string(text.subview(e))};
+}
+
+cc::string exactly(decimal_text const& d)
+{
+    return d.mantissa + d.exponent;
+}
+
+/// The decimal 10^-30 of its leading digit above, which no double tells from it.
+cc::string above(decimal_text const& d)
+{
+    return d.mantissa + "000000000000000000000000000001" + d.exponent;
+}
+
+/// The same below.
+cc::string below(decimal_text const& d)
+{
+    auto m = d.mantissa + "000000000000000000000000000000";
+    for (auto i = m.size() - 1; i >= 0; --i)
+    {
+        if (m[i] == '.')
+            continue;
+        if (m[i] == '0')
+        {
+            m[i] = '9';
+            continue;
+        }
+        m[i] = char(m[i] - 1);
+        break;
+    }
+    return m + d.exponent;
+}
+
+/// `text` with no point, its exponent moved to match: `1.25e+01` as `125e-1`.
+cc::string unpointed(cc::string_view text)
+{
+    auto const e = text.find('e');
+    auto const point = text.find('.');
+    auto exponent = sgl::i64(0);
+    auto const written = text.subview(e + 1);
+    // to_chars writes the exponent, which reads back
+    [[maybe_unused]] auto const is_read
+        = cc::from_string(written.starts_with('+') ? written.subview(1) : written, exponent);
+    auto digits = cc::string();
+    for (auto i = sgl::isize(0); i < e; ++i)
+        if (text[i] != '.')
+            digits += text[i];
+    return cc::format("{}e{}", digits, exponent - (point >= 0 ? e - point - 1 : 0));
+}
+
+/// A text near the midpoint between `low` and the value after it, and the bits it must parse to.
+struct midpoint_case
+{
+    cc::string text;
+    sgl::u32 expected = 0;
+};
+
+/// `low` itself, the midpoint, which rounds to even, and texts just above and below it, with a point and without.
+cc::vector<midpoint_case> midpoint_cases(sgl::u32 low, sgl::f64 low_value, sgl::f64 high_value, int digits)
+{
+    auto const m = exact_decimal((low_value + high_value) / 2, digits);
+    auto const even = (low & 1u) == 0 ? low : low + 1;
+    auto cases = cc::vector<midpoint_case>();
+    cases.push_back({.text = exactly(exact_decimal(low_value, digits)), .expected = low});
+    cases.push_back({.text = exactly(m), .expected = even});
+    cases.push_back({.text = above(m), .expected = low + 1});
+    cases.push_back({.text = below(m), .expected = low});
+    cases.push_back({.text = unpointed(above(m)), .expected = low + 1});
+    cases.push_back({.text = unpointed(below(m)), .expected = low});
+    return cases;
+}
+} // namespace
+
+TEST("sgl folding - a half literal rounds once from its decimal, at and beside every midpoint between two halves")
+{
+    // CHK-253: each midpoint is a double, which rounds to even, so a text just above or below it must be read itself;
+    // the last midpoint, 65520, lies between the largest half and the infinity that rounding measures against
+    namespace soft = sgl::builtins::impl;
+    auto const value = [](sgl::u32 h) { return h >= 0x7c00u ? 65536.0 : sgl::f64(soft::float_of_half_bits(h)); };
+    auto failures = 0;
+    auto first = cc::string();
+    for (auto h = 0u; h < 0x7c00u; ++h)
+        for (auto const& c : midpoint_cases(h, value(h), value(h + 1), 40))
+            if (auto const parsed = sgl::check::impl::parse_plain_half(c.text); parsed != c.expected)
+            {
+                if (failures++ == 0)
+                    first = cc::format("{} is {}, not {}", c.text, parsed.has_value() ? i64(parsed.value()) : -1,
+                                       c.expected);
+            }
+    CHECK(failures == 0).dump("first", first);
+}
+
+TEST("sgl folding - a float literal rounds once from its decimal, at and beside midpoints between two floats")
+{
+    // a sample of every binade, the subnormals and the edges: half the least subnormal, which rounds to 0, and the
+    // midpoint past the largest float, which rounds to infinity
+    auto const value
+        = [](sgl::u32 bits) { return bits >= 0x7f800000u ? 0x1p128 : sgl::f64(cc::bit_cast<sgl::f32>(bits)); };
+    auto lows = cc::vector<sgl::u32>{0u,          1u,          2u,          0x007fffffu, 0x00800000u,
+                                     0x3f7fffffu, 0x3f800000u, 0x7f7ffffeu, 0x7f7fffffu};
+    auto state = sgl::u64(0x9e3779b97f4a7c15ull);
+    for (auto i = 0; i < 20000; ++i)
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        lows.push_back(sgl::u32(state % 0x7f800000u));
+    }
+    auto failures = 0;
+    auto first = cc::string();
+    for (auto const low : lows)
+        for (auto const& c : midpoint_cases(low, value(low), value(low + 1), 140))
+            if (auto const parsed = sgl::check::impl::parse_plain_single(c.text);
+                !parsed.has_value() || cc::bit_cast<sgl::u32>(parsed.value()) != c.expected)
+            {
+                if (failures++ == 0)
+                    first = cc::format("{} is {}, not {}", c.text,
+                                       parsed.has_value() ? i64(cc::bit_cast<sgl::u32>(parsed.value())) : -1, c.expected);
+            }
+    CHECK(failures == 0).dump("first", first);
+}
+
+TEST("sgl folding - abs, a double's conversion to a half and a half's fma fold as IEEE gives them, on every route")
+{
+    // abs clears the sign bit, so abs(-0.0) is 0.0; a double rounds once to a half, and 1 + 2^-11 + 10^-15 is above the
+    // midpoint; fma of halves rounds once, where a float on the way would land on the midpoint 1 + 2^-10 + 2^-11 and
+    // round to even, up
+    constexpr cc::string_view source = "require float_specials, float_denormals, shader_f16, shader_f64\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    values: mut buffer[float]\n"
+                                       "    halves: mut buffer[half2]\n"
+                                       "\n"
+                                       "@float(.ieee) @compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    let d: double = 1.000488281250001\n"
+                                       "    work.values[id.x] = abs(-0.0)\n"
+                                       "    work.halves[id.x] = half2(d as half, fma(0.000488758087158203125 as half, "
+                                       "0.9990234375 as half, 1.0009765625 as half))\n";
+    auto const compiled_to = [&](target t, native_route native)
+    {
+        auto const e = sgl::compile_to_text(
+            {.source = source, .source_name = "ieee.sgl", .entry_point = "main", .target = t, .native = native});
+        REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+        return e.value();
+    };
+    for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan})
+    {
+        auto const text = compiled_to(t, native_route::text).text;
+        CHECK(text.contains("] = 0.0;")).dump("text", text);
+        CHECK(!text.contains("-0.0")).dump("text", text);
+        CHECK(count_of(text, "float16_t(1.0009765625)") == 2).dump("text", text);
+        CHECK(!text.contains("1.001953125")).dump("text", text);
+    }
+    auto const spirv = compiled_to(target::hlsl_vulkan, native_route::require).spirv;
+    auto has_half = false;
+    for (auto at = sgl::isize(5); at < spirv.size() && (spirv[at] >> 16) > 0; at += sgl::isize(spirv[at] >> 16))
+        has_half = has_half || ((spirv[at] & 0xffffu) == 43 && spirv[at + 3] == 0x3c01u); // 1 + 2^-10 as a half
+    CHECK(has_half);
+    CHECK(!holds_constant(spirv, 0x80000000u));
 }

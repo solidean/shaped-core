@@ -1,0 +1,34 @@
+require shader_f16, shader_f64, shader_int64, shader_int16
+
+// a fold of constants gives what an IEEE execution gives, and so does the interpreter where nothing folds (EVAL-153)
+
+// abs clears the sign bit, so abs(-0.0) is 0.0
+fun magnitude(x: float) => abs(x)
+
+test reinterpret_as_uint(abs(-0.0)) == 0u
+test reinterpret_as_uint(magnitude(-0.0)) == 0u
+
+// a double converts to a half rounded once, from the double: 1 + 2^-11 and a little more is above the midpoint
+fun narrowed(d: double) => d as half
+
+test:
+    let d: double = 1.000488281250001
+    (d as half) == 1.0009765625 as half
+test:
+    let d: double = 1.000488281250001
+    half(d) == 1.0009765625 as half
+test narrowed(1.000488281250001) == 1.0009765625 as half
+
+// a long and a ulong keep their low 16 bits as a short and a ushort
+test:
+    let x: long = 70000
+    (x as short) == 4464 as short
+test:
+    let x: ulong = 70000
+    (x as ushort) == 4464 as ushort
+
+// fma of halves rounds once: through a float its sum would be the midpoint 1 + 2^-10 + 2^-11, which rounds up
+fun fused(a: half, b: half, c: half) => fma(a, b, c)
+
+test fma(0.000488758087158203125 as half, 0.9990234375 as half, 1.0009765625 as half) == 1.0009765625 as half
+test fused(0.000488758087158203125 as half, 0.9990234375 as half, 1.0009765625 as half) == 1.0009765625 as half

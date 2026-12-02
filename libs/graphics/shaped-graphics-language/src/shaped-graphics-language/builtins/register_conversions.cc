@@ -139,6 +139,12 @@ scalar converted_wide(scalar from, value_kind to)
         return {.kind = value_kind::scalar_int, .bits = u32(bits)};
     case value_kind::scalar_uint:
         return scalar::of_uint(u32(bits));
+    // a double to a half rounds once, from the double, and a long or a ulong keeps its low 16 bits (CHK-197)
+    case value_kind::scalar_half:
+        return is_float ? scalar::of_half(real) : from;
+    case value_kind::scalar_short:
+    case value_kind::scalar_ushort:
+        return is_float ? from : scalar{.kind = to, .bits = u32(bits) & 0xffffu};
     default:
         return from;
     }
