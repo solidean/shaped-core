@@ -113,7 +113,9 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
 * **LEGAL-74** (P1) Right after G1, each `pow` whose exponent is a constant integer from 0 to 256 is a block that leaves with EMIT-294's chain of multiplications.
   One whose exponent is a constant `-n`, `n + 0.5` or `-(n + 0.5)` leaves with EMIT-300's form at the entry point's float guarantee.
   The exponent is constant where it is a literal, a construction of constants, a read of an immutable `let` of one, or a pure builtin over constants, evaluated as the interpreter does.
-  At `.ieee` only a builtin IEEE 754 fixes to the bit makes a float constant: `+`, `-`, `*`, `/`, `sqrt`, `fma`, a conversion, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max` and `sign`, but not a float `%` (EVAL-83), so `pow(x, exp(0.0) * 0.5)` keeps its `pow` there.
+  At `.ieee` only a builtin IEEE 754 fixes to the bit makes a float constant: `+`, `-`, `*`, `/`, `sqrt`, `fma`, a conversion,
+  `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max` and `sign`, but not a float `%` (EVAL-83).
+  So `pow(x, exp(0.0) * 0.5)` keeps its `pow` there.
   The interpreter may still compute such a `pow`, whose exponent is no constant, in EMIT-294's or EMIT-300's written form, as EMIT-294 leaves any `y` that is no constant.
   A base that is a literal, an immutable local or a member of one is read at each use; any other is bound to a `let` first, so it is evaluated once.
   It runs after G1, so a guard's test of the base stands ahead of the chain, and an operand no safe value replaces is a `let`, so the guard keeps a constant exponent constant.
