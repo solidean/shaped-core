@@ -22,5 +22,5 @@ What settled the cause, measured on 2026-12-02:
   Which earlier test does it was not pinned down: subsets of the binary by name all passed.
 - "no adapter has the LUID ffffffffffffffff" in the same log is not part of it: "sg dx12 - a LUID no adapter has fails creation rather than falling back" logs it on purpose and passes.
 
-The fix: the test makes a context of its own on the shared one's adapter (`dx12::make_test_context` with its LUID), and checks the takes exactly.
-The whole binary then passed with the seed that failed, 5 runs of 5.
+The fix, `94885ba1f`: the take count is pinned on the pool itself, in a test of its own, and the epoch test checks only the round trip.
+A fix on a context of the test's own, made beside it, passed the whole binary with the seed that failed, 5 runs of 5; the merge kept the one on main.

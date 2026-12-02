@@ -331,6 +331,47 @@ CNET_IO_TEST("cnet - a virtual socket bound to every interface receives what is 
     CHECK(in.records[0].peer == client->local());
 }
 
+CNET_IO_TEST("cnet - a virtual broadcast reaches every socket on its port, and a socket not set up for it is refused")
+{
+    auto w = world();
+    auto const port = u16(7788);
+    u8 const second[] = {127, 0, 0, 2};
+    auto one = datagram_socket::try_create(*w.net, endpoint(ip_address::loopback(ip_family::v4), port)).value();
+    auto two = datagram_socket::try_create(*w.net, endpoint(ip_address::from_v4(second), port)).value();
+    auto elsewhere = datagram_socket::try_create(*w.net, loopback_any_port()).value();
+    auto sender = datagram_socket::try_create(*w.net, loopback_any_port(), {.broadcast = true}).value();
+
+    auto const hello = outgoing_datagram{.peer = endpoint(ip_address::broadcast(), port), .bytes = bytes_of("anyone?")};
+    CHECK(sender->send_batch(cc::span<outgoing_datagram const>(&hello, 1)).value() == 1);
+    auto in = inbox(2);
+    for (auto* s : {one.get(), two.get()})
+    {
+        REQUIRE(s->receive_batch(in.all()).value() == 1);
+        CHECK(text_of(in.records[0]) == "anyone?");
+        CHECK(in.records[0].peer == sender->local());
+    }
+    CHECK(elsewhere->receive_batch(in.all()).value() == 0);
+
+    // without the option, as the OS answers
+    auto refused = elsewhere->send_batch(cc::span<outgoing_datagram const>(&hello, 1));
+    REQUIRE(refused.has_error());
+    CHECK(refused.error().code == error_code::permission_denied);
+}
+
+CNET_IO_TEST("cnet - the broadcast address is all ones, and a native socket may be set up to send to it")
+{
+    CHECK(ip_address::broadcast().is_broadcast());
+    CHECK(ip_address::broadcast().to_string() == "255.255.255.255");
+    CHECK(!ip_address::loopback(ip_family::v4).is_broadcast());
+    CHECK(!ip_address::any(ip_family::v6).is_broadcast());
+
+    auto io = io_system::create({.unthreaded = true});
+    if (!native_transport(*io).is_supported())
+        SKIP("this platform has no sockets");
+    auto s = datagram_socket::try_create(*io, endpoint(ip_address::any(ip_family::v4), 0), {.broadcast = true});
+    CHECK(s.has_value());
+}
+
 CNET_IO_TEST("cnet - a virtual datagram larger than any network carries is refused under the partial-batch rule")
 {
     auto w = world();
