@@ -551,6 +551,7 @@ if(SC_BUILD_TESTS)
         tests/legalize/short-long-division-guard-test.cc
         tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
+        tests/legalize/power-forms-test.cc
         tests/legalize/selected-array-test.cc
         tests/legalize/buffer-guard-test.cc
         tests/legalize/workgroup-guard-test.cc

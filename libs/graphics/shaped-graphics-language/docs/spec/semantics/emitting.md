@@ -458,6 +458,16 @@ binding affine:
   `n` of 0 is 1 and `n` of 1 is `x`, whose operand is still evaluated once.
   Above 256, or for a `y` that is no such integer, which a target computes is unspecified, its own `pow` or a chain.
   The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87), and a profile's guard tests it ahead of the chain (LEGAL-65).
+* **EMIT-300** `pow(x, y)` of a constant `y` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-294's chain of `n` with a square root and a division ([why](why/emitting.md#emit-300)).
+  `n` is an exact integer, 1 to 256 in `-n` and 0 to 256 in the other two, and a vector `y` qualifies as in EMIT-294.
+  `-n` is `1 / chain(n)` at every level: the chain first, then one division.
+  `0.5` is `sqrt(x)`, and at `.ieee` `sqrt(x) + 0`, so `pow(-0, 0.5)` is `+0`; the other levels may give `-0`.
+  `n + 0.5` above it is `chain(n) * s`, `s` that form of `0.5`.
+  `-0.5` is `rsqrt(x)` at `.fast` and `.specials`, and `1 / sqrt(x)` at `.precise` and `.ieee`.
+  `-(n + 0.5)` above it is `(1 / chain(n)) * rsqrt(x)` at `.fast` and `.specials`, and `1 / (chain(n) * sqrt(x))` at `.precise` and `.ieee`.
+  A division is marked as its level marks any: a native route lets `.fast` and `.specials` take an approximate reciprocal, and divides fully at `.precise` and `.ieee` (EMIT-281).
+  Every route and the interpreter compute these operations, none of them a `pow`; any other `y`, `0.25` and `-257` among them, is as EMIT-294 leaves one above 256.
+  The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87).
 * **EMIT-127** A stage input is a parameter of the target's entry point, handed over as the target's own type, and converted to SGL's where the body reads it.
   HLSL marks it with a semantic (`SV_VertexID`, `SV_DispatchThreadID`, …), WGSL with `@builtin(…)` and MSL with an attribute (`[[vertex_id]]`, …).
   One the body never reads stays a parameter, and has no line converting it.

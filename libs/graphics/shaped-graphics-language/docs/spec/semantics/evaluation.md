@@ -66,6 +66,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-88** A transcendental builtin is computed to within a few units in the last place of a `float`, and no closer ([why](why/evaluation.md#eval-88)).
   `round` is ties to even, `floor`, `ceil`, `trunc` and `fract` are exact, and a derivative in a run of one lane is 0 (EVAL-144).
   `pow` of an exponent that is an integer from 0 to 256 is EMIT-294's chain of multiplications, each rounded as a target's is.
+  `pow` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-300's form at `.ieee`, its chain, root and division each rounded so.
   A rounding that lands on zero keeps the sign of its argument, so `round(-0.4)` is `-0.0`, as a GPU gives it.
   `step(edge, x)` is 1 where `x >= edge` and 0 elsewhere, as HLSL and WGSL define it, so a NaN on either side gives 0.
   A byte of `pack_unorm4x8` and `pack_snorm4x8` is `floor(v + 0.5)` of the scaled value, WGSL's formula, which HLSL's text writes too.
