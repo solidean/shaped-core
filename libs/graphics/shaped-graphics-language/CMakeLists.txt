@@ -174,6 +174,7 @@ add_library(shaped-graphics-language
 
     src/shaped-graphics-language/emit/emit.cc
     src/shaped-graphics-language/emit/reserved_words.cc
+    src/shaped-graphics-language/emit/impl/discard_forms.cc
     src/shaped-graphics-language/emit/impl/hlsl.cc
     src/shaped-graphics-language/emit/impl/layout.cc
     src/shaped-graphics-language/emit/impl/memory_form.cc
@@ -366,6 +367,7 @@ target_sources(shaped-graphics-language
     src/shaped-graphics-language/emit/emit.hh
     src/shaped-graphics-language/emit/reserved_words.hh
     src/shaped-graphics-language/emit/impl/dialect.hh
+    src/shaped-graphics-language/emit/impl/discard_forms.hh
     src/shaped-graphics-language/emit/impl/layout.hh
     src/shaped-graphics-language/emit/impl/memory_form.hh
     src/shaped-graphics-language/emit/impl/plan.hh
@@ -603,6 +605,7 @@ if(SC_BUILD_TESTS)
         tests/ir/branch-ir-test.cc
         tests/ir/container-ir-test.cc
         tests/ir/debug-ir-test.cc
+        tests/ir/discard-form-ir-test.cc
         tests/ir/ir-test-support.hh
         tests/ir/optimize-ir-test.cc
         tests/ir/passes-ir-test.cc
