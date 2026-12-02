@@ -646,7 +646,7 @@ At `.precise` and `.ieee` every route must compute the same operations (EMIT-281
 At `.fast` a target flushes denormals, so a chain that falls below about `1.2e-38` is 0.
 Its reciprocal is then `+inf` where the true power, above about `8.5e37`, is finite; `.fast` gives up exactly such values.
 At `.ieee` the special values of `-n` come out as IEEE 754's `pow` gives them with nothing added: `1 / ±0` is `±inf`, and `1 / ±inf` is `±0`.
-The square root of `-0` is `-0`, and the chain of `-0` is `-0` for an odd `n`, so their product may be `-0` where IEEE's `pow(±0, n + 0.5)` is `+0`.
+The square root of `-0` is `-0`, and the chain of `-0` is `+0` for an even `n`, so the root alone and its product with such a chain are `-0` where IEEE's `pow(±0, n + 0.5)` is `+0`.
 `.ieee` adds 0 after the product rather than to the root, which makes it `+0` for every `n` and changes no other value (Julius, 2026-12-02).
 Below `.ieee` a zero's sign is a target's own.
 Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
