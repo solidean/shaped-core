@@ -21,12 +21,15 @@ class dx12_placed_pool;
 class sg::backend::dx12::dx12_placed_pool
 {
 public:
-    /// Where and what a resource is: a take must match each field.
+    /// Where and what a resource is, and the state it was created in: a take must match each field.
     struct key
     {
         ID3D12Heap* heap = nullptr;
         u64 offset = 0;
         D3D12_RESOURCE_DESC desc = {};
+        /// What it was created in: acceleration-structure storage stays in its state for life,
+        /// and without the Agility SDK nothing in its description tells it from a plain buffer of the same size.
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     };
 
     static constexpr u64 max_idle_epochs = 8;

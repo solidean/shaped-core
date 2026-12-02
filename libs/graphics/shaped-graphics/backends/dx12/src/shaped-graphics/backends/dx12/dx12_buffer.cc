@@ -219,7 +219,10 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
             CC_ASSERT(alloc.offset + size_in_bytes <= dx_heap->size_in_bytes(), "placement exceeds the heap");
             if (alloc.scope == sg::lifetime_scope::transient)
             {
-                pooled = dx12_placed_pool::key{.heap = dx_heap->_heap.Get(), .offset = u64(alloc.offset), .desc = desc};
+                pooled = dx12_placed_pool::key{.heap = dx_heap->_heap.Get(),
+                                               .offset = u64(alloc.offset),
+                                               .desc = desc,
+                                               .state = initial_state};
                 resource = _placed_pool->take(pooled.value());
                 if (resource != nullptr)
                     CC_RECORD_ACCUM("sg.transient.reused", cc::rec::unit_count, 1);

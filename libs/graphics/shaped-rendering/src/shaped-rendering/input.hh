@@ -281,6 +281,28 @@ constexpr key_modifiers& operator|=(key_modifiers& a, key_modifiers b)
     return (held & query) == query;
 }
 
+/// The modifier the key at `code` is, either side's; none for every other key.
+[[nodiscard]] constexpr key_modifiers modifier_of(scancode code)
+{
+    switch (code)
+    {
+    case scancode::left_shift:
+    case scancode::right_shift:
+        return key_modifiers::shift;
+    case scancode::left_ctrl:
+    case scancode::right_ctrl:
+        return key_modifiers::ctrl;
+    case scancode::left_alt:
+    case scancode::right_alt:
+        return key_modifiers::alt;
+    case scancode::left_super:
+    case scancode::right_super:
+        return key_modifiers::super;
+    default:
+        return key_modifiers::none;
+    }
+}
+
 } // namespace sr
 
 /// A key going down or coming up.

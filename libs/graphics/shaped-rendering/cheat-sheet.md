@@ -168,6 +168,7 @@ win->start_text_input();              // begin text_events + IME for this window
 auto map = sr::input_map();                                      // input_map_config: dead zones, press threshold
 auto const jump = map.add_action("jump", sr::input_action_kind::button);  // also axis, vector
 map.bind(jump, {.source = sr::key_binding{sr::scancode::space}});
+map.bind(full, {.source = sr::key_binding{sr::scancode::enter, sr::key_modifiers::alt}});  // Alt+Enter; held only with alt, "key:alt+enter"
 map.bind(jump, {.source = sr::gamepad_button_binding{sr::gamepad_button::south}});
 map.bind(move, {.source = sr::key_binding{sr::scancode::w}, .direction = tg::vec2f(0, 1)});  // a key adds its direction
 map.bind(move, {.source = sr::gamepad_stick_binding{sr::gamepad_stick::left}});

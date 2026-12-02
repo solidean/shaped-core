@@ -7,7 +7,8 @@ enum class sgl::ir::discard_form : sgl::u8
 {
     /// Behind its branch: SPIR-V's demote, and the other routes'.
     branched,
-    /// One operation with the branch's condition for its operand, and no branch: DXIL's.
+    /// One operation with the branch's condition for its operand, and no branch, where nothing costly may follow the
+    /// discard before the entry point ends, and behind its branch elsewhere: DXIL's.
     conditional,
 };
 

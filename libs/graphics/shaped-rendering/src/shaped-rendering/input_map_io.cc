@@ -133,6 +133,8 @@ static_assert(sizeof(gamepad_button_names) / sizeof(gamepad_button_names[0]) == 
 constexpr char const* gamepad_axis_names[]
     = {"left_x", "left_y", "right_x", "right_y", "left_trigger", "right_trigger"};
 constexpr char const* stick_names[] = {"left", "right"};
+/// In key_modifiers' bit order.
+constexpr char const* modifier_names[] = {"shift", "ctrl", "alt", "super"};
 
 /// The index of `name` in `names`, or -1.
 template <isize N>
@@ -153,7 +155,8 @@ cc::optional<sr::input_binding> sr::binding_pressed_in(input_event const& e, flo
         {
             if (!k.is_down || k.is_repeat || k.scancode == scancode::unknown)
                 return {};
-            return input_binding{.source = key_binding{k.scancode}};
+            auto const modifiers = modifier_of(k.scancode) == key_modifiers::none ? k.modifiers : key_modifiers::none;
+            return input_binding{.source = key_binding{k.scancode, modifiers}};
         },
         [](mouse_button_event const& m) -> result
         { return m.is_down ? result(input_binding{.source = mouse_button_binding{m.button}}) : result(); },
@@ -183,7 +186,14 @@ cc::optional<sr::input_binding> sr::binding_pressed_in(input_event const& e, flo
 cc::string sr::source_name_of(input_binding const& binding)
 {
     return binding.source.visit(
-        [](key_binding const& k) { return cc::format("key:{}", scancode_names[int(k.key)]); },
+        [](key_binding const& k)
+        {
+            auto text = cc::string("key:");
+            for (auto m = 0; m < 4; ++m)
+                if (has_all(k.modifiers, key_modifiers(1 << m)))
+                    text += cc::format("{}+", modifier_names[m]);
+            return cc::format("{}{}", text, scancode_names[int(k.key)]);
+        },
         [](mouse_button_binding const& m) { return cc::format("mouse:{}", mouse_button_names[int(m.button)]); },
         [](mouse_wheel_binding const& w) { return cc::format("wheel:{}", wheel_names[int(w.direction)]); },
         [](mouse_motion_binding const&) { return cc::string("motion"); }, [](gamepad_button_binding const& g)
@@ -204,8 +214,18 @@ cc::optional<sr::input_binding> sr::parse_binding_source(cc::string_view text)
 
     if (kind == "key")
     {
+        auto modifiers = key_modifiers::none;
+        for (auto plus = name.find('+'); plus > 0; plus = name.find('+'))
+        {
+            auto const m = index_of(modifier_names, name.subview({.offset = 0, .size = plus}));
+            if (m < 0)
+                return {};
+            modifiers |= key_modifiers(1 << m);
+            name = name.subview(plus + 1);
+        }
         auto const i = index_of(scancode_names, name);
-        return i > 0 ? cc::optional<input_binding>(input_binding{.source = key_binding{scancode(i)}}) : cc::nullopt;
+        return i > 0 ? cc::optional<input_binding>(input_binding{.source = key_binding{scancode(i), modifiers}})
+                     : cc::nullopt;
     }
     if (kind == "mouse")
     {
