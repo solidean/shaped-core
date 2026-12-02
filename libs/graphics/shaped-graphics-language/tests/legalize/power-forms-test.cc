@@ -4,10 +4,14 @@
 #include <babel-data/shader/llvm37.hh>
 #include <babel-data/shader/llvm_bitstream.hh>
 #include <clean-core/math/bit.hh>
+#include <clean-core/platform/file_path.hh>
+#include <clean-core/streams/file_stream.hh>
 #include <shaped-graphics-language/check/dump.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
 #include <shaped-graphics-language/ir/dxil/impl/llvm.hh>
 #include <shaped-graphics-language/ir/ir.hh>
+
+#include <cstdlib>
 
 using namespace sgl_test;
 using namespace sgl::check;
@@ -387,5 +391,172 @@ TEST("sgl emit - .ieee's 0 added to the root of pow(x, 0.5) stands in every rout
                 .dump("target", sgl::emit::to_string(t))
                 .dump("precise", precise.value().text)
                 .dump("ieee", ieee.value().text);
+        }
+}
+
+TEST("sgl legalize - EMIT-300 writes an exponent whose value is exactly its form, however it is spelled (LEGAL-74)")
+{
+    struct one_case
+    {
+        cc::string_view call;
+        bool is_written;
+        /// Whether the level must keep NaNs and infinities for the call to check: `T.nan` is refused at `.fast`.
+        bool needs_specials = false;
+    };
+    one_case const cases[] = {
+        // a float's neighbours of 0.5 are no half, and a literal with more digits than a float holds is the float
+        {"pow(p.b, 0.50000006)", false},
+        {"pow(p.b, 0.49999997)", false},
+        {"pow(p.b, 2.5000002)", false},
+        {"pow(p.b, 0.500000001)", true},
+        // constant once folded, as the interpreter evaluates it
+        {"pow(p.b, 1.0 / 2.0)", true},
+        {"pow(p.b, 3.0 - 0.5)", true},
+        {"pow(p.b, -(1.0 + 0.5))", true},
+        {"pow(p.b, -256.5 - 1.0)", false},
+        {"pow(p.b, -(256.0 + 0.5))", true},
+        {"pow(p.b, 256.0 + 0.5)", true},
+        // a half's exponent, suffixed or converted, and one a half rounds to its form
+        {"float(pow(half(p.b), 2.5f16))", true},
+        {"float(pow(half(p.b), -1.5f16))", true},
+        {"float(pow(half(p.b), half(-0.5)))", true},
+        // a half's literal or conversion is the half it rounds to, 0.5
+        {"float(pow(half(p.b), 0.50001f16))", true},
+        {"float(pow(half(p.b), half(0.50001)))", true},
+        // a vector of equal lanes, written out or splat
+        {"pow(float4(p.b), float4(-1.5, -1.5, -1.5, -1.5)).w", true},
+        {"pow(float3(p.b), float3(256.5)).z", true},
+        {"pow(float3(p.b), float3(-1.5, -1.5, 1.5)).z", false},
+        {"pow(float2(p.b), float2(-2.0, -3.0)).x", false},
+        // no such value at all
+        {"pow(p.b, float.infinity)", false, true},
+        {"pow(p.b, -float.infinity)", false, true},
+        {"pow(p.b, float.nan)", false, true},
+    };
+    for (auto const level : k_levels)
+        for (auto const& c : cases)
+        {
+            if (c.needs_specials && level == float_level::fast)
+                continue;
+            auto const r = run_both(c.call, level);
+            auto const where = cc::format("{} at level {}", c.call, u8(level));
+            CHECK(r.dump.contains("(call pow") == !c.is_written).dump("case", where).dump("core", r.dump);
+            REQUIRE(r.structured.status == run_status::ok).dump("case", where);
+            REQUIRE(r.core.status == run_status::ok).dump("case", where);
+            if (u8(level) >= u8(float_level::precise))
+                CHECK(r.core == r.structured).dump("case", where).dump("core", r.dump);
+        }
+}
+
+TEST("sgl legalize - pow(x, -0.0) is EMIT-294's 1, with no division (LEGAL-74)")
+{
+    for (auto const level : k_levels)
+    {
+        auto const r = run_both("pow(p.b, -0.0)", level);
+        REQUIRE(r.core.status == run_status::ok);
+        CHECK(!r.dump.contains("(call pow")).dump("core", r.dump);
+        CHECK(!r.dump.contains("(call div")).dump("core", r.dump);
+        CHECK(r.core.result.leaves[0].as_float() == 1.0f).dump("core", r.dump);
+        CHECK(r.core == r.structured).dump("core", r.dump);
+    }
+}
+
+TEST("sgl legalize - at .precise and .ieee the interpreter's pow is EMIT-300's tree bit for bit, on infinities, NaNs, "
+     "subnormals and overflow (EVAL-88)")
+{
+    // p.a is 0.25 and p.b 0.75; none of these bases is -0, where only .ieee adds its 0
+    cc::string_view const bases[] = {
+        "(p.a * float.infinity)",   // +inf
+        "(p.a * float.nan)",        // NaN
+        "(p.a * 1.0e-38)",          // a subnormal
+        "(p.b * 1.0e-38 * 1.0e-6)", // among the smallest subnormals
+        "(p.b * 1.0e30)",           // overflows in the chain or the product
+        "(p.b * 3.0e19)",           // the chain overflows where the root does not
+        "(p.a * 0.0)",              // +0
+        "(p.b * 1.0)",
+        "(p.a * 1.0e-20)", // the reciprocal of its chain overflows
+    };
+    cc::string_view const exponents[]
+        = {"0.5", "1.5", "2.5", "255.5", "256.5", "-0.5", "-1.5", "-2.5", "-1.0", "-3.0", "-256.0"};
+    for (auto const level : {float_level::precise, float_level::ieee})
+        for (auto const base : bases)
+            for (auto const y : exponents)
+            {
+                // a zero to a power that is not positive has no value (EVAL-87)
+                if (base == "(p.a * 0.0)" && y.starts_with("-"))
+                    continue;
+                auto const call = cc::format("pow({}, {})", base, y);
+                auto const r = run_both(call, level);
+                auto const where = cc::format("{} at level {}", call, u8(level));
+                REQUIRE(r.structured.status == run_status::ok).dump("case", where);
+                REQUIRE(r.core.status == run_status::ok).dump("case", where);
+                CHECK(!r.dump.contains("(call pow")).dump("case", where);
+                CHECK(r.core == r.structured)
+                    .dump("case", where)
+                    .dump("core", cc::bit_cast<u32>(r.core.result.leaves[0].as_float()))
+                    .dump("structured", cc::bit_cast<u32>(r.structured.result.leaves[0].as_float()))
+                    .dump("tree", r.dump);
+            }
+    // a half's subnormal and its overflow, each operation rounded to a half
+    for (auto const level : {float_level::precise, float_level::ieee})
+        for (auto const call :
+             {"float(pow(half(p.a) * half(0.0001), half(1.5)))", "float(pow(half(p.a) * half(0.0001), half(-2.5)))",
+              "float(pow(half(p.b) * half(300.0), half(2.5)))", "float(pow(half(p.b) * half(300.0), half(-1.5)))",
+              "float(pow(half(p.b) * half(30.0), half(-3.0)))"})
+        {
+            auto const r = run_both(call, level);
+            REQUIRE(r.structured.status == run_status::ok).dump("call", call);
+            REQUIRE(r.core.status == run_status::ok).dump("call", call);
+            CHECK(r.core == r.structured).dump("call", call).dump("level", u8(level)).dump("tree", r.dump);
+        }
+}
+
+namespace
+{
+[[nodiscard]] bool has_spirv_val()
+{
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    return false;
+#elif defined(CC_OS_WINDOWS)
+    return std::system("spirv-val --version > NUL 2>&1") == 0;
+#else
+    return std::system("spirv-val --version > /dev/null 2>&1") == 0;
+#endif
+}
+
+/// Whether spirv-val takes `words` for the Vulkan 1.3 SGL writes for; only where `has_spirv_val`.
+[[nodiscard]] bool spirv_val_takes(cc::span<u32 const> words)
+{
+#if defined(CC_OS_EMSCRIPTEN) || defined(CC_OS_IOS) || defined(CC_OS_TVOS)
+    (void)words;
+    return true;
+#else
+    auto const path = cc::temp_file_path("sgl-power-forms", ".spv");
+    {
+        auto adapter = cc::file_write_stream_adapter::create(path);
+        REQUIRE(adapter.has_value());
+        auto stream = adapter.value().stream();
+        REQUIRE(stream.write(words.as_bytes()).has_value());
+        REQUIRE(stream.flush().has_value());
+    }
+    auto command = cc::format("spirv-val --target-env vulkan1.3 --scalar-block-layout \"{}\"", path);
+    auto const takes = std::system(command.c_str_materialize()) == 0;
+    (void)cc::remove_file(path);
+    return takes;
+#endif
+}
+} // namespace
+
+TEST("sgl spirv - spirv-val takes SGL's SPIR-V of every form of EMIT-300 at every level (EMIT-300)")
+{
+    if (!has_spirv_val())
+        SKIP("no spirv-val on the path");
+    for (auto const& x : k_exponents)
+        for (auto const level : k_levels)
+        {
+            auto const spirv = compiled(program_of(x.spelled), sgl::emit::target::hlsl_vulkan, level,
+                                        sgl::emit::native_route::require);
+            REQUIRE(spirv.has_value()).dump("exponent", x.spelled);
+            CHECK(spirv_val_takes(spirv.value().spirv)).dump("exponent", x.spelled).dump("level", u8(level));
         }
 }

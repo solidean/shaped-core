@@ -124,6 +124,11 @@ struct power_finder
         record->evaluate(arguments, result);
         if (result.empty())
             return false;
+        // an evaluator computes at 32 bits, and a 16-bit result is rounded once from what it gives, as the interpreter
+        // rounds it: `half(0.50001)` is 0.5
+        if (is_valid(record->result))
+            for (auto& leaf : result)
+                leaf = leaf.narrowed_to(m.builtins->at(record->result).leaf_kind).widened();
         into.push_back_range(result);
         return true;
     }
