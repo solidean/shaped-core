@@ -3,9 +3,11 @@
 #include <clean-core/algorithm/sort.hh>
 #include <clean-core/common/hash.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/math/bit.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/string/from_string.hh>
 #include <shaped-graphics-language/ast/build.hh>
+#include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/check/impl/relocate.hh>
 
@@ -831,6 +833,136 @@ cc::optional<f64> impl::parse_plain_float(cc::string_view text)
             plain += c;
     // an exponent's `+` went with the rest, and `1e+6` is `1e6`
     return cc::from_string<f64>(plain);
+}
+
+cc::optional<f32> impl::parse_plain_single(cc::string_view text)
+{
+    auto const wide = parse_plain_float(text);
+    if (!wide.has_value())
+        return cc::nullopt;
+    auto plain = cc::string();
+    for (auto const c : text)
+        if (c != '\'' && c != '+')
+            plain += c;
+    // from_chars refuses a value that rounds to zero or past the largest float, which then is that zero or infinity
+    if (auto const single = cc::from_string<f32>(plain); single.has_value())
+        return single.value();
+    auto const magnitude = wide.value() < 0 ? -wide.value() : wide.value();
+    auto const infinity = cc::bit_cast<f32>(0x7f800000u);
+    return wide.value() < 0 ? (magnitude > 1.0 ? -infinity : -0.0f) : (magnitude > 1.0 ? infinity : 0.0f);
+}
+
+namespace
+{
+/// A positive decimal as its significant digits and where its point stands: the value is `0.digits` times
+/// `10^point`, with no zero leading or trailing the digits.
+struct decimal_digits
+{
+    cc::string digits;
+    i64 point = 0;
+};
+
+decimal_digits normalized(cc::string const& digits, i64 point)
+{
+    auto first = isize(0);
+    while (first < digits.size() && digits[first] == '0')
+        ++first;
+    auto last = digits.size();
+    while (last > first && digits[last - 1] == '0')
+        --last;
+    auto result = decimal_digits{.point = point - i64(first)};
+    for (auto i = first; i < last; ++i)
+        result.digits += digits[i];
+    return result;
+}
+
+/// The digits of a plain float's text, `1.25e-3` or `0.5`, its separators and sign dropped.
+decimal_digits digits_of_text(cc::string_view text)
+{
+    auto digits = cc::string();
+    auto point = i64(-1);
+    auto at = isize(0);
+    for (; at < text.size() && text[at] != 'e' && text[at] != 'E'; ++at)
+    {
+        auto const c = text[at];
+        if (c == '.')
+            point = i64(digits.size());
+        else if (c >= '0' && c <= '9')
+            digits += c;
+    }
+    if (point < 0)
+        point = i64(digits.size());
+    auto exponent = i64(0);
+    auto is_negative = false;
+    for (++at; at < text.size(); ++at)
+    {
+        if (text[at] == '-')
+            is_negative = true;
+        else if (text[at] >= '0' && text[at] <= '9' && exponent < 100'000)
+            exponent = exponent * 10 + (text[at] - '0');
+    }
+    return normalized(digits, point + (is_negative ? -exponent : exponent));
+}
+
+/// The exact decimal digits of `x`, positive, below 2^20 and with no more than 30 bits below its point, as a half's
+/// midpoint is.
+decimal_digits digits_of_dyadic(f64 x)
+{
+    auto whole = u64(x);
+    auto fraction = x - f64(whole);
+    auto integer = whole > 0 ? cc::to_string(whole) : cc::string();
+    auto const point = i64(integer.size());
+    // each step is exact: the fraction keeps its bits below the point, and the product stays far inside 53 bits
+    for (auto steps = 0; fraction != 0.0 && steps < 40; ++steps)
+    {
+        fraction *= 10.0;
+        auto const digit = int(fraction);
+        integer += char('0' + digit);
+        fraction -= f64(digit);
+    }
+    return normalized(integer, point);
+}
+
+/// -1, 0 or 1 as `a` is below, at or above `b`, both positive.
+int compare(decimal_digits const& a, decimal_digits const& b)
+{
+    if (a.point != b.point)
+        return a.point < b.point ? -1 : 1;
+    auto const n = cc::max(a.digits.size(), b.digits.size());
+    for (auto i = isize(0); i < n; ++i)
+    {
+        auto const x = i < a.digits.size() ? a.digits[i] : '0';
+        auto const y = i < b.digits.size() ? b.digits[i] : '0';
+        if (x != y)
+            return x < y ? -1 : 1;
+    }
+    return 0;
+}
+} // namespace
+
+cc::optional<u32> impl::parse_plain_half(cc::string_view text)
+{
+    auto const wide = parse_plain_float(text);
+    if (!wide.has_value())
+        return cc::nullopt;
+    // The double nearest the text rounds to the half nearest the text, except where that double is a midpoint between
+    // two halves and the text is not: then the text, read exactly, says which side of the midpoint it is on.
+    auto const d = wide.value() < 0 ? -wide.value() : wide.value();
+    auto const sign = wide.value() < 0 ? 0x8000u : 0u;
+    auto const h = builtins::impl::half_bits_of(d);
+    // infinity stands for 2^16, the half past the largest that rounding to nearest measures against
+    auto const value = [](u32 bits) { return bits >= 0x7c00u ? 65536.0 : f64(builtins::impl::float_of_half_bits(bits)); };
+    if (value(h) == d)
+        return sign | h;
+    auto const other = value(h) < d ? h + 1 : h - 1;
+    if (other > 0x7c00u || (value(h) + value(other)) / 2 != d)
+        return sign | h;
+    auto const side = compare(digits_of_text(text), digits_of_dyadic(d));
+    if (side == 0)
+        return sign | h;
+    auto const above = value(h) > value(other) ? h : other;
+    auto const below = value(h) > value(other) ? other : h;
+    return sign | (side > 0 ? above : below);
 }
 
 bool impl::is_hex_literal(cc::string_view text)

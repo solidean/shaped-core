@@ -786,7 +786,8 @@ void sgl::builtins::register_math(registry& r)
         {.name = "exp2", .evaluate = unary<exp2_of>},
         {.name = "log", .evaluate = unary<soft_log>},
         {.name = "log2", .evaluate = unary<log2_of>},
-        {.name = "sqrt", .evaluate = unary<soft_sqrt>},
+        // correctly rounded to a double, from which a float's and a half's root rounds correctly once more
+        {.name = "sqrt", .evaluate = unary<correctly_rounded_sqrt>},
         {.name = "inverse_sqrt",
          .evaluate = unary<inverse_sqrt_of>,
          .write = {.hlsl = "rsqrt", .wgsl = "inverseSqrt", .msl = "rsqrt"}},

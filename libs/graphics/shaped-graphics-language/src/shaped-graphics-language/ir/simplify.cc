@@ -1019,12 +1019,53 @@ private:
         if (!scalar_bits(a, x, width, is_float))
             return;
         auto const& target = _p.at(i.type);
-        if (target.kind != type_kind::float_ || target.width != 32 || width > 32)
+        if (target.kind != type_kind::float_)
             return;
-        if (i.code == op::s_to_f)
-            set_alias(index, constant_of(i.type, cc::bit_cast<u32>(f32(signed_of(x, width)))));
-        else if (i.code == op::u_to_f)
-            set_alias(index, constant_of(i.type, cc::bit_cast<u32>(f32(x & mask_of(width)))));
+        // EVAL-153: a conversion is one IEEE operation, rounded once to nearest from the exact value at every level
+        namespace soft = sgl::builtins::impl;
+        auto bits = u64(0);
+        if (i.code == op::s_to_f || i.code == op::u_to_f)
+        {
+            if (is_float)
+                return;
+            auto const s = signed_of(x, width);
+            auto const u = x & mask_of(width);
+            auto const is_signed = i.code == op::s_to_f;
+            if (target.width == 32)
+                bits = cc::bit_cast<u32>(is_signed ? f32(s) : f32(u));
+            else if (target.width == 64)
+                bits = cc::bit_cast<u64>(is_signed ? f64(s) : f64(u));
+            // past 2^53 a double rounds, and every such integer is past the largest half, which then stays the target's
+            else if (target.width == 16 && (is_signed ? s > -65536 && s < 65536 : u < 65536))
+                bits = soft::half_bits_of(is_signed ? f64(s) : f64(u));
+            else
+                return;
+        }
+        else if (i.code == op::f_resize)
+        {
+            if (!is_float)
+                return;
+            // every half and every float is a double exactly
+            auto const value = width == 16 ? f64(soft::float_of_half_bits(u32(x)))
+                             : width == 32 ? f64(cc::bit_cast<f32>(u32(x)))
+                                           : cc::bit_cast<f64>(x);
+            if (!cc::is_finite(value))
+                return;
+            if (target.width == 16)
+                bits = soft::half_bits_of(value);
+            else if (target.width == 32)
+                bits = cc::bit_cast<u32>(f32(value));
+            else
+                bits = cc::bit_cast<u64>(value);
+        }
+        else
+            return;
+        // a NaN or an infinity a conversion gives is the target's to say
+        auto const is_finite = target.width == 16 ? (bits & 0x7c00u) != 0x7c00u
+                             : target.width == 32 ? (bits & 0x7f800000u) != 0x7f800000u
+                                                  : (bits & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
+        if (is_finite)
+            set_alias(index, constant_of(i.type, bits));
     }
 
     /// `any` or `all` of a vector comparison whose two sides are known in every lane: `v != float3(0, 0, 1)` of a
@@ -1167,7 +1208,7 @@ private:
                     fold_not(index, i, resolved(value_ref(operands[0])));
                     continue;
                 }
-                if (i.code == op::s_to_f || i.code == op::u_to_f)
+                if (i.code == op::s_to_f || i.code == op::u_to_f || i.code == op::f_resize)
                 {
                     fold_conversion(index, i, resolved(value_ref(operands[0])));
                     continue;

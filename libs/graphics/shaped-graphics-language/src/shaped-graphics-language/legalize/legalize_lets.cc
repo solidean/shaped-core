@@ -33,6 +33,41 @@ local_id root_local_of(flat_entry_point const& e, flat_expr_id id)
     return local_id::none;
 }
 
+/// Whether IEEE 754 fixes what a builtin of floats gives, each result correctly rounded: the arithmetic, the square
+/// root, the fused multiply-add, the magnitude, the roundings to an integer and a conversion, which F1 folds wherever
+/// the operands are literals, at every float guarantee (LEGAL-58).
+/// The functions IEEE leaves to an implementation, `sin` or `exp`, are no such builtin, and run on the target.
+bool is_correctly_rounded(cc::string_view name)
+{
+    if (name.starts_with("convert_"))
+        return true;
+    for (auto const suffix : {cc::string_view("_half"), cc::string_view("_double")})
+        if (name.ends_with(suffix))
+            name = name.subview({.offset = 0, .size = name.size() - suffix.size()});
+    for (auto const exact : {"add", "subtract", "multiply", "divide", "negate", "identity", "sqrt", "nearest_sqrt",
+                             "fma", "abs", "floor", "ceil", "trunc", "round", "float", "half", "double"})
+        if (name == exact)
+            return true;
+    return false;
+}
+
+/// Whether `s` is a float, a half or a double that is a NaN or an infinity, which no fold makes or reads.
+bool is_non_finite(check::scalar const& s)
+{
+    using check::value_kind;
+    switch (s.kind)
+    {
+    case value_kind::scalar_float:
+        return (s.bits & 0x7f800000u) == 0x7f800000u;
+    case value_kind::scalar_half:
+        return (s.bits & 0x7c00u) == 0x7c00u;
+    case value_kind::scalar_double:
+        return (s.high & 0x7ff00000u) == 0x7ff00000u;
+    default:
+        return false;
+    }
+}
+
 /// Rules F1 and F2, before L1 and L2: what substitution made constant is the literal it is, and a branch on one is
 /// the side it takes.
 struct constant_folder
@@ -65,9 +100,17 @@ struct constant_folder
             return n->is_unsigned ? scalar::of_uint(u32(n->value)) : scalar::of(n->value);
         if (auto const* const b = x.node.try_as<flat_bool_literal>())
             return scalar::of(b->value);
-        if (auto const* const f = x.node.try_as<flat_literal>();
-            f != nullptr && scalar_kind_of(x.type) == value_kind::scalar_float)
-            return scalar::of(f32(f->value));
+        if (auto const* const f = x.node.try_as<flat_literal>())
+        {
+            auto const kind = scalar_kind_of(x.type);
+            if (kind == value_kind::scalar_float)
+                return scalar::of(f32(f->value));
+            if (kind == value_kind::scalar_half)
+                return scalar::of_half(f->value);
+            if (kind == value_kind::scalar_double)
+                return scalar::of_double(f->value);
+            return cc::nullopt;
+        }
         if (auto const* const v = x.node.try_as<flat_enum_value>(); v != nullptr && m().is_plain_enum(x.type))
         {
             auto const cases = m().at(m().at(x.type).cases);
@@ -106,18 +149,23 @@ struct constant_folder
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return cc::nullopt;
-        // only an integer or a bool result: a float would be rounded here where a target rounds on its own
+        // an integer or a bool result, and a float one where IEEE fixes it: anything else a target computes as
+        // precisely as it states, which no fold here may decide for it
         auto const result_kind = scalar_kind_of(x.type);
+        auto const is_float_result = result_kind == value_kind::scalar_float || result_kind == value_kind::scalar_half
+                                  || result_kind == value_kind::scalar_double;
         if (result_kind != value_kind::scalar_int && result_kind != value_kind::scalar_uint
-            && result_kind != value_kind::boolean)
+            && result_kind != value_kind::boolean && !(is_float_result && is_correctly_rounded(record->name)))
             return cc::nullopt;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e().at(call->arguments))
         {
             auto const value = value_of(a, depth + 1);
-            if (!value.has_value())
+            // a NaN or an infinity stays the named constant it is (CHK-563), which a target writes through its bits
+            if (!value.has_value() || (is_float_result && is_non_finite(value.value())))
                 return cc::nullopt;
-            arguments.push_back(value.value());
+            // as the interpreter does: an evaluator computes at 32 bits, and a 16-bit result rounds once (EVAL-96)
+            arguments.push_back(value.value().widened());
         }
         if (arguments.empty())
             return cc::nullopt;
@@ -126,9 +174,12 @@ struct constant_folder
             return cc::nullopt;
         auto result = cc::vector<scalar>();
         record->evaluate(arguments, result);
-        if (result.size() != 1 || result[0].kind != result_kind)
+        if (result.size() != 1)
             return cc::nullopt;
-        return result[0];
+        auto const value = result[0].narrowed_to(result_kind);
+        if (value.kind != result_kind || is_non_finite(value))
+            return cc::nullopt;
+        return value;
     }
 
     /// F1 at `id` and below it: an operation that is constant is its literal, written in place, since that is what
@@ -143,8 +194,15 @@ struct constant_folder
             if (auto const value = value_of(id, 0); value.has_value())
             {
                 auto& folded = out.e.exprs[index_of(id)];
-                if (value.value().kind == check::value_kind::boolean)
-                    folded.node = flat_bool_literal{.value = value.value().as_bool()};
+                auto const& v = value.value();
+                if (v.kind == check::value_kind::boolean)
+                    folded.node = flat_bool_literal{.value = v.as_bool()};
+                else if (v.kind == check::value_kind::scalar_float)
+                    folded.node = flat_literal{.value = f64(v.as_float())};
+                else if (v.kind == check::value_kind::scalar_half)
+                    folded.node = flat_literal{.value = f64(v.widened().as_float())};
+                else if (v.kind == check::value_kind::scalar_double)
+                    folded.node = flat_literal{.value = v.as_double()};
                 else
                     folded.node = flat_int_literal{.value = value.value().as_int(),
                                                    .is_unsigned = value.value().kind == check::value_kind::scalar_uint};

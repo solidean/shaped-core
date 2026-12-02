@@ -246,7 +246,10 @@ Refusing it now means nothing written today changes meaning when folding lands, 
 `1 + 2` was the `int` sum of two literals, so it did not take a `float` parameter that `3` takes, and `(1 + 2) * 0.5` had no overload.
 Folding makes "what is the type of `1 + 2`" stop being a question: it is the literal `3`, which converts as `3` does.
 The value is the language's, not a target's: an integer is held in 64 bits as a written literal is, and is judged where its type settles, so an overflow is an error rather than a silent wrap.
-A float folds in 64 bits and rounds once to the type it settles at; a target that computed the same expression in 32 bits could round twice, which this rounding never does.
+A float folded in 64 bits and rounded to the type it settled at, until EVAL-153.
+A chain of double operations rounds at each step and again at the end, and gives a value no IEEE execution of the type gives.
+So a float literal folds as its type's own operations, which is what every level allows, `.ieee`'s reference among them.
+Integers still fold exactly, since an integer literal holds its value or is refused.
 Only the prelude's operators fold, since a program's own operator is a function whose body the literals are handed to.
 The incubator's open questions stay open: whether a literal type survives inside a tuple, and what a generic function sees.
 

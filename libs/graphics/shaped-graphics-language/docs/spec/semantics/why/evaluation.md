@@ -13,6 +13,21 @@ Stating the meaning on the structured form, and everything after it as "behaves 
 The legalizer, a future constant folder and the target's own optimizer all answer to that one sentence.
 It is also what makes the meaning testable: two runs are compared by two values, and no tree is compared with a tree.
 
+## EVAL-153
+
+A fold is the as-if rule applied before the target sees the code, so it answers to what the target may do at that level and to nothing else (Julius, 2026-12-02).
+`.ieee` promises what an IEEE execution computes, so its fold must compute that and no better.
+`16777216.0 + 1.0 + 1.0` is 2^24 as a float, each sum rounding to even, though the exact sum 2^24 + 2 is a float too.
+Folding in a double and rounding at the end gives the exact sum there, a value no `.ieee` target gives, and twice rounded it can miss the correctly rounded one as well.
+`.precise` promises the order of the operations, which a fold keeps by computing them, and precision at least a target's; a value nearer the exact one is no departure from that.
+The price is that `.precise`'s bits are no reference: an unrolled loop's quotient of constants folds, the kept loop's divides at run time, and either is a value the level allows.
+
+`sin` has no IEEE value to simulate: no two libraries agree on its last bit (EVAL-88), so no fold of it can equal what an `.ieee` target computes, and it stays the target's there.
+A host's libm is not correctly rounded either, and SGL's own soft maths is within a few units of a double's last place.
+So a correctly rounded fold of a float's `cos` needs a bound on that error and Ziv's test that the bound's interval rounds to one float.
+Without both it leaves the call to the target, which EVAL-153 allows.
+DXC folds `cos` of a literal on the HLSL routes at every level, `-Gis` and `-denorm preserve` included, measured with DXC 1.9.2602; the incubator's float guarantees list it as open.
+
 ## EVAL-15
 
 HLSL, WGSL and MSL do not agree on the order of operands, and HLSL leaves the order of function arguments to the compiler.

@@ -70,8 +70,9 @@ TEST("sgl options - a const computed from an option follows its value, and reach
         = sgl::compile_to_text({.source = source, .entry_point = "main", .target = target::wgsl, .options = seven});
     REQUIRE(defaults.has_value());
     REQUIRE(set.has_value());
-    CHECK(defaults.value().text.contains("data_out_buf[0] = f32(9);"));
-    CHECK(set.value().text.contains("data_out_buf[0] = f32(15);"));
+    // the conversion of a constant is the float it gives, which F1 folds on every route (LEGAL-58)
+    CHECK(defaults.value().text.contains("data_out_buf[0] = 9.0;")).dump("text", defaults.value().text);
+    CHECK(set.value().text.contains("data_out_buf[0] = 15.0;")).dump("text", set.value().text);
     REQUIRE(defaults.value().options.size() == 1);
     CHECK(defaults.value().options[0] == "taps");
 }
@@ -96,9 +97,9 @@ TEST("sgl options - an option whose default names another follows the value a co
     };
     sgl::check::option_value const five[] = {{.name = "taps", .value = "5"}};
     sgl::check::option_value const both[] = {{.name = "taps", .value = "5"}, {.name = "span", .value = "3"}};
-    CHECK(text({}).text.contains("data_out_buf[0] = f32(8);"));
-    CHECK(text(five).text.contains("data_out_buf[0] = f32(10);"));
-    CHECK(text(both).text.contains("data_out_buf[0] = f32(3);"));
+    CHECK(text({}).text.contains("data_out_buf[0] = 8.0;"));
+    CHECK(text(five).text.contains("data_out_buf[0] = 10.0;"));
+    CHECK(text(both).text.contains("data_out_buf[0] = 3.0;"));
     // the entry point reaches both, so a compile is keyed on each
     auto const reached = text({}).options;
     REQUIRE(reached.size() == 2);
@@ -123,13 +124,13 @@ TEST("sgl options - a float or a uint option is set by a literal of its type, an
                             "    out_buf: mut buffer[float]\n"
                             "\n"
                             "@compute(1) fun main(@thread_id id: int3){data}:\n"
-                            "    data.out_buf[0] = strength * (count as float)\n";
+                            "    data.out_buf[id.x] = strength * float((id.x as uint) + count)\n";
     auto const text = [&](cc::span<sgl::check::option_value const> options)
     {
         return sgl::compile_to_text({.source = source, .entry_point = "main", .target = target::wgsl, .options = options});
     };
     auto const defaults = text({});
-    REQUIRE(defaults.has_value());
+    REQUIRE(defaults.has_value()).dump("errors", defaults.has_value() ? cc::string() : defaults.error());
     CHECK(defaults.value().text.contains("0.5"));
     sgl::check::option_value const set[]
         = {{.name = "strength", .value = "-1.25e1"}, {.name = "count", .value = "4000000000"}};

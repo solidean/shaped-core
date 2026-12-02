@@ -625,6 +625,7 @@ if(SC_BUILD_TESTS)
         tests/driver/compile-profile-test.cc
         tests/driver/options-test.cc
         tests/driver/float-guarantee-test.cc
+        tests/driver/constant-folding-test.cc
         tests/driver/compile-target-test.cc
         tests/driver/target-text-test.cc
         tests/driver/target-type-test.cc

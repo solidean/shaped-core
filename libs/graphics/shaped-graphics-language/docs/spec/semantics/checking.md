@@ -852,7 +852,7 @@ fun shade(k: float) -> float:
   An argument of the parameter's type does so by a chain of length 0, and so does one a pattern parameter takes (CHK-194, CHK-207); a literal converts by CHK-81 or CHK-253.
 * **CHK-253** A number literal converts to a numeric type that holds it: by a chain of length 0 to its default type, and of length 1 to any other ([why](why/checking.md#chk-253)).
   An integer type takes an integer literal whose value it holds exactly.
-  A float type takes a float literal rounded to nearest within its range, and an integer literal it holds exactly.
+  A float type takes a float literal rounded to nearest within its range, once, from the decimal it spells, never through a double on the way, and an integer literal it holds exactly.
   A float literal converts to no integer type.
   A literal that meets one expected type which does not hold it is the normal error `literal-not-representable`, and in a call its candidate does not match.
 * **CHK-580** An integer literal, written or folded (CHK-394), that `x as T` converts to an integer type `T` holding it is a literal of `T` ([why](why/checking.md#chk-580)).
@@ -899,11 +899,13 @@ fun shade(k: float) -> float:
   So `1 / 3` is an error, and `1.0 / 3`, `(1 as int) / 3` and a division of two `int` locals are not.
 * **CHK-394** A prelude operator whose operands are all number literals is a **folded literal**, a number literal of the value it gives ([why](why/checking.md#chk-394)).
   It converts by CHK-253 where it is used, as a written literal does.
-  It folds in 64 bits: an integer where every operand is one, and a float wherever one operand is.
+  It folds an integer in 64 bits where every operand is one, exactly, and a float wherever one operand is, as the IEEE operations of the type it ends up with (EVAL-153).
+  Each literal of a float fold is rounded once to that type, and each operator is one operation of it, so `16777216.0 + 1.0 + 1.0` is 16777216.0 as a `float` and 16777218.0 as a `double`.
   `+`, `-`, `*`, `&`, `|`, `^`, `<<`, `>>`, a prefix `-` and `~` fold over integers, and `+`, `-`, `*` and `/` over floats.
   An integer `/` or `%` is CHK-313's error and folds to nothing, nor does a float `%`, a shift whose count CHK-270 refuses, or a sum past 64 bits.
   The type a folded literal ends up with holds its value, or it is `literal-not-representable`: `2147483647 + 1` is no `int`, and is a `uint`.
   A comparison of two number literals is a `bool` literal, so a branch on it is flattened on the side it takes (CHK-356).
+  Float literals compare as the floats they fold to, so `0.1 + 0.2 == 0.3` is true.
   An operator the program declares is a call, and never folds.
 * **CHK-71** No matching candidate is the normal error `no-matching-overload`, and its detail spells the call with its argument types and says why each candidate did not match.
 * **CHK-72** Matching candidates without a best are the normal error `ambiguous-overload` ([why](why/checking.md#chk-72)).

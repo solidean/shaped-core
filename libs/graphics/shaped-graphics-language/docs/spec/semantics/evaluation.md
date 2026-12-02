@@ -23,6 +23,20 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
   `.specials` keeps NaNs, infinities and signed zeros, `.precise` keeps the order of evaluation as well, and `.ieee` keeps denormals too.
   At every level a builtin is as precise as its target states.
+  Folding constants is EVAL-153's.
+* **EVAL-153** A fold of a float operation whose operands are constants gives a value its float level lets a target give ([why](why/evaluation.md#eval-153)).
+  A form is a lower bound on precision: a fold may be more precise than a target, never less.
+  At `.ieee` a fold is each operation as one IEEE operation of its own type, a `half`'s, a `float`'s or a `double`'s, in the program's order.
+  Each is rounded to nearest, ties to even, its denormals kept, and fused into a multiply-add only where the program calls `fma`.
+  So the folded value is the one an IEEE execution computes, and `.ieee`'s bits are a reference.
+  At `.precise` a fold may compute so, or more precisely, the exact value included, and round once to nearest; `.specials` and `.fast` are as free, and may do what EVAL-6 licenses them besides.
+  So `.precise`'s bits are no reference: they may differ between a loop kept and the same loop unrolled (CHK-414), and between versions of SGL as folding improves.
+  An operation IEEE 754 fixes the result of folds alike at every level: `+`, `-`, `*`, `/`, a negation, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round` and a conversion.
+  One it leaves to an implementation has no IEEE value, and runs on the target at `.ieee`.
+  That is `sin`, `cos`, `tan`, `exp`, `exp2`, `log`, `log2`, `pow` of its exponential form and the other transcendentals.
+  At `.precise` and freer it may fold, correctly rounded; SGL folds none such today but SGL's own routes at `.fast`, which fold it as precisely as a target states (EMIT-301).
+  A fold makes and reads no NaN and no infinity: a named one stays the constant it is (CHK-563), and arithmetic that gives one from constants is CHK-312's error.
+  The check pass's literals (CHK-394) and F1 (LEGAL-58) fold the one tree every route is written from, so a constant they fold is one value on every route, the interpreter's included.
 * **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
   An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
   A `short` sum, difference, product, negation, `abs` or left shift outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.

@@ -397,9 +397,11 @@ Five rules run last, over the core tree, and are what keeps the text to one name
 A target's compiler folds the copies too: these rules are for the reader of the text, and for the footprint, which reads the same tree.
 
 * **LEGAL-58** (F1) A call of a pure builtin, a `not`, an `and` or an `or` whose operands are all literals, and whose value is an `int`, a `uint` or a `bool`, is that value's literal.
+  So is one whose value is a `half`, a `float` or a `double` where IEEE 754 fixes it (EVAL-153), at every float level.
+  That is an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round` and a conversion.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
   The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
-  A float result is left to the target, which rounds each step itself, and so is a call that has no value for its arguments (EVAL-84).
+  Any other float result is left to the target, as precise as it states, and so is one that reads or gives a NaN or an infinity, and a call that has no value for its arguments (EVAL-84).
   A builtin that takes derivatives, reads memory, or exchanges values between invocations never folds.
 * **LEGAL-59** (F2) An `if` on a `bool` literal is the side it takes, in its place, and a `while` on `false` is nothing.
   F1 runs first, so a branch on what it folded goes too, and then L2 drops what only the other side read.

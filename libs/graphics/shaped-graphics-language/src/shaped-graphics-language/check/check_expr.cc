@@ -1,6 +1,7 @@
 #include <clean-core/common/utility.hh>
 #include <clean-core/sequence/sequence.hh>
 #include <clean-core/string/format.hh>
+#include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/builtins/registry.hh>
 #include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/check/impl/expr_helpers.hh>
@@ -784,7 +785,13 @@ type_id checker::check_suffixed_literal(i32 file, source_span where, cc::string_
             return error_type;
         }
         auto const real = value.has_value() ? value.value() : f64(integer.value());
-        if (!holds({.is_number = true, .real = real}, type))
+        auto const n = number_literal{
+            .is_number = true,
+            .real = real,
+            .single = value.has_value() ? parse_plain_single(s.body).value() : f32(integer.value()),
+            .half = value.has_value() ? parse_plain_half(s.body).value() : builtins::impl::half_bits_of(real),
+        };
+        if (!holds(n, type))
         {
             report(diagnostic_kind::literal_not_representable, file, where,
                    cc::format("{} does not hold {}", name, text));

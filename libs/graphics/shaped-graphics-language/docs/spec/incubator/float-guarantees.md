@@ -77,5 +77,12 @@ dx12's `-Gis` is per compile and Metal's math mode is per text, which is why the
   It wants a table per target rather than a rung of the ladder.
 * **Tests run at `ieee`**, since the interpreter is exact, while the GPU runs what the entry point states.
   Whether a test that asserts on a NaN or an infinity in a function below `specials` should warn is open.
+* **DXC folds a transcendental of a literal at every level.**
+  `cos(0.0092502)`, `exp2(0.3)` and `sqrt(5.0)` are constants in DXC 1.9.2602's DXIL with `-Gis -denorm preserve` as without, from its host's maths.
+  So the HLSL routes fold a `cos` that EVAL-153 leaves to the target at `.ieee`, where SGL's own DXIL and SPIR-V call the driver's: the routes differ there.
+  A text could hand such a call an operand DXC cannot see through; how is not decided.
+* **A correctly rounded fold of a transcendental** at `.precise` and freer, which EVAL-153 allows and SGL does not do.
+  It needs an error bound for each of SGL's soft maths and Ziv's test that the bound's interval rounds to one float; without both, the call stays the target's.
+* **A host that flushes denormals** folds them away where `.ieee` keeps them: the check pass and F1 compute on the host's floats, and a host thread with FTZ or DAZ set changes them.
 * **A driver that miscompiles the strict text** is outside the promise, which is what the toolchain is asked for.
   Intel's dx12 driver returned 0 for a strict `0 * inf` under `-Gis`, and such a finding belongs in docs/bugs-external once reproduced standalone.

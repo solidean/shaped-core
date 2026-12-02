@@ -2,6 +2,7 @@
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/string/format.hh>
+#include <clean-core/string/from_string.hh>
 #include <clean-core/string/to_string.hh>
 #include <shaped-graphics-language/check/source_lines.hh>
 #include <shaped-graphics-language/legalize/impl/walk.hh>
@@ -54,11 +55,20 @@ cc::string non_finite_text(f64 value, value_kind kind, builtins::language langua
     return {};
 }
 
-/// Shortest text that reads back as `value`, always with a decimal point: `1.0`, `0.45`, `1.0e+20`.
+/// Shortest text that reads back as `value`, always with a decimal point: `1.0`, `0.45`, `1.0e+20` (EMIT-49).
+/// A float's is the shortest that reads back as the float, also where a target reads it as a double first and rounds
+/// that, as HLSL's literal and WGSL's abstract float are; a double's or a half's reads back as the double.
 /// `value` must be finite.
-cc::string literal_text(f64 value)
+cc::string literal_text(f64 value, bool is_float)
 {
     auto text = cc::to_string(value);
+    if (is_float)
+    {
+        auto shortest = cc::to_string(f32(value));
+        auto const read = cc::from_string<f64>(shortest);
+        if (read.has_value() && f32(read.value()) == f32(value))
+            text = cc::move(shortest);
+    }
     if (text.contains('.'))
         return text;
     auto const exponent = text.find('e');
@@ -1565,8 +1575,10 @@ struct writer
                                   l.value, literal_type != nullptr ? literal_type->leaf_kind : value_kind::scalar_float,
                                   d.language())};
                 else
-                    result
-                        = narrow({.text = literal_text(l.value), .binds = l.value < 0 ? level::unary : level::primary});
+                    result = narrow(
+                        {.text = literal_text(
+                             l.value, literal_type != nullptr && literal_type->leaf_kind == value_kind::scalar_float),
+                         .binds = l.value < 0 ? level::unary : level::primary});
             },
             [&](flat_int_literal const& l)
             {

@@ -414,6 +414,7 @@ binding affine:
   Only where the read stands outside every loop, and the argument is stable: literals, immutable locals and pure operations over them, which nothing the body writes can change.
   So `max(v, 0.0)` of a generic reads as the vector call it inlines to, `max(a * b, float3(0.0))`, rather than binding `a * b` first.
 * **EMIT-49** A float literal is the shortest decimal text that reads back as its value, always with a decimal point, and without a suffix.
+  A `float`'s reads back as that float also where a target reads it as a double first, as HLSL's literal and WGSL's abstract float are.
 * **EMIT-50** A literal is finite, since CHK-312 refuses a constant that arithmetic makes non-finite, and a non-finite value is a named constant, which EMIT-287 writes.
 * **EMIT-287** A non-finite constant (CHK-563) is written through its bits on every target, at each use, a module `const` holding one included ([why](why/emitting.md#emit-287)).
   HLSL writes `asfloat(0x7fc00000u)`, `asfloat16(uint16_t(0x7e00u))` and `asdouble(0x00000000u, 0x7ff80000u)`, and MSL `as_type<float>(0x7fc00000u)` and `as_type<half>(ushort(0x7e00))`.
@@ -966,6 +967,7 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   These are the forms of `float` and `half`.
   A `double`'s builtins are bodies of the prelude, the same operations on every route but `sqrt` and `inverse_sqrt`, which are each API's own (EVAL-108).
   The interpreter keeps a float's exact meaning (EVAL-6), from which these forms depart by their roundings (EVAL-96).
+  A fold of constants is none of these departures: it computes the same operations, as EVAL-153 says.
   A transcendental keeps the target's own precision, which no level makes alike across vendors.
   `determinant` stays each target's own.
   A subgroup's float reduction or scan, and a float atomic, add in the order the hardware picks.
@@ -977,6 +979,12 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   At `.fast` and `.specials` the targets' own products, `smoothstep`, geometry, `mix` and `cross` stay, and at `.fast` nothing is marked.
   What no single operation states, the denormals and SPIR-V's float execution modes, stays the entry point's.
   How a route keeps the guarantee of a scope narrower than its entry point is its own.
+* **EMIT-301** SGL's own DXIL and SPIR-V fold what lowering leaves of constants as EVAL-153 says, the same on both.
+  At every level a 32-bit float's `+`, `-`, `*`, `/` and negation is one IEEE operation of floats.
+  A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
+  At `.fast` alone a builtin folds too, through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
+  A text route leaves what the tree has to its target's compiler.
+  DXC folds a transcendental of a literal at every level, which `.ieee` forbids: that is open ([float guarantees](../incubator/float-guarantees.md#open)).
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.

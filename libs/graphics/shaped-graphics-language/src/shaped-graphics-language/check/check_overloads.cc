@@ -1,3 +1,4 @@
+#include <clean-core/math/float.hh>
 #include <shaped-graphics-language/check/impl/expr_helpers.hh>
 
 using namespace sgl;
@@ -717,11 +718,10 @@ bool checker::holds(number_literal const& n, type_id to) const
     if (to == prelude_type(builtins::k_float))
     {
         // an integer converts only where the float holds it exactly, and a float rounds to nearest within range:
-        // below FLT_MAX plus half an ulp, where rounding to nearest would give infinity
+        // below FLT_MAX plus half an ulp, where rounding to nearest would give infinity, at every step of a fold
         if (n.is_integer)
             return f64(f32(n.integer)) == f64(n.integer);
-        auto const magnitude = n.real < 0 ? -n.real : n.real;
-        return magnitude < 3.4028235677973366e38;
+        return cc::is_finite(n.single);
     }
     if (to == prelude_type(builtins::k_short))
         return n.is_integer && n.integer >= -32768 && n.integer <= 32767;
@@ -732,8 +732,7 @@ bool checker::holds(number_literal const& n, type_id to) const
         // as for float: an integer exactly, and a float below the largest half plus half an ulp, 65504 + 16
         if (n.is_integer)
             return n.integer >= -65504 && n.integer <= 65504 && is_exact_half(n.integer);
-        auto const magnitude = n.real < 0 ? -n.real : n.real;
-        return magnitude < 65520.0;
+        return (n.half & 0x7c00u) != 0x7c00u;
     }
     // CHK-450: a literal is held in 64 bits, so a long holds every integer one and a ulong every one not negative
     if (to == prelude_type(builtins::k_long))
