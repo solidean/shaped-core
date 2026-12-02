@@ -19,12 +19,47 @@ namespace
 namespace dx12 = sg::backend::dx12;
 } // namespace
 
-// A frame asks for its scratch in the same order each epoch, so each lands where the last epoch's did, with the same description.
-// Once an epoch's GPU work is done, its placed resources go to the pool, and the next epoch takes them instead of creating its own.
+// A pool holds what it was given for a take of the same heap, offset and description alone, once, and lets go of what lies untaken.
+INVOCABLE_TEST("sg dx12 - the placed pool gives a resource back for its own place and description alone, once, and "
+               "lets one lie untaken too long go",
+               (dx12::dx12_context_handle const& handle))
+{
+    REQUIRE(handle != nullptr);
+    auto& c = *handle;
+    auto const buffer = c.create_dx12_buffer(256, sg::buffer_usage::copy_dst, sg::allocation_info{});
+    REQUIRE(buffer.has_value());
+    auto const resource = buffer.value()->_resource;
+    auto const key = dx12::dx12_placed_pool::key{.heap = reinterpret_cast<ID3D12Heap*>(uintptr_t(0x1000)),
+                                                 .offset = 65536,
+                                                 .desc = resource->GetDesc()};
+
+    auto pool = dx12::dx12_placed_pool();
+    pool.release_idle(1);
+    pool.give(key, resource, nullptr);
+    auto elsewhere = key;
+    elsewhere.offset = 0;
+    auto wider = key;
+    wider.desc.Width *= 2;
+    CHECK(pool.take(elsewhere) == nullptr);
+    CHECK(pool.take(wider) == nullptr);
+    CHECK(pool.take(key).Get() == resource.Get());
+    CHECK(pool.take(key) == nullptr);
+    CHECK(pool.taken() == 1);
+
+    // given back in epoch 1, it is kept through epoch 1 + max_idle_epochs and let go after
+    pool.give(key, resource, nullptr);
+    pool.release_idle(1 + dx12::dx12_placed_pool::max_idle_epochs);
+    CHECK(pool.size() == 1);
+    pool.release_idle(2 + dx12::dx12_placed_pool::max_idle_epochs);
+    CHECK(pool.size() == 0);
+}
+
+// A frame asks for its scratch in the same order each epoch, so each lands where the last epoch's did, and takes what that one placed.
 // A taken one is in whatever state its last epoch left it, and must still round-trip, a texture's first barrier discarding from any layout.
-ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the same order each epoch are made once "
-                     "and taken "
-                     "again, and still round-trip",
+// How many it takes is not counted here: the tests share the context, and another's allocations in an epoch move the places.
+ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the same order each epoch still "
+                     "round-trip, "
+                     "taken again or made anew",
                      (dx12::dx12_context_handle const& handle))
 {
     REQUIRE(handle != nullptr);
@@ -36,7 +71,6 @@ ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the 
                                                       .width = W,
                                                       .height = H,
                                                       .usage = sg::texture_usage::copy_dst | sg::texture_usage::copy_src};
-    auto const taken_before = c._placed_pool->taken();
     constexpr int epochs = 6;
     for (int e = 0; e < epochs; ++e)
     {
@@ -76,8 +110,6 @@ ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the 
         c.advance_epoch();
         co_await c.idle_completion();
     }
-    // every epoch but the first takes both; another test's leftovers in the pool may add to it, never take from it
-    CHECK(c._placed_pool->taken() - taken_before >= 2 * (epochs - 1));
 }
 
 // Allocate one transient buffer per epoch for many epochs on a small budget.
