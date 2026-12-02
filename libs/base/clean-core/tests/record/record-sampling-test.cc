@@ -207,6 +207,22 @@ REC_TEST("record/sampling - a sink receives each sample with the owner its threa
     CHECK(count_samples(rl.take()) == 0);
 }
 
+REC_TEST("record/sampling - stopping a slow sampler waits for none of its interval")
+{
+    if (!sampling_possible())
+        SKIP("this build has no sampler — no foreign-thread walk, or no threads at all");
+
+    rec_fixture const fixture(deterministic_config());
+
+    // A sample a minute: a stop that waited out the sleep would take most of one.
+    cc::rec::start_sampling({.rate_hz = 1.0 / 60.0});
+    auto const before = cc::current_time_steady_secs();
+    cc::rec::stop_sampling();
+    // generous, so a loaded machine passes; the interval it guards against is sixty times it
+    CHECK(cc::current_time_steady_secs() - before < 1.0);
+    CHECK(!cc::rec::is_sampling());
+}
+
 REC_THOROUGH_TEST("record/sampling - stopping is synchronous, so nothing arrives afterwards")
 {
     if (!sampling_possible())
