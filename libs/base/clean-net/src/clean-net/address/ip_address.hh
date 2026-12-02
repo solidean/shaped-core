@@ -39,6 +39,10 @@ struct cnet::ip_address
     /// `127.0.0.1` / `::1`.
     [[nodiscard]] static ip_address loopback(ip_family family);
 
+    /// `255.255.255.255`, the limited broadcast, which reaches every host of the sender's own network and goes no further.
+    /// A socket sends to it only with `datagram_options::broadcast`.
+    [[nodiscard]] static ip_address broadcast();
+
     /// Parse a textual address.
     ///
     /// IPv4 is a dotted quad, and **a leading zero is rejected rather than read as octal**: `010.0.0.1` is
@@ -68,6 +72,9 @@ struct cnet::ip_address
 
     /// `224.0.0.0/4` or `ff00::/8`.
     [[nodiscard]] bool is_multicast() const;
+
+    /// `255.255.255.255`; a subnet's directed broadcast is not told apart, since that needs the subnet's mask.
+    [[nodiscard]] bool is_broadcast() const;
 
     /// `169.254.0.0/16` or `fe80::/10` -- the addresses that need a scope id to mean anything.
     [[nodiscard]] bool is_link_local() const;

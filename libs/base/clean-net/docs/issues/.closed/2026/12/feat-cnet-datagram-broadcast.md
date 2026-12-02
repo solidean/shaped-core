@@ -2,6 +2,8 @@
 created: 2026-10-27
 refs:
   - file: libs/base/clean-net/src/clean-net/transport/datagram.hh
+closed: 2026-12-02
+resolution: fixed
 ---
 
 # cnet: broadcast on datagram sockets (SO_BROADCAST)
