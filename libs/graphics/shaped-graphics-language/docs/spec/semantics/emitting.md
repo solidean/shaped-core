@@ -435,6 +435,12 @@ binding affine:
   `and` and `or` are HLSL 2021's, DXC's default language version: the text fails to compile under an older one, as EMIT-4 allows, and never means something else.
   They take SGL's `bool` operands (CHK-116); a vector's comparison reaches them through `any` or `all`.
   WGSL, MSL and both native routes write the short circuit as they did.
+* **EMIT-302** HLSL for dx12 writes `x = min(x ± e, T(largest))` for an assignment, inside a loop, that adds `e` to a scalar integer local `x` or subtracts it ([why](why/emitting.md#emit-302)).
+  It does so where `e` reads a local that the body of some loop around the assignment writes or declares, a `for`'s index included.
+  `T` is `x`'s type and `largest` that type's largest value, so the `min` changes no value.
+  So `total += i` in a loop over `i` is `total = min(total + i, int(2147483647));`, and `total += 5` stays as it is.
+  A vector, a float, an assignment outside every loop and any other operation are written as they were.
+  HLSL for vulkan, WGSL, MSL and both native routes write the sum as it is.
 * **EMIT-126** A maths builtin is the target's function of its name, with these exceptions.
   `inverse_sqrt` is `rsqrt` in HLSL and MSL and `inverseSqrt` in WGSL; `fract` is `frac` in HLSL; `round` is `rint` in MSL, whose `round` is ties-away.
   `ddx` and `ddy` are coarse (EVAL-144): `ddx_coarse` and `ddy_coarse` in HLSL and `dpdxCoarse` and `dpdyCoarse` in WGSL, since the plain names leave coarse or fine to the implementation.
