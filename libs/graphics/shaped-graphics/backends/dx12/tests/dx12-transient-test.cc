@@ -28,7 +28,12 @@ ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the 
                      (dx12::dx12_context_handle const& handle))
 {
     REQUIRE(handle != nullptr);
-    auto& c = *handle;
+    // The pool's take count is the subject, so the context is the test's own, on the shared one's adapter.
+    // On the shared context an earlier test can leave state that moves where an epoch lands, and a take is missed.
+    REQUIRE(handle->metrics.adapter().luid.has_value());
+    auto const own = dx12::make_test_context({.adapter_luid = handle->metrics.adapter().luid.value()});
+    REQUIRE(own.has_value());
+    auto& c = *own.value();
 
     constexpr int W = 8, H = 8, N = W * H;
     auto const texture_desc = sg::texture_description{.format = sg::pixel_format::r32_float,
@@ -76,8 +81,8 @@ ASYNC_INVOCABLE_TEST("sg dx12 - transient buffers and textures asked for in the 
         c.advance_epoch();
         co_await c.idle_completion();
     }
-    // every epoch but the first takes both; another test's leftovers in the pool may add to it, never take from it
-    CHECK(c._placed_pool->taken() - taken_before >= 2 * (epochs - 1));
+    // every epoch but the first takes both
+    CHECK(c._placed_pool->taken() - taken_before == 2 * (epochs - 1));
 }
 
 // Allocate one transient buffer per epoch for many epochs on a small budget.
