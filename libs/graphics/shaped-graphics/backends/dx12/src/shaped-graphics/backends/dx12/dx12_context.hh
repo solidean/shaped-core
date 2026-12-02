@@ -17,6 +17,7 @@
 #include <shaped-graphics/backends/dx12/dx12_dred.hh> // note_device_removed_if_lost appends dred_report
 #include <shaped-graphics/backends/dx12/dx12_epoch.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
+#include <shaped-graphics/backends/dx12/dx12_placed_pool.hh>
 #include <shaped-graphics/backends/dx12/dx12_query.hh>
 #include <shaped-graphics/backends/dx12/dx12_sampler.hh>
 #include <shaped-graphics/backends/dx12/dx12_software_pool.hh>
@@ -926,6 +927,23 @@ public:
 
     // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
     cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
+
+    // Placed transient resources whose epochs retired, for the next epoch's creates at the same place to take again.
+    // Shared, so a finalizer giving one back never outlives it.
+    std::shared_ptr<dx12_placed_pool> _placed_pool = std::make_shared<dx12_placed_pool>();
+
+    /// The finalizer of a placed transient resource: once the GPU is done with it, `resource` goes back to the pool as `k`.
+    [[nodiscard]] cc::unique_function<void()> give_back_to_pool(dx12_placed_pool::key const& k,
+                                                                ComPtr<ID3D12Resource> resource,
+                                                                sg::memory_heap_handle heap) const
+    {
+        return [pool = std::weak_ptr<dx12_placed_pool>(_placed_pool), k, resource = cc::move(resource),
+                heap = cc::move(heap)]() mutable
+        {
+            if (auto const p = pool.lock())
+                p->give(k, cc::move(resource), cc::move(heap));
+        };
+    }
 
     // Shader-visible CBV/SRV/UAV heap binding_groups allocate their descriptor tables from.
     // Initialized in create_dx12_context.

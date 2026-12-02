@@ -64,6 +64,9 @@ void dx12_context::shutdown()
             f();
     }
 
+    // after the sweep above, whose finalizers give the last of them back
+    _placed_pool->clear();
+
     _cmd_pool.shutdown();
     _query_system.shutdown();
 

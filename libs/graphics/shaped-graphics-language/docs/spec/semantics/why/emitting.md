@@ -616,7 +616,8 @@ Where a function has several written forms, the one kept is DXC's, so the text r
 `refract` keeps DXC's steps and its ordered compare, so a NaN `k` refracts to zero on every route.
 `normalize` is the exception: DXC multiplies by `rsqrt` of the dot.
 `rsqrt` is no correctly rounded operation, and DXIL's `Rsqrt` and SPIR-V's `InverseSqrt` each carry their own vendor's error.
-A division by a square root is two operations every route writes alike, so `v * (1 / length(v))` is written everywhere instead.
+A division by a square root is two operations every route writes alike, so at `.precise` and `.ieee` every route writes `v * (1 / length(v))` instead.
+Below them nothing is promised of the order, and each route keeps its own form: a target's own `normalize`, or DXIL's `rsqrt` of the dot.
 
 A transcendental is no basic operation: each vendor computes `exp2` or `sin` its own way within the precision its API states, and no flag makes two of them agree.
 
@@ -630,6 +631,26 @@ The chain has a value there, and the guard still reports the base all the same, 
 Drivers treat the transcendental form differently, too: NVIDIA folded SGL's DXIL `Exp(Log(x))` of `pow(x, 1.0)` to `x` (EMIT-281), so the same source computed differently by route.
 One rewrite of the core tree that every target prints makes every route compute the same operations, the interpreter included.
 256 bounds the chain at 14 multiplications; past it the two transcendental operations cost about as much, and a larger integer exponent is rare, so the rule promises nothing there.
+
+## EMIT-300
+
+Shaders write `pow(x, 0.5)`, `pow(x, -1.0)` and `pow(x, 1.5)` nearly as often as an integer power.
+A target's `pow` computes each with two transcendental operations, where a square root, a division and EMIT-294's chain do.
+A square root and a division are basic operations each API states within an ulp or two.
+So these forms are cheaper, and closer to the true power than `exp2(y * log2(x))`, whose error grows with the product it raises 2 to.
+`-n` takes the chain first and one division after it, rather than the chain of `1 / x`: the cost is the same, and only one operation rounds the reciprocal.
+The levels differ only where they differ for every operation.
+`.fast` and `.specials` already let a target divide through an approximate reciprocal, and `rsqrt` is one instruction where a square root and a division are two, so `-0.5` is `rsqrt` there.
+At `.precise` and `.ieee` every route must compute the same operations (EMIT-281), and `rsqrt` carries each vendor's own error, so `-0.5` is `1 / sqrt(x)` there, as `normalize` is.
+`-(n + 0.5)` follows the same split: below `.precise` it is `-n`'s reciprocal of the chain times `-0.5`'s `rsqrt`, and at `.precise` and `.ieee` one division of the chain times the root.
+At `.fast` a target flushes denormals, so a chain that falls below about `1.2e-38` is 0.
+Its reciprocal is then `+inf` where the true power, above about `8.5e37`, is finite; `.fast` gives up exactly such values.
+At `.ieee` the special values of `-n` come out as IEEE 754's `pow` gives them with nothing added: `1 / ±0` is `±inf`, and `1 / ±inf` is `±0`.
+The square root of `-0` is `-0`, and the chain of `-0` is `+0` for an even `n`, so the root alone and its product with such a chain are `-0` where IEEE's `pow(±0, n + 0.5)` is `+0`.
+`.ieee` adds 0 after the product rather than to the root, which makes it `+0` for every `n` and changes no other value (Julius, 2026-12-02).
+Below `.ieee` a zero's sign is a target's own.
+Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
+`0.25`, `0.75` and every other fraction stay as they were, a target's own `pow`.
 
 ## EMIT-282
 

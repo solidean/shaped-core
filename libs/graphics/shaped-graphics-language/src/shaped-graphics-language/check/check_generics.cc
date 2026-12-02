@@ -908,7 +908,7 @@ type_id checker::type_argument_of(i32 file, ast::expr_id expr, function_scope co
     if (auto const n = number_of(file, expr); n.is_number)
     {
         if (type_name == "float")
-            bits = scalar::of(f32(n.is_integer ? f64(n.integer) : n.real)).bits;
+            bits = scalar::of(n.is_integer ? f32(n.integer) : n.single).bits;
         else if (n.is_integer && type_name == "int" && n.integer >= -2147483648 && n.integer <= 2147483647)
             bits = u32(i32(n.integer));
         else if (n.is_integer && type_name == "uint" && n.integer >= 0 && n.integer <= 4294967295)

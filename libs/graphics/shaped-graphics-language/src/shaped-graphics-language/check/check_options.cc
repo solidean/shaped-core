@@ -72,7 +72,10 @@ void checker::apply_option_value(symbol_id id, constant_info& info)
             if (!value.has_value() || !cc::is_finite(value.value()))
                 return refuse();
             auto const signed_value = text.starts_with('-') ? -value.value() : value.value();
-            info.real = out.name_of(info.type) == "float" ? f64(f32(signed_value)) : signed_value;
+            // a float rounds once from the decimal, never through the double (CHK-253)
+            auto const single = shape == number_class::plain_float ? parse_plain_single(digits).value()
+                                                                   : f32(parse_literal_integer(digits).value());
+            info.real = out.name_of(info.type) == "float" ? f64(text.starts_with('-') ? -single : single) : signed_value;
             if (!cc::is_finite(info.real))
                 return refuse();
             return;

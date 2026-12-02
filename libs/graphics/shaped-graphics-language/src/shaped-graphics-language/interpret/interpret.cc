@@ -5,6 +5,7 @@
 #include <clean-core/string/format.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/builtins/subgroup_calls.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/interpret/impl/bounds.hh>
 #include <shaped-graphics-language/interpret/impl/textures.hh>
 #include <shaped-graphics-language/legalize/impl/walk.hh>
@@ -2334,6 +2335,8 @@ outcome sgl::check::interpret(checked_module const& m,
                               run_inputs const& inputs,
                               run_limits const& limits)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     // a bounding run of one lane takes every way the open conditions allow, and joins what they stored
     if (!limits.bounds_floats || inputs.lane_count > 1)
         return run_rounds(m, e, inputs, limits, {}, false);
@@ -2661,6 +2664,8 @@ bool sgl::check::is_constant(checked_module const& m, flat_entry_point const& e,
 
 outcome sgl::check::evaluate_constant(checked_module const& m, flat_entry_point const& e, flat_expr_id id)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const inputs = run_inputs();
     auto const limits = run_limits();
     auto run = machine{.m = m, .e = e, .inputs = inputs, .limits = limits, .fuel = limits.fuel};

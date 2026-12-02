@@ -6,6 +6,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/driver/prelude.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 
 using namespace sgl;
@@ -339,6 +340,8 @@ struct numberer
 
 cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const group = request.name;
     if (request.entries.empty())
         return cc::error(refusal(group, "link-empty", "the group lists no entry"));

@@ -172,6 +172,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
 
     ComPtr<ID3D12Resource> resource;
     sg::memory_heap_handle heap_handle; // held by the buffer for a placed resource; null when dedicated
+    auto pooled = cc::optional<dx12_placed_pool::key>();
 
     // Empty buffer: no allocation (D3D12 rejects a zero-width resource); null is the representation.
     if (size_in_bytes > 0)
@@ -216,8 +217,15 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
             CC_ASSERT(dx_heap->_heap != nullptr, "cannot place a buffer into an empty (size 0) heap");
             CC_ASSERT(alloc.offset >= 0, "placement offset must be non-negative");
             CC_ASSERT(alloc.offset + size_in_bytes <= dx_heap->size_in_bytes(), "placement exceeds the heap");
+            if (alloc.scope == sg::lifetime_scope::transient)
+            {
+                pooled = dx12_placed_pool::key{.heap = dx_heap->_heap.Get(), .offset = u64(alloc.offset), .desc = desc};
+                resource = _placed_pool->take(pooled.value());
+                if (resource != nullptr)
+                    CC_RECORD_ACCUM("sg.transient.reused", cc::rec::unit_count, 1);
+            }
 #if SG_HAS_AGILITY
-            if (is_flagged_structure)
+            if (resource == nullptr && is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreatePlacedResource2(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc1,
                                                                  D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr,
@@ -226,7 +234,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                     return dx12_error(hr, "ID3D12Device10::CreatePlacedResource2 failed");
             }
 #endif
-            if (!is_flagged_structure)
+            if (resource == nullptr && !is_flagged_structure)
                 if (HRESULT hr = _device->CreatePlacedResource(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc,
                                                                initial_state, nullptr, IID_PPV_ARGS(&resource));
                     FAILED(hr))
@@ -256,8 +264,12 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         }
     }
 
+    auto kept = pooled.has_value() ? resource : nullptr;
+    auto kept_heap = pooled.has_value() ? heap_handle : nullptr;
     auto buffer = std::make_shared<dx12_buffer>(*this, current_epoch(), size_in_bytes, usage, cc::move(resource),
                                                 cc::move(heap_handle));
+    if (pooled.has_value())
+        buffer->add_finalizer(give_back_to_pool(pooled.value(), cc::move(kept), cc::move(kept_heap)));
 
     // A transient buffer is auto-expired when its epoch advances: register it so advance_epoch can flip
     // it (see dx12_epoch.cc). Weak, so holding the registration never keeps the buffer alive.

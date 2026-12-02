@@ -512,6 +512,12 @@ constexpr cc::string_view k_ulong = "ulong";
 constexpr cc::string_view k_double = "double";
 constexpr cc::string_view k_hpos4 = "hpos4";
 
+/// Whether IEEE 754 fixes the result of `record` to the bit (EVAL-153): `+`, `-`, `*`, `/`, a negation, `sqrt`, `fma`,
+/// `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign`, a conversion and a construction.
+/// A float `%` is not: it is `a - b * trunc(a / b)` (EVAL-83), which rounds the quotient, where fmod is exact.
+/// F1 (LEGAL-58) folds such a call of literals at every level, and LEGAL-74 reads it as a constant at `.ieee`.
+[[nodiscard]] bool is_ieee_fixed(registry const& r, function_record const& record);
+
 /// Every builtin SGL has, registered in a fixed order and finalized.
 [[nodiscard]] registry make_registry();
 

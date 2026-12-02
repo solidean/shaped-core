@@ -491,6 +491,34 @@ TEST("sgl ir simplify - a fold keeps what a precise operation promises")
             CHECK(i.guarantee == sgl::check::float_level::precise);
 }
 
+TEST("sgl ir simplify - a conversion of a constant is the float it rounds to once, of every width, at .ieee too")
+{
+    // EVAL-153: a conversion is one IEEE operation, which a fold computes as an IEEE execution would
+    auto b = program_builder();
+    auto const half_type = b.add_type({.kind = type_kind::float_, .width = 16});
+    auto const double_type = b.add_type({.kind = type_kind::float_, .width = 64});
+    auto const tenth_bits = cc::bit_cast<u64>(0.1);
+    auto const tenth = b.add_constant({.type = double_type, .low = u32(tenth_bits), .high = u32(tenth_bits >> 32)});
+    b.blocks(1);
+    b.open(0);
+    // the double 0.1 as a float, once rounded: 0x3dcccccd
+    b.keep(b.add(op::f_resize, b.float_type, {u32(tenth)}));
+    // the double 0.1 as a half, rounded once from the double and never through a float, 0x2e66, then widened exactly
+    b.keep(b.add(op::f_resize, b.float_type, {u32(b.add(op::f_resize, half_type, {u32(tenth)}))}));
+    // the uint 3 as a half, 0x4200, widened to 3.0
+    b.keep(b.add(op::f_resize, b.float_type, {u32(b.add(op::u_to_f, half_type, {u32(b.three)}))}));
+    b.finish();
+    for (auto& i : b.p.instructions)
+        i.guarantee = sgl::check::float_level::ieee;
+    simplify(b.p);
+    CHECK(count_of(b.p, op::f_resize) == 0);
+    CHECK(count_of(b.p, op::u_to_f) == 0);
+    auto const text = dump(b.p);
+    CHECK(text.contains("store @ 0x3dcccccd")).dump("ir", text);
+    CHECK(text.contains("store @ 0x3dccc000")).dump("ir", text);
+    CHECK(text.contains("store @ 0x40400000")).dump("ir", text);
+}
+
 TEST("sgl ir simplify - a loop whose back edge folds away leaves an unstructured whole")
 {
     auto b = program_builder();

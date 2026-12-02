@@ -111,7 +111,12 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   Without a profile such an index has no value (EVAL-90), and the last element is what it reads and writes.
   Every target and both native routes lower the same core tree, so none of them holds the array, and the interpreter runs the structured tree as the array it is.
 * **LEGAL-74** (P1) Right after G1, each `pow` whose exponent is a constant integer from 0 to 256 is a block that leaves with EMIT-294's chain of multiplications.
+  One whose exponent is a constant `-n`, `n + 0.5` or `-(n + 0.5)` leaves with EMIT-300's form at the entry point's float guarantee.
   The exponent is constant where it is a literal, a construction of constants, a read of an immutable `let` of one, or a pure builtin over constants, evaluated as the interpreter does.
+  At `.ieee` only a builtin IEEE 754 fixes to the bit makes a float constant, EVAL-153's list, which F1 folds too: `+`, `-`, `*`, `/`, a negation,
+  `sqrt`, `fma`, a conversion, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max` and `sign`, but not a float `%` (EVAL-83).
+  So `pow(x, exp(0.0) * 0.5)` keeps its `pow` there.
+  The interpreter may still compute such a `pow`, whose exponent is no constant, in EMIT-294's or EMIT-300's written form, as EMIT-294 leaves any `y` that is no constant.
   A base that is a literal, an immutable local or a member of one is read at each use; any other is bound to a `let` first, so it is evaluated once.
   It runs after G1, so a guard's test of the base stands ahead of the chain, and an operand no safe value replaces is a `let`, so the guard keeps a constant exponent constant.
   A `pow` the tree reaches twice is left as it is, since a block has one place.
@@ -397,9 +402,12 @@ Five rules run last, over the core tree, and are what keeps the text to one name
 A target's compiler folds the copies too: these rules are for the reader of the text, and for the footprint, which reads the same tree.
 
 * **LEGAL-58** (F1) A call of a pure builtin, a `not`, an `and` or an `or` whose operands are all literals, and whose value is an `int`, a `uint` or a `bool`, is that value's literal.
+  So is one whose value is a `half`, a `float` or a `double` where IEEE 754 fixes it (EVAL-153), at every float level.
+  That is EVAL-153's list: an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
+  It leaves out `min` and `max` of two zeros of different sign, and `sign` of `-0.0`.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
   The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
-  A float result is left to the target, which rounds each step itself, and so is a call that has no value for its arguments (EVAL-84).
+  Any other float result is left to the target, as precise as it states, and so is one that reads or gives a NaN or an infinity, and a call that has no value for its arguments (EVAL-84).
   A builtin that takes derivatives, reads memory, or exchanges values between invocations never folds.
 * **LEGAL-59** (F2) An `if` on a `bool` literal is the side it takes, in its place, and a `while` on `false` is nothing.
   F1 runs first, so a branch on what it folded goes too, and then L2 drops what only the other side read.

@@ -182,8 +182,12 @@ struct dumper
         x.node.visit([&](flat_invalid const&) { out += "(invalid"; },
                      [&](flat_literal const& l)
                      {
-                         // `1.0` and not `1`: the dump says float where the type is not in view
-                         auto const text = cc::format("{}", l.value);
+                         // `1.0` and not `1`: the dump says float where the type is not in view; a float's value is
+                         // the float it holds, the shortest text of which is its own
+                         auto const* const literal_type = m.builtin_type_of(x.type);
+                         auto const text = literal_type != nullptr && literal_type->leaf_kind == value_kind::scalar_float
+                                             ? cc::format("{}", f32(l.value))
+                                             : cc::format("{}", l.value);
                          auto const is_whole = !text.contains('.') && !text.contains('e') && !text.contains('n');
                          out.appendf("(lit {}{}", text, is_whole ? ".0" : "");
                      },

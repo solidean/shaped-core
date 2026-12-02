@@ -85,12 +85,12 @@ f64 sign_of(f64 x)
 {
     return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0;
 }
-// the chain every target computes for a constant exponent, and so for any exponent that is such an integer
+// what every target computes for a constant exponent EMIT-294 or EMIT-300 writes out, and so for any such exponent
 template <bool IsHalf>
 f64 pow_of(f64 x, f64 y)
 {
-    if (auto const n = multiplied_exponent(y); n >= 0)
-        return f64(multiplied_power(f32(x), n, IsHalf));
+    if (auto const w = written_exponent_of(y); w.is_written())
+        return f64(written_power(f32(x), w, IsHalf));
     if (x == 0.0)
         return 0.0;
     return soft_exp(y * soft_log(x));
@@ -786,7 +786,8 @@ void sgl::builtins::register_math(registry& r)
         {.name = "exp2", .evaluate = unary<exp2_of>},
         {.name = "log", .evaluate = unary<soft_log>},
         {.name = "log2", .evaluate = unary<log2_of>},
-        {.name = "sqrt", .evaluate = unary<soft_sqrt>},
+        // correctly rounded to a double, from which a float's and a half's root rounds correctly once more
+        {.name = "sqrt", .evaluate = unary<correctly_rounded_sqrt>},
         {.name = "inverse_sqrt",
          .evaluate = unary<inverse_sqrt_of>,
          .write = {.hlsl = "rsqrt", .wgsl = "inverseSqrt", .msl = "rsqrt"}},

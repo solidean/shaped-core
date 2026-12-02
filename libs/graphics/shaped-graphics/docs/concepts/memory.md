@@ -82,6 +82,14 @@ A texture falls back to a dedicated allocation where it cannot be placed:
 - **The heap cannot hold this one**: a multisampled texture on dx12, which needs a 4 MiB placement alignment, or a Vulkan image whose memory types exclude the heap's.
 - **The epoch's window is full.**
 
+Each fallback over the window counts as `sg.transient.committed`.
+
+**On dx12 a placed transient resource is made once for each place it lands**, not once an epoch.
+Once its epoch retires it goes to a pool, keyed by heap, offset and description, and a later create landing on the same key takes it instead of a new `ID3D12Resource`.
+A caller asking for the same scratch in the same order each epoch, as a frame does, lands on the same keys, so after its first epochs it creates none (`sg.transient.reused`).
+A taken resource is in whatever state its last epoch left it, which is sound because its first barrier is from `undefined` and discards from any layout.
+One left untaken for 8 epochs is released, so a frame that changes what it asks for gives back what it stopped using.
+
 ## Expiry
 
 Storage that a lifetime scope reclaims must not be named afterwards, so `sg::raw_buffer` carries explicit

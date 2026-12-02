@@ -105,6 +105,7 @@ enum class builtin_type_id : i32;
 
 /// The domain every recording site in sgl is attributed to.
 CC_REC_DECLARE_DOMAIN(g_rec_domain);
+class ieee_float_scope;
 } // namespace sgl
 
 namespace sgl::ast

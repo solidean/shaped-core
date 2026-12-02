@@ -414,6 +414,7 @@ binding affine:
   Only where the read stands outside every loop, and the argument is stable: literals, immutable locals and pure operations over them, which nothing the body writes can change.
   So `max(v, 0.0)` of a generic reads as the vector call it inlines to, `max(a * b, float3(0.0))`, rather than binding `a * b` first.
 * **EMIT-49** A float literal is the shortest decimal text that reads back as its value, always with a decimal point, and without a suffix.
+  A `float`'s reads back as that float also where a target reads it as a double first, as HLSL's literal and WGSL's abstract float are.
 * **EMIT-50** A literal is finite, since CHK-312 refuses a constant that arithmetic makes non-finite, and a non-finite value is a named constant, which EMIT-287 writes.
 * **EMIT-287** A non-finite constant (CHK-563) is written through its bits on every target, at each use, a module `const` holding one included ([why](why/emitting.md#emit-287)).
   HLSL writes `asfloat(0x7fc00000u)`, `asfloat16(uint16_t(0x7e00u))` and `asdouble(0x00000000u, 0x7ff80000u)`, and MSL `as_type<float>(0x7fc00000u)` and `as_type<half>(ushort(0x7e00))`.
@@ -458,6 +459,16 @@ binding affine:
   `n` of 0 is 1 and `n` of 1 is `x`, whose operand is still evaluated once.
   Above 256, or for a `y` that is no such integer, which a target computes is unspecified, its own `pow` or a chain.
   The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87), and a profile's guard tests it ahead of the chain (LEGAL-65).
+* **EMIT-300** `pow(x, y)` of a constant `y` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-294's chain of `n` with a square root and a division ([why](why/emitting.md#emit-300)).
+  `n` is an exact integer, 1 to 256 in `-n` and 0 to 256 in the other two, and a vector `y` qualifies as in EMIT-294.
+  `-n` is `1 / chain(n)` at every level: the chain first, then one division.
+  `0.5` is `sqrt(x)`, and `n + 0.5` above it is `chain(n) * sqrt(x)`.
+  At `.ieee` each is that plus 0, `sqrt(x) + 0` and `chain(n) * sqrt(x) + 0`, so `pow(±0, n + 0.5)` is `+0` for every `n`; the other levels may give `-0`.
+  `-0.5` is `rsqrt(x)` at `.fast` and `.specials`, and `1 / sqrt(x)` at `.precise` and `.ieee`.
+  `-(n + 0.5)` above it is `(1 / chain(n)) * rsqrt(x)` at `.fast` and `.specials`, and `1 / (chain(n) * sqrt(x))` at `.precise` and `.ieee`.
+  A division is marked as its level marks any: a native route lets `.fast` and `.specials` take an approximate reciprocal, and divides fully at `.precise` and `.ieee` (EMIT-281).
+  Every route and the interpreter compute these operations, none of them a `pow`; any other `y`, `0.25` and `-257` among them, is as EMIT-294 leaves one above 256.
+  The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87).
 * **EMIT-127** A stage input is a parameter of the target's entry point, handed over as the target's own type, and converted to SGL's where the body reads it.
   HLSL marks it with a semantic (`SV_VertexID`, `SV_DispatchThreadID`, …), WGSL with `@builtin(…)` and MSL with an attribute (`[[vertex_id]]`, …).
   One the body never reads stays a parameter, and has no line converting it.
@@ -966,6 +977,7 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   These are the forms of `float` and `half`.
   A `double`'s builtins are bodies of the prelude, the same operations on every route but `sqrt` and `inverse_sqrt`, which are each API's own (EVAL-108).
   The interpreter keeps a float's exact meaning (EVAL-6), from which these forms depart by their roundings (EVAL-96).
+  A fold of constants is none of these departures: it computes the same operations, as EVAL-153 says.
   A transcendental keeps the target's own precision, which no level makes alike across vendors.
   `determinant` stays each target's own.
   A subgroup's float reduction or scan, and a float atomic, add in the order the hardware picks.
@@ -977,6 +989,12 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   At `.fast` and `.specials` the targets' own products, `smoothstep`, geometry, `mix` and `cross` stay, and at `.fast` nothing is marked.
   What no single operation states, the denormals and SPIR-V's float execution modes, stays the entry point's.
   How a route keeps the guarantee of a scope narrower than its entry point is its own.
+* **EMIT-301** SGL's own DXIL and SPIR-V fold what lowering leaves of constants as EVAL-153 says, the same on both.
+  At every level a 32-bit float's `+`, `-`, `*`, `/` and negation is one IEEE operation of floats.
+  A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
+  At `.fast` alone a builtin folds too, through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
+  A text route leaves what the tree has to its target's compiler.
+  DXC folds a transcendental of a literal at every level, which `.ieee` forbids: that is open ([float guarantees](../incubator/float-guarantees.md#open)).
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.

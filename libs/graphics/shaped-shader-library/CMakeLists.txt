@@ -288,6 +288,7 @@ if(SC_BUILD_TESTS)
             tests/sgl-loop-hint-dxil-test.cc
             tests/sgl-native-dxil-test.cc
             tests/sgl-native-line-table-test.cc
+            tests/sgl-pow-forms-dxil-test.cc
             tests/sgl-real-shaders-test.cc
             tests/sgl-recompute-dxil-test.cc
             tests/sgl-signed-wrap-dxil-test.cc
