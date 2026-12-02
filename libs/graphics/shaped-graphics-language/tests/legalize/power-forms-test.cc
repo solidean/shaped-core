@@ -448,21 +448,24 @@ TEST("sgl legalize - EMIT-300 writes an exponent whose value is exactly its form
         }
 }
 
-TEST("sgl legalize - at .ieee an exponent made constant only by a builtin IEEE 754 does not fix keeps its pow "
-     "(LEGAL-74)")
+TEST("sgl legalize - at .ieee an exponent is constant where F1 folds it, a transcendental's included, and a float % "
+     "keeps its pow (LEGAL-74)")
 {
     struct one_case
     {
         cc::string_view call;
-        /// Whether IEEE 754 fixes every operation the exponent takes, so `.ieee` writes it out too.
+        /// Whether F1 folds every operation the exponent takes at `.ieee`, so `.ieee` writes it out too.
         bool is_ieee;
     };
     one_case const cases[] = {
-        {"pow(p.b, exp(0.0) * 0.5)", false},
-        {"pow(p.b, sin(0.0) + 1.5)", false},
-        {"pow(p.b, -log2(4.0))", false},
-        {"pow(p.b, pow(2.0, -1.0))", false},
-        {"float(pow(half(p.b), half(exp2(1.0)) + half(0.5)))", false},
+        // a builtin with no IEEE operation, rounded once to its type (EVAL-153)
+        {"pow(p.b, exp(0.0) * 0.5)", true},
+        {"pow(p.b, sin(0.0) + 1.5)", true},
+        {"pow(p.b, -log2(4.0))", true},
+        {"pow(p.b, pow(2.0, -1.0))", true},
+        {"float(pow(half(p.b), half(exp2(1.0)) + half(0.5)))", true},
+        // an infinity on the way is no constant, as F1 folds none, though its reciprocal is 0
+        {"pow(p.b, 1.0 / exp(float.infinity))", false},
         {"pow(p.b, sqrt(0.25))", true},
         {"pow(p.b, fma(2.0, 0.5, 0.5))", true},
         {"pow(p.b, -(1.0 / 2.0) * 3.0)", true},
@@ -480,15 +483,22 @@ TEST("sgl legalize - at .ieee an exponent made constant only by a builtin IEEE 7
     for (auto const level : k_levels)
         for (auto const& c : cases)
         {
+            auto const is_infinite = c.call.contains("infinity");
+            if (is_infinite && level == float_level::fast)
+                continue;
             auto const r = run_both(c.call, level);
             auto const where = cc::format("{} at level {}", c.call, u8(level));
-            auto const is_written = c.is_ieee || level != float_level::ieee;
+            auto const is_written = c.is_ieee || (level != float_level::ieee && !is_infinite);
             CHECK(r.dump.contains("(call pow") == !is_written).dump("case", where).dump("core", r.dump);
             REQUIRE(r.core.status == run_status::ok).dump("case", where);
         }
     // the square root of a constant is one IEEE 754 fixes: 0.5, whose power is `sqrt(x) + 0` at .ieee
     auto const root = run_both("pow(p.b, sqrt(0.25))", float_level::ieee);
     CHECK(root.dump.contains("(call add (call sqrt")).dump("core", root.dump);
+    // exp(0.0) is 1, so the exponent is 0.5 there too
+    auto const exponential = run_both("pow(p.b, exp(0.0) * 0.5)", float_level::ieee);
+    CHECK(exponential.dump.contains("(call add (call sqrt")).dump("core", exponential.dump);
+    CHECK(exponential.core == exponential.structured).dump("core", exponential.dump);
 }
 
 TEST("sgl legalize - pow(x, -0.0) is EMIT-294's 1, with no division (LEGAL-74)")

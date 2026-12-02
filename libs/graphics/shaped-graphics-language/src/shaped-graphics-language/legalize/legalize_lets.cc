@@ -51,8 +51,16 @@ int zero_sign_of(check::scalar const& s)
 
 /// Whether a target decides what `record` gives of `arguments` where IEEE 754 does not: SGL states no sign for the
 /// zero `min` and `max` give of two zeros of different sign, nor for the zero `sign` gives of -0.0, and targets differ.
-bool leaves_zero_sign_to_target(cc::string_view name, cc::span<check::scalar const> arguments)
+/// Nor does SGL's soft maths keep the sign of a zero, so a builtin of stated precision of -0.0 is the target's too.
+bool leaves_zero_sign_to_target(cc::string_view name, bool is_stated_precision, cc::span<check::scalar const> arguments)
 {
+    if (is_stated_precision)
+    {
+        for (auto const& a : arguments)
+            if (zero_sign_of(a) < 0)
+                return true;
+        return false;
+    }
     if ((is_named(name, "min") || is_named(name, "max")) && arguments.size() == 2)
         return zero_sign_of(arguments[0]) * zero_sign_of(arguments[1]) < 0;
     return is_named(name, "sign") && arguments.size() == 1 && zero_sign_of(arguments[0]) < 0;
@@ -156,14 +164,16 @@ struct constant_folder
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return cc::nullopt;
-        // an integer or a bool result, and a float one where IEEE fixes it: anything else a target computes as
-        // precisely as it states, which no fold here may decide for it
+        // an integer or a bool result, and a float one where IEEE fixes it or has no operation for it, which the
+        // evaluator rounds once from soft_math, within the precision a target states (EVAL-153); a float `%`, `mix` or
+        // `smoothstep` is IEEE operations a fold would have to take one at a time, and stays
         auto const result_kind = scalar_kind_of(x.type);
         auto const is_float_result = result_kind == value_kind::scalar_float || result_kind == value_kind::scalar_half
                                   || result_kind == value_kind::scalar_double;
+        auto const is_stated_precision = is_float_result && builtins::has_stated_precision(*m().builtins, *record);
         if (result_kind != value_kind::scalar_int && result_kind != value_kind::scalar_uint
             && result_kind != value_kind::boolean
-            && !(is_float_result && builtins::is_ieee_fixed(*m().builtins, *record)))
+            && !(is_float_result && (builtins::is_ieee_fixed(*m().builtins, *record) || is_stated_precision)))
             return cc::nullopt;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e().at(call->arguments))
@@ -175,7 +185,8 @@ struct constant_folder
             // as the interpreter does: an evaluator computes at 32 bits, and a 16-bit result rounds once (EVAL-96)
             arguments.push_back(value.value().widened());
         }
-        if (arguments.empty() || (is_float_result && leaves_zero_sign_to_target(record->name, arguments)))
+        if (arguments.empty()
+            || (is_float_result && leaves_zero_sign_to_target(record->name, is_stated_precision, arguments)))
             return cc::nullopt;
         // a call with no value for these arguments stays, so a run still meets it (EVAL-84)
         if (record->undefined_when != nullptr && !record->undefined_when(arguments).empty())

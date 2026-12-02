@@ -2,12 +2,15 @@
 
 #include <shaped-graphics-language/fwd.hh>
 
-// The transcendental functions the interpreter evaluates builtins with, written out rather than taken from a libm.
+// The transcendental functions the interpreter evaluates builtins with, and F1 folds them with, written out rather
+// than taken from a libm.
 //
 // A host's libm differs from another's in the last bit, and two runs of one tree must meet the same bits on every
-// machine, since a test's verdict and the editor's marks are compared across them.
-// So each is plain f64 arithmetic: a range reduction and a series, correct to a few ULP of f32, which is what a
-// result is rounded to and what no GPU promises to match anyway.
+// machine, since a test's verdict, the editor's marks and a folded constant are compared across them.
+// So each is plain f64 arithmetic, compiled without contraction: a range reduction and a series.
+// Of a float's or a half's argument, sin, cos, tan, exp, log, atan and what register_math builds of them measured within
+// 2^-44 of the exact value, relative, against 200-bit references over every half and floats of every binade.
+// So one rounding to a float or a half lands within 0.5 + 2^-20 of its last place, correctly rounded wherever measured.
 
 namespace sgl::builtins::impl
 {

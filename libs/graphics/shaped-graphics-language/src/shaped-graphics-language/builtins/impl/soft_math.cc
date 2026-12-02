@@ -91,16 +91,108 @@ f64 cos_series(f64 r)
     return sum;
 }
 
+/// Below this, the three parts of pi / 2 reduce `x` far below a float's last place: `n * k_half_pi_1` is exact for every
+/// `n` under 2^20.
+constexpr f64 k_reduced_by_parts = 524288.0;
+
+/// The bits of 2 / pi, 32 at a time, the first word holding 2^-1 to 2^-32: enough for any f64.
+constexpr u32 k_two_over_pi[] = {
+    0xa2f9836e, 0x4e441529, 0xfc2757d1, 0xf534ddc0, 0xdb629599, 0x3c439041, 0xfe5163ab, 0xdebbc561,
+    0xb7246e3a, 0x424dd2e0, 0x06492eea, 0x09d1921c, 0xfe1deb1c, 0xb129a73e, 0xe88235f5, 0x2ebb4484,
+    0xe99c7026, 0xb45f7e41, 0x3991d639, 0x835339f4, 0x9c845f8b, 0xbdf9283b, 0x1ff897ff, 0xde05980f,
+    0xef2f118b, 0x5a0a6d1f, 0x6d367ecf, 0x27cb09b7, 0x4f463f66, 0x9e5fea2d, 0x7527bac7, 0xebe5f17b,
+    0x3d0739f7, 0x8a5292ea, 0x6bfb5fb1, 0x1f8d5d08, 0x56033046, 0xfc7b6bab, 0xf0cfbc20, 0x9af4361d,
+};
+
+/// `x` less its nearest multiple `n` of pi / 2, and `n` mod 4.
+struct reduced
+{
+    f64 r = 0;
+    int quarter = 0;
+};
+
+/// Payne and Hanek's reduction of a finite `|x| >= k_reduced_by_parts`: `|x| * 2 / pi`, exactly, from the 192 bits of
+/// 2 / pi that reach below its units, so the remainder keeps 2^-100 of pi / 2 whatever the size of `x`.
+reduced reduced_exactly(f64 x)
+{
+    constexpr auto words = 6;
+    auto const bits = cc::bit_cast<u64>(x);
+    auto const mantissa = (bits & ((u64(1) << 52) - 1)) | (u64(1) << 52);
+    // |x| = mantissa * 2^e, and e >= -33 from k_reduced_by_parts on
+    auto const e = int((bits >> 52) & 0x7ff) - 1075;
+    // a word whose product with the mantissa lands at 2^2 or above adds whole turns, so it is left out
+    auto const first = e - 2 < 0 ? 0 : (e - 2) / 32;
+
+    // the mantissa times words `first` to `first + 5`, as 32-bit limbs, the lowest first
+    u32 product[words + 2] = {};
+    u32 const halves[2] = {u32(mantissa), u32(mantissa >> 32)};
+    for (auto j = 0; j < words; ++j)
+    {
+        auto const w = u64(k_two_over_pi[first + words - 1 - j]);
+        auto carry = u64(0);
+        for (auto k = 0; k < 2; ++k)
+        {
+            auto const t = w * halves[k] + product[j + k] + carry;
+            product[j + k] = u32(t);
+            carry = t >> 32;
+        }
+        for (auto k = j + 2; carry != 0 && k < words + 2; ++k)
+        {
+            auto const t = u64(product[k]) + carry;
+            product[k] = u32(t);
+            carry = t >> 32;
+        }
+    }
+    // the product is `|x| * 2 / pi` times 2^point, where 158 < point <= 190
+    auto const point = 32 * (first + words) - e;
+    auto const bit = [&](int i) { return u32(product[i / 32] >> (i % 32)) & 1u; };
+    auto quarter = int(bit(point) | (bit(point + 1) << 1));
+    // past a half the nearest multiple is the next one, and the remainder is 2^point less the fraction, negated
+    auto const is_past_half = bit(point - 1) != 0;
+    if (is_past_half)
+    {
+        quarter = (quarter + 1) & 3;
+        auto carry = u64(1);
+        for (auto& limb : product)
+        {
+            auto const t = u64(~limb) + carry;
+            limb = u32(t);
+            carry = t >> 32;
+        }
+    }
+    // the fraction's 64 bits from its leading one, rounded to an f64 and scaled down to its place
+    auto top = point - 1;
+    while (top >= 0 && bit(top) == 0)
+        --top;
+    auto magnitude = 0.0;
+    if (top >= 0)
+    {
+        auto window = u64(0);
+        for (auto i = top; i > top - 64; --i)
+            window = (window << 1) | (i >= 0 ? bit(i) : 0u);
+        magnitude = scaled(f64(window), top - 63 - point) * k_half_pi;
+    }
+    // -x is -n turns less the same remainder
+    auto const is_remainder_negative = is_negative(x) != is_past_half;
+    return {.r = is_remainder_negative ? -magnitude : magnitude, .quarter = is_negative(x) ? (4 - quarter) & 3 : quarter};
+}
+
 /// sin of x shifted by `quarter_turns` quarter turns: 0 is sin, 1 is cos.
 f64 sin_by_quadrant(f64 x, int quarter_turns)
 {
     if (!is_finite(x))
         return quiet_nan();
-    auto const n = impl::soft_round(x / k_half_pi);
-    auto const r = ((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3;
-    // n mod 4, which the low bits of a huge n no longer hold exactly; that far out nothing is exact anyway
-    auto const quarter = n - 4.0 * impl::soft_floor(n / 4.0);
-    switch ((int(quarter) + quarter_turns) & 3)
+    auto reduction = reduced();
+    if (absolute(x) < k_reduced_by_parts)
+    {
+        auto const n = impl::soft_round(x / k_half_pi);
+        reduction.r = ((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3;
+        reduction.quarter = int(n - 4.0 * impl::soft_floor(n / 4.0));
+    }
+    else
+        reduction = reduced_exactly(x);
+    auto const r = reduction.r;
+    switch ((reduction.quarter + quarter_turns) & 3)
     {
     case 0:
         return sin_series(r);

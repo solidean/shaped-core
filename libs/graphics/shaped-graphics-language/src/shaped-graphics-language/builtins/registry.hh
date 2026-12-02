@@ -518,6 +518,13 @@ constexpr cc::string_view k_hpos4 = "hpos4";
 /// F1 (LEGAL-58) folds such a call of literals at every level, and LEGAL-74 reads it as a constant at `.ieee`.
 [[nodiscard]] bool is_ieee_fixed(registry const& r, function_record const& record);
 
+/// Whether `record` gives a float or a half that IEEE 754 has no operation for, so a target computes it only as precisely
+/// as it states (EVAL-153): `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `exp2`,
+/// `log`, `log2`, `pow` and `inverse_sqrt`.
+/// Its evaluator computes it in f64 through soft_math and rounds once to the result's type, within a float's or a half's
+/// last place of the exact value; F1 folds such a call of literals at every level, and LEGAL-74 reads it as a constant.
+[[nodiscard]] bool has_stated_precision(registry const& r, function_record const& record);
+
 /// Every builtin SGL has, registered in a fixed order and finalized.
 [[nodiscard]] registry make_registry();
 

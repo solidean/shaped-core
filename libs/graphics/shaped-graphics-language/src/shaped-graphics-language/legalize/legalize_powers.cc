@@ -89,7 +89,9 @@ struct power_finder
     }
 
     /// The leaves of `id` where it is constant, reading through immutable lets and pure builtins; false elsewhere.
-    /// At `.ieee` a builtin IEEE 754 does not fix to the bit, `exp` or `sin`, makes no float constant: SGL folds none.
+    /// At `.ieee` a float builtin is constant where F1 folds it there: IEEE 754 fixes it, or it has no IEEE operation,
+    /// `exp` or `sin`, and is rounded once; a float `%` is neither.
+    /// A NaN or an infinity on the way makes nothing constant, as F1 folds none.
     [[nodiscard]] bool leaves_of(flat_expr_id id, int depth, cc::vector<scalar>& into) const
     {
         if (!is_known(e, id) || depth > k_max_depth)
@@ -125,7 +127,7 @@ struct power_finder
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return false;
         if (e.float_guarantee == float_level::ieee && gives_float(*record)
-            && !builtins::is_ieee_fixed(*m.builtins, *record))
+            && !builtins::is_ieee_fixed(*m.builtins, *record) && !builtins::has_stated_precision(*m.builtins, *record))
             return false;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e.at(call->arguments))
@@ -141,7 +143,11 @@ struct power_finder
         // rounds it: `half(0.50001)` is 0.5
         if (is_valid(record->result))
             for (auto& leaf : result)
+            {
                 leaf = leaf.narrowed_to(m.builtins->at(record->result).leaf_kind).widened();
+                if (leaf.kind == value_kind::scalar_float && (leaf.bits & 0x7f800000u) == 0x7f800000u)
+                    return false;
+            }
         into.push_back_range(result);
         return true;
     }
