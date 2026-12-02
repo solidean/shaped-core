@@ -8,6 +8,22 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-302
+
+DXC's loop passes replace a loop that sums its counter by the closed form `n * (n - 1) / 2`, computed in an integer one bit wider than the sum: an `i33` for an `int`.
+DXIL has no such type, DXC 1.9.2602's validator lets it through, and WARP crashes compiling the module.
+[The bug's entry](../../../../../../../docs/bugs-external/dxc-loop-sum-closed-form-emits-i33/readme.md) reduces it to one HLSL loop.
+No DXC switch reaches the pass, so the text has to keep the shape from it.
+
+The closed form exists where the sum is a polynomial of degree two or more in the trip count, which is where the step itself changes from one iteration to the next.
+A `min` with the type's largest value is an identity that DXC writes as one `IMin` or `UMin` and does not fold away, and LLVM's analysis cannot see through it, so the loop stays a loop.
+That costs one integer `min` an iteration, against a closed form DXIL cannot hold.
+A constant step's closed form is a plain product, which fits, so the rule leaves it alone.
+
+"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares, which errs towards writing the `min`.
+A step that only an outer loop changes counts, since the outer loop then sums the inner one's sums.
+Only dx12's text reaches DXC's LLVM passes: vulkan's goes through its SPIR-V backend, and SGL's own DXIL never meets DXC.
+
 ## EMIT-299
 
 DXC compiles HLSL's signed arithmetic as C's, marks it `nsw`, and lets LLVM fold on it, which EVAL-150 now allows every target (Julius, 2026-12-01).
