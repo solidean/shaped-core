@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import cmake, fingerprint, prereqs
 from ..core import console, ui
-from ..core.logs import step_fields, write_sidecar
+from ..core.logs import step_fields, step_log_paths, write_sidecar
 from ..core.models import Preset, StepResult
 from ..core.process import env_for_preset, run_step
 from ..project import targets
@@ -81,6 +81,13 @@ def _configure_one(
     # Request a File API codemodel so target discovery works after configure.
     targets.write_query(preset.build_dir)
     env = env_for_preset(preset, emsdk_path)
+    if (reason := toolset.clang_floor_violation(preset, root, defines, env)) is not None:
+        ui.write_line(console.red(f"configure {preset.name!r} refused: {reason}"))
+        stdout_path, stderr_path = step_log_paths(preset.build_dir, "configure", preset.name if concurrent else None)
+        stdout_path.write_text("", encoding="utf-8")
+        stderr_path.write_text(f"[dev.py] configure refused: {reason}\n", encoding="utf-8")
+        return StepResult(step_type="configure", name=preset.name, command=[], returncode=1, duration_s=0.0,
+                          stdout_log=stdout_path, stderr_log=stderr_path)
     result = run_step(
         cmake.configure_command(
             preset.configure_preset,
