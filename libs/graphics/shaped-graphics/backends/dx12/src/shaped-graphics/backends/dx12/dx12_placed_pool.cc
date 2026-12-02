@@ -10,9 +10,10 @@ namespace
 [[nodiscard]] u64 hash_of(dx12_placed_pool::key const& k)
 {
     auto const& d = k.desc;
-    return cc::make_hash_finalized(u64(reinterpret_cast<uintptr_t>(k.heap)), k.offset, u32(d.Dimension), u64(d.Alignment),
-                                   u64(d.Width), u32(d.Height), u32(d.DepthOrArraySize), u32(d.MipLevels), u32(d.Format),
-                                   u32(d.SampleDesc.Count), u32(d.SampleDesc.Quality), u32(d.Layout), u32(d.Flags));
+    return cc::make_hash_finalized(u64(reinterpret_cast<uintptr_t>(k.heap)), k.offset, u32(d.Dimension),
+                                   u64(d.Alignment), u64(d.Width), u32(d.Height), u32(d.DepthOrArraySize),
+                                   u32(d.MipLevels), u32(d.Format), u32(d.SampleDesc.Count), u32(d.SampleDesc.Quality),
+                                   u32(d.Layout), u32(d.Flags), u32(k.state));
 }
 
 [[nodiscard]] bool same(dx12_placed_pool::key const& a, dx12_placed_pool::key const& b)
@@ -22,7 +23,8 @@ namespace
     return a.heap == b.heap && a.offset == b.offset && x.Dimension == y.Dimension && x.Alignment == y.Alignment
         && x.Width == y.Width && x.Height == y.Height && x.DepthOrArraySize == y.DepthOrArraySize
         && x.MipLevels == y.MipLevels && x.Format == y.Format && x.SampleDesc.Count == y.SampleDesc.Count
-        && x.SampleDesc.Quality == y.SampleDesc.Quality && x.Layout == y.Layout && x.Flags == y.Flags;
+        && x.SampleDesc.Quality == y.SampleDesc.Quality && x.Layout == y.Layout && x.Flags == y.Flags
+        && a.state == b.state;
 }
 } // namespace
 
