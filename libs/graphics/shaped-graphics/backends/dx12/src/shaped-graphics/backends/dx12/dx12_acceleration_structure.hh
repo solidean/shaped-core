@@ -23,12 +23,15 @@ public:
               sg::accel_build_flags build_flags,
               int geometry_count)
       : sg::blas(size_in_bytes, build_scratch_size_in_bytes, update_scratch_size_in_bytes, build_flags, geometry_count),
-        _dx12_storage(cc::move(storage))
+        _dx12_storage(cc::move(storage)),
+        _address(_dx12_storage != nullptr ? _dx12_storage->gpu_virtual_address() : 0)
     {
     }
 
     /// The storage buffer — its GPU virtual address is the acceleration structure location.
     dx12_buffer_handle _dx12_storage;
+    /// That address, asked once: a TLAS build names it for every instance, and the storage never moves.
+    D3D12_GPU_VIRTUAL_ADDRESS _address = 0;
 
 private:
     void on_expired() const override
