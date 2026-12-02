@@ -181,6 +181,31 @@ def capture_vsdevcmd_env(vsdevcmd: Path, args: str, *, debug: bool = False) -> d
     return captured
 
 
+def _is_vs_llvm_dir(entry: str) -> bool:
+    """Whether a PATH entry is a Visual Studio instance's own LLVM, its "C++ Clang tools" component under VC\\Tools\\Llvm."""
+    parts = [p.casefold() for p in re.split(r"[\\/]+", entry.strip()) if p]
+    return any(parts[i : i + 3] == ["vc", "tools", "llvm"] for i in range(len(parts) - 2))
+
+
+def keep_ambient_clang_first(parent: Mapping[str, str], env: dict[str, str]) -> dict[str, str]:
+    """`env` with the VC\\Tools\\Llvm entries vsdevcmd added moved to the end of PATH, when `parent`'s PATH already finds a clang-cl.
+
+    vsdevcmd prepends the Build Tools' clang-cl, which can be older than an LLVM installed beside it and crash where that one compiles.
+    The clang-cl a user put on PATH wins, as it did before dev.py entered vsdevcmd; the Build Tools' stays as the fallback.
+    """
+    parent_path = _env_get(parent, "PATH")
+    if shutil.which("clang-cl", path=parent_path) is None:
+        return env
+    name = next((k for k in env if k.casefold() == "path"), "PATH")
+    ambient = {e.strip().casefold() for e in parent_path.split(os.pathsep)}
+    entries = env.get(name, "").split(os.pathsep)
+    moved = [e for e in entries if _is_vs_llvm_dir(e) and e.strip().casefold() not in ambient]
+    if moved:
+        env = dict(env)
+        env[name] = os.pathsep.join([e for e in entries if e not in moved] + moved)
+    return env
+
+
 def load_developer_env(vsdevcmd: Path, args: str, arch: str) -> dict[str, str] | None:
     """The developer environment of `vsdevcmd`, checked to hold a Windows SDK; None when vsdevcmd itself fails.
 
@@ -343,7 +368,7 @@ def cached_developer_env(vsdevcmd: Path, args: str, arch: str, cache_file: Path)
                 and shutil.which("cl", path=_env_get(env, "PATH")) is not None
                 and windows_sdk_lib_dir(env, arch) is not None
             ):
-                return env
+                return keep_ambient_clang_first(parent, env)
         except (AttributeError, KeyError, TypeError, ValueError):  # an entry an older or broken write left
             pass
 
@@ -353,4 +378,4 @@ def cached_developer_env(vsdevcmd: Path, args: str, arch: str, cache_file: Path)
     delta = environment_delta(parent, env)
     entries[key] = {"delta": delta, "ambient": _ambient_inputs(parent, delta), "stamps": _install_stamps(vsdevcmd, env)}
     _write_cache(cache_file, entries)
-    return env
+    return keep_ambient_clang_first(parent, env)
