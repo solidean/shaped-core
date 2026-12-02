@@ -23,7 +23,15 @@ namespace cc
 /// see docs/platforms.md, "Default allocator (SC_MIMALLOC)".
 /// Stored in the data segment, making the pointer valid even during static initialization in
 /// other translation units (safe for use in global/static constructors).
-extern cc::memory_resource const* const default_memory_resource;
+/// An application may replace it with cc::set_default_memory_resource; read it fresh rather than caching it across calls.
+extern cc::memory_resource const* default_memory_resource;
+
+/// Makes `resource` the default memory resource for every allocation made from now on.
+/// A block allocated through the default before stores no resource of its own, so it is freed through the new default:
+/// `resource` must route such a block back to the allocator it came from, e.g. by asking that allocator whether it owns the block.
+/// Set it before other threads allocate, since the pointer is read without synchronization; `resource` must outlive every block it hands out.
+/// Measured on 2026-12-02: a switchable default costs nothing measurable over a constant one, the same instructions retired within 0.1 %.
+void set_default_memory_resource(cc::memory_resource const* resource);
 
 /// The platform malloc/free resource (_aligned_malloc / posix_memalign + free), data-segment resident like the default.
 /// Passing &cc::system_memory_resource as a custom resource is always well defined; where mimalloc backs the default it

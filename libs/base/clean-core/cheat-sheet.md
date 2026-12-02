@@ -443,6 +443,7 @@ uf();  uf.is_valid();                     // backed by cc::node_allocation (very
 auto al = cc::allocation<int>::create_defaulted(n, res);  // create_empty/_filled/_uninitialized/_copy_of
 al.obj_span();  al.resource();  al.is_valid();  al.alloc_size_bytes();
 cc::memory_resource;  cc::default_memory_resource;        // pluggable allocator interface (default backed by mimalloc)
+cc::set_default_memory_resource(&res);  // replace the default, once, early; earlier blocks keep their resource, which `res` must route
 cc::set_allocation_failure_handler(fn);  // void fn(isize min, isize max, isize align): a failed allocate_bytes calls it, every build; it may throw
 cc::system_memory_resource;                               // malloc/free opt-out; pass &it as `res` to bypass mimalloc
 cc::trim_thread_memory();                                 // freed memory back to the OS: this thread's pages, every pending purge

@@ -3,6 +3,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/memory/allocation.hh>
 #include <clean-core/platform/process_metrics.hh>
+#include <clean-core/thread/atomic.hh>
 #include <nexus/test.hh>
 
 #include <vector>
@@ -465,3 +466,46 @@ TEST("allocation - trim_thread_memory gives a freed phase's pages back to the OS
     CHECK(kept - trimmed >= block_count * block_bytes / 2);
 }
 #endif
+
+namespace
+{
+/// A resource forwarding to the default it replaced, noting whether one block of interest passes through it.
+/// Other threads of the process allocate meanwhile too, so it watches for that block rather than counting.
+cc::memory_resource const* s_replaced = nullptr;
+cc::atomic<byte*> s_watched = nullptr;
+cc::atomic<bool> s_watched_freed = false;
+cc::atomic<bool> s_allocated_after = false;
+
+isize forward_allocate(byte** out, isize min_bytes, isize max_bytes, isize alignment, void*)
+{
+    s_allocated_after.store(true);
+    return s_replaced->allocate_bytes(out, min_bytes, max_bytes, alignment, s_replaced->userdata);
+}
+
+void forward_deallocate(byte* p, isize bytes, isize alignment, void*)
+{
+    if (p == s_watched.load())
+        s_watched_freed.store(true);
+    s_replaced->deallocate_bytes(p, bytes, alignment, s_replaced->userdata);
+}
+
+constinit cc::memory_resource const forwarding_resource = {
+    .allocate_bytes = forward_allocate,
+    .deallocate_bytes = forward_deallocate,
+};
+} // namespace
+
+TEST("allocation - a replaced default serves new blocks and frees the blocks from before too", nx::config::exclusive())
+{
+    s_replaced = cc::default_memory_resource;
+    auto before = cc::vector<int>::create_filled(64, 1);
+    s_watched.store(reinterpret_cast<byte*>(before.data()));
+
+    cc::set_default_memory_resource(&forwarding_resource);
+    auto const after = cc::vector<int>::create_filled(64, 2);
+    CHECK(s_allocated_after.load());
+    // a block from the default stores no resource, so the new default frees it, and must route it
+    before = {};
+    CHECK(s_watched_freed.load());
+    cc::set_default_memory_resource(s_replaced);
+}

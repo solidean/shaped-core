@@ -196,7 +196,7 @@ sock->send_batch(packets);                              // span<outgoing_datagra
 sock->on_arrival([](cnet::datagram_socket& s) { ... }); // level-triggered, on the reactor thread; {} clears it
 ```
 
-`cnet::datagram_options` — `v6_only`, `reuse_address`, `receive_buffer_bytes`, `send_buffer_bytes`, `dont_fragment`, `traffic_class` (best effort).
+`cnet::datagram_options` — `v6_only`, `reuse_address`, `receive_buffer_bytes`, `send_buffer_bytes`, `dont_fragment`, `broadcast` (to send to `ip_address::broadcast()`), `traffic_class` (best effort).
 
 Three things worth knowing.
 **Loss is data, never an error**: an error means the socket is unusable or a datagram was refused outright.

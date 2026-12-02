@@ -14,22 +14,38 @@ using check::value_kind;
 using leaves = cc::span<scalar const>;
 using result = cc::vector<scalar>;
 
-// ---- componentwise floats: each computed in f64 and rounded to f32, which is what a result is ---------------------
+// ---- componentwise floats: each computed in f64 and rounded once to a float, or straight to a half -----------------
 
-template <f64 (*Fn)(f64)>
+/// The f64 `x` rounded once to the result's type: a half through a float could round twice (EVAL-153).
+template <bool IsHalf>
+scalar rounded(f64 x)
+{
+    return IsHalf ? scalar::of_half(x) : scalar::of(f32(x));
+}
+
+template <f64 (*Fn)(f64), bool IsHalf = false>
 void unary(leaves in, result& out)
 {
     for (auto const& x : in)
-        out.push_back(scalar::of(f32(Fn(f64(x.as_float())))));
+        out.push_back(rounded<IsHalf>(Fn(f64(x.as_float()))));
 }
 
+/// A unary's evaluator for a float result and for a half one.
+struct per_width
+{
+    evaluator of_float = nullptr;
+    evaluator of_half = nullptr;
+};
+template <f64 (*Fn)(f64)>
+constexpr per_width unary_per_width = {.of_float = unary<Fn>, .of_half = unary<Fn, true>};
+
 /// Two arguments of one width, or a scalar last one: `pow(v, 2.0)` does not exist, so both are always one width here.
-template <f64 (*Fn)(f64, f64)>
+template <f64 (*Fn)(f64, f64), bool IsHalf = false>
 void binary(leaves in, result& out)
 {
     auto const width = in.size() / 2;
     for (auto i = isize(0); i < width; ++i)
-        out.push_back(scalar::of(f32(Fn(f64(in[i].as_float()), f64(in[width + i].as_float())))));
+        out.push_back(rounded<IsHalf>(Fn(f64(in[i].as_float()), f64(in[width + i].as_float()))));
 }
 
 f64 tan_of(f64 x)
@@ -44,8 +60,21 @@ f64 acos_of(f64 x)
 {
     return soft_atan2(soft_sqrt(1.0 - x * x), x);
 }
+/// sinh by its series below 1, where `exp(x) - exp(-x)` would cancel the digits a small result has.
 f64 sinh_of(f64 x)
 {
+    if (x > -1.0 && x < 1.0)
+    {
+        auto const x2 = x * x;
+        auto term = x;
+        auto sum = x;
+        for (auto n = 1; n < 12; ++n)
+        {
+            term *= x2 / f64((2 * n) * (2 * n + 1));
+            sum += term;
+        }
+        return sum;
+    }
     return 0.5 * (soft_exp(x) - soft_exp(-x));
 }
 f64 cosh_of(f64 x)
@@ -58,20 +87,10 @@ f64 tanh_of(f64 x)
         return 1.0;
     if (x < -20.0)
         return -1.0;
+    if (x > -1.0 && x < 1.0)
+        return sinh_of(x) / cosh_of(x);
     auto const e = soft_exp(2.0 * x);
     return (e - 1.0) / (e + 1.0);
-}
-f64 exp2_of(f64 x)
-{
-    return soft_exp(x * 0.693147180559945309417232121458176568);
-}
-f64 log2_of(f64 x)
-{
-    return soft_log(x) / 0.693147180559945309417232121458176568;
-}
-f64 inverse_sqrt_of(f64 x)
-{
-    return 1.0 / soft_sqrt(x);
 }
 f64 ceil_of(f64 x)
 {
@@ -89,11 +108,7 @@ f64 sign_of(f64 x)
 template <bool IsHalf>
 f64 pow_of(f64 x, f64 y)
 {
-    if (auto const w = written_exponent_of(y); w.is_written())
-        return f64(written_power(f32(x), w, IsHalf));
-    if (x == 0.0)
-        return 0.0;
-    return soft_exp(y * soft_log(x));
+    return soft_pow(x, y, IsHalf);
 }
 /// HLSL's `x >= edge`, so a NaN on either side gives 0.
 f64 step_of(f64 edge, f64 x)
@@ -748,12 +763,14 @@ void add(registry& r,
          spelling write,
          undefined_check undefined_when = nullptr,
          bool uses_derivatives = false,
-         cc::string_view doc = {})
+         cc::string_view doc = {},
+         evaluator at_float_precision = nullptr)
 {
     r.add(function_record{
         .signature = cc::string(signature),
         .doc = doc,
         .evaluate = evaluate,
+        .at_float_precision = at_float_precision,
         .undefined_when = undefined_when,
         .write = cc::move(write),
         .uses_derivatives = uses_derivatives,
@@ -768,34 +785,34 @@ void sgl::builtins::register_math(registry& r)
     struct unary_function
     {
         cc::string_view name;
-        evaluator evaluate;
+        per_width evaluate;
         spelling write = {};
         undefined_check undefined_when = nullptr;
     };
     unary_function const unaries[] = {
-        {.name = "sin", .evaluate = unary<soft_sin>},
-        {.name = "cos", .evaluate = unary<soft_cos>},
-        {.name = "tan", .evaluate = unary<tan_of>},
-        {.name = "asin", .evaluate = unary<asin_of>, .undefined_when = inverse_trig_undefined},
-        {.name = "acos", .evaluate = unary<acos_of>, .undefined_when = inverse_trig_undefined},
-        {.name = "atan", .evaluate = unary<soft_atan>},
-        {.name = "sinh", .evaluate = unary<sinh_of>},
-        {.name = "cosh", .evaluate = unary<cosh_of>},
-        {.name = "tanh", .evaluate = unary<tanh_of>},
-        {.name = "exp", .evaluate = unary<soft_exp>},
-        {.name = "exp2", .evaluate = unary<exp2_of>},
-        {.name = "log", .evaluate = unary<soft_log>},
-        {.name = "log2", .evaluate = unary<log2_of>},
+        {.name = "sin", .evaluate = unary_per_width<soft_sin>},
+        {.name = "cos", .evaluate = unary_per_width<soft_cos>},
+        {.name = "tan", .evaluate = unary_per_width<tan_of>},
+        {.name = "asin", .evaluate = unary_per_width<asin_of>, .undefined_when = inverse_trig_undefined},
+        {.name = "acos", .evaluate = unary_per_width<acos_of>, .undefined_when = inverse_trig_undefined},
+        {.name = "atan", .evaluate = unary_per_width<soft_atan>},
+        {.name = "sinh", .evaluate = unary_per_width<sinh_of>},
+        {.name = "cosh", .evaluate = unary_per_width<cosh_of>},
+        {.name = "tanh", .evaluate = unary_per_width<tanh_of>},
+        {.name = "exp", .evaluate = unary_per_width<soft_exp>},
+        {.name = "exp2", .evaluate = unary_per_width<soft_exp2>},
+        {.name = "log", .evaluate = unary_per_width<soft_log>},
+        {.name = "log2", .evaluate = unary_per_width<soft_log2>},
         // correctly rounded to a double, from which a float's and a half's root rounds correctly once more
-        {.name = "sqrt", .evaluate = unary<correctly_rounded_sqrt>},
+        {.name = "sqrt", .evaluate = unary_per_width<correctly_rounded_sqrt>},
         {.name = "inverse_sqrt",
-         .evaluate = unary<inverse_sqrt_of>,
+         .evaluate = unary_per_width<soft_inverse_sqrt>,
          .write = {.hlsl = "rsqrt", .wgsl = "inverseSqrt", .msl = "rsqrt"}},
-        {.name = "floor", .evaluate = unary<soft_floor>},
-        {.name = "ceil", .evaluate = unary<ceil_of>},
-        {.name = "trunc", .evaluate = unary<soft_trunc>},
-        {.name = "round", .evaluate = unary<soft_round>, .write = {.msl = "rint"}},
-        {.name = "fract", .evaluate = unary<fract_of>, .write = {.hlsl = "frac"}},
+        {.name = "floor", .evaluate = unary_per_width<soft_floor>},
+        {.name = "ceil", .evaluate = unary_per_width<ceil_of>},
+        {.name = "trunc", .evaluate = unary_per_width<soft_trunc>},
+        {.name = "round", .evaluate = unary_per_width<soft_round>, .write = {.msl = "rint"}},
+        {.name = "fract", .evaluate = unary_per_width<fract_of>, .write = {.hlsl = "frac"}},
     };
 
     r.add_comment("// the maths of float, half and their plain vectors, componentwise; `round` is ties to even\n"
@@ -803,9 +820,12 @@ void sgl::builtins::register_math(registry& r)
                   "no behaviour");
     for (auto const t : floats)
     {
+        auto const is_half = t.starts_with("half");
         for (auto const& f : unaries)
-            add(r, cc::format("@pure fun {}(x: {}) -> {}", f.name, t, t), f.evaluate, f.write, f.undefined_when);
-        add(r, cc::format("@pure fun sign(x: {}) -> {}", t, t), unary<sign_of>,
+            add(r, cc::format("@pure fun {}(x: {}) -> {}", f.name, t, t),
+                is_half ? f.evaluate.of_half : f.evaluate.of_float, f.write, f.undefined_when, false, {},
+                is_half ? f.evaluate.of_float : nullptr);
+        add(r, cc::format("@pure fun sign(x: {}) -> {}", t, t), is_half ? unary<sign_of, true> : unary<sign_of>,
             {.kind = spelling_kind::custom,
              .custom = write_sign,
              .data = u32(index_of(impl::registered_type(r, t))),
@@ -813,11 +833,15 @@ void sgl::builtins::register_math(registry& r)
              .wgsl_names = k_sign,
              .msl_names = k_sign},
             nullptr, false, "/// -1, 0 or 1, by the sign of each component.");
-        add(r, cc::format("@pure fun atan2(y: {0}, x: {0}) -> {0}", t), binary<soft_atan2>, {}, atan2_undefined, false,
-            "/// The angle of (x, y), in -pi to pi; `y` comes first, as in every target.");
+        add(r, cc::format("@pure fun atan2(y: {0}, x: {0}) -> {0}", t),
+            is_half ? binary<soft_atan2, true> : binary<soft_atan2>, {}, atan2_undefined, false,
+            "/// The angle of (x, y), in -pi to pi; `y` comes first, as in every target.",
+            is_half ? binary<soft_atan2> : nullptr);
         add(r, cc::format("@pure fun pow(x: {0}, y: {0}) -> {0}", t),
-            t.starts_with("half") ? binary<pow_of<true>> : binary<pow_of<false>>, {}, pow_undefined);
-        add(r, cc::format("@pure fun step(edge: {0}, x: {0}) -> {0}", t), binary<step_of>, {}, nullptr, false,
+            is_half ? binary<pow_of<true>, true> : binary<pow_of<false>>, {}, pow_undefined, false, {},
+            is_half ? binary<pow_of<false>> : nullptr);
+        add(r, cc::format("@pure fun step(edge: {0}, x: {0}) -> {0}", t),
+            is_half ? binary<step_of, true> : binary<step_of>, {}, nullptr, false,
             "/// 0 where `x` is below `edge`, and 1 from it on.");
         add(r, cc::format("@pure fun smoothstep(low: {0}, high: {0}, x: {0}) -> {0}", t), smoothstep,
             {.kind = spelling_kind::custom,
@@ -830,7 +854,8 @@ void sgl::builtins::register_math(registry& r)
         // EMIT-254: HLSL's `fma` takes a double alone, and `mad` is its float's, which DXIL leaves free to fuse
         add(r, cc::format("@pure fun fma(a: {0}, b: {0}, c: {0}) -> {0}", t),
             t.starts_with("half") ? evaluator(fma<true>) : evaluator(fma<false>), {.hlsl = "mad"}, nullptr, false,
-            "/// `a * b + c`, rounded once on the interpreter; a GPU may round the product first (EVAL-146).");
+            "/// `a * b + c`, rounded once on the interpreter; a GPU may round the product first (EVAL-146).",
+            is_half ? evaluator(fma<false>) : nullptr);
     }
 
     r.add_comment("// whether a float or a half is a NaN or an infinity, per component; read from its bits on every\n"

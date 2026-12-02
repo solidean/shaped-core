@@ -541,7 +541,8 @@ private:
         return true;
     }
 
-    /// Through soft_math rather than a libm, so every host folds a builtin to the same bits, as the interpreter does.
+    /// Through soft_math rather than a libm, so every host folds a builtin to the same bits, and through the functions
+    /// the interpreter's evaluators are, each rounded once to a float, so a run and a fold meet the same bits.
     /// A NaN out stops the fold, so what a builtin gives outside its domain stays the target's to say.
     [[nodiscard]] static bool fold_math(math m, isize n, lanes const (&args)[3], u32 count, lanes& result)
     {
@@ -555,7 +556,6 @@ private:
                 result.at[l] = f32(f(l));
             return true;
         };
-        constexpr auto ln2 = 0.693147180559945309417;
         auto const nan = cc::bit_cast<f64>(u64(0x7ff8000000000000ull));
         auto const positive = [&](f64 x, auto&& f) { return x > 0.0 ? f(x) : nan; };
         switch (m)
@@ -571,17 +571,17 @@ private:
         case math::fract:
             return each(1, [&](u32 l) { return lane(0, l) - soft::soft_floor(lane(0, l)); });
         case math::sqrt:
-            return each(1, [&](u32 l) { return lane(0, l) < 0.0 ? nan : soft::soft_sqrt(lane(0, l)); });
+            return each(1, [&](u32 l) { return lane(0, l) < 0.0 ? nan : soft::correctly_rounded_sqrt(lane(0, l)); });
         case math::inverse_sqrt:
-            return each(1, [&](u32 l) { return positive(lane(0, l), [](f64 x) { return 1.0 / soft::soft_sqrt(x); }); });
+            return each(1, [&](u32 l) { return positive(lane(0, l), [](f64 x) { return soft::soft_inverse_sqrt(x); }); });
         case math::exp:
             return each(1, [&](u32 l) { return soft::soft_exp(lane(0, l)); });
         case math::exp2:
-            return each(1, [&](u32 l) { return soft::soft_exp(lane(0, l) * ln2); });
+            return each(1, [&](u32 l) { return soft::soft_exp2(lane(0, l)); });
         case math::log:
             return each(1, [&](u32 l) { return positive(lane(0, l), [](f64 x) { return soft::soft_log(x); }); });
         case math::log2:
-            return each(1, [&](u32 l) { return positive(lane(0, l), [&](f64 x) { return soft::soft_log(x) / ln2; }); });
+            return each(1, [&](u32 l) { return positive(lane(0, l), [](f64 x) { return soft::soft_log2(x); }); });
         case math::sin:
             return each(1, [&](u32 l) { return soft::soft_sin(lane(0, l)); });
         case math::cos:
@@ -597,7 +597,7 @@ private:
                         [&](u32 l)
                         {
                             auto const y = lane(1, l);
-                            return positive(lane(0, l), [&](f64 x) { return soft::soft_exp(y * soft::soft_log(x)); });
+                            return positive(lane(0, l), [&](f64 x) { return soft::soft_pow(x, y, false); });
                         });
         case math::step:
             return each(2, [&](u32 l) { return lane(1, l) < lane(0, l) ? 0.0 : 1.0; });
@@ -611,7 +611,7 @@ private:
         case math::fmix:
             return each(3, [&](u32 l) { return lane(0, l) + (lane(1, l) - lane(0, l)) * lane(2, l); });
         case math::fma:
-            return each(3, [&](u32 l) { return lane(0, l) * lane(1, l) + lane(2, l); });
+            return each(3, [&](u32 l) { return soft::fma_to_odd(lane(0, l), lane(1, l), lane(2, l)); });
         case math::length:
         {
             if (n != 1 || count != 1)
