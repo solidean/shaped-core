@@ -364,6 +364,7 @@ void impl::bound_call(builtins::function_record const& record,
     auto is_undecided = cc::vector<bool>::create_filled(results.size(), false);
     auto in = exact;
     auto out = cc::vector<scalar>();
+    auto wide = cc::vector<scalar>();
     auto const set = [&](varied const& end, f32 value)
     {
         for (auto const leaf : end.leaves)
@@ -374,6 +375,10 @@ void impl::bound_call(builtins::function_record const& record,
     {
         out.clear();
         record.evaluate(in, out);
+        // a target that keeps a half at a float's precision gives the float the same function rounds to (EVAL-6)
+        wide.clear();
+        if (licenses.keeps_half_at_float && record.at_float_precision != nullptr)
+            record.at_float_precision(in, wide);
         for (auto j = isize(0); j < results.size(); ++j)
         {
             if (j >= out.size())
@@ -387,7 +392,10 @@ void impl::bound_call(builtins::function_record const& record,
                                                       : cc::bit_cast<f64>(0x7ff8'0000'0000'0000ull);
                 auto const reciprocal = shape.is_quotient ? through_reciprocal(record, in, j, results.size())
                                                           : cc::bit_cast<f32>(0x7fc0'0000u);
-                add_result(into[j], out[j].as_float(), product, reciprocal, results[j].kind, shape, licenses);
+                // a half result some evaluators round once from the f64 themselves (EVAL-146, EVAL-153): its value
+                add_result(into[j], value_of(out[j]), product, reciprocal, results[j].kind, shape, licenses);
+                if (results[j].kind == value_kind::scalar_half && j < wide.size() && is_finite(wide[j].as_float()))
+                    into[j].add(wide[j].as_float());
             }
             else if (out[j].narrowed_to(results[j].kind) != results[j])
                 is_undecided[j] = true;

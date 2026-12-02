@@ -273,6 +273,23 @@ bool sgl::builtins::is_ieee_fixed(registry const& r, function_record const& reco
     return false;
 }
 
+bool sgl::builtins::has_stated_precision(registry const& r, function_record const& record)
+{
+    if (!is_valid(record.result))
+        return false;
+    auto const kind = r.at(record.result).leaf_kind;
+    if (kind != check::value_kind::scalar_float && kind != check::value_kind::scalar_half)
+        return false;
+    for (auto const name :
+         {cc::string_view("sin"), cc::string_view("cos"), cc::string_view("tan"), cc::string_view("asin"),
+          cc::string_view("acos"), cc::string_view("atan"), cc::string_view("atan2"), cc::string_view("sinh"),
+          cc::string_view("cosh"), cc::string_view("tanh"), cc::string_view("exp"), cc::string_view("exp2"),
+          cc::string_view("log"), cc::string_view("log2"), cc::string_view("pow"), cc::string_view("inverse_sqrt")})
+        if (record.name == name)
+            return true;
+    return false;
+}
+
 builtin_id registry::find_function(cc::string_view name,
                                    cc::span<cc::string_view const> parameters,
                                    cc::span<cc::string_view const> named_only) const

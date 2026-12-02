@@ -494,6 +494,7 @@ if(SC_BUILD_TESTS)
         tests/ast/statement-test.cc
 
         tests/builtins/registry-test.cc
+        tests/builtins/transcendental-accuracy-test.cc
 
         tests/check/check-test-support.hh
         tests/check/autodiff-fuzz-test.cc
@@ -591,6 +592,7 @@ if(SC_BUILD_TESTS)
         tests/emit/swizzle-emit-test.cc
         tests/emit/vector-emit-test.cc
         tests/emit/logical-emit-test.cc
+        tests/emit/loop-sum-emit-test.cc
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc

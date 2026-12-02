@@ -113,11 +113,18 @@ constinit cc::memory_resource const cc::system_memory_resource = {
     .userdata = nullptr,
 };
 
+void cc::set_default_memory_resource(cc::memory_resource const* resource)
+{
+    CC_ASSERT(resource != nullptr && resource->allocate_bytes != nullptr && resource->deallocate_bytes != nullptr,
+              "the default memory resource must allocate and deallocate");
+    cc::default_memory_resource = resource;
+}
+
 #if !CC_HAS_MIMALLOC
 /// Without mimalloc in the build the default resource IS the system one, since mimalloc_resource.cc — which otherwise
 /// owns this definition — is not compiled at all.
 /// So the opt-out and the default are the same object here, and code that compares the two must ask CC_HAS_MIMALLOC.
-constinit cc::memory_resource const* const cc::default_memory_resource = &cc::system_memory_resource;
+constinit cc::memory_resource const* cc::default_memory_resource = &cc::system_memory_resource;
 
 cc::default_memory_usage cc::query_default_memory_usage()
 {
