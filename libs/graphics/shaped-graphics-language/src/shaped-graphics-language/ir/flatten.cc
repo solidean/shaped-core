@@ -701,11 +701,13 @@ private:
     {
         auto const can_move = [&](u32 side, u32 past)
         { return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past && body_is_small(isize(side)); };
-        // EMIT-296: an arm with no other side, whose one effect is a discard, which then takes the condition
-        auto const can_guard = [&](u32 side, u32 past)
+        // EMIT-296: the discard of an arm with no other side, whose one effect it is, which then takes the condition;
+        // nothing for any other arm, so `costly_follows` runs once for it
+        auto const guard_of = [&](u32 side, u32 past)
         {
-            return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past
-                && lone_discard(isize(side)) != k_nothing;
+            if (_incoming[side] != 1 || ends_in_branch_to(isize(side)) != past)
+                return k_nothing;
+            return lone_discard(isize(side));
         };
         auto merge = k_nothing;
         auto is_yes = false;
@@ -729,17 +731,15 @@ private:
             is_yes = true;
             is_no = true;
         }
-        else if (can_guard(yes, no))
+        else if (guarded = guard_of(yes, no); guarded != k_nothing)
         {
             merge = no;
             is_yes = true;
-            guarded = lone_discard(isize(yes));
         }
-        else if (can_guard(no, yes))
+        else if (guarded = guard_of(no, yes); guarded != k_nothing)
         {
             merge = yes;
             is_no = true;
-            guarded = lone_discard(isize(no));
         }
         if (merge == k_nothing || i64(merge) == b)
             return outcome::nothing;

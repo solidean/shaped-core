@@ -101,7 +101,8 @@ A target's own text is costly too, since nothing sees into it.
 The stores of the result are not, nor arithmetic, nor a read of a binding's plain member, which a GPU holds as constant data.
 It names no GPU, since only an operation's kind decides, and a measurement on other hardware moves the line rather than the shape.
 A discard inside a loop meets the loop again, which is work of its own.
-The judgement stands where the program is final, in DXIL's flattening, after which no pass moves an operation across a discard (LEGAL-54).
+The judgement stands where the program is final, in DXIL's flattening.
+No IR pass after it moves an operation across a discard: `chain_sums` reorders sums within their block, `recompute_after_calls` copies only lasting values, and `remove_unused` only deletes.
 An author who knows better has no way to say so yet: that is [feat-sgl-explicit-discard-form](../../../issues/feat-sgl-explicit-discard-form.md).
 
 ## EMIT-295

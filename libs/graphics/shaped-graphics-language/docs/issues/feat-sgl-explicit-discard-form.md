@@ -62,3 +62,16 @@ A read of a binding's plain member, arithmetic and the stores of the result are 
   `@unroll(false)` is a hint every target may ignore (CHK-414); `.terminate` is not, since it changes what a neighbour's derivative gives.
 - **Terminate's check**: whether the checker refuses `.terminate` where a derivative, an implicit-level sample, a level query or a quad or subgroup operation may follow, or the author's word is taken.
 - **Whether terminate is worth having**: it needs a Vulkan measurement first, and a driver may already stop a demoted quad that no derivative needs.
+
+## Open questions about the rule itself
+
+Each is to be settled with a measurement of the two forms, not by argument.
+
+- **Quad and subgroup operations**: neither route counts one as costly.
+  A subgroup operation leaves helpers out, but a quad operation and a derivative use them, so a lost pixel may still work for its neighbours.
+- **Constant data read at a dynamic index**: neither route counts it as costly, a constant array's element `planes[i]` nor the IR's constant tables.
+  A GPU may read an indexed constant on a slower path than a fixed one.
+- **A `for` whose count is a constant one**: both routes keep a discard before it branched, since SGL's IR keeps that loop.
+  A loop whose body ends in a `break` is no loop to either; whether a known count of one should be none too is open.
+- **Nested ifs**: SGL's DXIL writes `if a: if b => discard` as one discard of `a and b` with no branch.
+  The text writes `if (a) { clip(...); }`, which keeps the outer branch; both decide the discard alike, but the text's form has a branch more.
