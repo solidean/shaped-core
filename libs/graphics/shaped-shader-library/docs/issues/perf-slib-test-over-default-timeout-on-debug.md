@@ -28,3 +28,10 @@ Measured on Windows at `b84a2a4e9`: all 267 tests pass on `debug-clang` in 67.5 
 The long pole is now "sgl signature - DXIL's packer places every element of the repo's SGL as DXC does", 66 s,
 then "slib - a vulkan entry's draw start as builtins is the SPIR-V DXC made of the system values before (EMIT-128)", 53 s.
 Both still compile serially, so the same split is what is left; on relwithdebinfo the binary takes 9.6 s.
+
+## 2026-12-02: the relwithdebinfo stall came back once
+
+On `relwithdebinfo-clang` the nexus watchdog stopped the binary after 90 s without test progress, 0 checks done.
+The one test still running was "slib - the viewer's tracer and the traced drawings lower on both writers, each past its validator".
+Its thread was inside SGL's flattener (`flatten_if`, `flatten_call`), still working rather than waiting.
+The machine was busy with other builds, and the next run of the whole binary passed in 16 s.
