@@ -1001,9 +1001,10 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
 * **EMIT-301** SGL's own DXIL and SPIR-V fold what lowering leaves of constants as EVAL-153 says, the same on both.
   At every level a 32-bit float's `+`, `-`, `*`, `/` and negation is one IEEE operation of floats.
   A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
-  At `.fast` alone a builtin folds too, through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
+  F1 has folded a transcendental of literals on the tree at every level (LEGAL-58); one lowering leaves of constants folds at `.fast` alone.
+  At `.fast` a builtin folds through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
   A text route leaves what the tree has to its target's compiler.
-  DXC folds a transcendental of a literal at every level, which `.ieee` forbids: that is open ([float guarantees](../incubator/float-guarantees.md#open)).
+  DXC folds a transcendental of a literal at every level from its host's maths, as EVAL-153 allows, so its last bit may differ from SGL's own fold.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.

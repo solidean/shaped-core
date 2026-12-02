@@ -117,6 +117,40 @@ TEST("sgl interpret bounds - a conversion to a half may keep a float's precision
         CHECK(run_bounded("    io.output[0] = (io.input[0] as half) as float\n", floats(0.2999f), 1, level).is_exact(0));
 }
 
+TEST("sgl interpret bounds - a half a builtin rounds once from the f64 bounds the call by its value, at every level")
+{
+    // sin, exp and fma of a half give the half itself, rounded once (EVAL-153, EVAL-146), not a float to round again
+    auto const body = "    let h = io.input[0] as half\n"
+                      "    io.output[0] = sin(h) as float\n"
+                      "    io.output[1] = exp(h) as float\n"
+                      "    io.output[2] = fma(h, h, -h) as float\n";
+    for (auto const level : {sgl::check::float_level::fast, sgl::check::float_level::ieee})
+    {
+        auto const r = run_bounded(body, floats(0.5f), 3, level);
+        CHECK(r.value(0) == 0.4794921875f);
+        CHECK(r.value(1) == 1.6484375f);
+        CHECK(r.value(2) == -0.25f);
+        // at .fast a target may keep the half at a float's precision, which gives the float the same function rounds
+        // to: sin(0.5)'s and exp(0.5)'s, beyond the half's value; at .ieee the half is the one value
+        if (level == sgl::check::float_level::fast)
+        {
+            CHECK(r.holds(0, cc::bit_cast<f32>(0x3ef5'7744u))).dump("least", r.least(0)).dump("most", r.most(0));
+            CHECK(r.holds(1, cc::bit_cast<f32>(0x3fd3'094cu))).dump("least", r.least(1)).dump("most", r.most(1));
+        }
+        else
+            for (auto const i : {0, 1, 2})
+                CHECK(r.is_exact(i)).dump("i", i);
+        // a half's bits read as a float's would be a denormal near 0, which no range of these may reach
+        for (auto const i : {0, 1, 2})
+            CHECK((r.is_exact(i)
+                   || (r.holds(i, r.value(i)) && r.value(i) - r.least(i) < 0.01f && r.most(i) - r.value(i) < 0.01f)))
+                .dump("level", u8(level))
+                .dump("i", i)
+                .dump("least", r.least(i))
+                .dump("most", r.most(i));
+    }
+}
+
 TEST("sgl interpret bounds - a float product may be left unrounded, as a contraction keeps it, above precise alone")
 {
     auto const body = "    io.output[0] = io.input[0] * io.input[1]\n"
