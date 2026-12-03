@@ -681,17 +681,22 @@ private:
                 return set_alias(index, zero_of(i.type)), true;
             if (has_b && y != 0.0 && reassociate(index, i, a, 1.0 / y))
                 return true;
-            return reciprocal_product(index, i, b);
+            return reciprocal_product(index, i, a, b);
         default:
             return false;
         }
     }
 
-    /// EMIT-305: at `.fast` a division by a constant is a product by its reciprocal, each lane's `1 / c` rounded once to
-    /// its type, as DXC's fast flags let LLVM write it; a lane whose reciprocal is no normal number leaves it a division.
+    /// EMIT-305: a division by a constant is a product by its reciprocal, each lane's `1 / c` rounded once to its type, at
+    /// `.fast` and `.specials`; at `.precise` and `.ieee` only where every lane's reciprocal is exact, a power of two's.
+    /// A lane that is a denormal, or whose reciprocal is no normal number, leaves it a division; so does a constant
+    /// dividend, which folds as one division instead.
     /// A scalar's product is this operation, and a vector's reciprocal a construct `place_reciprocals` adds after the walk.
-    [[nodiscard]] bool reciprocal_product(u32 index, instruction const& i, value_ref divisor)
+    [[nodiscard]] bool reciprocal_product(u32 index, instruction const& i, value_ref dividend, value_ref divisor)
     {
+        if (is_constant(dividend) || _p.type_of(divisor) != i.type)
+            return false;
+        auto const exact_only = u8(i.guarantee) >= u8(check::float_level::precise);
         auto const& t = _p.at(i.type);
         auto made = reciprocal{.index = index, .element = t.kind == type_kind::vector ? t.element : i.type};
         made.count = t.kind == type_kind::vector ? t.count : 1;
@@ -699,8 +704,11 @@ private:
         if (e.kind != type_kind::float_ || made.count > 4 || !divisor_lanes(divisor, made))
             return false;
         for (auto k = u32(0); k < made.count; ++k)
-            if (!reciprocal_bits(made.bits[k], e.width, made.bits[k]))
+        {
+            auto is_exact = false;
+            if (!reciprocal_bits(made.bits[k], e.width, made.bits[k], is_exact) || (exact_only && !is_exact))
                 return false;
+        }
         _changed = true;
         if (made.count > 1)
             return _reciprocals.push_back(made), true;
@@ -747,46 +755,32 @@ private:
         return true;
     }
 
-    /// `1 / c` of `bits`, a float of `width` bits, rounded once to that width: false where `c` is zero, a NaN or an
-    /// infinity, or where the reciprocal overflows or is a denormal, which `.fast` may flush and DXC leaves a division.
+    /// `1 / c` of `bits`, a float of `width` bits, rounded once to that width, and whether it is exact, `c` a power of
+    /// two: false where `c` is zero, a denormal, a NaN or an infinity, or where the reciprocal overflows or is a
+    /// denormal, which a level that flushes would make zero, and every product with it. A power of two's reciprocal is
+    /// exact where it is normal, so its product is the quotient to the bit, a zero's sign, a NaN and an infinity too.
     /// A double's 53 bits are at least twice a float's 24 and a half's 11 and two more, so rounding the double's
     /// reciprocal again to either rounds the exact one once.
-    [[nodiscard]] static bool reciprocal_bits(u64 bits, u32 width, u64& out)
+    [[nodiscard]] static bool reciprocal_bits(u64 bits, u32 width, u64& out, bool& is_exact)
     {
         namespace soft = sgl::builtins::impl;
-        auto c = 0.0;
-        if (width == 16)
-            c = f64(soft::float_of_half_bits(u32(bits)));
-        else if (width == 32)
-            c = f64(cc::bit_cast<f32>(u32(bits)));
-        else if (width == 64)
-            c = cc::bit_cast<f64>(bits);
-        else
+        if (width != 16 && width != 32 && width != 64)
             return false;
-        if (!cc::is_finite(c) || c == 0.0)
+        auto const fraction_bits = width == 16 ? 10u : width == 32 ? 23u : 52u;
+        auto const top = (u64(1) << (width - 1 - fraction_bits)) - 1;
+        auto const exponent_of = [&](u64 b) { return (b >> fraction_bits) & top; };
+        // a normal number alone: zero, a denormal, an infinity and a NaN keep the division
+        if (exponent_of(bits) == 0 || exponent_of(bits) == top)
             return false;
+        is_exact = (bits & ((u64(1) << fraction_bits) - 1)) == 0;
+        auto const c = width == 16 ? f64(soft::float_of_half_bits(u32(bits)))
+                     : width == 32 ? f64(cc::bit_cast<f32>(u32(bits)))
+                                   : cc::bit_cast<f64>(bits);
         auto const r = 1.0 / c;
-        auto exponent = u64(0);
-        auto all = u64(0);
-        if (width == 16)
-        {
-            out = soft::half_bits_of(r);
-            exponent = (out >> 10) & 0x1fu;
-            all = 0x1fu;
-        }
-        else if (width == 32)
-        {
-            out = cc::bit_cast<u32>(f32(r));
-            exponent = (out >> 23) & 0xffu;
-            all = 0xffu;
-        }
-        else
-        {
-            out = cc::bit_cast<u64>(r);
-            exponent = (out >> 52) & 0x7ffu;
-            all = 0x7ffu;
-        }
-        return exponent != 0 && exponent != all;
+        out = width == 16 ? u64(soft::half_bits_of(r))
+            : width == 32 ? u64(cc::bit_cast<u32>(f32(r)))
+                          : cc::bit_cast<u64>(r);
+        return exponent_of(out) != 0 && exponent_of(out) != top;
     }
 
     /// Each vector product `reciprocal_product` made, its reciprocal a construct of constants placed right before it.
@@ -1354,6 +1348,10 @@ private:
                 auto const kind = fold_kind_of(i.code);
                 if (kind == fold_kind::real && i.guarantee == check::float_level::fast
                     && fold_fast(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
+                    continue;
+                // EMIT-305 above `.fast`: `.specials` takes any reciprocal, `.precise` and `.ieee` an exact one alone
+                if (i.code == op::fdiv && i.guarantee != check::float_level::fast
+                    && reciprocal_product(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
                     continue;
                 if (kind != fold_kind::none)
                     fold_binary(index, i, kind, resolved(value_ref(operands[0])), resolved(value_ref(operands[1])));

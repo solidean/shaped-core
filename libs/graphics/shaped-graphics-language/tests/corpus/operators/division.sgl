@@ -49,6 +49,15 @@ test fifth(9.0).bits == 0x3fe6'6666u
 test (9.0 / 5.0).bits == 0x3fe6'6666u
 test fifths(float2(9.0, 5.0)).bits == uint2(0x3fe6'6666u, 0x3fd5'5555u)
 
+// a power of two divides exactly as a product by its reciprocal, so every level may write it so (EMIT-305): the
+// quotient is the same IEEE result, a denormal and a zero's sign included
+@float(.ieee) fun quarter(x: float) => x / 4.0
+@float(.ieee) fun halved(x: float) => x / -0.5
+
+test quarter(2.3509887e-38).bits == 0x0040'0000u
+test quarter(-0.0).bits == 0x8000'0000u
+test halved(3.0).bits == 0xc0c0'0000u
+
 // the index arithmetic a flat id needs: a linear thread id split into a column and a row
 fun column_of(i: int, width: int) => i % width
 fun row_of(i: int, width: int) => i / width

@@ -690,17 +690,20 @@ Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVA
 
 ## EMIT-305
 
-DXC compiles HLSL below `-Gis` with LLVM's fast flags, under which LLVM writes `x / 5.0` as `x * 0.2`, and its SPIR-V's optimizer does the same.
-SGL's own DXIL wrote that product for a float, at its writer, and its SPIR-V did not.
-So the volume clouds' pixel shader took 33 divisions on SGL's vulkan route where DXC's took 15 (2026-12-03), and a division costs a GPU several products.
-EVAL-6 already lets `.fast` divide through a reciprocal, so the product is no new freedom (Julius, 2026-12-03).
-The rule moves it into the IR both routes share, where a half's and a double's division take it as well, and states when it holds.
-The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient, inside the 2.5 that D3D and Vulkan state for a division itself.
+A division costs a GPU more than a product: a reciprocal on its special-function unit, which runs at a fraction of the arithmetic rate, and a multiplication, or a longer sequence where the division must be precise.
+A division by a constant need not pay it, since its reciprocal can be computed when the shader compiles; a driver may fold it so, and nothing in DXIL or SPIR-V makes it.
+So SGL computes it: the volume clouds' pixel shader took 33 divisions on SGL's SPIR-V, 16 once their constant ones were products (2026-12-03), and its DXIL had already made the product for a float alone, lane by lane at its writer, so the two routes differed.
+The rule lives in the IR both routes share, for every float type, and is no longer the DXIL writer's.
+`.fast` may divide through a reciprocal (EVAL-6), and `.specials` is `.fast` that also gives NaNs and infinities, so both take every constant divisor (Julius, 2026-12-03).
+The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient, inside the 2.5 that D3D and Vulkan state for a division at those levels.
+The product keeps what `.specials` keeps: the reciprocal of a finite nonzero normal divisor is finite, nonzero and of its sign, so an infinity, a NaN and a zero's sign come out of the product as out of the division.
 A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
-A reciprocal that is no normal number would change values that a division keeps.
-`.fast` may flush a denormal reciprocal to zero, which makes every product zero where the quotient is a normal number, and an infinite one makes a zero divided a NaN.
-LLVM refuses both the same way, so DXC's code and SGL's agree there too.
-A power of two divides exactly as a product, so the form would keep even `.ieee`'s bits, and DXC writes it so on DXIL from `-Gis` on; the rule keeps it to `.fast`, where the other divisions are, until a level above asks for it.
+A power of two's reciprocal is exact where it is normal, and a product by it rounds the same exact value the division rounds, so the two are one IEEE result, denormals, zeros' signs, infinities and NaNs included.
+EMIT-281's levels keep that result, so `.precise` and `.ieee` take the product of such a divisor too (Julius, 2026-12-03); any other divisor's reciprocal rounds, which they do not allow.
+A divisor that is a denormal, or whose reciprocal is no normal number, keeps the division at every level.
+A level that flushes denormals would read a denormal divisor as zero, or make a denormal reciprocal zero and every product with it, where the quotient is a normal number; and an infinite reciprocal makes a zero divided a NaN.
+A divisor that is not constant keeps the division: `x * (1 / y)` computes at run time what a driver's own fast division computes, a reciprocal and a product, so it saves nothing, and it takes from the driver the choice of a precise division where the level asks for one.
+DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
 
 ## EMIT-282
 

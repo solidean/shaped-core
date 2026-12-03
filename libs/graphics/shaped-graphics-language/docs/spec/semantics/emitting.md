@@ -1020,21 +1020,22 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
   F1 has folded a transcendental of literals on the tree at every level (LEGAL-58); one lowering leaves of constants folds at `.fast` alone.
   At `.fast` a builtin folds through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
-  At `.fast` a division by a constant is a product by its reciprocal, as EMIT-305 says.
+  A division by a constant is a product by its reciprocal, as EMIT-305 says.
   A text route leaves what the tree has to its target's compiler.
   DXC folds a transcendental of a literal at every level from its host's maths, as EVAL-153 allows, so its last bit may differ from SGL's own fold.
-* **EMIT-305** At `.fast`, SGL's own DXIL and SPIR-V write a float division by a constant as a product by its reciprocal, the same on both ([why](why/emitting.md#emit-305)).
+* **EMIT-305** SGL's own DXIL and SPIR-V write a float division by a constant as a product by its reciprocal, the same on both ([why](why/emitting.md#emit-305)).
   The reciprocal is `1 / c` of each lane `c` of the divisor, rounded once to nearest in its type, a `half`'s, a `float`'s or a `double`'s, from the exact value, as EVAL-153 folds.
   A divisor is constant where it is after EMIT-301's folds: a literal, a `const`, an inlined call's argument bound to one, or a vector of such.
   A vector's lanes may differ: `v / float3(3.0, 5.0, 7.0)` is `v * float3(r3, r5, r7)`, each lane's reciprocal rounded on its own.
-  The division stays where a lane's divisor is zero, a NaN or an infinity, or where its rounded reciprocal is no normal number of its type: one that overflows, from a denormal divisor, or one that is a denormal, from a divisor past `2^126` for a float or `2^14` for a half.
-  `.fast` may flush such a reciprocal to zero, which would make every product zero; a vector of one such lane stays a division whole.
-  A power of two's reciprocal is exact, so its product is the division's value to the bit; it still takes this form at `.fast` alone.
-  A divisor that is not constant stays a division, `x * (1 / y)` written by neither route: DXIL's carries `.fast`'s flags, `arcp` among them, and SPIR-V's `OpFDiv` is unmarked (EMIT-281).
-  Either lets the driver divide through an approximate reciprocal, as DXC's own DXIL and SPIR-V do.
+  At `.fast` and `.specials` every such divisor takes it.
+  At `.precise` and `.ieee` only an exact one does: a power of two, whose reciprocal is exact, so the product is the quotient to the bit, a zero's sign, a NaN and an infinity included.
+  `v / 4.0` is `v * 0.25` at every level, and `v / 5.0` stays a division at `.precise` and `.ieee`.
+  The division stays at every level where a lane's divisor is zero, a denormal, a NaN or an infinity, or where its rounded reciprocal is no normal number of its type.
+  So a divisor past `2^126` for a float, `2^14` for a half or `2^1022` for a double stays a division, and a vector with one such lane, or at `.precise` and `.ieee` one lane that is no power of two, stays a division whole.
+  A dividend that is constant too folds as one division (EVAL-153).
+  A divisor that is not constant stays a division at every level, `x * (1 / y)` written by neither route: DXIL's carries the level's flags and SPIR-V's `OpFDiv` its marks (EMIT-281).
   An integer's division never takes this form, and SGL has no division of a matrix.
-  At `.specials`, `.precise` and `.ieee` a division by a constant stays a division, which `.specials`'s DXIL marks `arcp` (EMIT-281).
-  A text route writes the division, and its target's compiler decides: DXC writes the same product for `hlsl-dx12` and `hlsl-vulkan` at `.fast`, and from `-Gis` on keeps the division, a power of two's on DXIL excepted.
+  A text route writes the division, and its target's compiler decides, so the routes may differ there: DXC writes the product at `.fast`, and from `-Gis` on, which the text routes pass from `.specials` on, keeps every division but a power of two's on DXIL.
   The interpreter keeps a float's exact meaning (EVAL-6): the quotient.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
