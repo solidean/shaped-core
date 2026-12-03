@@ -1,6 +1,10 @@
 # AMD Vulkan: two atomic loops in a maximally reconverging entry point crash the LLPC compiler
 
-**Status:** reproduced standalone, not yet filed; its two tests skip through sg's known issue on the affected driver.
+**Status:** reproduced standalone, reported to AMD; its two tests skip through sg's known issue on the affected driver.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+It was sent from the machine with the RDNA 2 iGPU, so its collected system data is that machine's; the report says the RX 9070 XT is in another machine.
+The report carries a standalone package: `repro.cc`, the six modules as `.spvasm` and assembled, and a `cl` build script, with no Python.
+A reply comes by email, if any.
 **Affects:** AMD's Vulkan driver on the Radeon RX 9070 XT (RDNA 4) through its LLPC compiler: 2026.04.17 and 26.11.2 (32.0.32029.2010, 2026-11-18) alike.
 Their `driverInfo` reads `2026.04.17 (LLPC)` and `26.11.2 (LLPC)`.
 The same driver on an RDNA 2 iGPU, which compiles with "AMD proprietary shader compiler" rather than LLPC, creates every module.
