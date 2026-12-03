@@ -735,6 +735,11 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-285** DXIL branches on what a `not` negates, with the branch's two ways swapped, as DXC writes it.
   AMD's D3D12 driver takes the compared value on the wrong side of a branch on a negated equality.
   [amd-d3d12-negated-equality-branch-substitutes-constant](../../../../../../docs/bugs-external/amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) reproduces it.
+* **EMIT-303** DXIL branches on an `or` or an `and` one of whose operands is a `not` by its negation, with the branch's two ways swapped, as DXC writes it.
+  The negation is De Morgan's dual: a `not` gives what it negates, and a compare gives its inverse predicate, `uge` for `olt` and so on, so NaN takes the same way.
+  It applies only where every operand down the tree is a `not`, a compare, or another `or` or `and`, so it never writes an `xor` the original did not.
+  AMD's RDNA 4 D3D12 driver takes the wrong way of a branch on `or (icmp eq b, 0), (xor flag, true)` where `flag` is a loop-carried `phi`, in a ray-tracing library.
+  A compute shader of the same shape runs right, so no standalone reproduction exists yet.
 * **EMIT-250** A native route's `atomic[float]` held as a `uint`'s bits is that `uint`'s atomic, bitcast either side, in shared lowering.
   Its add is the text's loop: a compare-exchange of the bits of the sum, retried with what it read until no other update came between.
   The first guess is an atomic load where the text reads plainly, since either is only a guess the exchange checks.

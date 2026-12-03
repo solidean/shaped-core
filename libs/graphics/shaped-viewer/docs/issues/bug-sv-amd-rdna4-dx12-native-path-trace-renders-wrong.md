@@ -28,4 +28,8 @@ Hypothesis: AMD's RDNA 4 compiler miscompiles a construct in that module; `amd-d
 A switch outside the blob cache's key reads whatever route a previous run cached, which hid the failure once.
 Bisect with `LOCALAPPDATA` pointed at an empty directory per run.
 
-Next: narrow within `path_trace` toward docs/bugs-external's procedure, by moving its callees out of the megakernel or by bisecting SGL's native lowering choices.
+Narrowed to one branch: the escape's MIS weight, `if b == 0 or not prev_nee_reachable`.
+SGL wrote it as `br (or (icmp eq b, 0), (xor prev_nee_reachable, true))`, the flag a loop-carried `phi`, and the driver takes the weight-1 way where it must not.
+Written as `b != 0 and prev_nee_reachable` with the ways swapped, the shape DXC writes, the sky reads 0.505228 as on DXC's route.
+SGL's DXIL writer now writes every such branch that way (EMIT-303), and the whole binary passes on the 9070 XT.
+Compute shaders of the same shape run right on it, so no standalone reproduction exists.

@@ -286,6 +286,10 @@ private:
     void lower_block(block_ref b);
     void operation(u32 index);
     void terminator(instruction const& i);
+    /// Whether `v` is a scalar condition `negation_of` writes with no `xor ..., true`.
+    [[nodiscard]] bool has_plain_negation(value_ref v, int depth) const;
+    /// `not v`, written as the inverted compare or its De Morgan dual; `has_plain_negation(v)` must hold.
+    [[nodiscard]] ll_value negation_of(value_ref v);
     void fill_phis();
 
     /// A break out of a loop whose blocks hold a subgroup operation, which DXIL writes as DXC does: a branch on

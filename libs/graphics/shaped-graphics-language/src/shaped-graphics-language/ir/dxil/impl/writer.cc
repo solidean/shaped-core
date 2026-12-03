@@ -502,18 +502,35 @@ void writer::terminator(instruction const& i)
             if_true = operands[2];
             if_false = operands[1];
         }
+        // EMIT-303: a branch on `a or not b` branches on `not a and b`, its ways swapped, as DXC writes it
+        auto const is_not = [&](u32 v)
+        { return is_operation(value_ref(v)) && _p.instructions[index_of(value_ref(v))].code == op::logical_not; };
+        auto is_dual = false;
+        if (is_operation(condition))
+        {
+            auto const& c = _p.instructions[index_of(condition)];
+            is_dual = (c.code == op::logical_or || c.code == op::logical_and)
+                   && (is_not(_p.operands_of(c)[0]) || is_not(_p.operands_of(c)[1])) && has_plain_negation(condition, 0);
+        }
+        if (is_dual)
+        {
+            auto const t = if_true;
+            if_true = if_false;
+            if_false = t;
+        }
+        auto const leaf = is_dual ? negation_of(condition) : leaf_at(condition);
         auto const* const yes = loop_break_of(_lowering, if_true);
         auto const* const no = loop_break_of(_lowering, if_false);
         if (yes == nullptr && no == nullptr)
         {
-            _m.branch_if(leaf_at(condition), _blocks[if_true], _blocks[if_false]);
+            _m.branch_if(leaf, _blocks[if_true], _blocks[if_false]);
             return mark_back_edge(_rolled_back_to[_lowering]);
         }
         // both ways out to one merge: the break's block alone, so the merge has the one edge its phis name
         if (yes == no)
             _m.branch(yes->split);
         else
-            _m.branch_if(leaf_at(condition), yes != nullptr ? yes->split : _blocks[if_true],
+            _m.branch_if(leaf, yes != nullptr ? yes->split : _blocks[if_true],
                          no != nullptr ? no->split : _blocks[if_false]);
         mark_back_edge(_rolled_back_to[_lowering]);
         for (auto const* const l : {yes, no})
@@ -945,6 +962,70 @@ void writer::negate_lanes(u32 index, instruction const& i)
 u64 writer::negative_zero_bits(u32 bits)
 {
     return u64(1) << (bits - 1);
+}
+
+namespace
+{
+// the predicate true exactly where `p` is false, NaN included
+predicate inverse_of(predicate p)
+{
+    switch (p)
+    {
+    case predicate::i_eq:
+        return predicate::i_ne;
+    case predicate::i_ne:
+        return predicate::i_eq;
+    case predicate::i_ugt:
+        return predicate::i_ule;
+    case predicate::i_ule:
+        return predicate::i_ugt;
+    case predicate::i_uge:
+        return predicate::i_ult;
+    case predicate::i_ult:
+        return predicate::i_uge;
+    case predicate::i_sgt:
+        return predicate::i_sle;
+    case predicate::i_sle:
+        return predicate::i_sgt;
+    case predicate::i_sge:
+        return predicate::i_slt;
+    case predicate::i_slt:
+        return predicate::i_sge;
+    default:
+        return predicate(15 - u8(p));
+    }
+}
+} // namespace
+
+bool writer::has_plain_negation(value_ref v, int depth) const
+{
+    if (!is_operation(v) || depth > 4)
+        return false;
+    auto const& i = _p.instructions[index_of(v)];
+    if (i.code == op::logical_not)
+        return true;
+    if (i.code == op::logical_or || i.code == op::logical_and)
+        return has_plain_negation(value_ref(_p.operands_of(i)[0]), depth + 1)
+            && has_plain_negation(value_ref(_p.operands_of(i)[1]), depth + 1);
+    return k_rule_table.rows[isize(i.code)].kind == rule_kind::compare;
+}
+
+ll_value writer::negation_of(value_ref v)
+{
+    auto const& i = _p.instructions[index_of(v)];
+    auto const operands = _p.operands_of(i);
+    if (i.code == op::logical_not)
+        return leaf_at(value_ref(operands[0]));
+    if (i.code == op::logical_or || i.code == op::logical_and)
+    {
+        auto const a = negation_of(value_ref(operands[0]));
+        auto const b = negation_of(value_ref(operands[1]));
+        return _m.binary(i.code == op::logical_or ? binary_op::bit_and : binary_op::bit_or, a, b);
+    }
+    auto const a = value_ref(operands[0]);
+    auto const flags = _m.is_float(_m.type_of(leaf_at(a))) ? flags_of(i) : u8(0);
+    return _m.compare(inverse_of(predicate(k_rule_table.rows[isize(i.code)].data)), leaf_at(a),
+                      leaf_at(value_ref(operands[1])), flags);
 }
 
 void writer::not_lanes(u32 index, instruction const& i)
