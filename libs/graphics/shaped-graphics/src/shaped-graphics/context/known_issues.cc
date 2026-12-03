@@ -65,13 +65,15 @@ constexpr sg::known_issue registry[] = {
      .affects
      = [](sg::context const& ctx) { return ctx.backend() == sg::backend_kind::dx12 && is_hardware(ctx, vendor_amd); }},
     {.id = "amd-vulkan-cutout-trace-after-another-hangs",
-     .symptom = "AMD's vulkan driver traces sv's stochastic cutout black, or hangs, after some other ray-tracing "
-                "pipelines traced in the process, from the very modules it traces right alone",
+     .symptom = "AMD's vulkan driver, on its older proprietary compiler, traces sv's stochastic cutout black, or "
+                "hangs, after some other ray-tracing pipelines traced in the process, from the very modules it traces "
+                "right alone; LLPC (26.11.2) traces it right",
      .affects =
          [](sg::context const& ctx)
      {
          return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
-             && ctx.metrics.adapter().driver_name != "radv";
+             && ctx.metrics.adapter().driver_name != "radv"
+             && !cc::string_view(ctx.metrics.adapter().driver_info).ends_with("(LLPC)");
      }},
     {.id = "amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler",
      .symptom = "AMD's vulkan driver, on its LLPC compiler, crashes creating a compute pipeline whose maximally "
