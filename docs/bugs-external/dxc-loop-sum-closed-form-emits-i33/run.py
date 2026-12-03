@@ -6,13 +6,13 @@
 """Drive the closed-form loop sum reproduction.
 
 Standalone: no shaped-core imports, no dev.py.
-It compiles shader.hlsl with every dxc it finds, once per row of the matrix, disassembles the DXIL, and reports the
-integer types outside DXIL's i1, i8, i16, i32 and i64 that the module holds.
+It compiles shader.hlsl with every dxc it finds, once per row of the matrix, with validation off, and reports the integer
+types outside DXIL's i1, i8, i16, i32 and i64 that the module holds; where it holds one, also whether the validator takes it.
 
     uv run run.py
 
 `$DXC` may name one dxc, or several separated by the path separator, to add to the ones found.
-Exits 1 when the failing row holds such a type for any dxc found, 0 when none does, 2 when no dxc was found.
+Exits 1 when any dxc found writes such a type for the failing row, whatever its validator says, 0 when none does, 2 when no dxc was found.
 """
 
 from __future__ import annotations
@@ -72,17 +72,23 @@ def version_of(dxc: Path) -> str:
     return text[0].split(" - ")[-1] if text else "unknown"
 
 
-def compile_row(dxc: Path, flags: list[str]) -> str:
+def compile_row(dxc: Path, flags: list[str]) -> tuple[str, bool]:
+    """The illegal widths DXC writes, read with validation off, and what its validator then says; and whether it wrote any."""
     with tempfile.TemporaryDirectory() as tmp:
         listing = Path(tmp) / "out.ll"
-        out = subprocess.run([str(dxc), "-E", "main", *flags, str(SHADER), "-Fc", str(listing)],
+        out = subprocess.run([str(dxc), "-E", "main", *flags, "-Vd", str(SHADER), "-Fc", str(listing)],
                              capture_output=True, text=True)
         if out.returncode != 0:
             first = next((line for line in (out.stdout + out.stderr).splitlines() if "error" in line), "")
-            return f"refused: {first.strip()[:60]}"
+            return f"refused: {first.strip()[:60]}", False
         widths = {int(w) for w in re.findall(r"\bi(\d+)\b", listing.read_text(encoding="utf-8", errors="replace"))}
     illegal = sorted(widths - LEGAL)
-    return "holds " + ", ".join(f"i{w}" for w in illegal) if illegal else "legal types only"
+    if not illegal:
+        return "legal types only", False
+    null = "NUL" if os.name == "nt" else "/dev/null"
+    validated = subprocess.run([str(dxc), "-E", "main", *flags, str(SHADER), "-Fo", null], capture_output=True, text=True)
+    verdict = "its validator accepts it" if validated.returncode == 0 else "its validator refuses it"
+    return "writes " + ", ".join(f"i{w}" for w in illegal) + f"; {verdict}", True
 
 
 def main() -> int:
@@ -94,10 +100,10 @@ def main() -> int:
     for dxc in dxcs:
         print(f"\n{dxc}  ({version_of(dxc)})\n")
         print(f"{'row':<26}  result")
-        print(f"{'-' * 26}  {'-' * 24}")
+        print(f"{'-' * 26}  {'-' * 44}")
         for i, (row, flags) in enumerate(ROWS):
-            result = compile_row(dxc, flags)
-            reproduced = reproduced or (i == 0 and result.startswith("holds"))
+            result, writes_illegal = compile_row(dxc, flags)
+            reproduced = reproduced or (i == 0 and writes_illegal)
             print(f"{row:<26}  {result}")
     print("\nreproduced" if reproduced else "\nnot reproduced")
     return 1 if reproduced else 0

@@ -8,6 +8,7 @@
 #include <shaped-graphics/command_list/command_list.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/context/known_issues.hh>
 #include <shaped-shader-library/compiler/shader_compiler.hh>
 #include <shaped-shader-library/shader_asset.hh>
 
@@ -185,6 +186,9 @@ ASYNC_INVOCABLE_TEST("sg - an atomic update reaches the element of an SGL bindin
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
     if (!ctx->supports(sg::feature::binding_arrays))
         SKIP("this context has no binding arrays");
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "amd-vulkan-maximal-reconvergence-atomic-loops-crash-"
+                                                            "compiler"))
+        nx::skip_known_issue(issue->id, issue->symptom);
 
     auto const pipeline = co_await shaders::binding_arrays::tally.acquire_pipeline(*ctx);
     auto const group_layout = ctx->cached.acquire_binding_group_layout<shaders::binding_arrays::tallies>();
@@ -232,6 +236,9 @@ ASYNC_INVOCABLE_TEST("sg - an atomic at a nonuniform index into an SGL binding a
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
     if (!ctx->supports(sg::feature::binding_arrays))
         SKIP("this context has no binding arrays");
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "amd-vulkan-maximal-reconvergence-atomic-loops-crash-"
+                                                            "compiler"))
+        nx::skip_known_issue(issue->id, issue->symptom);
 
     // the device's own features, the workaround added for both forms and subgroups taken away for the second
     auto const features = [&](bool is_forced, bool has_subgroups)

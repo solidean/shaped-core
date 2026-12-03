@@ -121,7 +121,8 @@ struct writer
     cc::string gathered_name;
     /// EMIT-272: the body read an acceleration member by its address, which the host then fills.
     bool reads_acceleration_by_address = false;
-    /// EMIT-302: the locals the bodies of the loops around the current statement write or declare, and their indexes.
+    /// EMIT-302, a DXC workaround: the locals the bodies of the loops around the current statement write or declare,
+    /// and their indexes.
     cc::vector<check::local_id> loop_varying;
     /// EMIT-296: parallel to the entry point's statements, each `if` that only discards and stays a branch, where the
     /// target writes a discard with its condition.
@@ -1318,8 +1319,9 @@ struct writer
             }
         if (target.has_value())
             return write_memory(target.value(), component, value, p.e.at(a.value).type);
-        if (is_loop_sum(a))
-            value = bounded_sum(value, p.e.at(a.place).type);
+        // EMIT-302: a workaround for a DXC bug, docs/bugs-external/dxc-loop-sum-closed-form-emits-i33
+        if (needs_dxc_closed_form_workaround(a))
+            value = dxc_closed_form_barrier(value, p.e.at(a.place).type);
         line(cc::format("{} = {};", expr(a.place).text, value));
     }
 
@@ -1378,27 +1380,68 @@ struct writer
         return result;
     }
 
-    /// EMIT-302: `a` adds to or subtracts from a scalar integer local, inside a loop, a value some loop changes.
+    /// The `@operator` a builtin call is, or empty.
+    [[nodiscard]] cc::string_view operator_of(flat_call const& c) const
+    {
+        auto const* const record = p.m.builtin_function(c.intrinsic);
+        if (record == nullptr)
+            return {};
+        auto const signature = cc::string_view(record->signature);
+        auto const at = signature.find("@operator(\"");
+        if (at < 0)
+            return {};
+        auto const rest = signature.subview(at + 11);
+        auto const end = rest.find('"');
+        return end < 0 ? cc::string_view() : rest.subview({.offset = 0, .size = end});
+    }
+
+    [[nodiscard]] bool is_scalar_integer(check::type_id type) const
+    {
+        using check::value_kind;
+        auto const* const record = p.m.builtin_type_of(type);
+        if (record == nullptr || record->leaf_count != 1)
+            return false;
+        auto const kind = record->leaf_kind;
+        return kind == value_kind::scalar_int || kind == value_kind::scalar_uint || kind == value_kind::scalar_short
+            || kind == value_kind::scalar_ushort || kind == value_kind::scalar_long || kind == value_kind::scalar_ulong;
+    }
+
+    /// EMIT-302: `id` is a scalar integer built of literals and locals by `+`, `-`, `*`, `<<` and `as` alone, which is
+    /// what LLVM's loop analysis can follow; a load, a call or any other operation stops it, and needs no workaround.
+    [[nodiscard]] bool is_polynomial(flat_expr_id id, int depth = 0) const
+    {
+        if (!check::impl::is_known(p.e, id) || depth > check::impl::k_max_depth)
+            return false;
+        auto const& x = p.e.at(id);
+        if (x.node.is<flat_int_literal>() || x.node.is<flat_wide_literal>() || x.node.is<flat_local_ref>())
+            return is_scalar_integer(x.type);
+        auto const* const c = x.node.try_as<flat_call>();
+        if (c == nullptr || c->text >= 0 || !is_scalar_integer(x.type))
+            return false;
+        auto const op = operator_of(*c);
+        if (op != "+" && op != "-" && op != "*" && op != "<<" && op != "as")
+            return false;
+        for (auto const argument : p.e.at(c->arguments))
+            if (!is_polynomial(argument, depth + 1))
+                return false;
+        return true;
+    }
+
+    /// EMIT-302, a workaround for a DXC bug (docs/bugs-external/dxc-loop-sum-closed-form-emits-i33):
+    /// `a` adds to or subtracts from a scalar integer local, inside a loop, a polynomial some loop changes.
     /// DXC writes the sum such a loop leaves as a closed form in an integer one bit wider, which DXIL does not have.
-    [[nodiscard]] bool is_loop_sum(flat_assign const& a) const
+    [[nodiscard]] bool needs_dxc_closed_form_workaround(flat_assign const& a) const
     {
         if (p.which != emit::target::hlsl_dx12 || loop_varying.empty())
             return false;
         auto const* const place = p.e.at(a.place).node.try_as<flat_local_ref>();
-        auto const* const type = p.m.builtin_type_of(p.e.at(a.place).type);
-        if (place == nullptr || type == nullptr || type->leaf_count != 1)
-            return false;
-        using check::value_kind;
-        auto const kind = type->leaf_kind;
-        if (kind != value_kind::scalar_int && kind != value_kind::scalar_uint && kind != value_kind::scalar_short
-            && kind != value_kind::scalar_ushort && kind != value_kind::scalar_long && kind != value_kind::scalar_ulong)
+        if (place == nullptr || !is_scalar_integer(p.e.at(a.place).type))
             return false;
         auto const* const c = p.e.at(a.value).node.try_as<flat_call>();
-        auto const* const record = c != nullptr ? p.m.builtin_function(c->intrinsic) : nullptr;
-        if (record == nullptr)
+        if (c == nullptr)
             return false;
-        auto const is_sum = record->signature.contains("@operator(\"+\")");
-        if (!is_sum && !record->signature.contains("@operator(\"-\")"))
+        auto const op = operator_of(*c);
+        if (op != "+" && op != "-")
             return false;
         auto const arguments = p.e.at(c->arguments);
         if (arguments.size() != 2)
@@ -1408,13 +1451,15 @@ struct writer
             auto const* const r = p.e.at(id).node.try_as<flat_local_ref>();
             return r != nullptr && r->local == place->local;
         };
-        if (is_place(arguments[0]))
-            return reads_loop_varying(arguments[1]);
-        return is_sum && is_place(arguments[1]) && reads_loop_varying(arguments[0]);
+        auto const step = is_place(arguments[0])              ? arguments[1]
+                        : op == "+" && is_place(arguments[1]) ? arguments[0]
+                                                              : flat_expr_id::none;
+        return check::impl::is_known(p.e, step) && is_polynomial(step) && reads_loop_varying(step);
     }
 
-    /// EMIT-302: `value` through `min` with its type's largest value, which changes nothing and which DXC does not fold.
-    [[nodiscard]] cc::string bounded_sum(cc::string_view value, check::type_id type) const
+    /// EMIT-302, the DXC workaround: `value` through `min` with its type's largest value, which changes nothing, and
+    /// which LLVM can neither fold nor see through, so DXC keeps the loop.
+    [[nodiscard]] cc::string dxc_closed_form_barrier(cc::string_view value, check::type_id type) const
     {
         using check::value_kind;
         auto const kind = p.m.builtin_type_of(type)->leaf_kind;

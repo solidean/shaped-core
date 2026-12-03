@@ -73,6 +73,15 @@ constexpr sg::known_issue registry[] = {
          return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
              && ctx.metrics.adapter().driver_name != "radv";
      }},
+    {.id = "amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler",
+     .symptom = "AMD's vulkan driver, on its LLPC compiler, crashes creating a compute pipeline whose maximally "
+                "reconverging entry point updates a binding array's element in two atomic loops; seen up to 26.11.2",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
+             && cc::string_view(ctx.metrics.adapter().driver_info).ends_with("(LLPC)");
+     }},
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},

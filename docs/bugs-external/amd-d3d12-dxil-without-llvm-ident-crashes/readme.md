@@ -2,6 +2,7 @@
 
 **Status:** open, reproduced standalone, not yet filed upstream, worked around in SGL's DXIL writer; measured on 2026-11-07.
 **Affects:** AMD D3D12 driver 32.0.21042.62 (`amdxc64.dll`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11; the system runtime and the Agility SDK alike.
+Reproduced again on 2026-12-03 on the Radeon RX 9070 XT (RDNA 4), D3D12 driver 26.11.2 (32.0.32029.2010).
 **Found by:** `shaped-graphics-test` on that GPU, `SC_GPU=amd`: the native DXIL driver's first compute pipeline ended the process.
 
 ## What happens

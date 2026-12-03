@@ -3,8 +3,9 @@
 using namespace sgl_test;
 using sgl::emit::target;
 
-// EMIT-302: HLSL for dx12 bounds a loop's sum of a value the loop changes with `min`, which changes nothing, so DXC
-// keeps the loop rather than writing its closed form in an integer DXIL lacks.
+// EMIT-302, a workaround for a DXC bug (docs/bugs-external/dxc-loop-sum-closed-form-emits-i33): HLSL for dx12 bounds
+// a loop's sum of a polynomial the loop changes with `min`, which changes nothing, so DXC keeps the loop rather than
+// writing its closed form in an integer DXIL lacks; every other sum is written as it was.
 
 namespace
 {
@@ -44,11 +45,20 @@ constexpr cc::string_view k_sums
       "    let mut product = 1\n"
       "    for k in 0 ..< n:\n"
       "        product = product * 3 + k\n"
+      "    let mut loaded = 0u\n"
+      "    for k in 0 ..< n:\n"
+      "        loaded += io.input[k]\n"
+      "    let mut masked = 0\n"
+      "    for k in 0 ..< n:\n"
+      "        masked += k & 3\n"
+      "    let mut called = 0\n"
+      "    for k in 0 ..< n:\n"
+      "        called += abs(k - 4)\n"
       "    let mut lanes = int2(0)\n"
       "    for k in 0 ..< n:\n"
       "        lanes += int2(k)\n"
-      "    io.output[4 * i] = (a + c + pairs + constant + outside + product + lanes.x) as uint\n"
-      "    io.output[4 * i + 1] = b\n"
+      "    io.output[4 * i] = (a + c + pairs + constant + outside + product + masked + called + lanes.x) as uint\n"
+      "    io.output[4 * i + 1] = b + loaded\n"
       "    io.output[4 * i + 2] = (wide as ulong) as uint\n";
 
 cc::string text_of(cc::string_view source, target t)
@@ -67,7 +77,8 @@ cc::string text_of(cc::string_view source, target t)
 }
 } // namespace
 
-TEST("sgl emit - HLSL for dx12 bounds a loop's sum of what the loop changes with min, and nothing else (EMIT-302)")
+TEST("sgl emit - HLSL for dx12 bounds a loop's sum of a polynomial the loop changes with min, and nothing else "
+     "(EMIT-302)")
 {
     auto const text = text_of(k_sums, target::hlsl_dx12);
     CHECK(text.contains("a = min(a + k, int(2147483647));")).dump("text", text);
@@ -83,8 +94,12 @@ TEST("sgl emit - HLSL for dx12 bounds a loop's sum of what the loop changes with
     CHECK(text.contains("constant = constant + 5;")).dump("text", text);
     CHECK(text.contains("outside = outside + pairs;")).dump("text", text);
     CHECK(text.contains("product = product * 3 + k_4;")).dump("text", text);
+    // a load, a bitwise operation and a builtin call are opaque to LLVM's loop analysis, so no closed form exists
+    CHECK(text.contains("loaded = loaded + io_input[k_5];")).dump("text", text);
+    CHECK(text.contains("masked = masked + (k_6 & 3);")).dump("text", text);
+    CHECK(text.contains("called = called + abs(k_7 - 4);")).dump("text", text);
     // a vector is no scalar DXC's loop passes compute in closed form
-    CHECK(text.contains("lanes = lanes + (int2)k_5;")).dump("text", text);
+    CHECK(text.contains("lanes = lanes + (int2)k_8;")).dump("text", text);
     CHECK(occurrences(text, "min(") == 5).dump("text", text);
 }
 
