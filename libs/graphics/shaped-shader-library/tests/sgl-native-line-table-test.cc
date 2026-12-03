@@ -101,6 +101,115 @@ constexpr cc::string_view k_vectors = "binding work:\n"
     cc::sort(found);
     return found;
 }
+
+/// The metadata node `!id` refers to after `field`, as in `scope: !12`; -1 where the node names none.
+[[nodiscard]] isize referenced(cc::string_view node, cc::string_view field)
+{
+    auto at = node.find(field);
+    if (at < 0)
+        return -1;
+    at += field.size();
+    auto id = isize(-1);
+    for (; at < node.size() && node[at] >= '0' && node[at] <= '9'; ++at)
+        id = (id < 0 ? 0 : id * 10) + (node[at] - '0');
+    return id;
+}
+
+/// What LLVM's verifier refuses of a debug module's scopes, which D3D12's debug layer and NVIDIA's driver run on it and
+/// DXC's validator does not: a location in an inlined function's scope with no `inlinedAt` (EMIT-257), and an
+/// `llvm.dbg.*` whose location stands in another subprogram than its variable (EMIT-267). Read off DXC's disassembly.
+[[nodiscard]] cc::vector<cc::string> scope_problems(cc::string_view t)
+{
+    // each metadata node's text, by its number
+    auto nodes = cc::vector<cc::string_view>();
+    for (auto at = isize(0); at < t.size();)
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const line = t.subview(cc::start_end{at, end});
+        at = end + 1;
+        if (!line.starts_with('!'))
+            continue;
+        auto const id = referenced(line, "!");
+        auto const equals = line.find(" = ");
+        if (id < 0 || equals < 0)
+            continue;
+        auto body = line.subview(equals + 3);
+        if (body.starts_with("distinct "))
+            body = body.subview(9);
+        while (nodes.size() <= id)
+            nodes.push_back(cc::string_view());
+        nodes[id] = body;
+    }
+    auto const node = [&](isize id) { return id >= 0 && id < nodes.size() ? nodes[id] : cc::string_view(); };
+    auto const subprogram_of = [&](isize scope)
+    {
+        for (auto steps = 0; scope >= 0 && steps < 256; ++steps)
+        {
+            if (node(scope).starts_with("!DISubprogram("))
+                return scope;
+            scope = referenced(node(scope), "scope: !");
+        }
+        return isize(-1);
+    };
+    auto const name_of = [&](isize id)
+    {
+        auto const n = node(id);
+        auto const at = n.find("name: \"");
+        return at < 0 ? cc::string_view("?") : n.subview(cc::start_end{at + 7, n.find('"', at + 7)});
+    };
+
+    auto problems = cc::vector<cc::string>();
+    for (auto id = isize(0); id < nodes.size(); ++id)
+        if (nodes[id].starts_with("!DILocation(") && !nodes[id].contains("inlinedAt:"))
+        {
+            // the entry point's subprogram names its function, and an inlined one's names none
+            auto const function = subprogram_of(referenced(nodes[id], "scope: !"));
+            if (function >= 0 && !node(function).contains("function:"))
+                problems.push_back(
+                    cc::format("!{} = {}: in {}'s scope, with no inlinedAt", id, nodes[id], name_of(function)));
+        }
+    for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const call = t.subview(cc::start_end{at, end});
+        // `(metadata <value>, [i64 0,] metadata !variable, metadata !expression), !dbg !location`
+        auto const location = referenced(call, "!dbg !");
+        auto const expression = call.find(", metadata !");
+        auto const variable = expression < 0 ? isize(-1) : referenced(call.subview(expression), "metadata !");
+        if (location < 0 || variable < 0)
+            continue;
+        auto const of_variable = subprogram_of(referenced(node(variable), "scope: !"));
+        auto const of_location = subprogram_of(referenced(node(location), "scope: !"));
+        if (of_variable != of_location)
+            problems.push_back(cc::format("{}'s variable `{}` stated in {}'s scope: {}", name_of(of_variable),
+                                          name_of(variable), name_of(of_location), call));
+    }
+    return problems;
+}
+
+/// The disassembly of the debug module `source`'s entry point `entry` compiles to at `level`, after the validator.
+[[nodiscard]] cc::string debug_module_of(ssc::dxc::compiler const& compiler,
+                                         cc::string_view source,
+                                         cc::string_view entry,
+                                         sgl::emit::debug_info level)
+{
+    auto const e = sgl::compile_to_text({.source = source,
+                                         .source_name = "scopes.sgl",
+                                         .entry_point = entry,
+                                         .target = sgl::emit::target::hlsl_dx12,
+                                         .native = sgl::emit::native_route::require,
+                                         .native_debug_info = level});
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const refused = compiler.validate(e.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+    auto const text = compiler.disassemble(part_as_program(e.value().dxil, "ILDB"));
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error().to_string() : cc::string());
+    return text.value();
+}
 } // namespace
 
 TEST("slib - SGL's DXIL with its line table passes the validator, and DXC reads each .sgl line out of it (EMIT-257)")
@@ -741,6 +850,45 @@ TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's f
     REQUIRE(fields.has_value());
     CHECK(fields.value().contains("name: \"b\""));
     CHECK(fields.value().contains("name: \"Boxes\""));
+}
+
+TEST("slib - SGL's DXIL places a candidate loop of an inlined function in that function, inlined at its call "
+     "(EMIT-257)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the prelude's `while` that steps the candidates is lowered after its body, the loop's, which stands in
+    // open_above's frame: the `while` keeps its own chain of calls, open_above's line 12 called at line 18
+    auto const source = "require ray_query\n"                                                            // 1
+                        "\n"                                                                             // 2
+                        "binding traced:\n"                                                              // 3
+                        "    world: acceleration_structure[.triangles]\n"                                // 4
+                        "    hits: mut buffer[uint]\n"                                                   // 5
+                        "\n"                                                                             // 6
+                        "fun open_above(x: float){traced} -> bool:\n"                                    // 7
+                        "    if x < 0.0:\n"                                                              // 8
+                        "        return false\n"                                                         // 9
+                        "    let r = ray(origin = pos3(x, 0.0, 0.0), direction = vec3(0.0, 1.0, 0.0))\n" // 10
+                        "    let q = traced.world.query(r)\n"                                            // 11
+                        "    for c in q.candidates:\n"                                                   // 12
+                        "        continue\n"                                                             // 13
+                        "    return q.hit.t > 1.0\n"                                                     // 14
+                        "\n"                                                                             // 15
+                        "@compute(64) fun cs(@thread_id id: int3){traced}:\n"                            // 16
+                        "    if id.x == 0:\n"                                                            // 17
+                        "        traced.hits[0] = if open_above(id.y as float) => 1u else 0u\n"          // 18
+                        "    traced.hits[id.x] = traced.hits[id.x] + 1u\n";                              // 19
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "cs", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        // the step itself, at the loop's line
+        auto const step = t.find("@dx.op.rayQuery_Proceed.i1(i32 180");
+        REQUIRE(step >= 0);
+        auto const end = t.find('\n', step);
+        CHECK(cc::string_view(t).subview(cc::start_end{step, end}).contains("; line:12")).dump("debug", t);
+    }
 }
 
 TEST("slib - every entry point SGL's DXIL lowers passes the validator with its line table")
