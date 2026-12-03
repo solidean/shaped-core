@@ -1,0 +1,40 @@
+// What the .spvasm files were written from, by `sgl emit --target spirv`, one entry point each.
+// ah.spvasm is the any-hit as SGL wrote it before EMIT-304, its payload untouched;
+// ah-touched.spvasm is the same with the payload loaded and stored back as its body begins, as SGL writes it now.
+// Every lane must store 1.
+require raytracing_pipeline
+
+binding probe:
+    world: acceleration_structure[.triangles]
+    values: mut buffer[int]
+
+struct surface_payload:
+    is_hit: int
+    primitive: int
+    t: float
+
+struct occlusion_payload:
+    is_open: bool
+
+rays probe_rays:
+    surface: surface_payload
+    occlusion: occlusion_payload
+
+// Each lane traces the occlusion ray type, ray type 1, along a ray that meets the triangle, whose any-hit accepts it.
+// So the miss does not run, the payload keeps the false it went out with, and every lane stores 1.
+@raygen fun rg(@launch_id id: int3){probe}:
+    let r = ray(origin = pos3(id.x as float, 0.5, -1.0), direction = vec3(0.0, 0.0, 1.0))
+    let mut o = occlusion_payload(false)
+    let flags = ray_flags.accept_first_hit_and_end_search | ray_flags.skip_closest_hit
+    trace(probe.world, r, probe_rays.occlusion, mut o, flags = flags)
+    probe.values[id.x] = if o.is_open => 0 else 1
+
+// Ray type 0's miss, which no ray reaches: it is here for its payload, three words where ray type 1's is one.
+@miss fun sky(p: mut surface_payload):
+    p.is_hit = 0
+
+@miss fun open_sky(o: mut occlusion_payload):
+    o.is_open = true
+
+@any_hit fun ah(c: triangle_candidate, o: mut occlusion_payload) -> hit_decision:
+    return hit_decision.accept

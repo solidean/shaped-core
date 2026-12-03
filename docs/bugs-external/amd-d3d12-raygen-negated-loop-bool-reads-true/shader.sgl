@@ -1,0 +1,52 @@
+// What the containers were written from, by `sgl emit --target dxil`, one entry point each.
+// rg-xor.dxil writes `not reachable` as `xor reachable, true`, as SGL did before EMIT-303, and rg-icmp.dxil as `icmp eq reachable, false`.
+// ch-without-trace.dxil is `ch` with its trace removed.
+// Every lane must store 50.
+
+require raytracing_pipeline
+
+binding checked:
+    world: acceleration_structure[.triangles]
+    values: mut buffer[int]
+
+struct probe:
+    t: float
+    reachable: uint
+
+struct shadow:
+    lit: int
+
+rays probes:
+    surface: probe
+    occlusion: shadow
+
+@miss fun ms(p: mut probe):
+    p.t = -1.0
+
+// The hit traces a ray of its own, which misses and whose result nothing reads; without it the raygen runs right.
+@closest_hit fun ch(h: triangle_hit, p: mut probe){checked}:
+    let mut s = shadow(0)
+    let flags = ray_flags.accept_first_hit_and_end_search | ray_flags.skip_closest_hit
+    trace(checked.world, ray(origin = pos3(0.0, 0.0, -5.0), direction = vec3(0.0, 0.0, -1.0), t_min = 0.0, t_max = 1.0), probes.occlusion, mut s, flags = flags)
+    p.t = h.t
+    p.reachable = 1u
+
+// Each lane's ray hits the triangle, whose hit says the next segment is reachable, and the ray back escapes.
+// So the escape reads `reachable` as true and stores 50; 100 is the weight of an unreachable segment.
+@raygen fun rg(@launch_id id: int3){checked}:
+    let mut w = 0.0
+    let mut origin = float3(id.x as float, 0.5, -1.0)
+    let mut dir = float3(0.0, 0.0, 1.0)
+    let mut reachable = true
+    let mut b = 0
+    while b <= 2:
+        let mut p = probe(0.0, 0u)
+        trace(checked.world, ray(origin = pos3(origin.x, origin.y, origin.z), direction = vec3(dir.x, dir.y, dir.z), t_min = 0.0, t_max = 1e4), probes.surface, mut p)
+        if p.t < 0.0:
+            w = if not reachable => 1.0 else 0.5
+            break
+        reachable = p.reachable != 0u
+        origin = origin + dir * (p.t - 0.01)
+        dir = -dir
+        b += 1
+    checked.values[id.x] = (w * 100.0) as int

@@ -33,5 +33,6 @@ Bisect with `LOCALAPPDATA` pointed at an empty directory per run.
 Narrowed to one branch: the escape's MIS weight, `if b == 0 or not prev_nee_reachable`.
 SGL wrote it as `br (or (icmp eq b, 0), (xor prev_nee_reachable, true))`, the flag a loop-carried `phi`, and the driver takes the weight-1 way where it must not.
 Written as `b != 0 and prev_nee_reachable` with the ways swapped, the shape DXC writes, the sky reads 0.505228 as on DXC's route.
-SGL's DXIL writer now writes every such branch that way (EMIT-303), and the whole binary passes on the 9070 XT.
-Compute shaders of the same shape run right on it, so no standalone reproduction exists.
+Reduced further, the fault is the `xor flag, true` itself, read as true where `flag` is true, once the pipeline's closest hit traces.
+docs/bugs-external/amd-d3d12-raygen-negated-loop-bool-reads-true reproduces it standalone.
+SGL's DXIL writer works around it by writing a bool's `not` as `icmp eq flag, false` (EMIT-303), and the whole binary passes on the 9070 XT.

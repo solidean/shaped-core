@@ -671,6 +671,11 @@ fn main_ps(p: pixel_input) -> target_ {
   The container holds `SFI0`, `RDAT` and `DXIL`, and `RDAT` states what the module implies, since the validator compares the two.
   An intersection fused with its any hit is metal's alone (EMIT-139), and `unsupported` here, and so is a closest hit of no payload on DXIL.
   A hit object and a reordering trace are EMIT-246's.
+* **EMIT-304** A SPIR-V any hit loads its payload and stores it back as its body begins, whatever the body reads: a workaround for a driver defect rather than a lowering of choice.
+  AMD's vulkan driver on its LLPC compiler ignores a hit an any hit accepts where the any hit never touches its payload and another of the pipeline's payloads is larger.
+  The ray then counts as a miss, so an occlusion ray reports nothing in the way.
+  The load and the store are DXC's own shape for every any hit, and run right there.
+  [amd-vulkan-any-hit-untouched-small-payload-ignores-hit](../../../../../../docs/bugs-external/amd-vulkan-any-hit-untouched-small-payload-ignores-hit/readme.md) reproduces it.
 * **EMIT-245** A source a host compiles at run time takes the context's options as a package's shader does: what the device has, its float guarantees and its native route.
   So a generated hit group, a host's callable and a generated kernel lower where the context prefers SGL's binary, and `has` answers for the device.
 * **EMIT-246** A hit object of a native route is the value of its trace and nothing else, so EMIT-225's rule holds of the program and not only of its text.
@@ -735,11 +740,10 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-285** DXIL branches on what a `not` negates, with the branch's two ways swapped, as DXC writes it.
   AMD's D3D12 driver takes the compared value on the wrong side of a branch on a negated equality.
   [amd-d3d12-negated-equality-branch-substitutes-constant](../../../../../../docs/bugs-external/amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) reproduces it.
-* **EMIT-303** DXIL branches on an `or` or an `and` one of whose operands is a `not` by its negation, with the branch's two ways swapped, as DXC writes it.
-  The negation is De Morgan's dual: a `not` gives what it negates, and a compare gives its inverse predicate, `uge` for `olt` and so on, so NaN takes the same way.
-  It applies only where every operand down the tree is a `not`, a compare, or another `or` or `and`, so it never writes an `xor` the original did not.
-  AMD's RDNA 4 D3D12 driver takes the wrong way of a branch on `or (icmp eq b, 0), (xor flag, true)` where `flag` is a loop-carried `phi`, in a ray-tracing library.
-  A compute shader of the same shape runs right, so no standalone reproduction exists yet.
+* **EMIT-303** DXIL writes a bool's `not` as `icmp eq b, false`, never as LLVM's `xor b, true`: a workaround for a driver defect rather than a lowering of choice.
+  AMD's RDNA 4 D3D12 driver reads `xor b, true` of a bool a raygen's loop carries as true where `b` is true, once the pipeline's closest hit traces a ray of its own.
+  A branch, a select and a stored value of it are all wrong, and `icmp eq b, false` runs right.
+  [amd-d3d12-raygen-negated-loop-bool-reads-true](../../../../../../docs/bugs-external/amd-d3d12-raygen-negated-loop-bool-reads-true/readme.md) reproduces it.
 * **EMIT-250** A native route's `atomic[float]` held as a `uint`'s bits is that `uint`'s atomic, bitcast either side, in shared lowering.
   Its add is the text's loop: a compare-exchange of the bits of the sum, retried with what it read until no other update came between.
   The first guess is an atomic load where the text reads plainly, since either is only a guess the exchange checks.
