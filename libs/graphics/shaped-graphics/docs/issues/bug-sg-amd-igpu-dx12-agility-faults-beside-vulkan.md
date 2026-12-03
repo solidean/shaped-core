@@ -17,4 +17,6 @@ The inline-transfer tests this issue first named were only in flight when it hap
 shaped-graphics keeps that driver on the system runtime, keyed to its version; with that, the backend fixtures ran 0 of 6 hung.
 
 Open for the standalone reduction: the entry's harness reproduces the heap layout, two contexts on one device and Vulkan descriptor buffers beside them, and runs clean.
-Next: bring more of the test binary's GPU work into the harness, raster and ray tracing first, or bisect the test binary's Vulkan side by test file.
+Compute, a draw and an inline ray query through each context's heap ran 1.5 million iterations clean.
+Bisecting the test binary instead stalled on the rate, which fell to 1 run in 24 later the same afternoon, likely with the machine's load.
+Next: raise the rate first, with a fixed background load on the GPU, then bisect the fixtures; or give the harness Vulkan draws and traces.

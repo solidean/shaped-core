@@ -5,8 +5,9 @@
 //
 //   repro.exe [--adapter "Radeon(TM) Graphics"] [--seconds 60] [--agility <dir holding D3D12Core.dll>]
 //             [--agility-version 620] [--no-vulkan] [--one-context] [--one-heap] [--plain-buffers] [--dxbc]
+//             [--no-raster] [--no-ray-queries]
 //
-// Reads cs.dxil and add.spv from the working directory.
+// Reads cs.dxil, vs.dxil, ps.dxil, rq.dxil and add.spv from the working directory.
 // Exit 1: a D3D12 device removal, wrong values, or a Vulkan buffer inside a live D3D12 range; 0: none in the time
 // given; 2: setup failed.
 
@@ -21,6 +22,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -50,6 +52,8 @@ UINT g_agility_version = 620;
 char const* g_spv_path = "add.spv";
 int g_contexts = 2;
 bool g_dxbc = false;
+bool g_raster = true;
+bool g_ray_queries = true;
 
 struct va_range
 {
@@ -568,6 +572,158 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
     for (UINT i = 0; i < k_elements; ++i)
         in[i] = i;
 
+    auto const read_file = [](char const* path)
+    {
+        std::vector<char> v;
+        if (FILE* f = std::fopen(path, "rb"))
+        {
+            std::fseek(f, 0, SEEK_END);
+            v.resize(size_t(std::ftell(f)));
+            std::fseek(f, 0, SEEK_SET);
+            std::fread(v.data(), 1, v.size(), f);
+            std::fclose(f);
+        }
+        return v;
+    };
+    auto const wait_idle = [&]
+    {
+        queue->Signal(fence.Get(), ++fence_value);
+        HANDLE const e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        fence->SetEventOnCompletion(fence_value, e);
+        WaitForSingleObject(e, INFINITE);
+        CloseHandle(e);
+    };
+
+    // Raster: a full-screen triangle into an 8 x 8 target, its pixel shader reading src[7] through the same table.
+    constexpr UINT k_side = 8;
+    constexpr UINT k_pitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    ComPtr<ID3D12PipelineState> raster_pso;
+    ComPtr<ID3D12Resource> target, target_back;
+    ComPtr<ID3D12DescriptorHeap> rtv_heap;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+    if (g_raster)
+    {
+        auto const vs = read_file("vs.dxil");
+        auto const ps = read_file("ps.dxil");
+        if (vs.empty() || ps.empty())
+            return 2;
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC g = {};
+        g.pRootSignature = root.Get();
+        g.VS = {vs.data(), vs.size()};
+        g.PS = {ps.data(), ps.size()};
+        g.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        g.SampleMask = UINT_MAX;
+        g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        g.RasterizerState.DepthClipEnable = TRUE;
+        g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        g.NumRenderTargets = 1;
+        g.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
+        g.SampleDesc = {1, 0};
+        if (FAILED(device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&raster_pso))))
+            return 2;
+
+        auto const hp = D3D12_HEAP_PROPERTIES{.Type = D3D12_HEAP_TYPE_DEFAULT};
+        auto const rd = D3D12_RESOURCE_DESC{.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                                            .Width = k_side,
+                                            .Height = k_side,
+                                            .DepthOrArraySize = 1,
+                                            .MipLevels = 1,
+                                            .Format = DXGI_FORMAT_R32_FLOAT,
+                                            .SampleDesc = {1, 0},
+                                            .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
+        if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                                                   IID_PPV_ARGS(&target))))
+            return 2;
+        auto const rtv_desc = D3D12_DESCRIPTOR_HEAP_DESC{.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV, .NumDescriptors = 1};
+        device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&rtv_heap));
+        rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(target.Get(), nullptr, rtv);
+        target_back = make_buffer(D3D12_HEAP_TYPE_READBACK, k_pitch * k_side, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+
+    // Ray tracing: one triangle in a BLAS, one instance of it in a TLAS, traced by inline ray queries through a table.
+    ComPtr<ID3D12Device5> device5;
+    device.As(&device5);
+    ComPtr<ID3D12GraphicsCommandList4> list4;
+    list.As(&list4);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5));
+    bool const ray_queries = g_ray_queries && device5 && list4 && options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+    ComPtr<ID3D12PipelineState> rq_pso;
+    ComPtr<ID3D12Resource> vertices, instances, blas, tlas, scratch, hits, hits_back;
+    if (ray_queries)
+    {
+        auto const rq = read_file("rq.dxil");
+        if (rq.empty())
+            return 2;
+        auto const rqd = D3D12_COMPUTE_PIPELINE_STATE_DESC{.pRootSignature = root.Get(), .CS = {rq.data(), rq.size()}};
+        if (FAILED(device->CreateComputePipelineState(&rqd, IID_PPV_ARGS(&rq_pso))))
+            return 2;
+
+        float const triangle[9] = {-1, -1, 0, 1, -1, 0, 0, 1, 0};
+        vertices = make_buffer(D3D12_HEAP_TYPE_UPLOAD, sizeof(triangle), D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* mapped = nullptr;
+        vertices->Map(0, nullptr, &mapped);
+        std::memcpy(mapped, triangle, sizeof(triangle));
+
+        D3D12_RAYTRACING_GEOMETRY_DESC geometry = {};
+        geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        geometry.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        geometry.Triangles.VertexBuffer = {vertices->GetGPUVirtualAddress(), 12};
+        geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        geometry.Triangles.VertexCount = 3;
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bottom = {};
+        bottom.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        bottom.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        bottom.NumDescs = 1;
+        bottom.pGeometryDescs = &geometry;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO bottom_info = {};
+        device5->GetRaytracingAccelerationStructurePrebuildInfo(&bottom, &bottom_info);
+        blas = make_buffer(D3D12_HEAP_TYPE_DEFAULT, bottom_info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+
+        D3D12_RAYTRACING_INSTANCE_DESC instance = {};
+        instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1;
+        instance.InstanceMask = 0xFF;
+        instance.AccelerationStructure = blas->GetGPUVirtualAddress();
+        instances = make_buffer(D3D12_HEAP_TYPE_UPLOAD, sizeof(instance), D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        instances->Map(0, nullptr, &mapped);
+        std::memcpy(mapped, &instance, sizeof(instance));
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS top = {};
+        top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        top.NumDescs = 1;
+        top.InstanceDescs = instances->GetGPUVirtualAddress();
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO top_info = {};
+        device5->GetRaytracingAccelerationStructurePrebuildInfo(&top, &top_info);
+        tlas = make_buffer(D3D12_HEAP_TYPE_DEFAULT, top_info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        scratch = make_buffer(D3D12_HEAP_TYPE_DEFAULT, std::max(bottom_info.ScratchDataSizeInBytes, top_info.ScratchDataSizeInBytes),
+                              D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+        alloc->Reset();
+        list->Reset(alloc.Get(), nullptr);
+        auto const build_bottom = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC{
+            .DestAccelerationStructureData = blas->GetGPUVirtualAddress(), .Inputs = bottom, .ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress()};
+        list4->BuildRaytracingAccelerationStructure(&build_bottom, 0, nullptr);
+        D3D12_RESOURCE_BARRIER uav_barrier = {};
+        uav_barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        uav_barrier.UAV.pResource = blas.Get();
+        list->ResourceBarrier(1, &uav_barrier);
+        auto const build_top = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC{
+            .DestAccelerationStructureData = tlas->GetGPUVirtualAddress(), .Inputs = top, .ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress()};
+        list4->BuildRaytracingAccelerationStructure(&build_top, 0, nullptr);
+        list->Close();
+        ID3D12CommandList* build_lists[] = {list.Get()};
+        queue->ExecuteCommandLists(1, build_lists);
+        wait_idle();
+
+        hits = make_buffer(D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        hits_back = make_buffer(D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+
     static std::atomic<int> contexts = 0;
     auto rng = std::mt19937(5678 + contexts++);
     HANDLE const event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -611,6 +767,26 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
                                                           .Buffer = {0, k_elements, 0, 0, D3D12_BUFFER_UAV_FLAG_RAW}};
         device->CreateUnorderedAccessView(dst.Get(), nullptr, &uav, cpu);
 
+        // The ray-query table at a pair of slots of its own.
+        UINT rq_slot = (rng() % (k_heap_descriptors / 2)) * 2;
+        if (rq_slot == slot)
+            rq_slot = (slot + 2) % k_heap_descriptors;
+        if (ray_queries)
+        {
+            auto c = heap->GetCPUDescriptorHandleForHeapStart();
+            c.ptr += SIZE_T(rq_slot) * increment;
+            D3D12_SHADER_RESOURCE_VIEW_DESC as = {};
+            as.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+            as.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            as.RaytracingAccelerationStructure.Location = tlas->GetGPUVirtualAddress();
+            device->CreateShaderResourceView(nullptr, &as, c);
+            c.ptr += increment;
+            auto const hits_uav = D3D12_UNORDERED_ACCESS_VIEW_DESC{.Format = DXGI_FORMAT_R32_TYPELESS,
+                                                                   .ViewDimension = D3D12_UAV_DIMENSION_BUFFER,
+                                                                   .Buffer = {0, 64, 0, 0, D3D12_BUFFER_UAV_FLAG_RAW}};
+            device->CreateUnorderedAccessView(hits.Get(), nullptr, &hits_uav, c);
+        }
+
         alloc->Reset();
         list->Reset(alloc.Get(), pso.Get());
         ID3D12DescriptorHeap* heaps[] = {heap.Get()};
@@ -627,6 +803,47 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
         list->CopyResource(back.Get(), dst.Get());
         barrier.Transition = {dst.Get(), 0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
         list->ResourceBarrier(1, &barrier);
+        if (g_raster)
+        {
+            list->SetGraphicsRootSignature(root.Get());
+            list->SetGraphicsRootDescriptorTable(0, gpu);
+            list->SetPipelineState(raster_pso.Get());
+            float const clear[4] = {0, 0, 0, 0};
+            list->ClearRenderTargetView(rtv, clear, 0, nullptr);
+            list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            auto const viewport = D3D12_VIEWPORT{0, 0, float(k_side), float(k_side), 0, 1};
+            auto const scissor = D3D12_RECT{0, 0, LONG(k_side), LONG(k_side)};
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list->DrawInstanced(3, 1, 0, 0);
+            barrier.Transition = {target.Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+            list->ResourceBarrier(1, &barrier);
+            D3D12_TEXTURE_COPY_LOCATION to = {};
+            to.pResource = target_back.Get();
+            to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, k_side, k_side, 1, k_pitch};
+            D3D12_TEXTURE_COPY_LOCATION from = {};
+            from.pResource = target.Get();
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            barrier.Transition = {target.Get(), 0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET};
+            list->ResourceBarrier(1, &barrier);
+        }
+        if (ray_queries)
+        {
+            auto table = heap->GetGPUDescriptorHandleForHeapStart();
+            table.ptr += uint64_t(rq_slot) * increment;
+            list->SetPipelineState(rq_pso.Get());
+            list->SetComputeRootSignature(root.Get());
+            list->SetComputeRootDescriptorTable(0, table);
+            list->Dispatch(1, 1, 1);
+            barrier.Transition = {hits.Get(), 0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
+            list->ResourceBarrier(1, &barrier);
+            list->CopyBufferRegion(hits_back.Get(), 0, hits.Get(), 0, 256);
+            barrier.Transition = {hits.Get(), 0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+            list->ResourceBarrier(1, &barrier);
+        }
         list->Close();
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
@@ -648,6 +865,31 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
         bool const ok = out[0] == 1 && out[k_elements - 1] == k_elements;
         auto const none = D3D12_RANGE{0, 0};
         back->Unmap(0, &none);
+        bool raster_ok = true, rq_ok = true;
+        if (g_raster)
+        {
+            float* texels = nullptr;
+            auto const all = D3D12_RANGE{0, k_pitch * k_side};
+            target_back->Map(0, &all, reinterpret_cast<void**>(&texels));
+            raster_ok = texels[0] == 7.0f && texels[(k_side - 1) * (k_pitch / 4) + k_side - 1] == 7.0f;
+            target_back->Unmap(0, &none);
+        }
+        if (ray_queries)
+        {
+            uint32_t* h = nullptr;
+            auto const all = D3D12_RANGE{0, 256};
+            hits_back->Map(0, &all, reinterpret_cast<void**>(&h));
+            rq_ok = h[0] == 1 && h[63] == 1;
+            hits_back->Unmap(0, &none);
+        }
+        if (!raster_ok || !rq_ok)
+        {
+            std::printf("D3D12 iteration %llu: %s wrong at slots %u and %u\n", (unsigned long long)dispatches,
+                        !raster_ok ? "the draw" : "the ray query", slot, rq_slot);
+            std::fflush(stdout);
+            result = 1;
+            break;
+        }
         if (!ok)
         {
             std::printf("D3D12 dispatch %llu read wrong values at slot %u\n", (unsigned long long)dispatches, slot);
@@ -676,6 +918,10 @@ int main(int argc, char** argv)
             seconds = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--no-vulkan"))
             vulkan = false;
+        else if (!std::strcmp(argv[i], "--no-raster"))
+            g_raster = false;
+        else if (!std::strcmp(argv[i], "--no-ray-queries"))
+            g_ray_queries = false;
         else if (!std::strcmp(argv[i], "--dxbc"))
             g_dxbc = true;
         else if (!std::strcmp(argv[i], "--one-context"))

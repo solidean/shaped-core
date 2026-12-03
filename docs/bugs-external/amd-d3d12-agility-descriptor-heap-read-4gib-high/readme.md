@@ -36,6 +36,10 @@ dx12 alone on the Agility SDK, its four fixtures                            0 of
 the dx12 hardware fixture alone; the dx12 native-dxil fixture alone         0 of 7; 0 of 6
 ```
 
+The rate is not stable: later the same afternoon the backend fixtures lost the device in 1 of 24 runs, with DRED armed and without.
+The early runs shared the machine with other builds, so load is the likely difference; it is not measured.
+At that rate a pair of fixtures says little: dx12 hardware with vulkan ran 0 of 8, and both dx12 hardware fixtures with vulkan 0 of 8.
+
 ## Why it is not our bug
 
 shaped-graphics never forms a descriptor address with a high dword of its own: a table is `GetGPUDescriptorHandleForHeapStart()` plus an index times the increment.
@@ -46,18 +50,24 @@ shaped-graphics never evicts a resource, so a live heap has no way to lose its m
 ## What the harness tried
 
 `repro.cc` is D3D12, Vulkan and the C++ standard library.
-Two D3D12 contexts share one device, each with sg's heap size of 262,144 descriptors, and dispatch through tables spread across the whole heap.
+Two D3D12 contexts share one device, each with sg's heap size of 262,144 descriptors, and work through tables spread across the whole heap.
+Each iteration of a context records one list with three users of its heap, each checked on readback:
+- a compute dispatch reading and writing buffers through a table;
+- a clear and a draw whose pixel shader reads a buffer through the same table;
+- an inline ray query against a TLAS, its SRV and output UAV in a table at another slot.
 A Vulkan device on the same adapter allocates and frees buffers in a loop, and binds a fresh descriptor buffer for a compute dispatch each round.
 It reproduces the address layout: Vulkan's descriptor buffers interleave with the D3D12 heaps in the same window, as in the test binary.
-None of these has faulted in 60 s, about a million dispatches each:
+None of these has faulted in 60 s, about a million iterations each, nor the full harness in 120 s and 1.5 million:
 - the system runtime and the Agility SDK;
+- compute alone, and compute with the draw and the ray query;
 - FXC's bytecode and DXC's DXIL;
 - one D3D12 context and two, heaps kept and heaps replaced every 500 dispatches;
 - D3D12 first and Vulkan first;
 - plain Vulkan buffers and descriptor buffers.
 
 `VK_EXT_device_address_binding_report` reports almost nothing on this driver, six binds in a run of eighty thousand allocations, so the harness checks Vulkan's addresses itself.
-What the test binary does beyond this is wide: ray tracing, raster, copy queues, many pipelines, and many more allocations of each kind.
+What the test binary does beyond this is wide: ray-tracing pipelines, copy queues, many pipelines, and many more allocations of each kind.
+On the Vulkan side the harness only allocates and dispatches; the test binary also draws and traces there.
 
 ## The files
 
@@ -66,6 +76,8 @@ What the test binary does beyond this is wide: ray tracing, raster, copy queues,
 | `repro.cc` | the harness; its header lists the switches that select each variant above |
 | `run.py` | builds the harness and runs it, by default for 60 s on the Agility SDK |
 | `cs.hlsl`, `cs.dxil` | the D3D12 compute shader, and its DXIL from `dxc -T cs_6_0 -E main` |
+| `raster.hlsl`, `vs.dxil`, `ps.dxil` | the draw, from `dxc -T vs_6_0 -E vs` and `dxc -T ps_6_0 -E ps` |
+| `rq.hlsl`, `rq.dxil` | the inline ray query, from `dxc -T cs_6_5 -E main` |
 | `add.comp`, `add.spv` | the Vulkan compute shader, and its SPIR-V from `glslangValidator -V --target-env vulkan1.3` |
 
 ## Reproducing it
