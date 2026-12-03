@@ -57,4 +57,6 @@ Unlit's floor and panel, then cutout's panel alone, fail; the same through a man
 The pipelines, their layout and the dispatch's descriptor offsets are the same either way; the bindless group's contents differ.
 The surface any-hit decides it even where it reads nothing; the dispatch writes nothing, and the loss is a hang with no fault reported.
 docs/bugs-external/amd-vulkan-cutout-trace-after-another-hangs has the whole table and what was ruled out; the known issue now spares LLPC.
-Next: tell whether sv's bindless data is wrong for the rays the any-hit lets through, for instance by GPU-assisted validation of descriptor buffers or AMD's crash analysis.
+Next: tell whether sv's bindless data is wrong for the rays the any-hit lets through, for instance by AMD's crash analysis.
+GPU-assisted validation, tried the same day, is no help here.
+A planted out-of-range index into `bindless.buffers` drew no message, since GPU-AV does not check indexing through descriptor buffers.

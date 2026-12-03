@@ -50,7 +50,12 @@ Ruled out, each by an experiment:
 - a driver cache keyed by entry point, since a name of its own for every module changes nothing;
 - an out-of-bounds buffer read, since `robustBufferAccess` and `robustBufferAccess2` change nothing;
 - the `StorageBufferArrayNonUniformIndexing` capability neither route declares, patched into every module;
-- standard, synchronization and GPU-assisted validation, which report nothing before the loss.
+- standard and synchronization validation, which report nothing before the loss.
+
+GPU-assisted validation reports nothing either, and that rules nothing out.
+With `VK_KHRONOS_VALIDATION_GPUAV_ENABLE=1` (SDK 1.4.363.1) it was active, forcing the features it needs, and silent on the failing run.
+But a planted read of `bindless.buffers` at element 20,000 and up, past its 16,384, in the cutout case traced alone changed 431 pixels and drew no message either.
+So GPU-AV does not check indexing through descriptor buffers, which is how sg binds every group.
 
 Open: whether sv's bindless data is wrong for the rays the any-hit lets through, which dx12 and other drivers would read without a hang, or whether this driver mishandles it.
 A standalone pipeline with a light closest hit, then a heavier any-hit, through one device does not reproduce it, so it does not reduce to the pipelines alone.
