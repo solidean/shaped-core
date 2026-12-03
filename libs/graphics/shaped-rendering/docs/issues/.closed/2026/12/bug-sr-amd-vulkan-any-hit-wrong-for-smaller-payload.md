@@ -3,6 +3,8 @@ created: 2026-12-03
 refs:
   - test: "sr::slug traced - a pipeline's hit group cuts the same rays with slug.decide as its any-hit"
   - file: libs/graphics/shaped-rendering/tests/shaders/slug_traced_pipeline.sgl
+closed: 2026-12-03
+resolution: fixed
 ---
 
 # On AMD's vulkan driver, a pipeline any-hit of SGL's SPIR-V ignores hits it accepts, for the ray type whose payload is smaller
