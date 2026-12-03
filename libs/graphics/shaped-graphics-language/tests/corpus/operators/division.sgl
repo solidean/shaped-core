@@ -39,6 +39,16 @@ test:
     let v = float2(5.0, -5.0) % float2(3.0, 3.0)
     v.x == 2.0 and v.y == -2.0
 
+// a float division by a constant is the quotient, rounded once: a target at `.fast` may write it as a product by the
+// reciprocal (EMIT-305), whose last bit may differ, 9 times the float nearest 1/5 being 0x3fe66667; the interpreter and a
+// fold of constants keep the quotient at every level
+fun fifth(x: float) => x / 5.0
+fun fifths(v: float2) => v / float2(5.0, 3.0)
+
+test fifth(9.0).bits == 0x3fe6'6666u
+test (9.0 / 5.0).bits == 0x3fe6'6666u
+test fifths(float2(9.0, 5.0)).bits == uint2(0x3fe6'6666u, 0x3fd5'5555u)
+
 // the index arithmetic a flat id needs: a linear thread id split into a column and a row
 fun column_of(i: int, width: int) => i % width
 fun row_of(i: int, width: int) => i / width

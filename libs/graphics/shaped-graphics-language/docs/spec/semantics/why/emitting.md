@@ -688,6 +688,20 @@ Below `.ieee` a zero's sign is a target's own.
 Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
 `0.25`, `0.75` and every other fraction stay as they were, a target's own `pow`.
 
+## EMIT-305
+
+DXC compiles HLSL below `-Gis` with LLVM's fast flags, under which LLVM writes `x / 5.0` as `x * 0.2`, and its SPIR-V's optimizer does the same.
+SGL's own DXIL wrote that product for a float, at its writer, and its SPIR-V did not.
+So the volume clouds' pixel shader took 33 divisions on SGL's vulkan route where DXC's took 15 (2026-12-03), and a division costs a GPU several products.
+EVAL-6 already lets `.fast` divide through a reciprocal, so the product is no new freedom (Julius, 2026-12-03).
+The rule moves it into the IR both routes share, where a half's and a double's division take it as well, and states when it holds.
+The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient, inside the 2.5 that D3D and Vulkan state for a division itself.
+A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
+A reciprocal that is no normal number would change values that a division keeps.
+`.fast` may flush a denormal reciprocal to zero, which makes every product zero where the quotient is a normal number, and an infinite one makes a zero divided a NaN.
+LLVM refuses both the same way, so DXC's code and SGL's agree there too.
+A power of two divides exactly as a product, so the form would keep even `.ieee`'s bits, and DXC writes it so on DXIL from `-Gis` on; the rule keeps it to `.fast`, where the other divisions are, until a level above asks for it.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.

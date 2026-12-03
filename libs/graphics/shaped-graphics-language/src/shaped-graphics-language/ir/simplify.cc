@@ -150,6 +150,7 @@ public:
         {
             prepare();
             fold();
+            place_reciprocals();
             auto const changed = _changed;
             rebuild();
             if (!changed)
@@ -208,6 +209,7 @@ private:
             if (_p.blocks[isize(b)].count > 0)
                 _order.push_back(b);
         _alias = cc::vector<value_ref>::create_filled(_p.instructions.size(), value_ref::none);
+        _before = cc::vector<u32>::create_filled(_p.instructions.size(), k_no_target);
         _reached = cc::vector<bool>::create_filled(_p.blocks.size(), false);
         _visited = cc::vector<bool>::create_filled(_p.blocks.size(), false);
         _target = cc::vector<u32>::create_filled(_p.blocks.size(), k_no_target);
@@ -677,10 +679,142 @@ private:
                 return set_alias(index, a), true;
             if (has_a && x == 0.0)
                 return set_alias(index, zero_of(i.type)), true;
-            return has_b && y != 0.0 && reassociate(index, i, a, 1.0 / y);
+            if (has_b && y != 0.0 && reassociate(index, i, a, 1.0 / y))
+                return true;
+            return reciprocal_product(index, i, b);
         default:
             return false;
         }
+    }
+
+    /// EMIT-305: at `.fast` a division by a constant is a product by its reciprocal, each lane's `1 / c` rounded once to
+    /// its type, as DXC's fast flags let LLVM write it; a lane whose reciprocal is no normal number leaves it a division.
+    /// A scalar's product is this operation, and a vector's reciprocal a construct `place_reciprocals` adds after the walk.
+    [[nodiscard]] bool reciprocal_product(u32 index, instruction const& i, value_ref divisor)
+    {
+        auto const& t = _p.at(i.type);
+        auto made = reciprocal{.index = index, .element = t.kind == type_kind::vector ? t.element : i.type};
+        made.count = t.kind == type_kind::vector ? t.count : 1;
+        auto const& e = _p.at(made.element);
+        if (e.kind != type_kind::float_ || made.count > 4 || !divisor_lanes(divisor, made))
+            return false;
+        for (auto k = u32(0); k < made.count; ++k)
+            if (!reciprocal_bits(made.bits[k], e.width, made.bits[k]))
+                return false;
+        _changed = true;
+        if (made.count > 1)
+            return _reciprocals.push_back(made), true;
+        auto& self = _p.instructions[index];
+        self.code = op::fmul;
+        _p.operands[self.first + 1] = u32(constant_of(i.type, made.bits[0]));
+        return true;
+    }
+
+    /// A division `reciprocal_product` makes a product, where its divisor is a vector.
+    struct reciprocal
+    {
+        u32 index = 0;
+        type_ref element = type_ref::none;
+        u32 count = 0;
+        /// Each lane's divisor, then its reciprocal.
+        u64 bits[4] = {};
+    };
+
+    /// The bits of each lane of `v`, a constant of `made`'s element or a construct of one per lane.
+    [[nodiscard]] bool divisor_lanes(value_ref v, reciprocal& made) const
+    {
+        auto const lane = [&](value_ref c, u64& out)
+        {
+            if (!is_constant(c))
+                return false;
+            auto const& k = _p.constants[index_of(c)];
+            if (k.is_undefined || k.type != made.element)
+                return false;
+            out = k.is_null ? 0 : (u64(k.high) << 32) | k.low;
+            return true;
+        };
+        if (made.count == 1)
+            return lane(v, made.bits[0]);
+        if (!is_operation(v))
+            return false;
+        auto const& c = _p.instructions[index_of(v)];
+        auto const parts = _p.operands_of(c);
+        if (c.code != op::construct || parts.size() != isize(made.count))
+            return false;
+        for (auto k = u32(0); k < made.count; ++k)
+            if (!lane(resolved(value_ref(parts[k])), made.bits[k]))
+                return false;
+        return true;
+    }
+
+    /// `1 / c` of `bits`, a float of `width` bits, rounded once to that width: false where `c` is zero, a NaN or an
+    /// infinity, or where the reciprocal overflows or is a denormal, which `.fast` may flush and DXC leaves a division.
+    /// A double's 53 bits are at least twice a float's 24 and a half's 11 and two more, so rounding the double's
+    /// reciprocal again to either rounds the exact one once.
+    [[nodiscard]] static bool reciprocal_bits(u64 bits, u32 width, u64& out)
+    {
+        namespace soft = sgl::builtins::impl;
+        auto c = 0.0;
+        if (width == 16)
+            c = f64(soft::float_of_half_bits(u32(bits)));
+        else if (width == 32)
+            c = f64(cc::bit_cast<f32>(u32(bits)));
+        else if (width == 64)
+            c = cc::bit_cast<f64>(bits);
+        else
+            return false;
+        if (!cc::is_finite(c) || c == 0.0)
+            return false;
+        auto const r = 1.0 / c;
+        auto exponent = u64(0);
+        auto all = u64(0);
+        if (width == 16)
+        {
+            out = soft::half_bits_of(r);
+            exponent = (out >> 10) & 0x1fu;
+            all = 0x1fu;
+        }
+        else if (width == 32)
+        {
+            out = cc::bit_cast<u32>(f32(r));
+            exponent = (out >> 23) & 0xffu;
+            all = 0xffu;
+        }
+        else
+        {
+            out = cc::bit_cast<u64>(r);
+            exponent = (out >> 52) & 0x7ffu;
+            all = 0x7ffu;
+        }
+        return exponent != 0 && exponent != all;
+    }
+
+    /// Each vector product `reciprocal_product` made, its reciprocal a construct of constants placed right before it.
+    /// The walk is over, so no reference into the instructions it held moves under it.
+    void place_reciprocals()
+    {
+        for (auto const& made : _reciprocals)
+        {
+            auto const first = u32(_p.operands.size());
+            for (auto k = u32(0); k < made.count; ++k)
+                _p.operands.push_back(u32(constant_of(made.element, made.bits[k])));
+            auto const at = u32(_p.instructions.size());
+            auto const& division = _p.instructions[made.index];
+            auto const lanes = instruction{.code = op::construct,
+                                           .guarantee = division.guarantee,
+                                           .type = division.type,
+                                           .first = first,
+                                           .count = made.count,
+                                           .statement = division.statement};
+            _p.instructions.push_back(lanes);
+            auto& product = _p.instructions[made.index];
+            product.code = op::fmul;
+            _p.operands[product.first + 1] = at;
+            _alias.push_back(value_ref::none);
+            _before.push_back(k_no_target);
+            _before[made.index] = at;
+        }
+        _reciprocals.clear();
     }
 
     /// `.fast` reassociates, so `(v * c) / d` is `v * (c / d)`, and `v` itself where those cancel: bc7's `x * 255 / 255`.
@@ -1274,8 +1408,12 @@ private:
             }
             auto const& block = _p.blocks[isize(b)];
             for (auto i = block.first; i < block.first + block.count; ++i)
+            {
+                if (_before[i] != k_no_target)
+                    place[_before[i]] = next++;
                 if (!is_valid(_alias[i]))
                     place[i] = next++;
+            }
         }
 
         auto const moved = [&](u32 raw) -> u32
@@ -1312,6 +1450,15 @@ private:
             }
             for (auto i = block.first; i < block.first + block.count; ++i)
             {
+                if (auto const made = _before[i]; made != k_no_target)
+                {
+                    auto lanes = _p.instructions[made];
+                    auto const first = u32(operands.size());
+                    for (auto const v : _p.operands_of(lanes))
+                        operands.push_back(moved(v));
+                    lanes.first = first;
+                    instructions.push_back(lanes);
+                }
                 if (is_valid(_alias[i]))
                     continue;
                 auto copy = _p.instructions[i];
@@ -1387,6 +1534,9 @@ private:
     bool _keeps_structure = false;
     cc::vector<block_ref> _order;
     cc::vector<value_ref> _alias;
+    /// Parallel to the instructions: one a round added, which `rebuild` places right before it, or `k_no_target`.
+    cc::vector<u32> _before;
+    cc::vector<reciprocal> _reciprocals;
     cc::vector<bool> _reached;
     cc::vector<bool> _visited;
     cc::vector<bool> _named;
