@@ -1031,11 +1031,13 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   At `.precise` and `.ieee` only an exact one does: a power of two, whose reciprocal is exact, so the product is the quotient to the bit, a zero's sign, a NaN and an infinity included.
   `v / 4.0` is `v * 0.25` at every level, and `v / 5.0` stays a division at `.precise` and `.ieee`.
   The division stays at every level where a lane's divisor is zero, a denormal, a NaN or an infinity, or where its rounded reciprocal is no normal number of its type.
-  So a divisor past `2^126` for a float, `2^14` for a half or `2^1022` for a double stays a division, and a vector with one such lane, or at `.precise` and `.ieee` one lane that is no power of two, stays a division whole.
+  So a divisor past `2^126` for a float, `2^14` for a half or `2^1022` for a double stays a division.
+  A vector with one such lane stays a division whole, and so does one with a lane that is no power of two at `.precise` and `.ieee`.
   A dividend that is constant too folds as one division (EVAL-153).
   A divisor that is not constant stays a division at every level, `x * (1 / y)` written by neither route: DXIL's carries the level's flags and SPIR-V's `OpFDiv` its marks (EMIT-281).
   An integer's division never takes this form, and SGL has no division of a matrix.
-  A text route writes the division, and its target's compiler decides, so the routes may differ there: DXC writes the product at `.fast`, and from `-Gis` on, which the text routes pass from `.specials` on, keeps every division but a power of two's on DXIL.
+  A text route writes the division, and its target's compiler decides, so the routes may differ there.
+  DXC writes the product at `.fast`; from `-Gis` on, which the text routes pass from `.specials` on, it keeps every division but a power of two's on DXIL.
   The interpreter keeps a float's exact meaning (EVAL-6): the quotient.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.

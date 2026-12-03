@@ -13,8 +13,9 @@ using sgl::emit::target;
 
 // EMIT-305: SGL's own DXIL and SPIR-V write a float division by a constant as a product by its reciprocal, rounded once
 // to the divisor's type: at `.fast` and `.specials` for every constant, at `.precise` and `.ieee` for a power of two,
-// whose reciprocal is exact. A divisor that is a denormal, or whose reciprocal is no normal number, and a divisor that is
-// not constant, keep the division on both routes alike.
+// whose reciprocal is exact.
+// A divisor that is a denormal, or whose reciprocal is no normal number, and a divisor that is not constant, keep the
+// division on both routes alike.
 
 namespace
 {

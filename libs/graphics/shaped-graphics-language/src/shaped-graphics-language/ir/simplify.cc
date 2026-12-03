@@ -757,8 +757,9 @@ private:
 
     /// `1 / c` of `bits`, a float of `width` bits, rounded once to that width, and whether it is exact, `c` a power of
     /// two: false where `c` is zero, a denormal, a NaN or an infinity, or where the reciprocal overflows or is a
-    /// denormal, which a level that flushes would make zero, and every product with it. A power of two's reciprocal is
-    /// exact where it is normal, so its product is the quotient to the bit, a zero's sign, a NaN and an infinity too.
+    /// denormal, which a level that flushes would make zero, and every product with it.
+    /// A power of two's reciprocal is exact where it is normal, so its product is the quotient to the bit, a zero's
+    /// sign, a NaN and an infinity too.
     /// A double's 53 bits are at least twice a float's 24 and a half's 11 and two more, so rounding the double's
     /// reciprocal again to either rounds the exact one once.
     [[nodiscard]] static bool reciprocal_bits(u64 bits, u32 width, u64& out, bool& is_exact)
