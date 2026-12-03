@@ -57,6 +57,19 @@ With `VK_KHRONOS_VALIDATION_GPUAV_ENABLE=1` (SDK 1.4.363.1) it was active, forci
 But a planted read of `bindless.buffers` at element 20,000 and up, past its 16,384, in the cutout case traced alone changed 431 pixels and drew no message either.
 So GPU-AV does not check indexing through descriptor buffers, which is how sg binds every group.
 
+Reduced further the same day, by temporary edits of the raygen and of sv's generated hit groups:
+- the raygen down to one sample: a camera ray, then a bounce loop of trace, add the hit's direct light, step on;
+- the closest hit down to filling the payload's fields the raygen reads, plus one shadow ray of its own, which is needed;
+- the shadow ray's any-hit down to `accept`, which changes nothing;
+- the surface ray's any-hit down to `instance_opacity` and an `accept`.
+  Inside it the texture branch and the cutoff read must both be present, though neither runs for this panel, while the constant branch need not.
+  The attribute read alone, with or without an untaken texture sample beside it, traces right.
+- The two cases' instance records differ only in the cutout panel's `param_offset`: 0 through a manager of its own, 112 through the shared one.
+  A constant offset in its place traces right in either, since it changes the compiled code.
+
+So the any-hit's code size matters, which points at the compiler, while a value only the data holds decides it.
+The dx12 half, which runs the same manager code, traces the shared sequence right.
+
 Open: whether sv's bindless data is wrong for the rays the any-hit lets through, which dx12 and other drivers would read without a hang, or whether this driver mishandles it.
 A standalone pipeline with a light closest hit, then a heavier any-hit, through one device does not reproduce it, so it does not reduce to the pipelines alone.
 
