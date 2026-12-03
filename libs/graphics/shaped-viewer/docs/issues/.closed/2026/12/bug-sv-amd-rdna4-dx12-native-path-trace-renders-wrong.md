@@ -3,6 +3,8 @@ created: 2026-12-03
 refs:
   - file: libs/graphics/shaped-viewer/shaders/tracer_pipeline.sgl
   - test: shaped-viewer-test
+closed: 2026-12-03
+resolution: fixed
 ---
 
 # On AMD's RDNA 4 dx12 driver, SGL's native DXIL of the megakernel's path_trace renders four viewer checks wrong
