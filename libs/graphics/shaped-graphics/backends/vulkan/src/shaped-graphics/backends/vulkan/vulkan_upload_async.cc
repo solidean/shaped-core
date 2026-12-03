@@ -732,7 +732,13 @@ bool vulkan_upload_async_system::run_one_window()
             .pSignalSemaphores = signals,
         };
         if (job.download_wait.is_pending())
+        {
+            // One queue for both actors where the device has a single transfer queue: the download's signal must be
+            // queued ahead of this wait, or the wait blocks the queue in front of it.
+            if (_ctx->upload_queue() == _ctx->download_queue())
+                sg::impl::wait_for_signal_submitted(job.download_wait.group->forward_waits, job.download_wait.value);
             sg::impl::before_forward_wait(job.download_wait.group->forward_waits, job.download_wait.value);
+        }
 
         // Vulkan queues are externally synchronized — see vulkan_context::queue_guard.
         VkResult const r = _ctx->queue_guard().lock(

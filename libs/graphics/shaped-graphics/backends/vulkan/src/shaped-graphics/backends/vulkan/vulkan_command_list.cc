@@ -370,8 +370,15 @@ sg::submission_token vulkan_context::submit_vulkan_command_list(std::unique_ptr<
                 .signalSemaphoreCount = signal_count,
                 .pSignalSemaphores = signal_semaphores,
             };
+            // A device with no transfer family of its own runs the transfer actors on this queue too, and their signals
+            // must then be queued ahead of the waits on them, or a wait blocks the queue in front of its signal.
+            bool const transfers_share_this_queue = _queue == upload_queue() || _queue == download_queue();
             for (isize i = 0; i < async_wait_groups.size(); ++i)
+            {
+                if (transfers_share_this_queue)
+                    sg::impl::wait_for_signal_submitted(async_wait_groups[i]->forward_waits, async_wait_values[i]);
                 sg::impl::before_forward_wait(async_wait_groups[i]->forward_waits, async_wait_values[i]);
+            }
 
             VkResult const sr
                 = _queue_guard.lock([&](int&) { return vkQueueSubmit(_queue, 1, &submit, VK_NULL_HANDLE); });
