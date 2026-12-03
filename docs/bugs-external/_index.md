@@ -44,6 +44,7 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 - **Link both ways.** The workaround in the tree names this directory; this directory names the workaround.
 - **A filed bug links where its progress shows**: a `**Filed:**` line under the readme's status, and the same link in the status column below.
   The link is the one the reporter can open, which is not always the one the vendor's emails carry: NVIDIA's are `https://developer.nvidia.com/bugs/<id>`, never `partners.nvidia.com`.
+  A channel that returns no link, as AMD's Bug Report Tool does, gets its date and channel instead, here and in [Filed with AMD](#filed-with-amd).
 - **A driver bug a test trips over gets an entry in sg's [known_issues.cc](../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc)**, keyed to what was measured.
   The test skips through `nx::skip_known_issue` under `sg::known_issue_affecting`, rather than spelling the condition out.
   `uv run dev.py test --known-issues` runs those tests anyway, and a pass says the entry may retire.
@@ -69,14 +70,15 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [intel-d3d12-view-instanced-cached-blob-crashes](intel-d3d12-view-instanced-cached-blob-crashes/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | reproduced standalone, not yet filed, worked around in shaped-graphics |
 | [intel-d3d12-strict-reciprocal-product-folds-to-one](intel-d3d12-strict-reciprocal-product-folds-to-one/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | not yet filed, its one check skipped in shaped-graphics |
 | [intel-float-half-round-trip-folds-away](intel-float-half-round-trip-folds-away/readme.md) | Intel D3D12 and vulkan driver 32.0.101.9150, Arc B580 | not yet filed, logged through `half_math.sgl`'s `known` lines |
-| [nonuniform-indexed-atomics-count-other-lanes](nonuniform-indexed-atomics-count-other-lanes/readme.md) | Intel driver 32.0.101.9150, Arc B580, and AMD driver 32.0.21042.62, Radeon iGPU (RDNA 2), D3D12 and vulkan | reproduced standalone, not yet filed, worked around in SGL where sg reports `nonuniform_atomic_workaround` |
+| [nonuniform-indexed-atomics-count-other-lanes](nonuniform-indexed-atomics-count-other-lanes/readme.md) | Intel driver 32.0.101.9150, Arc B580, and AMD driver 32.0.21042.62, Radeon iGPU (RDNA 2), D3D12 and vulkan | reproduced standalone, filed with AMD on 2026-12-03 (Bug Report Tool, no link), not yet with Intel, worked around in SGL where sg reports `nonuniform_atomic_workaround` |
 | [intel-d3d12-hit-object-pipeline-removes-device](intel-d3d12-hit-object-pipeline-removes-device/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580, Agility SDK 1.620.1 | not yet filed, its one test skipped in shaped-graphics |
 | [intel-agility-process-recompiles-acceleration-structure-kernels](intel-agility-process-recompiles-acceleration-structure-kernels/readme.md) | Intel driver 32.0.101.9150, Arc B580, Agility SDK 1.620.1, dx12 and vulkan | reproduced standalone, not yet filed, test processes on Intel keep to the system runtime |
 | [intel-d3d12-first-acceleration-structure-build-compiles-per-executable](intel-d3d12-first-acceleration-structure-build-compiles-per-executable/readme.md) | Intel D3D12 and vulkan driver 32.0.101.9150, Arc B580 | reproduced standalone, not yet filed, hidden by a warm-up thread in sg's dx12 and vulkan backends |
-| [amd-d3d12-dxil-without-llvm-ident-crashes](amd-d3d12-dxil-without-llvm-ident-crashes/readme.md) | AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in SGL's DXIL writer |
+| [amd-d3d12-dxil-without-llvm-ident-crashes](amd-d3d12-dxil-without-llvm-ident-crashes/readme.md) | AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, filed with AMD on 2026-12-03 (Bug Report Tool, no link), worked around in SGL's DXIL writer |
 | [amd-d3d12-inline-ray-query-crashes-compiler](amd-d3d12-inline-ray-query-crashes-compiler/readme.md) | AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around by signing SGL's DXIL |
-| [amd-d3d12-negated-equality-branch-substitutes-constant](amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) | AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in SGL's DXIL writer |
+| [amd-d3d12-negated-equality-branch-substitutes-constant](amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) | AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, filed with AMD on 2026-12-03 (Bug Report Tool, no link), worked around in SGL's DXIL writer |
 | [amd-d3d12-raygen-negated-loop-bool-reads-true](amd-d3d12-raygen-negated-loop-bool-reads-true/readme.md) | AMD D3D12 driver 26.11.2 (32.0.32029.2010), Radeon RX 9070 XT (RDNA 4) | reproduced standalone, not yet filed (report drafted), worked around in SGL's DXIL writer (EMIT-303) |
+| [amd-d3d12-raygen-resumes-inactive-lanes-after-traceray](amd-d3d12-raygen-resumes-inactive-lanes-after-traceray/readme.md) | AMD D3D12 driver 32.0.32029.2010 (RDNA 3) and 32.0.31041.1004 (RDNA 4) | not reduced, seen in a downstream engine, not yet filed, not met in shaped-core |
 | [dxc-pixel-signature-packs-primitive-into-vertex-row](dxc-pixel-signature-packs-primitive-into-vertex-row/readme.md) | DXC 1.9.2602, drawn wrong by AMD D3D12 driver 32.0.21042.62, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in SGL's DXIL, DXC's route a known issue on AMD |
 | [dxc-loop-sum-closed-form-emits-i33](dxc-loop-sum-closed-form-emits-i33/readme.md) | DXC 1.9.2602 to 1.9.2609; 1.9.2602's output crashes the pinned WARP 1.0.21 | reproduced standalone for DXC, not yet filed, worked around in SGL's HLSL for dx12 (EMIT-302) |
 | [intel-d3d12-mesh-table-without-root-parameters-hangs](intel-d3d12-mesh-table-without-root-parameters-hangs/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | reproduced standalone, not yet filed, worked around in sg's dx12 root signatures |
@@ -88,9 +90,9 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [amd-vulkan-instance-create-hangs-beside-pending-wait](amd-vulkan-instance-create-hangs-beside-pending-wait/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in sg's vulkan device barrier |
 | [amd-dxil-flat-local-array-crashes-compiler](amd-dxil-flat-local-array-crashes-compiler/readme.md) | AMD D3D12 compiler 8.18.10.0514, RDNA 3 and RDNA 4, RX 9060 XT and RGA 2.15 | reproduced standalone, not yet filed, worked around in SGL's DXIL writer |
 | [amd-vulkan-shared-64-bit-atomic-store-keeps-high-word](amd-vulkan-shared-64-bit-atomic-store-keeps-high-word/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in SGL |
-| [amd-vulkan-nonuniform-array-length-reads-first-lane](amd-vulkan-nonuniform-array-length-reads-first-lane/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in SGL |
+| [amd-vulkan-nonuniform-array-length-reads-first-lane](amd-vulkan-nonuniform-array-length-reads-first-lane/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, filed with AMD on 2026-12-03 (Bug Report Tool, no link), worked around in SGL |
 | [amd-vulkan-any-hit-untouched-small-payload-ignores-hit](amd-vulkan-any-hit-untouched-small-payload-ignores-hit/readme.md) | AMD vulkan driver 26.11.2, LLPC, Radeon RX 9070 XT (RDNA 4) | reproduced standalone, not yet filed (report drafted), worked around in SGL's SPIR-V writer (EMIT-304) |
-| [amd-vulkan-variable-count-layout-size-omits-binding](amd-vulkan-variable-count-layout-size-omits-binding/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, not yet filed, worked around in shaped-graphics |
+| [amd-vulkan-variable-count-layout-size-omits-binding](amd-vulkan-variable-count-layout-size-omits-binding/readme.md) | AMD vulkan driver 2.0.353, Radeon iGPU (RDNA 2) | reproduced standalone, filed with AMD on 2026-12-03 (Bug Report Tool, no link), worked around in shaped-graphics |
 | [radv-aco-scheduler-wrong-bc7-indices](radv-aco-scheduler-wrong-bc7-indices/readme.md) | RADV, Mesa 26.2.0-devel, NAVI33 (RDNA 3) | root cause found, minimized, not yet filed, its tests skipped on that driver |
 | [dxc-mesh-output-counts-duplicated-past-branch](dxc-mesh-output-counts-duplicated-past-branch/readme.md) | DXC 1.9.2602.24, 1.9.2602.17 and 1.9.0.5512, `ms_6_6` and above | reproduced standalone, not yet filed, a test shader written around it in shaped-graphics |
 | [dxc-short-circuit-over-cbuffer-struct-copy-crashes](dxc-short-circuit-over-cbuffer-struct-copy-crashes/readme.md) | DXC 1.8.2502.11 to 1.9.2609.5 and 1.10.2605.37, `ps_6_6` and above | reproduced standalone, not yet filed (report drafted), written around in SGL's HLSL text (EMIT-297) |
@@ -107,3 +109,17 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 When a vendor ships a fix, `run.py` is what says so.
 If it reports the bug gone on every configuration we care about, drop the workaround in the tree, its `known_issues.cc` entry and this directory with it, in the same change.
 An entry nobody can retire because nobody knows what "fixed" looks like is the failure this format exists to prevent.
+
+## Filed with AMD
+
+AMD's Bug Report Tool, from Adrenalin, returns no ticket number and no link, so this log is the record of what AMD has.
+Each report attaches a standalone package: the entry's `repro.cc`, a `repro.bat` that builds it with `cl`, and pre-built shaders, without Python or anything of ours.
+A reply comes by email to the reporter, if at all.
+
+| date | channel | entry | driver re-tested on |
+|---|---|---|---|
+| 2026-12-03 | Bug Report Tool 1.7 | [amd-d3d12-dxil-without-llvm-ident-crashes](amd-d3d12-dxil-without-llvm-ident-crashes/readme.md) | 32.0.21045.29003 (Adrenalin 26.11.2), Radeon iGPU (RDNA 2) |
+| 2026-12-03 | Bug Report Tool 1.7 | [amd-d3d12-negated-equality-branch-substitutes-constant](amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) | 32.0.21045.29003 (Adrenalin 26.11.2), Radeon iGPU (RDNA 2) |
+| 2026-12-03 | Bug Report Tool 1.7 | [amd-vulkan-nonuniform-array-length-reads-first-lane](amd-vulkan-nonuniform-array-length-reads-first-lane/readme.md) | vulkan 2.0.353 (Adrenalin 26.11.2), Radeon iGPU (RDNA 2) |
+| 2026-12-03 | Bug Report Tool 1.7 | [amd-vulkan-variable-count-layout-size-omits-binding](amd-vulkan-variable-count-layout-size-omits-binding/readme.md) | vulkan 2.0.353 (Adrenalin 26.11.2), Radeon iGPU (RDNA 2) |
+| 2026-12-03 | Bug Report Tool 1.7 | [nonuniform-indexed-atomics-count-other-lanes](nonuniform-indexed-atomics-count-other-lanes/readme.md) | D3D12 32.0.21045.29003 and vulkan 2.0.353 (Adrenalin 26.11.2), Radeon iGPU (RDNA 2) |

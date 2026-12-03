@@ -1,7 +1,10 @@
 # AMD: OpArrayLength of a binding array's element at a non-uniform index answers every lane with the first lane's element
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in SGL; measured on 2026-11-08.
+**Status:** open, reproduced standalone, reported to AMD, worked around in SGL; measured on 2026-11-08.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc`, `length.spvasm` assembled to `length.spv`, and a `cl` build script, with no Python; a reply comes by email, if any.
 **Affects:** AMD vulkan driver 2.0.353 (`0x00800161`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11; descriptor sets and descriptor buffers alike.
+Reproduced again on 2026-12-03 on the same iGPU under Adrenalin 26.11.2, whose vulkan driver still reports 2.0.353.
 **Found by:** `shaped-rendering-test`'s guard tests on that GPU, `SC_GPU=amd`: lanes indexing a binding array's second element measured their index against the first element's length.
 
 ## What happens
@@ -69,7 +72,7 @@ A larger or unbounded one takes a waterfall over the subgroup's first lane, in t
 
 ## Draft upstream report
 
-Not posted; it is here for whoever files it with AMD.
+The report filed with AMD on 2026-12-03 grew from this draft, with the three arms' results inline.
 
 > **Title:** OpArrayLength on a NonUniform-indexed storage buffer array element returns the first active lane's length (Vulkan)
 >
