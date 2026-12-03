@@ -93,6 +93,8 @@ A vendor may name its drivers: `amd/mesa` is RADV and any other Mesa driver of A
 Mesa's are those whose driver info starts `Mesa`, so no driver's name need be known.
 On a matching context a difference logs at info, naming the issue, where it would fail.
 **A known line that stops diverging fails**, against the reference and against the interpreter: a fixed driver retires its line, and the issue gets checked.
+The exception is a line naming a `debt-` issue: there the test, not the driver, is what falls short, and a driver may pick either behavior the APIs allow.
+So a matching context that agrees logs at info, and the line goes once the test can tell the two apart.
 A trailing `precise` scopes a line to [the strict-floor twin](#the-strict-floor-twin) alone.
 A trailing `across` scopes it to the tests that hold one GPU to another, the reference and the backends of one machine.
 Those pass two values that both lie in the interpreter's range, but a file held `exact` commits only a hash of each output.

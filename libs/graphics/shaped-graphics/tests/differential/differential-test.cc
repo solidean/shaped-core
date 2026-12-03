@@ -31,7 +31,8 @@ struct configuration
 };
 
 /// Holds a configuration's differences from a ground truth: each fails, unless the file knows its driver diverges.
-/// A known divergence that no longer shows fails too, so a fixed driver retires its line.
+/// A known `bug-` divergence that no longer shows fails too, so a fixed driver retires its line.
+/// A `debt-` one names a difference both APIs allow, which a driver may show or not, so agreement only logs.
 void judge(sg_diff::workload const& w,
            configuration const& c,
            cc::string_view against,
@@ -45,7 +46,10 @@ void judge(sg_diff::workload const& w,
             CHECK(false).context(cc::format("{} {} on {} against {}: {}", w.file, w.entry, c.label, against, line));
         return;
     }
-    if (lines.empty())
+    if (lines.empty() && cc::string_view(known->issue).starts_with("debt-"))
+        CC_LOG_INFO("differential: {} {} on {} agrees with {}, which {} allows", w.file, w.entry, c.label, against,
+                    known->issue);
+    else if (lines.empty())
         CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: remove that `known` "
                                         "line, and check whether the issue is fixed",
                                         w.file, w.entry, c.label, against, known->issue));
