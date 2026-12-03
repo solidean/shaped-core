@@ -16,3 +16,10 @@ A default run without `SC_GPU` also crashed once that day inside `amdvlk64`, AMD
 Not yet known whether that is the same fault on the other API.
 
 Not reduced yet; the next step is docs/bugs-external's procedure: which mesh pipeline, by SGL's DXIL or by DXC's, and a standalone repro.
+
+## Log
+
+**2026-12-03: gone on AMD's driver 26.11.2 (32.0.32029.2010).**
+Three whole-binary runs on the RX 9070 XT, dx12 and vulkan alike, drew every mesh stage without a fault.
+The `amdvlk64` crash of the default run was the maximal-reconvergence compiler crash, a known issue of its own: docs/bugs-external/amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler.
+Left open until a few more runs on 26.11.2 stay clean; closing it is `obsolete`.
