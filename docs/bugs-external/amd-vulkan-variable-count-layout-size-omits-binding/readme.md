@@ -2,6 +2,7 @@
 
 **Status:** open, reproduced standalone, not yet filed upstream, worked around in shaped-graphics; measured on 2026-11-08.
 **Affects:** AMD vulkan driver 2.0.353 (`0x00800161`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11, VK_EXT_descriptor_buffer.
+Reproduced again on 2026-12-03 on the Radeon RX 9070 XT (RDNA 4), vulkan driver 26.11.2 (32.0.32029.2010).
 **Found by:** `shaped-graphics-test` on that GPU, `SC_GPU=amd`: a staging group over an unbounded binding array wrote more bytes than its layout's size.
 
 ## What happens
