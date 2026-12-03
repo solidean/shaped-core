@@ -5,9 +5,10 @@
 // Standalone: D3D12 and DXGI from the Windows SDK, plus the C++ standard library; the containers come from shader.sgl.
 // The libraries export the raygen `rg`, the miss `ms` and the closest hit `ch`; u1 is the four words written, t0 the scene.
 //
-// usage: repro.exe <library.dxil>... (--adapter <substring of its name> | --warp)
-// Prints the four words and the adapter; exits 0 when all four are 50, 1 when not, 2 when the launch could not run,
-// and 3 when no adapter's name holds the substring.
+// usage: repro.exe <library.dxil>... (--adapter <substring of its name> | --adapter-index <n> | --warp)
+// `--adapter-index` counts DXGI's adapters from 0, as EnumAdapters1 does.
+// Prints the four words, the adapter and its user-mode driver version.
+// Exits 0 when all four are 50, 1 when not, 2 when the launch could not run, and 3 when no adapter matched.
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -150,7 +151,7 @@ D3D12_GPU_VIRTUAL_ADDRESS build_scene()
     return tlas;
 }
 
-bool pick_adapter(char const* wanted, bool warp, ComPtr<IDXGIAdapter1>& out, std::wstring& name)
+bool pick_adapter(char const* wanted, int index, bool warp, ComPtr<IDXGIAdapter1>& out, std::wstring& name)
 {
     ComPtr<IDXGIFactory6> factory;
     CHECK_HR(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
@@ -162,13 +163,13 @@ bool pick_adapter(char const* wanted, bool warp, ComPtr<IDXGIAdapter1>& out, std
         name = d.Description;
         return true;
     }
-    auto const w = std::wstring(wanted, wanted + std::strlen(wanted));
+    auto const w = wanted ? std::wstring(wanted, wanted + std::strlen(wanted)) : std::wstring();
     ComPtr<IDXGIAdapter1> a;
     for (UINT i = 0; factory->EnumAdapters1(i, a.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++i)
     {
         auto d = DXGI_ADAPTER_DESC1{};
         a->GetDesc1(&d);
-        if (std::wcsstr(d.Description, w.c_str()) != nullptr)
+        if (wanted ? std::wcsstr(d.Description, w.c_str()) != nullptr : int(i) == index)
         {
             out = a;
             name = d.Description;
@@ -184,16 +185,19 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::vector<char const*> paths;
     char const* wanted = nullptr;
+    auto index = -1;
     auto warp = false;
     for (int i = 1; i < argc; ++i)
         if (!std::strcmp(argv[i], "--adapter") && i + 1 < argc)
             wanted = argv[++i];
+        else if (!std::strcmp(argv[i], "--adapter-index") && i + 1 < argc)
+            index = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--warp"))
             warp = true;
         else
             paths.push_back(argv[i]);
-    if (paths.empty() || (!wanted && !warp))
-        return std::printf("usage: repro.exe <library.dxil>... (--adapter <substring> | --warp)\n"), 2;
+    if (paths.empty() || (!wanted && index < 0 && !warp))
+        return std::printf("usage: repro.exe <library.dxil>... (--adapter <substring> | --adapter-index <n> | --warp)\n"), 2;
     std::vector<std::vector<char>> libraries;
     for (auto const* const path : paths)
     {
@@ -205,8 +209,13 @@ int main(int argc, char** argv)
 
     ComPtr<IDXGIAdapter1> adapter;
     std::wstring name;
-    if (!pick_adapter(wanted, warp, adapter, name))
+    if (!pick_adapter(wanted, index, warp, adapter, name))
         return 3;
+    auto umd = LARGE_INTEGER{};
+    auto driver = std::string("unknown");
+    if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+        driver = std::to_string(HIWORD(umd.HighPart)) + "." + std::to_string(LOWORD(umd.HighPart)) + "."
+               + std::to_string(HIWORD(umd.LowPart)) + "." + std::to_string(LOWORD(umd.LowPart));
     CHECK_HR(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&device)));
     auto const queue_desc = D3D12_COMMAND_QUEUE_DESC{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
     CHECK_HR(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
@@ -293,7 +302,8 @@ int main(int argc, char** argv)
     auto const range = D3D12_RANGE{0, bytes};
     if (FAILED(readback->Map(0, &range, reinterpret_cast<void**>(&seen))) || !seen)
         return std::printf("device removed: 0x%08X\n", unsigned(device->GetDeviceRemovedReason())), 2;
-    std::printf("values {%d, %d, %d, %d} | %ls\n", seen[0], seen[1], seen[2], seen[3], name.c_str());
+    std::printf("values {%d, %d, %d, %d} | %ls | driver %s\n", seen[0], seen[1], seen[2], seen[3], name.c_str(),
+                driver.c_str());
     auto const right = seen[0] == 50 && seen[1] == 50 && seen[2] == 50 && seen[3] == 50;
     readback->Unmap(0, nullptr);
     return right ? 0 : 1;

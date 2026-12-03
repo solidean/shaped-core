@@ -6,14 +6,14 @@
 """Drive the negated-loop-bool reproduction.
 
 Standalone: no shaped-core imports, no dev.py.
-It builds repro.cc with clang-cl and runs three pipelines on every hardware adapter whose name holds one of the vendor
-names below, and on WARP:
-the raygen as `xor reachable, true`, the same with `icmp eq reachable, false`, and the first with a closest hit that traces nothing.
+It builds repro.cc with clang-cl and runs four pipelines on every hardware adapter DXGI lists, and on WARP:
+the raygen as `xor reachable, true`; the same with `icmp eq reachable, false`; the first with a closest hit that traces nothing;
+and DXC's own compile of shader.hlsl.
 Windows only, since the bug is D3D12's.
 
     uv run run.py
 
-Exits 1 when an AMD adapter runs the `xor` raygen wrong and both controls right, 0 when it runs all three right,
+Exits 1 when an AMD adapter runs the `xor` raygen wrong and every control right, 0 when every adapter runs all four right,
 2 when the run is inconclusive.
 """
 
@@ -31,8 +31,9 @@ PIPELINES = {
     "xor": ["rg-xor.dxil", "ms.dxil", "ch.dxil"],
     "icmp": ["rg-icmp.dxil", "ms.dxil", "ch.dxil"],
     "xor, a hit without a trace": ["rg-xor.dxil", "ms.dxil", "ch-without-trace.dxil"],
+    "dxc": ["dxc.dxil"],
 }
-ADAPTERS = ["AMD", "Intel", "NVIDIA", "--warp"]
+MAX_ADAPTERS = 16
 
 
 def build(workdir: Path) -> Path | None:
@@ -50,42 +51,59 @@ def build(workdir: Path) -> Path | None:
     return exe
 
 
-def run(exe: Path, libraries: list[str], adapter: str) -> tuple[int, str]:
-    args = [adapter] if adapter == "--warp" else ["--adapter", adapter]
+def run(exe: Path, libraries: list[str], adapter: list[str]) -> tuple[int, str]:
     try:
-        out = subprocess.run([str(exe), *[str(HERE / l) for l in libraries], *args], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([str(exe), *[str(HERE / l) for l in libraries], *adapter], capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
         return 2, "timed out"
     return out.returncode, out.stdout.strip()
+
+
+def adapter_of(line: str) -> str:
+    """The adapter and driver a result line names, after its values."""
+    return line.split(" | ", 1)[1] if " | " in line else line
 
 
 def main() -> int:
     if sys.platform != "win32":
         print("D3D12 runs on Windows alone")
         return 2
-    results: dict[tuple[str, str], int] = {}
+    # results[adapter][pipeline] is repro.exe's exit code: 0 right, 1 wrong, 2 failed to run
+    results: dict[str, dict[str, int]] = {}
     with tempfile.TemporaryDirectory() as tmp:
         exe = build(Path(tmp))
         if exe is None:
             return 2
-        for pipeline, libraries in PIPELINES.items():
-            print(pipeline)
-            for adapter in ADAPTERS:
-                code, line = run(exe, libraries, adapter)
+        selections = [["--adapter-index", str(i)] for i in range(MAX_ADAPTERS)] + [["--warp"]]
+        for selection in selections:
+            first = None
+            for pipeline, libraries in PIPELINES.items():
+                code, line = run(exe, libraries, selection)
                 if code == 3:
-                    continue
-                results[(pipeline, adapter)] = code
-                print(f"    {adapter.lstrip('-'):7} {({0: 'right', 1: 'WRONG'}).get(code, 'failed'):6} {line}")
-    negated = results.get(("xor", "AMD"))
-    controls = [results.get((p, "AMD")) for p in PIPELINES if p != "xor"]
-    if negated not in (0, 1) or controls != [0, 0] or results.get(("xor", "--warp")) != 0:
-        print("inconclusive: no AMD adapter ran, a control failed there, or WARP ran the `xor` raygen wrong")
+                    break
+                adapter = adapter_of(line) if code in (0, 1) else f"{' '.join(selection)} ({line})"
+                if first is None:
+                    # DXGI lists one GPU more than once where a virtual display sits on it
+                    if adapter in results:
+                        break
+                    first = adapter
+                    print(adapter)
+                results.setdefault(first, {})[pipeline] = code
+                print(f"    {({0: 'right', 1: 'WRONG'}).get(code, 'failed'):6} {pipeline}: {line.split(' | ', 1)[0]}")
+    amd = {a: r for a, r in results.items() if "AMD" in a or "Radeon" in a}
+    warp = next((r for a, r in results.items() if "Microsoft Basic Render" in a), None)
+    if not amd or warp is None or any(c != 0 for c in warp.values()):
+        print("inconclusive: no AMD adapter ran, or WARP did not run every pipeline right")
         return 2
-    if negated == 1:
-        print("REPRODUCED: the AMD adapter reads `not reachable` as true where `reachable` is true")
-        return 1
-    print("not reproduced: the AMD adapter runs all three pipelines right")
-    return 0
+    for adapter, r in amd.items():
+        if r.get("xor") == 1 and all(r.get(p) == 0 for p in PIPELINES if p != "xor"):
+            print(f"REPRODUCED on {adapter}: the raygen reads `not reachable` as true where `reachable` is true")
+            return 1
+    if all(all(c == 0 for c in r.values()) for r in amd.values()):
+        print("not reproduced: every AMD adapter runs all four pipelines right")
+        return 0
+    print("inconclusive: an AMD adapter failed a control")
+    return 2
 
 
 if __name__ == "__main__":
