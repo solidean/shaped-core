@@ -61,6 +61,9 @@ class Context:
 
     root: Path
     policy: Policy
+    # A --toolset every preset `resolve_presets` hands out is pinned to; `check` sets it, so each of its gates builds with that compiler.
+    # The build commands pin theirs in `resolve_build_presets` instead, so this stays None there.
+    toolset: str | None = None
 
     def __post_init__(self) -> None:
         # every consumer's dev.py builds one before running a command, so the guard is everyone's default (lib/core/memory_guard.py)
@@ -118,13 +121,15 @@ class Context:
         return name
 
     def resolve_presets(self, specs: list[str] | None) -> list[dev.Preset]:
-        """Resolve --preset specs, falling back to the platform default."""
+        """Resolve --preset specs, falling back to the platform default, each pinned to `self.toolset` when one is set."""
         try:
             presets = dev.resolve_presets(self.root, specs or [])
             if not presets:
                 presets = dev.resolve_presets(self.root, [self.default_preset_name()])
+            if self.toolset is not None:
+                presets = dev.apply_overrides(presets, root=self.root, toolset=self.toolset)
             return presets
-        except dev.PresetError as e:
+        except (dev.PresetError, dev.ToolsetError) as e:
             self.die(str(e))
 
     def resolve_build_presets(self, args: argparse.Namespace) -> list[dev.Preset]:

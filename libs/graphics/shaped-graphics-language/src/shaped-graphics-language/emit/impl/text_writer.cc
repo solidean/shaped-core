@@ -1,4 +1,5 @@
 #include "dialect.hh"
+#include "discard_forms.hh"
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/string/format.hh>
@@ -123,6 +124,9 @@ struct writer
     /// EMIT-302, a DXC workaround: the locals the bodies of the loops around the current statement write or declare,
     /// and their indexes.
     cc::vector<check::local_id> loop_varying;
+    /// EMIT-296: parallel to the entry point's statements, each `if` that only discards and stays a branch, where the
+    /// target writes a discard with its condition.
+    cc::vector<bool> kept_branched;
 
     /// EMIT-181: the files the line table reads, and the statement whose source line the next line writes.
     options const& sources;
@@ -1881,17 +1885,22 @@ struct writer
             statement(p.e.at(id));
     }
 
-    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which a target may write as one statement.
-    [[nodiscard]] bool discards_alone(flat_if const& s) const
+    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which the target writes as one statement
+    /// where nothing costly may follow it (`discards_kept_branched`).
+    [[nodiscard]] bool discards_flat(flat_stmt const& s) const
     {
-        auto const then_body = p.e.at(s.then_body);
-        return p.e.at(s.else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
+        auto const at = &s - p.e.stmts.data();
+        auto const* const i = s.node.try_as<flat_if>();
+        if (!d.has_conditional_discard() || i == nullptr || at < 0 || at >= kept_branched.size() || kept_branched[at])
+            return false;
+        auto const then_body = p.e.at(i->then_body);
+        return p.e.at(i->else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
     }
 
     /// `is_chained` writes `else if` onto the `if` before it.
     void branch(flat_if const& s, bool is_chained)
     {
-        if (!is_chained && d.has_conditional_discard() && discards_alone(s))
+        if (!is_chained && current != nullptr && discards_flat(*current))
             return line(d.conditional_discard(wrapped(expr(s.condition), level::logical_or)));
         auto const head = condition_text(is_chained ? "else if" : "if", expr(s.condition).text);
         if (is_chained)
@@ -1906,8 +1915,7 @@ struct writer
         // `else if` reads better than an `if` nested in an `else`, as long as the condition writes no line of its own
         auto const* const nested = else_body.size() == 1 ? p.e.at(else_body[0]).node.try_as<flat_if>() : nullptr;
         // a discard alone is written whole in the `else`, where the target writes it as one statement (EMIT-296)
-        if (nested != nullptr && !writes_lines(nested->condition)
-            && !(d.has_conditional_discard() && discards_alone(*nested)))
+        if (nested != nullptr && !writes_lines(nested->condition) && !discards_flat(p.e.at(else_body[0])))
             return branch(*nested, true);
         reopen("else");
         body(s.else_body);
@@ -2484,6 +2492,8 @@ sgl::emit::impl::written_text sgl::emit::impl::write_text(plan& p, dialect const
         = writer{.p = p, .d = d, .sources = sources, .origins = {.m = p.m, .files = sources.files, .names = sources.names}};
     for (auto const& r : p.resources)
         w.is_device_coherent = w.is_device_coherent || r.is_coherent;
+    if (d.has_conditional_discard())
+        w.kept_branched = discards_kept_branched(p.m, p.e);
     if (d.fences_image_stores())
         for (auto const& x : p.e.exprs)
             if (auto const* const b = w.image_loaded_by(x))

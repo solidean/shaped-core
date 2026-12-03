@@ -1,7 +1,9 @@
 # NVIDIA: a mesh stage loses groupshared `InterlockedOr` results when a late return reads a flag set before the barrier
 
-**Status:** open, reproduced standalone, not yet filed upstream, its one test skipped on NVIDIA in shaped-rendering; measured on 2026-11-09.
+**Status:** open, reproduced standalone, filed with NVIDIA, its one test skipped on NVIDIA in shaped-rendering; measured on 2026-11-09.
+**Filed:** NVIDIA bug 7188447, <https://developer.nvidia.com/bugs/7188447>, visible to the reporter's NVIDIA developer account.
 **Affects:** NVIDIA D3D12 driver 621.01, GeForce RTX 5070 Ti, Windows 11; DXC 1.8.2502.11 from the Windows SDK 10.0.26100.
+Also driver 610.88 on a GeForce RTX 5080, `run.py` unchanged (2026-12-02).
 **Found by:** the shaped-rendering test `sr - a mesh stage's read of workgroup memory no invocation stored is reported where it would have run (LEGAL-69)`.
 It fails there on dx12 and vulkan alike, by DXC's route and SGL's native one; the standalone reproduction is D3D12 alone.
 
@@ -99,6 +101,26 @@ REPRODUCED: the mesh stage loses groupshared InterlockedOr results when a late r
 The LEGAL-69 mesh test in [debug-output-test.cc](../../../libs/graphics/shaped-rendering/tests/debug-output-test.cc) skips on an NVIDIA hardware adapter, dx12 and vulkan alike, naming this directory.
 SGL still emits the flag, so a robustness-profile mesh shader on NVIDIA can still report a read of workgroup memory that another invocation stored.
 Ending an aborted mesh invocation without a flag live across a barrier would avoid the bug; that is not done.
+
+## Draft upstream report
+
+Posted as NVIDIA bug 7188447 on 2026-12-02, in a fuller form: the whole shader, the dxc commands and the host setup inline.
+The repro followed by email, with a batch file in place of `run.py`.
+
+> **Summary:** D3D12 mesh shader loses groupshared InterlockedOr results when a flag set in a divergent branch before a barrier gates a return after SetMeshOutputCounts
+>
+> **Relevant area:** D3D12 driver, shader compiler (mesh shaders)
+>
+> **System:** GeForce RTX 5070 Ti with driver 621.01, and GeForce RTX 5080 with driver 610.88, Windows 11; DXC 1.8.2502.11.
+>
+> **Description:** a mesh shader of four invocations clears a groupshared word, and after a group barrier, invocations 0, 1 and 3 `InterlockedOr` their own bit into it.
+> After a second barrier every invocation reads it back; each must read `0xb`, and on the GPU each reads `0x1`.
+> The trigger is a flag that is never true, set inside the divergent branch, gating the `InterlockedOr`, and gating a `return` after `SetMeshOutputCounts`.
+> The same shader at `-Od`, the same shader returning on the condition instead of on the flag, and its compute-stage twin each keep every bit.
+> The DXIL is short, validates, and reads directly as the source.
+>
+> **Reproduction:** `shader.hlsl` (20 lines) and a plain D3D12 harness `repro.cc`; `uv run run.py` builds both and runs the failing shader and three controls, each in its own process.
+> It prints `marks lost [1 1 1 1]` for the failing shader and `every mark [b b b b]` for each control, and exits 1 when it reproduces.
 
 ## What to re-check
 

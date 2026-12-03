@@ -47,6 +47,7 @@ win->pixel_density();             // -> float, pixels per logical unit: 2 on Ret
 win->display_scale();             // -> float, pixel_density × the display's content_scale: what a UI scales its sizes by
 win->position();                  // -> tg::pos2i, desktop coords (logical units), may be negative on a multi-monitor desktop
 win->set_position(tg::pos2i(x, y));  win->set_size(tg::vec2i(w, h));  // logical units; write-through: the getter reads it back at once
+win->set_mode(sr::window_mode::borderless_fullscreen);  // or windowed, exclusive_fullscreen; write-through, mode() reads it back
 win->is_focused();                // -> bool, as of the last poll_events;  win->focus() asks for it
 win->send_to_back();              // the opposite of focus(): behind everything, focus untouched. Windows-only, best-effort
 wsys->is_background();            // -> bool; is this system keeping its windows out of the way
@@ -167,6 +168,7 @@ win->start_text_input();              // begin text_events + IME for this window
 auto map = sr::input_map();                                      // input_map_config: dead zones, press threshold
 auto const jump = map.add_action("jump", sr::input_action_kind::button);  // also axis, vector
 map.bind(jump, {.source = sr::key_binding{sr::scancode::space}});
+map.bind(full, {.source = sr::key_binding{sr::scancode::enter, sr::key_modifiers::alt}});  // Alt+Enter; held only with alt, "key:alt+enter"
 map.bind(jump, {.source = sr::gamepad_button_binding{sr::gamepad_button::south}});
 map.bind(move, {.source = sr::key_binding{sr::scancode::w}, .direction = tg::vec2f(0, 1)});  // a key adds its direction
 map.bind(move, {.source = sr::gamepad_stick_binding{sr::gamepad_stick::left}});

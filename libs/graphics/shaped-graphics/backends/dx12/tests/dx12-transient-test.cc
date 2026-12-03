@@ -19,9 +19,11 @@ namespace
 namespace dx12 = sg::backend::dx12;
 } // namespace
 
-// A pool holds what it was given for a take of the same heap, offset and description alone, once, and lets go of what lies untaken.
-INVOCABLE_TEST("sg dx12 - the placed pool gives a resource back for its own place and description alone, once, and "
-               "lets one lie untaken too long go",
+// A pool holds what it was given for a take of the same heap, offset, description and creation state alone, once,
+// and lets go of what lies untaken.
+// The state tells acceleration-structure storage from a plain buffer of the same size, whose descriptions match without the Agility SDK.
+INVOCABLE_TEST("sg dx12 - the placed pool gives a resource back for its own place, description and creation state "
+               "alone, once, and lets one lie untaken too long go",
                (dx12::dx12_context_handle const& handle))
 {
     REQUIRE(handle != nullptr);
@@ -40,8 +42,11 @@ INVOCABLE_TEST("sg dx12 - the placed pool gives a resource back for its own plac
     elsewhere.offset = 0;
     auto wider = key;
     wider.desc.Width *= 2;
+    auto structure = key;
+    structure.state = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
     CHECK(pool.take(elsewhere) == nullptr);
     CHECK(pool.take(wider) == nullptr);
+    CHECK(pool.take(structure) == nullptr);
     CHECK(pool.take(key).Get() == resource.Get());
     CHECK(pool.take(key) == nullptr);
     CHECK(pool.taken() == 1);

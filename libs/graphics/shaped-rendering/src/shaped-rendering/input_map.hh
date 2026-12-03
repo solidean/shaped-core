@@ -70,9 +70,13 @@ enum class sr::gamepad_stick : sr::u8
 /// A key, a button or a half axis is held or not, and adds the binding's `direction` while held, a half axis scaled by how far it is pushed.
 /// The wheel is never held: each scroll is a press and a release in the same update.
 /// A stick adds its deflection as a vector, and mouse motion adds only to `motion`, as a distance rather than a deflection.
+/// A key, held only while `modifiers` are held with it, Alt+Enter as {enter, alt}, either side's key making a modifier.
+/// Further modifiers held do not keep it from counting, so a plain key still counts with Shift down,
+/// unless a binding of the same key needs more of the modifiers held: with Alt down, Alt+Enter counts and plain Enter does not.
 struct sr::key_binding
 {
     scancode key = scancode::unknown;
+    key_modifiers modifiers = key_modifiers::none;
 };
 struct sr::mouse_button_binding
 {
@@ -117,12 +121,13 @@ struct sr::input_binding
 namespace sr
 {
 /// The binding a press in `e` makes, which is what rebinding waits for: a key or a mouse or pad button going down, a scroll,
+/// a key with the modifiers held as it went down, except a modifier key itself, which is bound alone,
 /// or a stick or trigger pushed past `threshold`, a stick as the half of its axis it was pushed along.
 /// None for anything else, a key's auto-repeat and the pointer's motion included.
 [[nodiscard]] cc::optional<input_binding> binding_pressed_in(input_event const& e, float threshold = 0.5f);
 
 /// The binding's source as stable text, for a settings file: `key:space`, `mouse:left`, `wheel:up`, `motion`,
-/// `pad:south`, `axis:left_y-`, `stick:left`; keys and buttons by their enumerator's name.
+/// `pad:south`, `axis:left_y-`, `stick:left`; keys and buttons by their enumerator's name, a key's modifiers before it as `key:ctrl+alt+enter`.
 [[nodiscard]] cc::string source_name_of(input_binding const& binding);
 /// The binding `text` names, as `source_name_of` writes it, with the default direction; none for text it does not.
 [[nodiscard]] cc::optional<input_binding> parse_binding_source(cc::string_view text);
@@ -222,6 +227,10 @@ private:
     [[nodiscard]] action_state const& state_of(input_action action) const;
     /// How far `binding` is pushed right now, 0 to 1, from the held keys and buttons and the pads.
     [[nodiscard]] float amount_of(input_binding const& binding, cc::span<gamepad_state const> pads) const;
+    /// The modifiers held, as the held keys have them.
+    [[nodiscard]] key_modifiers held_modifiers() const;
+    /// Whether `k`'s modifiers are held and no binding of its key needing more of the held ones shadows it; the key itself may be up.
+    [[nodiscard]] bool modifiers_count(key_binding const& k) const;
     /// Marks every action with a binding `matches` accepts as pressed, or as released.
     void mark_edges(cc::function_ref<bool(input_binding const&)> matches, bool is_down);
 
