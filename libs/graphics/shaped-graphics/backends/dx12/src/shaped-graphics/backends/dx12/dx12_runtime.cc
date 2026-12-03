@@ -172,16 +172,29 @@ struct runtime_choice
 cc::mutex<runtime_choice> g_runtime_choice;
 
 constexpr UINT k_intel_vendor_id = 0x8086;
+constexpr UINT k_amd_vendor_id = 0x1002;
 constexpr UINT k_microsoft_vendor_id = 0x1414;
 
-/// The vendor of the hardware adapter a context's own search takes first, `SC_GPU` included; 0 where there is none.
+struct selected_adapter
+{
+    UINT vendor_id = 0;
+    /// The user-mode driver's version as DXGI packs it, 16 bits per part: 32.0.21042.62 is 0x0020'0000'5232'003E.
+    u64 driver_version = 0;
+};
+
+[[nodiscard]] constexpr u64 driver_version(u64 a, u64 b, u64 c, u64 d)
+{
+    return (a << 48) | (b << 32) | (c << 16) | d;
+}
+
+/// The hardware adapter a context's own search takes first, `SC_GPU` included; a zero vendor where there is none.
 /// It cannot ask the adapter for D3D12 support as that search does, since asking loads a runtime.
-[[nodiscard]] UINT selected_hardware_vendor_id()
+[[nodiscard]] selected_adapter select_hardware_adapter()
 {
     auto const selector = sg::gpu_selector_from_environment();
     ComPtr<IDXGIFactory4> factory;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))))
-        return 0;
+        return {};
     ComPtr<IDXGIAdapter1> adapter;
     for (UINT i = 0; factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++i)
     {
@@ -198,9 +211,12 @@ constexpr UINT k_microsoft_vendor_id = 0x1414;
             = cc::utf16_to_utf8(cc::span<char16_t const>(reinterpret_cast<char16_t const*>(desc.Description), length));
         if (!sg::gpu_selector_matches(selector, u32(desc.VendorId), name))
             continue;
-        return desc.VendorId;
+        auto version = LARGE_INTEGER{};
+        if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
+            version.QuadPart = 0;
+        return {.vendor_id = desc.VendorId, .driver_version = u64(version.QuadPart)};
     }
-    return 0;
+    return {};
 }
 
 [[nodiscard]] d3d12_runtime default_runtime()
@@ -215,10 +231,20 @@ constexpr UINT k_microsoft_vendor_id = 0x1414;
     }
     if (!SG_HAS_AGILITY)
         return d3d12_runtime::system;
+    auto const adapter = select_hardware_adapter();
     // TEMPORARY(debt-sg-intel-keeps-off-agility): Intel's driver compiles every shader of an Agility process anew.
-    if (selected_hardware_vendor_id() == k_intel_vendor_id)
+    if (adapter.vendor_id == k_intel_vendor_id)
     {
         CC_LOG_INFO("dx12 runs on the system runtime on this Intel GPU, without SM 6.9, shader execution reordering "
+                    "and DXR 1.2: SC_DX12_RUNTIME=agility asks for the Agility SDK anyway");
+        return d3d12_runtime::system;
+    }
+    // WORKAROUND for an AMD driver defect, measured on the RDNA 2 iGPU's driver 32.0.21042.62 alone:
+    // on the Agility SDK, with a Vulkan device in the same process, its D3D12 reads a descriptor heap 4 GiB above it.
+    // docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high has what is known; issue: bug-sg-amd-igpu-dx12-agility-faults-beside-vulkan.
+    if (adapter.vendor_id == k_amd_vendor_id && adapter.driver_version == driver_version(32, 0, 21042, 62))
+    {
+        CC_LOG_INFO("dx12 runs on the system runtime on this AMD driver, without SM 6.9, shader execution reordering "
                     "and DXR 1.2: SC_DX12_RUNTIME=agility asks for the Agility SDK anyway");
         return d3d12_runtime::system;
     }
