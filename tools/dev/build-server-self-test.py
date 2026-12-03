@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.dev.lib.core import crash_reports  # noqa: E402
+from tools.dev.lib.core import crash_reports, fail_fast  # noqa: E402
 from tools.dev.lib.core.models import StepResult, Target  # noqa: E402
 from tools.dev.lib.core.process import run_step  # noqa: E402
 from tools.dev.lib.pipeline import build_server as bs  # noqa: E402
@@ -728,6 +728,8 @@ def test_a_crash_at_the_base_too_is_filed_as_unproven_and_listed_once() -> None:
 
 
 def main() -> int:
+    # Many cases fail a step on purpose, and the first would otherwise abort every step run more than GRACE_S later.
+    fail_fast.disable()
     tests = [v for k, v in globals().items() if k.startswith("test_")]
     failures = 0
     for t in tests:

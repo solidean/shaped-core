@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -375,6 +376,30 @@ def test_a_changed_ambient_variable_captures_again_and_a_changed_path_does_not(b
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def _clang_cl_in(d: Path) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    for name in ("clang-cl", "clang-cl.exe"):
+        (d / name).write_text("")
+        (d / name).chmod(0o755)
+    return d
+
+
+def test_an_ambient_clang_cl_stays_ahead_of_the_build_tools_one(base: Path) -> None:
+    llvm = _clang_cl_in(base / "LLVM" / "bin")
+    vs_llvm = _clang_cl_in(base / "BuildTools" / "VC" / "Tools" / "Llvm" / "x64" / "bin")
+    msvc = str(base / "BuildTools" / "VC" / "Tools" / "MSVC" / "14.44.35207" / "bin")
+    parent = {"Path": os.pathsep.join([str(llvm), "tail"])}
+    env = {"Path": os.pathsep.join([str(vs_llvm), msvc, str(llvm), "tail"]), "X": "1"}
+    kept = vs.keep_ambient_clang_first(parent, env)
+    assert kept["Path"].split(os.pathsep) == [msvc, str(llvm), "tail", str(vs_llvm)], kept["Path"]
+    assert kept["X"] == "1" and env["Path"].startswith(str(vs_llvm)), "the rest is kept, and env itself is not changed"
+    assert shutil.which("clang-cl", path=kept["Path"]) is not None
+    assert Path(shutil.which("clang-cl", path=kept["Path"])).parent == llvm, "LLVM's clang-cl is the one found"
+
+    without = vs.keep_ambient_clang_first({"Path": "tail"}, env)
+    assert without == env, "with no clang-cl on the ambient PATH, the Build Tools' one stays where vsdevcmd put it"
 
 
 def test_an_unreadable_cache_is_captured_again(base: Path) -> None:

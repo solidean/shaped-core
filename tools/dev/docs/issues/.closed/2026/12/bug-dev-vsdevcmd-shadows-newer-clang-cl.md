@@ -9,6 +9,8 @@ refs:
   - file: tools/cmake/ConfigureEnvironment.cmake
   - file: libs/base/typed-geometry/tests/scalar/fixed_int-test.cc
   - file: libs/base/typed-geometry/tests/benchmarks/fixed_int-benchmark.cc
+closed: 2026-12-02
+resolution: fixed
 ---
 
 # dev.py on Windows builds with the Build Tools' old clang-cl ahead of a newer LLVM, and `check` has no `--toolset` to escape it
@@ -66,6 +68,6 @@ Inside VsDevCmd, `where clang-cl` lists the Build Tools' one first, then LLVM's.
 - dev.py builds with the newest clang-cl installed, or the one the project requires, rather than whichever VsDevCmd puts first.
   Keeping `C:\Program Files\LLVM\bin` ahead of the Build Tools' `VC\Tools\Llvm` after entering VsDevCmd would do it, as before 0c30529ec when LLVM's clang-cl was the one on PATH.
 - When the clang-cl it finds is older than the project's floor, dev.py refuses with a message naming the compiler, its version and the floor, before configuring.
-  [requirements.md](../../../../docs/requirements.md) names no Windows floor.
-  The CI job pins LLVM 22.1.8, since its MSVC 14.52 STL refuses anything below Clang 22 (`STL1000`), per [ci.md](../../../../docs/guides/ci.md).
+  [requirements.md](../../../../../../../docs/requirements.md) names no Windows floor.
+  The CI job pins LLVM 22.1.8, since its MSVC 14.52 STL refuses anything below Clang 22 (`STL1000`), per [ci.md](../../../../../../../docs/guides/ci.md).
 - `dev.py check` accepts `--toolset` like `dev.py test`, and passes it to its test step.

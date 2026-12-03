@@ -97,6 +97,43 @@ def compiler_major(exe: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+# The oldest LLVM clang shaped-core builds with: docs/requirements.md's LLVM target, and what the Linux and Android CI jobs pin.
+# Older ones lack C++23 the code uses, and the Visual Studio Build Tools' clang-cl 19 crashes compiling typed-geometry.
+CLANG_FLOOR = 21
+
+
+def clang_floor_violation(preset: Preset, root: Path, defines: dict[str, str], env: dict[str, str] | None) -> str | None:
+    """Why `preset` must not configure with the clang it resolves to, or None when that clang is new enough or none applies.
+
+    The compiler is the one configure will use: a --toolset override in `defines`, else the preset's CMAKE_CXX_COMPILER,
+    looked up on the PATH of `env`, the environment configure runs in, since vsdevcmd decides which clang-cl a bare name finds.
+    Apple clang and emsdk's clang number their releases apart from LLVM's, so they are not checked.
+    """
+    if preset.family != "clang" or preset.is_emscripten:
+        return None
+    cxx = defines.get("CMAKE_CXX_COMPILER") or resolve_cache_variable(root, preset.configure_preset, "CMAKE_CXX_COMPILER")
+    if not cxx:
+        return None
+    path = next((v for k, v in env.items() if k.casefold() == "path"), None) if env else None
+    exe = cxx if Path(cxx).is_file() else shutil.which(cxx, path=path)
+    if exe is None:
+        return None  # configure reports a missing compiler itself
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=_VERSION_PROBE_TIMEOUT_SECS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    banner = out.stdout.splitlines()[0].strip() if out.stdout else ""
+    m = re.match(r"(?:\S+ )?clang version (\d+)\.", banner)
+    if "Apple" in banner or m is None:
+        return None
+    if int(m.group(1)) >= CLANG_FLOOR:
+        return None
+    return (
+        f"{exe} is clang {m.group(1)} ({banner}), older than clang {CLANG_FLOOR}, the oldest shaped-core builds with.\n"
+        f"Install LLVM {CLANG_FLOOR} or newer so it comes first on PATH, or pass --toolset with the path of a newer clang."
+    )
+
+
 def compiler_defines(preset: Preset, root: Path | None = None) -> dict[str, str]:
     """CMAKE_{C,CXX}_COMPILER overrides for a pinned clang/gcc toolset, or {} when none applies.
 

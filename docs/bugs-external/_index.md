@@ -42,6 +42,8 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 - **Isolate the variable.** Two compilers, two optimization levels, two vendors' drivers — whatever separates "the tool is wrong" from "we are wrong".
   That table is usually the most valuable thing in the entry.
 - **Link both ways.** The workaround in the tree names this directory; this directory names the workaround.
+- **A filed bug links where its progress shows**: a `**Filed:**` line under the readme's status, and the same link in the status column below.
+  The link is the one the reporter can open, which is not always the one the vendor's emails carry: NVIDIA's are `https://developer.nvidia.com/bugs/<id>`, never `partners.nvidia.com`.
 - **A driver bug a test trips over gets an entry in sg's [known_issues.cc](../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc)**, keyed to what was measured.
   The test skips through `nx::skip_known_issue` under `sg::known_issue_affecting`, rather than spelling the condition out.
   `uv run dev.py test --known-issues` runs those tests anyway, and a pass says the entry may retire.
@@ -54,14 +56,14 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 |---|---|---|
 | [msvc-const-ref-through-type-erased-call](msvc-const-ref-through-type-erased-call/readme.md) | MSVC `cl` 19.51 at `/O2` | filed upstream, quarantined in `function_ref-test.cc` |
 | [msvc-coroutine-await-in-aggregate-init-crash](msvc-coroutine-await-in-aggregate-init-crash/readme.md) | MSVC `cl` 19.29 to 19.51 | not filed, compiles on the 19.52 preview, held off by the `co-await-in-initializer` lint rule |
-| [vulkan-concurrent-device-lifecycle-deadlock](vulkan-concurrent-device-lifecycle-deadlock/readme.md) | NVIDIA Vulkan driver 591.86 | not yet filed, worked around in shaped-graphics |
-| [nvidia-raytracing-device-lifecycle-cross-api-deadlock](nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md) | NVIDIA driver 591.86, Vulkan and D3D12 | not yet filed, worked around in shaped-graphics |
-| [nvidia-device-create-vs-pending-wait-deadlock](nvidia-device-create-vs-pending-wait-deadlock/readme.md) | NVIDIA Vulkan driver, RTX 5070 Ti | not yet filed, worked around in shaped-graphics |
-| [nvidia-reorder-payload-qualifiers-across-pipelines](nvidia-reorder-payload-qualifiers-across-pipelines/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti, Agility SDK 1.620.1 | reproduced standalone, not yet filed, worked around in SGL's DXIL writer |
-| [nvidia-mesh-groupshared-atomics-lost](nvidia-mesh-groupshared-atomics-lost/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti | reproduced standalone, not yet filed, its one test skipped on NVIDIA in shaped-rendering |
-| [nvidia-d3d12-ray-query-loop-value-lost](nvidia-d3d12-ray-query-loop-value-lost/readme.md) | NVIDIA D3D12 driver 610.88, RTX 5080 | reproduced standalone, reported to NVIDIA; worked around in SGL's dx12 emit (EMIT-295), until a fixed driver |
+| [vulkan-concurrent-device-lifecycle-deadlock](vulkan-concurrent-device-lifecycle-deadlock/readme.md) | NVIDIA Vulkan driver 591.86 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512) with its cross-API form, worked around in shaped-graphics |
+| [nvidia-raytracing-device-lifecycle-cross-api-deadlock](nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md) | NVIDIA driver 591.86 and 610.88, Vulkan and D3D12 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512), worked around in shaped-graphics |
+| [nvidia-device-create-vs-pending-wait-deadlock](nvidia-device-create-vs-pending-wait-deadlock/readme.md) | NVIDIA Vulkan driver, RTX 5070 Ti | [filed as NVIDIA 7188530](https://developer.nvidia.com/bugs/7188530), worked around in shaped-graphics |
+| [nvidia-reorder-payload-qualifiers-across-pipelines](nvidia-reorder-payload-qualifiers-across-pipelines/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti, Agility SDK 1.620.1 | reproduced standalone, [filed as NVIDIA 7188552](https://developer.nvidia.com/bugs/7188552), worked around in SGL's DXIL writer |
+| [nvidia-mesh-groupshared-atomics-lost](nvidia-mesh-groupshared-atomics-lost/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti | reproduced standalone, [filed as NVIDIA 7188447](https://developer.nvidia.com/bugs/7188447), its one test skipped on NVIDIA in shaped-rendering |
+| [nvidia-d3d12-ray-query-loop-value-lost](nvidia-d3d12-ray-query-loop-value-lost/readme.md) | NVIDIA D3D12 driver 610.88, RTX 5080 | reproduced standalone, [filed as NVIDIA 6880091](https://developer.nvidia.com/bugs/6880091); worked around in SGL's dx12 emit (EMIT-295), until a fixed driver |
 | [nvidia-ngx-init-fails-until-d3d12createdevice-ran](nvidia-ngx-init-fails-until-d3d12createdevice-ran/readme.md) | NGX of DLSS SDK 310.9.1, NVIDIA drivers 610.88 and 621.47, RTX 5080, Agility SDK 1.620.1 | fixed by Agility SDK 1.621.0: DLSS reported unavailable in a process on the 1.620.1 runtime alone |
-| [d3d12-cached-pso-static-sampler-mixup](d3d12-cached-pso-static-sampler-mixup/readme.md) | NVIDIA D3D12 driver 32.0.15.9186, RTX 5070 Ti | not yet filed, worked around in shaped-graphics |
+| [d3d12-cached-pso-static-sampler-mixup](d3d12-cached-pso-static-sampler-mixup/readme.md) | NVIDIA D3D12 driver 32.0.15.9186, RTX 5070 Ti | [filed as NVIDIA 7188459](https://developer.nvidia.com/bugs/7188459), worked around in shaped-graphics |
 | [intel-d3d12-cached-pso-draws-nothing](intel-d3d12-cached-pso-draws-nothing/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | not yet filed, its tests skipped in shaped-viewer |
 | [intel-d3d12-view-instancing-draws-nothing](intel-d3d12-view-instancing-draws-nothing/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | not yet filed, worked around in the shaders that draw by view |
 | [intel-d3d12-view-instanced-cached-blob-crashes](intel-d3d12-view-instanced-cached-blob-crashes/readme.md) | Intel D3D12 driver 32.0.101.9150, Arc B580 | reproduced standalone, not yet filed, worked around in shaped-graphics |
