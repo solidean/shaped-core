@@ -1,0 +1,79 @@
+; SPIR-V
+; Version: 1.6
+; Generator: Unknown(83); 71
+; Bound: 42
+; Schema: 0
+               OpCapability Shader
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint AnyHitKHR %ah "ah" %ray_t_current %world_ray_origin %world_ray_direction %ray_t_min %hit_instance_id %hit_instance_index %hit_geometry_index %hit_primitive_index %hit_is_front_face %object_to_world %world_to_object %o %sgl_attributes
+               OpName %occlusion_payload "occlusion_payload"
+               OpMemberName %occlusion_payload 0 "is_open"
+               OpName %ray_t_current "ray_t_current"
+               OpName %world_ray_origin "world_ray_origin"
+               OpName %world_ray_direction "world_ray_direction"
+               OpName %ray_t_min "ray_t_min"
+               OpName %hit_instance_id "hit_instance_id"
+               OpName %hit_instance_index "hit_instance_index"
+               OpName %hit_geometry_index "hit_geometry_index"
+               OpName %hit_primitive_index "hit_primitive_index"
+               OpName %hit_is_front_face "hit_is_front_face"
+               OpName %object_to_world "object_to_world"
+               OpName %world_to_object "world_to_object"
+               OpName %o "o"
+               OpName %sgl_attributes "sgl_attributes"
+               OpName %ah "ah"
+               OpDecorate %ray_t_current BuiltIn RayTmaxKHR
+               OpDecorate %world_ray_origin BuiltIn WorldRayOriginKHR
+               OpDecorate %world_ray_direction BuiltIn WorldRayDirectionKHR
+               OpDecorate %ray_t_min BuiltIn RayTminKHR
+               OpDecorate %hit_instance_id BuiltIn InstanceCustomIndexKHR
+               OpDecorate %hit_instance_index BuiltIn InstanceId
+               OpDecorate %hit_geometry_index BuiltIn RayGeometryIndexKHR
+               OpDecorate %hit_primitive_index BuiltIn PrimitiveId
+               OpDecorate %hit_is_front_face BuiltIn HitKindKHR
+               OpDecorate %object_to_world BuiltIn ObjectToWorldKHR
+               OpDecorate %world_to_object BuiltIn WorldToObjectKHR
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+%occlusion_payload = OpTypeStruct %bool
+%_ptr_IncomingRayPayloadKHR_occlusion_payload = OpTypePointer IncomingRayPayloadKHR %occlusion_payload
+    %v2float = OpTypeVector %float 2
+    %v3float = OpTypeVector %float 3
+%_ptr_HitAttributeKHR_v2float = OpTypePointer HitAttributeKHR %v2float
+    %v4float = OpTypeVector %float 4
+%mat4v3float = OpTypeMatrix %v3float 4
+%_ptr_Function_int = OpTypePointer Function %int
+         %36 = OpTypeFunction %void
+   %uint_254 = OpConstant %uint 254
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_2 = OpConstant %int 2
+     %int_n1 = OpConstant %int -1
+%_ptr_Input_float = OpTypePointer Input %float
+%ray_t_current = OpVariable %_ptr_Input_float Input
+%_ptr_Input_v3float = OpTypePointer Input %v3float
+%world_ray_origin = OpVariable %_ptr_Input_v3float Input
+%world_ray_direction = OpVariable %_ptr_Input_v3float Input
+  %ray_t_min = OpVariable %_ptr_Input_float Input
+%_ptr_Input_uint = OpTypePointer Input %uint
+%hit_instance_id = OpVariable %_ptr_Input_uint Input
+%hit_instance_index = OpVariable %_ptr_Input_uint Input
+%hit_geometry_index = OpVariable %_ptr_Input_uint Input
+%hit_primitive_index = OpVariable %_ptr_Input_uint Input
+%hit_is_front_face = OpVariable %_ptr_Input_uint Input
+%_ptr_Input_mat4v3float = OpTypePointer Input %mat4v3float
+%object_to_world = OpVariable %_ptr_Input_mat4v3float Input
+%world_to_object = OpVariable %_ptr_Input_mat4v3float Input
+          %o = OpVariable %_ptr_IncomingRayPayloadKHR_occlusion_payload IncomingRayPayloadKHR
+%sgl_attributes = OpVariable %_ptr_HitAttributeKHR_v2float HitAttributeKHR
+         %ah = OpFunction %void None %36
+         %33 = OpLabel
+         %41 = OpLoad %occlusion_payload %o
+               OpStore %o %41
+               OpReturn
+               OpFunctionEnd

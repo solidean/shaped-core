@@ -24,3 +24,12 @@ Hypothesis, unconfirmed: AMD's compiler mishandles an any-hit whose payload is s
 sv's shadow payload (8 bytes) is smaller than its surface payload, so sv's vulkan tracer may meet it too.
 
 Next: docs/bugs-external's procedure, a standalone pipeline with two ray types of unequal payloads; then strip the unused builtins from SGL's module to see whether they are the trigger.
+
+## Log
+
+**2026-12-03: reproduced standalone, and the 30 pixels were the check cap.**
+Every occlusion ray of the test missed on SGL's SPIR-V, 3328 of 3328 hit pixels; nexus stops a test after 30 failed checks, which showed as one row.
+Reduced: an any-hit that never touches its payload loses the hits it accepts on LLPC, where another of the pipeline's payloads is larger, and the ray's miss runs.
+The slug decision, the unused built-ins and the surface ray's own stages play no part; loading and storing the payload back, as DXC's any-hit does, runs right.
+docs/bugs-external/amd-vulkan-any-hit-untouched-small-payload-ignores-hit reproduces it, and EMIT-304 is the workaround in SGL's SPIR-V writer.
+The test passes on the RX 9070 XT with it.
