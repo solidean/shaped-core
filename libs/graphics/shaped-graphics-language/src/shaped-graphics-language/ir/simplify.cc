@@ -703,6 +703,10 @@ private:
         auto const& e = _p.at(made.element);
         if (e.kind != type_kind::float_ || made.count > 4 || !divisor_lanes(divisor, made))
             return false;
+        // a vector dividend of constants is a construct of them, not a constant: it stays the one division as well
+        if (auto dividend_lanes = reciprocal{.element = made.element, .count = made.count};
+            divisor_lanes(dividend, dividend_lanes))
+            return false;
         for (auto k = u32(0); k < made.count; ++k)
         {
             auto is_exact = false;

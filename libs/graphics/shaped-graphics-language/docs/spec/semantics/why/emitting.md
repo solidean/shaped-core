@@ -701,7 +701,8 @@ The rule now lives in the IR both routes share, for every float type, and is no 
 The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient.
 That is inside the 2.5 units D3D and Vulkan state for a division at those levels.
 The product keeps what `.specials` keeps: the reciprocal of a finite, nonzero, normal divisor is finite, nonzero and of its sign.
-So an infinity, a NaN and a zero's sign come out of the product as they come out of the division.
+So an infinite or NaN operand and a zero's sign come out of the product as they come out of the division.
+A quotient at the edge of overflow may not: `x / c` that rounds to infinity may be the largest finite float as `x * (1 / c)`, when the rounded reciprocal is below `1 / c`; a division within 2.5 units may do so too.
 A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
 A power of two's reciprocal is exact where it is normal, and a product by it rounds the same exact value the division rounds.
 So the two are one IEEE result, denormals, zeros' signs, infinities and NaNs included.

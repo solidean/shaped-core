@@ -281,6 +281,35 @@ TEST("sgl emit - a division by a constant folds with what it divides, before and
     }
 }
 
+TEST("sgl emit - a vector of constants divided by a vector of constants is never a product by the reciprocal, half and "
+     "double too (EMIT-305)")
+{
+    // an inlined call binds both vectors, so no fold on the tree takes them; only a float's lanes fold in the IR, and a
+    // half's or a double's stay the one division they are: 5 / 3 is half 0x3eab, where 5 times 1/3's half is 0x3eaa
+    for (auto const level : k_levels)
+    {
+        auto const source = cc::format("require shader_f16, shader_f64\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    halves: mut buffer[half2]\n"
+                                       "    doubles: mut buffer[double2]\n"
+                                       "\n"
+                                       "fun hover(x: half2, by: half2) => x / by\n"
+                                       "fun dover(x: double2, by: double2) => x / by\n"
+                                       "\n"
+                                       "{}@compute(64) fun cs(@thread_id id: int3){{work}}:\n"
+                                       "    work.halves[id.x] = hover(half2(half(5.0), half(3.0)), half2(half(3.0), "
+                                       "half(5.0)))\n"
+                                       "    work.doubles[id.x] = dover(double2(5.0, 3.0), double2(3.0, 5.0))\n",
+                                       level);
+        auto const r = compiled(source);
+        CHECK(counted_spirv(r.spirv, k_op_fmul) == 0).dump("level", level).dump("program", r.spirv_program);
+        CHECK(counted_dxil(r.dxil).products == 0).dump("level", level).dump("program", r.dxil_program);
+        CHECK(!r.spirv_program.contains("0x3555")).dump("level", level).dump("program", r.spirv_program);
+        CHECK(!r.spirv_program.contains("0x3fd5555555555555")).dump("level", level).dump("program", r.spirv_program);
+    }
+}
+
 TEST("sgl emit - a division by a value that is not constant stays a division with .fast's flags, arcp among them "
      "(EMIT-305)")
 {
