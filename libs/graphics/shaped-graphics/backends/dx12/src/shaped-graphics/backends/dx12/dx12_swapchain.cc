@@ -243,6 +243,33 @@ void dx12_swapchain::record_present_transition(sg::command_list& cmd)
     dx->transition_texture_to(_backbuffers[_acquired_index].texture, sg::texture_layout::present);
 }
 
+cc::optional<sg::present_statistics> dx12_swapchain::try_present_statistics()
+{
+    if (!_desc.is_windowed() || _swapchain == nullptr)
+        return cc::nullopt;
+    auto queued = UINT(0);
+    if (FAILED(_swapchain->GetLastPresentCount(&queued)))
+        return cc::nullopt;
+    // Fails before the first present reached the display, and as DISJOINT when the chain lost its exclusive output.
+    auto stats = DXGI_FRAME_STATISTICS{};
+    if (FAILED(_swapchain->GetFrameStatistics(&stats)) || stats.PresentCount == 0)
+        return cc::nullopt;
+    auto const blank = u64(stats.SyncRefreshCount);
+    auto const qpc = i64(stats.SyncQPCTime.QuadPart);
+    if (_sync_qpc != 0 && blank > _sync_blank && qpc > _sync_qpc)
+    {
+        auto frequency = LARGE_INTEGER{};
+        QueryPerformanceFrequency(&frequency);
+        _refresh_period_secs = double(qpc - _sync_qpc) / double(frequency.QuadPart) / double(blank - _sync_blank);
+    }
+    _sync_blank = blank;
+    _sync_qpc = qpc;
+    return sg::present_statistics{.queued_present = queued,
+                                  .shown_present = stats.PresentCount,
+                                  .shown_blank = stats.PresentRefreshCount,
+                                  .refresh_period_secs = _refresh_period_secs};
+}
+
 void dx12_swapchain::present()
 {
     CC_RECORD_SCOPE("sg.swapchain.present");

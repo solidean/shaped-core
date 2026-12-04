@@ -262,6 +262,7 @@ class depth_stencil_view;
 
 // Window presentation (see present/swapchain.hh) — a chain of back buffers presented to an OS window.
 struct swapchain_description; // value type — input to create_swapchain
+struct present_statistics;    // value type — when the display showed what a swapchain presented
 class swapchain;
 enum class present_mode : u8; // frame pacing (vsync / immediate)
 

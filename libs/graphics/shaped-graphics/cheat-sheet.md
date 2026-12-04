@@ -747,6 +747,8 @@ float aspect = rt.aspect_ratio();        // -> float, for the projection; rt.wid
 //   ... render into rt this frame (rt.cleared(color) / cmd.raster.render_to({.color_targets = {...}})) ...
 ctx.submit_command_list_and_present(*sc, std::move(cmd));  // the present path: folds the present-layout transition into cmd,
                                                            //   submits, then presents — exactly one per successful acquire
+auto st = sc->try_present_statistics();  // -> optional<present_statistics>, once a frame after the present: dx12 windowed only
+//   .queued_present, .shown_present, .shown_blank, .refresh_period_secs — two shown presents more than one blank apart missed a vblank
 sc->format() sc->buffer_count() sc->present_mode() sc->is_hdr_enabled() sc->window() sc->description()
 // acquire / submit_command_list_and_present throw sg::device_lost_exception on device loss. Bad handle / count / format asserts.
 ```
