@@ -1,15 +1,15 @@
-// One process, one GPU, two APIs: D3D12 contexts run compute through shader-visible descriptor heaps.
-// Meanwhile a Vulkan device on the same adapter allocates, frees and binds descriptor buffers.
+// One process, one GPU, two APIs: D3D12 contexts compute, draw and trace through shader-visible descriptor heaps.
+// Meanwhile two Vulkan devices on the same adapter allocate and free buffers, and compute, draw and trace through descriptor buffers.
 // Built to catch shaped-graphics' fault: on the Agility SDK, with Vulkan in the process, a D3D12 heap read lands 4 GiB high.
 // It does NOT reproduce it yet; see readme.md.
 //
 //   repro.exe [--adapter "Radeon(TM) Graphics"] [--seconds 60] [--agility <dir holding D3D12Core.dll>]
 //             [--agility-version 620] [--no-vulkan] [--one-context] [--one-heap] [--plain-buffers] [--dxbc]
-//             [--no-raster] [--no-ray-queries]
+//             [--no-raster] [--no-ray-queries] [--no-vk-raster] [--no-vk-ray-queries] [--one-vk-context]
 //
-// Reads cs.dxil, vs.dxil, ps.dxil, rq.dxil and add.spv from the working directory.
-// Exit 1: a D3D12 device removal, wrong values, or a Vulkan buffer inside a live D3D12 range; 0: none in the time
-// given; 2: setup failed.
+// Reads cs.dxil, vs.dxil, ps.dxil, rq.dxil, add.spv, draw-vert.spv, draw-frag.spv and rq-comp.spv from the working directory.
+// Exit 1: a D3D12 device removal, wrong values on either API, a Vulkan round that does not finish, or a Vulkan buffer inside a live D3D12 range.
+// Exit 0: none of these in the time given; 2: setup failed.
 
 #define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
@@ -54,6 +54,9 @@ int g_contexts = 2;
 bool g_dxbc = false;
 bool g_raster = true;
 bool g_ray_queries = true;
+bool g_vk_raster = true;
+bool g_vk_ray_queries = true;
+int g_vk_contexts = 2;
 
 struct va_range
 {
@@ -62,7 +65,7 @@ struct va_range
 std::mutex g_mutex;
 std::vector<va_range> g_d3d_ranges; // the live D3D12 heaps and buffers, by GPU VA
 uint64_t g_vk_binds = 0, g_vk_unbinds = 0;
-std::atomic<uint64_t> g_vk_rounds = 0, g_vk_allocs = 0, g_vk_alloc_fails = 0;
+std::atomic<uint64_t> g_vk_rounds = 0, g_vk_allocs = 0, g_vk_alloc_fails = 0, g_vk_draws = 0, g_vk_traces = 0;
 
 bool overlaps(va_range a, va_range b) { return a.begin < b.end && b.begin < a.end; }
 
@@ -147,22 +150,40 @@ int vulkan_main(char const* adapter, std::string& vk_name)
     if (!phys)
         return 2;
 
+    // Ray queries where the device has them, as sg's vulkan contexts trace.
+    uint32_t ext_count = 0;
+    vkEnumerateDeviceExtensionProperties(phys, nullptr, &ext_count, nullptr);
+    std::vector<VkExtensionProperties> exts(ext_count);
+    vkEnumerateDeviceExtensionProperties(phys, nullptr, &ext_count, exts.data());
+    auto const has = [&](char const* name)
+    { return std::any_of(exts.begin(), exts.end(), [&](VkExtensionProperties const& e) { return !std::strcmp(e.extensionName, name); }); };
+    bool const ray_queries = g_vk_ray_queries && has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME)
+                          && has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+
     auto report = VkPhysicalDeviceAddressBindingReportFeaturesEXT{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT, .reportAddressBinding = VK_TRUE};
-    auto dbf = VkPhysicalDeviceDescriptorBufferFeaturesEXT{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT, .pNext = &report, .descriptorBuffer = VK_TRUE};
+    auto rqf = VkPhysicalDeviceRayQueryFeaturesKHR{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, .pNext = &report, .rayQuery = VK_TRUE};
+    auto asf = VkPhysicalDeviceAccelerationStructureFeaturesKHR{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, .pNext = &rqf, .accelerationStructure = VK_TRUE};
+    auto dbf = VkPhysicalDeviceDescriptorBufferFeaturesEXT{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT,
+                                                           .pNext = ray_queries ? static_cast<void*>(&asf) : static_cast<void*>(&report),
+                                                           .descriptorBuffer = VK_TRUE};
+    auto v13 = VkPhysicalDeviceVulkan13Features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &dbf, .dynamicRendering = VK_TRUE};
     auto v12 = VkPhysicalDeviceVulkan12Features{
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &dbf, .bufferDeviceAddress = VK_TRUE};
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &v13, .bufferDeviceAddress = VK_TRUE};
     float const priority = 1;
     auto const qci = VkDeviceQueueCreateInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &priority};
-    char const* dev_ext[] = {VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
+    std::vector<char const*> dev_ext = {VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
+    if (ray_queries)
+        dev_ext.insert(dev_ext.end(), {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                       VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
     auto const dci = VkDeviceCreateInfo{.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                         .pNext = &v12,
                                         .queueCreateInfoCount = 1,
                                         .pQueueCreateInfos = &qci,
-                                        .enabledExtensionCount = 2,
-                                        .ppEnabledExtensionNames = dev_ext};
+                                        .enabledExtensionCount = uint32_t(dev_ext.size()),
+                                        .ppEnabledExtensionNames = dev_ext.data()};
     VkDevice device;
     if (vkCreateDevice(phys, &dci, nullptr, &device) != VK_SUCCESS)
         return 2;
@@ -207,24 +228,31 @@ int vulkan_main(char const* adapter, std::string& vk_name)
     VkPipelineLayout pipeline_layout;
     vkCreatePipelineLayout(device, &plci, nullptr, &pipeline_layout);
 
-    std::vector<uint32_t> code;
-    if (FILE* f = std::fopen(g_spv_path, "rb"))
+    auto const load_module = [&](char const* path) -> VkShaderModule
     {
-        std::fseek(f, 0, SEEK_END);
-        code.resize(size_t(std::ftell(f)) / 4);
-        std::fseek(f, 0, SEEK_SET);
-        std::fread(code.data(), 4, code.size(), f);
-        std::fclose(f);
-    }
-    if (code.empty())
-    {
-        std::printf("cannot read %s\n", g_spv_path);
+        std::vector<uint32_t> code;
+        if (FILE* f = std::fopen(path, "rb"))
+        {
+            std::fseek(f, 0, SEEK_END);
+            code.resize(size_t(std::ftell(f)) / 4);
+            std::fseek(f, 0, SEEK_SET);
+            std::fread(code.data(), 4, code.size(), f);
+            std::fclose(f);
+        }
+        if (code.empty())
+        {
+            std::printf("cannot read %s\n", path);
+            return VK_NULL_HANDLE;
+        }
+        auto const smci = VkShaderModuleCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = code.size() * 4, .pCode = code.data()};
+        VkShaderModule m = VK_NULL_HANDLE;
+        vkCreateShaderModule(device, &smci, nullptr, &m);
+        return m;
+    };
+    VkShaderModule const module = load_module(g_spv_path);
+    if (!module)
         return 2;
-    }
-    auto const smci = VkShaderModuleCreateInfo{
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = code.size() * 4, .pCode = code.data()};
-    VkShaderModule module;
-    vkCreateShaderModule(device, &smci, nullptr, &module);
     auto const cpci = VkComputePipelineCreateInfo{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
@@ -257,6 +285,291 @@ int vulkan_main(char const* adapter, std::string& vk_name)
     VkBuffer target;
     VkDeviceMemory target_memory;
     auto const target_address = make(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, target, target_memory);
+    std::vector<std::pair<VkBuffer, VkDeviceMemory>> owned = {{target, target_memory}};
+    auto const host = VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    auto const make_mapped = [&](VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceAddress& address)
+    {
+        VkDeviceMemory memory;
+        address = make(size, usage, host, buffer, memory);
+        owned.push_back({buffer, memory});
+        void* p = nullptr;
+        vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &p);
+        return p;
+    };
+    // A compute dispatch, a draw and a trace share each round's descriptor buffer, each at an offset of its own.
+    constexpr VkDeviceSize k_draw_offset = 4096, k_trace_offset = 8192;
+    constexpr uint32_t k_side = 8;
+
+    // The draw: a full-screen triangle into an 8 x 8 R32_SFLOAT image, its fragment shader reading src[7].
+    VkBuffer src = VK_NULL_HANDLE, draw_back = VK_NULL_HANDLE;
+    VkDeviceAddress src_address = 0, unused_address = 0;
+    float const* texels = nullptr;
+    VkDescriptorSetLayout draw_set_layout = VK_NULL_HANDLE;
+    VkPipelineLayout draw_layout = VK_NULL_HANDLE;
+    VkPipeline draw_pipeline = VK_NULL_HANDLE;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory image_memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    if (g_vk_raster)
+    {
+        auto* values = static_cast<uint32_t*>(make_mapped(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, src, src_address));
+        for (uint32_t i = 0; i < 64; ++i)
+            values[i] = i;
+        texels = static_cast<float const*>(make_mapped(k_side * k_side * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, draw_back, unused_address));
+
+        auto const db = VkDescriptorSetLayoutBinding{
+            .binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
+        auto const dslci = VkDescriptorSetLayoutCreateInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                                           .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
+                                                           .bindingCount = 1,
+                                                           .pBindings = &db};
+        vkCreateDescriptorSetLayout(device, &dslci, nullptr, &draw_set_layout);
+        auto const dplci = VkPipelineLayoutCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &draw_set_layout};
+        vkCreatePipelineLayout(device, &dplci, nullptr, &draw_layout);
+
+        VkShaderModule const vert = load_module("draw-vert.spv");
+        VkShaderModule const frag = load_module("draw-frag.spv");
+        if (!vert || !frag)
+            return 2;
+        VkPipelineShaderStageCreateInfo const stages[2] = {
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vert, .pName = "main"},
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = frag, .pName = "main"}};
+        auto const vi = VkPipelineVertexInputStateCreateInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        auto const ia = VkPipelineInputAssemblyStateCreateInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                               .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+        auto const viewport = VkViewport{0, 0, float(k_side), float(k_side), 0, 1};
+        auto const scissor = VkRect2D{{0, 0}, {k_side, k_side}};
+        auto const vp = VkPipelineViewportStateCreateInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+                                                          .viewportCount = 1,
+                                                          .pViewports = &viewport,
+                                                          .scissorCount = 1,
+                                                          .pScissors = &scissor};
+        auto const rs = VkPipelineRasterizationStateCreateInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                               .polygonMode = VK_POLYGON_MODE_FILL,
+                                                               .cullMode = VK_CULL_MODE_NONE,
+                                                               .lineWidth = 1};
+        auto const ms = VkPipelineMultisampleStateCreateInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                                             .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+        auto const attachment = VkPipelineColorBlendAttachmentState{.colorWriteMask = 0xF};
+        auto const cb = VkPipelineColorBlendStateCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &attachment};
+        VkFormat const format = VK_FORMAT_R32_SFLOAT;
+        auto const rendering = VkPipelineRenderingCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &format};
+        auto const gpci = VkGraphicsPipelineCreateInfo{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                                       .pNext = &rendering,
+                                                       .flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
+                                                       .stageCount = 2,
+                                                       .pStages = stages,
+                                                       .pVertexInputState = &vi,
+                                                       .pInputAssemblyState = &ia,
+                                                       .pViewportState = &vp,
+                                                       .pRasterizationState = &rs,
+                                                       .pMultisampleState = &ms,
+                                                       .pColorBlendState = &cb,
+                                                       .layout = draw_layout};
+        if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpci, nullptr, &draw_pipeline) != VK_SUCCESS)
+            return 2;
+
+        auto const ici2 = VkImageCreateInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                            .imageType = VK_IMAGE_TYPE_2D,
+                                            .format = format,
+                                            .extent = {k_side, k_side, 1},
+                                            .mipLevels = 1,
+                                            .arrayLayers = 1,
+                                            .samples = VK_SAMPLE_COUNT_1_BIT,
+                                            .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+        if (vkCreateImage(device, &ici2, nullptr, &image) != VK_SUCCESS)
+            return 2;
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, image, &req);
+        uint32_t type = 0;
+        for (uint32_t t = 0; t < mem.memoryTypeCount; ++t)
+            if ((req.memoryTypeBits & (1u << t)) && (mem.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+            {
+                type = t;
+                break;
+            }
+        auto const mai = VkMemoryAllocateInfo{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = type};
+        vkAllocateMemory(device, &mai, nullptr, &image_memory);
+        vkBindImageMemory(device, image, image_memory, 0);
+        auto const ivci = VkImageViewCreateInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                                .image = image,
+                                                .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                                .format = format,
+                                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCreateImageView(device, &ivci, nullptr, &view);
+    }
+
+    // The trace: one triangle in a BLAS, one instance of it in a TLAS, traced by an inline ray query.
+    VkBuffer hits = VK_NULL_HANDLE, hits_back = VK_NULL_HANDLE;
+    VkDeviceAddress hits_address = 0, tlas_address = 0;
+    uint32_t const* hit_values = nullptr;
+    VkDescriptorSetLayout trace_set_layout = VK_NULL_HANDLE;
+    VkPipelineLayout trace_layout = VK_NULL_HANDLE;
+    VkPipeline trace_pipeline = VK_NULL_HANDLE;
+    VkDeviceSize trace_binding_offsets[2] = {};
+    VkAccelerationStructureKHR blas = VK_NULL_HANDLE, tlas = VK_NULL_HANDLE;
+    auto const destroy_as = (PFN_vkDestroyAccelerationStructureKHR)vkGetDeviceProcAddr(device, "vkDestroyAccelerationStructureKHR");
+    if (ray_queries)
+    {
+        auto const get_sizes = (PFN_vkGetAccelerationStructureBuildSizesKHR)vkGetDeviceProcAddr(device, "vkGetAccelerationStructureBuildSizesKHR");
+        auto const create_as = (PFN_vkCreateAccelerationStructureKHR)vkGetDeviceProcAddr(device, "vkCreateAccelerationStructureKHR");
+        auto const build = (PFN_vkCmdBuildAccelerationStructuresKHR)vkGetDeviceProcAddr(device, "vkCmdBuildAccelerationStructuresKHR");
+        auto const as_address
+            = (PFN_vkGetAccelerationStructureDeviceAddressKHR)vkGetDeviceProcAddr(device, "vkGetAccelerationStructureDeviceAddressKHR");
+        auto const get_offset = (PFN_vkGetDescriptorSetLayoutBindingOffsetEXT)vkGetDeviceProcAddr(device, "vkGetDescriptorSetLayoutBindingOffsetEXT");
+
+        VkBuffer hits_buffer;
+        auto* zero = static_cast<uint32_t*>(make_mapped(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, hits_buffer, hits_address));
+        std::memset(zero, 0, 256);
+        hits = hits_buffer;
+        hit_values = static_cast<uint32_t const*>(make_mapped(256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, hits_back, unused_address));
+
+        float const triangle[9] = {-1, -1, 0, 1, -1, 0, 0, 1, 0};
+        VkBuffer vertices;
+        VkDeviceAddress vertices_address;
+        std::memcpy(make_mapped(sizeof(triangle), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, vertices, vertices_address),
+                    triangle, sizeof(triangle));
+
+        auto const make_as = [&](VkAccelerationStructureTypeKHR type, VkAccelerationStructureBuildGeometryInfoKHR& info,
+                                 VkDeviceSize& scratch_size)
+        {
+            uint32_t const one = 1;
+            auto sizes = VkAccelerationStructureBuildSizesInfoKHR{.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+            get_sizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &one, &sizes);
+            VkBuffer buffer;
+            VkDeviceMemory memory;
+            make(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffer,
+                 memory);
+            owned.push_back({buffer, memory});
+            auto const asci = VkAccelerationStructureCreateInfoKHR{.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+                                                                   .buffer = buffer,
+                                                                   .size = sizes.accelerationStructureSize,
+                                                                   .type = type};
+            VkAccelerationStructureKHR as = VK_NULL_HANDLE;
+            create_as(device, &asci, nullptr, &as);
+            info.dstAccelerationStructure = as;
+            scratch_size = std::max(scratch_size, sizes.buildScratchSize);
+            return as;
+        };
+
+        auto const bottom_geometry = VkAccelerationStructureGeometryKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+            .geometry = {.triangles = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+                                       .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+                                       .vertexData = {.deviceAddress = vertices_address},
+                                       .vertexStride = 12,
+                                       .maxVertex = 2,
+                                       .indexType = VK_INDEX_TYPE_NONE_KHR}},
+            .flags = VK_GEOMETRY_OPAQUE_BIT_KHR};
+        auto bottom = VkAccelerationStructureBuildGeometryInfoKHR{.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+                                                                  .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+                                                                  .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+                                                                  .geometryCount = 1,
+                                                                  .pGeometries = &bottom_geometry};
+        VkDeviceSize scratch_size = 0;
+        blas = make_as(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, bottom, scratch_size);
+
+        auto instance_desc = VkAccelerationStructureInstanceKHR{};
+        instance_desc.transform.matrix[0][0] = instance_desc.transform.matrix[1][1] = instance_desc.transform.matrix[2][2] = 1;
+        instance_desc.mask = 0xFF;
+        instance_desc.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        auto const blas_info = VkAccelerationStructureDeviceAddressInfoKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, .accelerationStructure = blas};
+        instance_desc.accelerationStructureReference = as_address(device, &blas_info);
+        VkBuffer instances;
+        VkDeviceAddress instances_address;
+        std::memcpy(make_mapped(sizeof(instance_desc), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, instances,
+                                instances_address),
+                    &instance_desc, sizeof(instance_desc));
+        auto const top_geometry = VkAccelerationStructureGeometryKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
+            .geometry = {.instances = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR,
+                                       .data = {.deviceAddress = instances_address}}}};
+        auto top = VkAccelerationStructureBuildGeometryInfoKHR{.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+                                                               .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
+                                                               .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+                                                               .geometryCount = 1,
+                                                               .pGeometries = &top_geometry};
+        tlas = make_as(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, top, scratch_size);
+        auto const tlas_info = VkAccelerationStructureDeviceAddressInfoKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, .accelerationStructure = tlas};
+        tlas_address = as_address(device, &tlas_info);
+
+        VkBuffer scratch;
+        VkDeviceMemory scratch_memory;
+        auto const scratch_address
+            = make(scratch_size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratch, scratch_memory);
+        owned.push_back({scratch, scratch_memory});
+        bottom.scratchData.deviceAddress = scratch_address;
+        top.scratchData.deviceAddress = scratch_address;
+
+        auto const range = VkAccelerationStructureBuildRangeInfoKHR{.primitiveCount = 1};
+        VkAccelerationStructureBuildRangeInfoKHR const* ranges[] = {&range};
+        auto const begin = VkCommandBufferBeginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        vkBeginCommandBuffer(cmd, &begin);
+        build(cmd, 1, &bottom, ranges);
+        auto const built = VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                           .srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                                           .dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1,
+                             &built, 0, nullptr, 0, nullptr);
+        build(cmd, 1, &top, ranges);
+        vkEndCommandBuffer(cmd);
+        auto const submit = VkSubmitInfo{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+        vkQueueSubmit(queue, 1, &submit, fence);
+        vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+        vkResetFences(device, 1, &fence);
+
+        VkDescriptorSetLayoutBinding const tb[2] = {
+            {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+            {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT}};
+        auto const tslci = VkDescriptorSetLayoutCreateInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                                           .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
+                                                           .bindingCount = 2,
+                                                           .pBindings = tb};
+        vkCreateDescriptorSetLayout(device, &tslci, nullptr, &trace_set_layout);
+        get_offset(device, trace_set_layout, 0, &trace_binding_offsets[0]);
+        get_offset(device, trace_set_layout, 1, &trace_binding_offsets[1]);
+        auto const tplci = VkPipelineLayoutCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &trace_set_layout};
+        vkCreatePipelineLayout(device, &tplci, nullptr, &trace_layout);
+        VkShaderModule const rq = load_module("rq-comp.spv");
+        if (!rq)
+            return 2;
+        auto const tpci = VkComputePipelineCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
+            .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = rq, .pName = "main"},
+            .layout = trace_layout};
+        if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &tpci, nullptr, &trace_pipeline) != VK_SUCCESS)
+            return 2;
+    }
+    auto const full_barrier = [&]
+    {
+        auto const b = VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                       .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                       .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    auto const image_barrier = [&](VkImageLayout from, VkImageLayout to)
+    {
+        auto const b = VkImageMemoryBarrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                                            .oldLayout = from,
+                                            .newLayout = to,
+                                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                            .image = image,
+                                            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    };
 
     struct allocation
     {
@@ -265,7 +578,8 @@ int vulkan_main(char const* adapter, std::string& vk_name)
         VkDeviceSize size;
     };
     std::vector<allocation> live;
-    auto rng = std::mt19937(1234);
+    static std::atomic<int> vk_contexts = 0;
+    auto rng = std::mt19937(1234 + vk_contexts++);
 
     while (!g_stop)
     {
@@ -353,14 +667,81 @@ int vulkan_main(char const* adapter, std::string& vk_name)
         VkDeviceSize const offset = 0;
         set_offsets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &index, &offset);
         vkCmdDispatch(cmd, 1, 1, 1);
+        full_barrier();
+
+        if (g_vk_raster)
+        {
+            auto const src_info = VkDescriptorAddressInfoEXT{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT, .address = src_address, .range = 256};
+            auto const sgi = VkDescriptorGetInfoEXT{
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .data = {.pStorageBuffer = &src_info}};
+            get_descriptor(device, &sgi, dbp.storageBufferDescriptorSize, static_cast<char*>(mapped) + k_draw_offset);
+
+            image_barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            auto const color = VkRenderingAttachmentInfo{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                                         .imageView = view,
+                                                         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                                         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                                         .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+            auto const ri = VkRenderingInfo{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                            .renderArea = {{0, 0}, {k_side, k_side}},
+                                            .layerCount = 1,
+                                            .colorAttachmentCount = 1,
+                                            .pColorAttachments = &color};
+            vkCmdBeginRendering(cmd, &ri);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_pipeline);
+            set_offsets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, 1, &index, &k_draw_offset);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRendering(cmd);
+            image_barrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            auto const region = VkBufferImageCopy{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {k_side, k_side, 1}};
+            vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, draw_back, 1, &region);
+            ++g_vk_draws;
+        }
+        if (ray_queries)
+        {
+            auto const agi = VkDescriptorGetInfoEXT{
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, .type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .data = {.accelerationStructure = tlas_address}};
+            get_descriptor(device, &agi, dbp.accelerationStructureDescriptorSize, static_cast<char*>(mapped) + k_trace_offset + trace_binding_offsets[0]);
+            auto const hits_info = VkDescriptorAddressInfoEXT{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT, .address = hits_address, .range = 256};
+            auto const hgi = VkDescriptorGetInfoEXT{
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .data = {.pStorageBuffer = &hits_info}};
+            get_descriptor(device, &hgi, dbp.storageBufferDescriptorSize, static_cast<char*>(mapped) + k_trace_offset + trace_binding_offsets[1]);
+
+            vkCmdFillBuffer(cmd, hits, 0, VK_WHOLE_SIZE, 0);
+            full_barrier();
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, trace_pipeline);
+            set_offsets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, trace_layout, 0, 1, &index, &k_trace_offset);
+            vkCmdDispatch(cmd, 1, 1, 1);
+            full_barrier();
+            auto const copy = VkBufferCopy{.size = 256};
+            vkCmdCopyBuffer(cmd, hits, hits_back, 1, &copy);
+            ++g_vk_traces;
+        }
+        auto const to_host = VkMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &to_host, 0, nullptr, 0, nullptr);
         vkEndCommandBuffer(cmd);
         auto const submit = VkSubmitInfo{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
         vkQueueSubmit(queue, 1, &submit, fence);
-        vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+        if (vkWaitForFences(device, 1, &fence, VK_TRUE, 10'000'000'000ull) != VK_SUCCESS)
+        {
+            std::printf("vulkan round %llu did not finish\n", (unsigned long long)g_vk_rounds.load());
+            std::fflush(stdout);
+            g_found = true;
+            return 1;
+        }
         vkResetFences(device, 1, &fence);
         vkDestroyBuffer(device, descriptors, nullptr);
         vkFreeMemory(device, descriptor_memory, nullptr);
         ++g_vk_rounds;
+        if ((g_vk_raster && (texels[0] != 7.0f || texels[k_side * k_side - 1] != 7.0f)) || (ray_queries && (hit_values[0] != 1 || hit_values[63] != 1)))
+        {
+            std::printf("vulkan round %llu: the %s read wrong values\n", (unsigned long long)g_vk_rounds.load(),
+                        g_vk_raster && texels[0] != 7.0f ? "draw" : "trace");
+            std::fflush(stdout);
+            g_found = true;
+            return 1;
+        }
 
         // Free a random half.
         std::shuffle(live.begin(), live.end(), rng);
@@ -377,6 +758,22 @@ int vulkan_main(char const* adapter, std::string& vk_name)
     {
         vkDestroyBuffer(device, a.buffer, nullptr);
         vkFreeMemory(device, a.memory, nullptr);
+    }
+    if (ray_queries)
+    {
+        destroy_as(device, tlas, nullptr);
+        destroy_as(device, blas, nullptr);
+    }
+    for (auto const& [buffer, memory] : owned)
+    {
+        vkDestroyBuffer(device, buffer, nullptr);
+        vkFreeMemory(device, memory, nullptr);
+    }
+    if (g_vk_raster)
+    {
+        vkDestroyImageView(device, view, nullptr);
+        vkDestroyImage(device, image, nullptr);
+        vkFreeMemory(device, image_memory, nullptr);
     }
     vkDestroyFence(device, fence, nullptr);
     vkDestroyCommandPool(device, pool, nullptr);
@@ -922,6 +1319,12 @@ int main(int argc, char** argv)
             g_raster = false;
         else if (!std::strcmp(argv[i], "--no-ray-queries"))
             g_ray_queries = false;
+        else if (!std::strcmp(argv[i], "--no-vk-raster"))
+            g_vk_raster = false;
+        else if (!std::strcmp(argv[i], "--no-vk-ray-queries"))
+            g_vk_ray_queries = false;
+        else if (!std::strcmp(argv[i], "--one-vk-context"))
+            g_vk_contexts = 1;
         else if (!std::strcmp(argv[i], "--dxbc"))
             g_dxbc = true;
         else if (!std::strcmp(argv[i], "--one-context"))
@@ -940,11 +1343,18 @@ int main(int argc, char** argv)
     uint64_t dispatches = 0;
     int d3d_result = 0, vk_result = 0;
     // Vulkan first, as a test binary brings its contexts up: its device and descriptor buffers exist before D3D12's.
-    std::thread vk;
+    std::thread vk, vk2;
+    std::string vk_name2;
+    int vk_result2 = 0;
     if (vulkan)
     {
         vk = std::thread([&] { vk_result = vulkan_main(adapter, vk_name); });
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        if (g_vk_contexts > 1)
+        {
+            vk2 = std::thread([&] { vk_result2 = vulkan_main(adapter, vk_name2); });
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
     }
     std::string d3d_name2;
     uint64_t dispatches2 = 0;
@@ -958,7 +1368,7 @@ int main(int argc, char** argv)
     }
 
     auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-    while (!g_found && std::chrono::steady_clock::now() < deadline && d3d_result == 0 && d3d_result2 == 0 && vk_result == 0)
+    while (!g_found && std::chrono::steady_clock::now() < deadline && d3d_result == 0 && d3d_result2 == 0 && vk_result == 0 && vk_result2 == 0)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     g_stop = true;
     d3d.join();
@@ -969,10 +1379,14 @@ int main(int argc, char** argv)
         d3d_result = 2;
     if (vk.joinable())
         vk.join();
+    if (vk2.joinable())
+        vk2.join();
+    if (vk_result2 == 2)
+        vk_result = 2;
 
-    std::printf("d3d12 (%s runtime) on '%s', vulkan on '%s': %llu dispatches, %llu vulkan binds, %llu unbinds, %llu rounds, %llu allocations, %llu failed\n", g_agility ? "Agility" : "system", d3d_name.c_str(),
+    std::printf("d3d12 (%s runtime) on '%s', vulkan on '%s': %llu dispatches, %llu vulkan binds, %llu unbinds, %llu rounds, %llu draws, %llu traces, %llu allocations, %llu failed\n", g_agility ? "Agility" : "system", d3d_name.c_str(),
                 vulkan ? vk_name.c_str() : "(off)", (unsigned long long)dispatches, (unsigned long long)g_vk_binds,
-                (unsigned long long)g_vk_unbinds, (unsigned long long)g_vk_rounds.load(), (unsigned long long)g_vk_allocs.load(), (unsigned long long)g_vk_alloc_fails.load());
+                (unsigned long long)g_vk_unbinds, (unsigned long long)g_vk_rounds.load(), (unsigned long long)g_vk_draws.load(), (unsigned long long)g_vk_traces.load(), (unsigned long long)g_vk_allocs.load(), (unsigned long long)g_vk_alloc_fails.load());
     if (d3d_result == 2 || vk_result == 2)
         return 2;
     return g_found ? 1 : 0;

@@ -68,7 +68,7 @@ def main() -> int:
         if build.returncode != 0 or not exe.is_file():
             print(build.stdout, build.stderr)
             return 2
-        for name in ("cs.dxil", "vs.dxil", "ps.dxil", "rq.dxil", "add.spv"):
+        for name in ("cs.dxil", "vs.dxil", "ps.dxil", "rq.dxil", "add.spv", "draw-vert.spv", "draw-frag.spv", "rq-comp.spv"):
             shutil.copy(HERE / name, work / name)
 
         command = [str(exe), "--adapter", options.adapter, "--seconds", options.seconds]

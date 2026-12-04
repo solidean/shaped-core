@@ -55,7 +55,11 @@ Each iteration of a context records one list with three users of its heap, each 
 - a compute dispatch reading and writing buffers through a table;
 - a clear and a draw whose pixel shader reads a buffer through the same table;
 - an inline ray query against a TLAS, its SRV and output UAV in a table at another slot.
-A Vulkan device on the same adapter allocates and frees buffers in a loop, and binds a fresh descriptor buffer for a compute dispatch each round.
+Two Vulkan devices on the same adapter allocate and free buffers in a loop, and bind a fresh descriptor buffer each round.
+Each round records the same three users through it, each checked on readback:
+- a compute dispatch;
+- a draw through dynamic rendering, whose fragment shader reads a buffer;
+- an inline ray query against a TLAS, its acceleration structure and output buffer in the descriptor buffer.
 It reproduces the address layout: Vulkan's descriptor buffers interleave with the D3D12 heaps in the same window, as in the test binary.
 None of these has faulted in 60 s, about a million iterations each, nor the full harness in 120 s and 1.5 million:
 - the system runtime and the Agility SDK;
@@ -67,7 +71,8 @@ None of these has faulted in 60 s, about a million iterations each, nor the full
 
 `VK_EXT_device_address_binding_report` reports almost nothing on this driver, six binds in a run of eighty thousand allocations, so the harness checks Vulkan's addresses itself.
 What the test binary does beyond this is wide: ray-tracing pipelines, copy queues, many pipelines, and many more allocations of each kind.
-On the Vulkan side the harness only allocates and dispatches; the test binary also draws and traces there.
+With Vulkan drawing and tracing too, the full harness ran clean on the Agility SDK in four runs of 120 s, each about 700,000 D3D12 iterations and 30,000 Vulkan rounds.
+Two of them kept the defaults, one kept its heaps (`--one-heap`), one churned plain Vulkan buffers (`--plain-buffers`).
 
 ## The files
 
@@ -79,6 +84,8 @@ On the Vulkan side the harness only allocates and dispatches; the test binary al
 | `raster.hlsl`, `vs.dxil`, `ps.dxil` | the draw, from `dxc -T vs_6_0 -E vs` and `dxc -T ps_6_0 -E ps` |
 | `rq.hlsl`, `rq.dxil` | the inline ray query, from `dxc -T cs_6_5 -E main` |
 | `add.comp`, `add.spv` | the Vulkan compute shader, and its SPIR-V from `glslangValidator -V --target-env vulkan1.3` |
+| `draw.vert`, `draw.frag`, `draw-vert.spv`, `draw-frag.spv` | the Vulkan draw, from the same command |
+| `rq.comp`, `rq-comp.spv` | the Vulkan inline ray query, from the same command |
 
 ## Reproducing it
 
