@@ -1,9 +1,11 @@
 # DXC: a loop summing its counter is written as a closed form in i33, which WARP crashes on
 
 **Status:** open, not yet filed upstream; SGL's HLSL for dx12 writes around it (EMIT-302).
-**Affects:** DXIL from DXC 1.9.2602.24 (shaped-core's fetched dxc) and 1.9.2602.17 (Windows SDK 10.0.28000.0), whose validator lets the module through.
-The Vulkan SDK 1.4.363.1's dxc (1.9.0.5512, 01b62ad47) writes the same i33 and its own validator refuses it: `Int type 'i33' has an invalid width`.
-**Crashes:** the pinned WARP 1.0.21 (`Microsoft.Direct3D.WARP` from NuGet), with an access violation while it compiles the compute pipeline.
+**Affects:** every DXC tried writes the i33, the newest release v1.9.2609 included.
+1.9.2602.24 and the Windows SDK 10.0.28000.0's 1.9.2602.17 validate the module and ship it.
+v1.9.2609 (1.9.2609.5, 01b62ad47; shaped-core's fetched dxc, and the Vulkan SDK 1.4.363.1's) refuses it in its validator: `Int type 'i33' has an invalid width`.
+So on 1.9.2609 the shape is a compile error rather than a module a driver meets.
+**Crashes:** from 1.9.2602's output, the pinned WARP 1.0.21 (`Microsoft.Direct3D.WARP` from NuGet), with an access violation while it compiles the compute pipeline.
 **Found by:** `inclusive_ranges.sgl` in shaped-graphics' differential corpus, on the Windows Clang CI job's DXC route.
 
 ## What happens
@@ -37,15 +39,17 @@ d3d10warp!ComputePipelineShaderJIT::Translate
 
 `shader.hlsl` is a plain HLSL compute shader with one loop, no include, and nothing of ours.
 DXC's own newer validator refuses the module DXC wrote, naming the i33, so the DXIL is invalid whatever the input.
-`run.py` compiles it once per row, each changing one ingredient, and lists the integer widths DXIL does not have:
+The lowering is the bug, not the validator: v1.9.2609 writes the same i33 and only stops shipping it.
+`run.py` compiles it once per row, each changing one ingredient, with validation off (`-Vd`), and lists the integer widths DXIL does not have.
+Where it finds one, it compiles again with validation on, for the validator's verdict:
 
-| row | 1.9.2602.24 and 1.9.2602.17 | 1.9.0.5512 (Vulkan SDK) |
+| row | 1.9.2602.24 and 1.9.2602.17 | 1.9.2609 |
 |---|---|---|
-| as written, `cs_6_0 -O3` | holds i33 | refused by its validator |
-| `cs_6_6 -O3` | holds i33 | refused by its validator |
-| `cs_6_0 -O1` | holds i33 | refused by its validator |
+| as written, `cs_6_0 -O3` | writes i33, validator accepts | writes i33, validator refuses |
+| `cs_6_6 -O3` | writes i33, validator accepts | writes i33, validator refuses |
+| `cs_6_0 -O1` | writes i33, validator accepts | writes i33, validator refuses |
 | `cs_6_0 -Od` | legal types only | legal types only |
-| a `uint` counter | holds i33 | refused by its validator |
+| a `uint` counter | writes i33, validator accepts | writes i33, validator refuses |
 | `sum = sum * 3 + k`, which has no closed form | legal types only | legal types only |
 | `sum += 1`, a closed form of degree one | legal types only | legal types only |
 
@@ -61,13 +65,14 @@ Its module is the only one in the corpus whose DXC output holds a width DXIL lac
     uv run run.py
 
 It finds `$DXC` (one path, or several separated by the path separator), shaped-core's fetched dxc, the newest Windows SDK's and the one on `PATH`, and prints the table for each.
-It exits 1 when any of them writes an illegal width for the shader as written, 0 when none does, and 2 when it finds no dxc.
+It exits 1 when any of them writes an illegal width for the shader as written, whatever its validator says, 0 when none does, and 2 when it finds no dxc.
 
 ## What we do about it in the tree
 
 SGL's HLSL for dx12 writes such a sum through `min` with its type's largest value, an identity LLVM cannot see through, so DXC keeps the loop.
+It does so only where the step is built of locals and literals by `+`, `-`, `*`, `<<` and `as`, the shapes LLVM can turn into a polynomial, so a sum of loads or calls costs nothing.
 That is EMIT-302 in [emitting.md](../../../libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md).
-`is_loop_sum` in [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc) decides it.
+`needs_dxc_closed_form_workaround` in [text_writer.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/emit/impl/text_writer.cc) decides it.
 [sgl_compiler-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl_compiler-test.cc) compiles sums of each integer width through DXC and reads the DXIL's types back:
 `slib sgl compiler - a loop's sum reaches DXIL through DXC in DXIL's integer types (EMIT-302)`.
 The differential corpus's [inclusive_ranges.sgl](../../../libs/graphics/shaped-graphics/tests/differential/corpus/inclusive_ranges.sgl), which first met the crash, runs the shape on CI's WARP.
@@ -78,7 +83,7 @@ SGL's own DXIL never goes through DXC and is not affected.
 ## What to re-check after a DXC update
 
 Run `uv run run.py`.
-A dxc whose validator refuses the module, as the Vulkan SDK's does, turns the WARP crash into a compile error, which is no fix.
+A dxc whose validator refuses the module, as 1.9.2609's does, turns the WARP crash into a compile error, which is no fix.
 Once it exits 0, EMIT-302 is no longer needed, and its `min` may go.
 
 ## Draft upstream report
@@ -86,13 +91,13 @@ Once it exits 0, EMIT-302 is no longer needed, and its `min` may go.
 Not filed: it waits for review first.
 It goes to https://github.com/microsoft/DirectXShaderCompiler/issues.
 
-**Title:** A loop summing its counter is written with an i33 closed form, which the 1.9.2602 validator accepts
+**Title:** A loop summing its counter is written with an i33 closed form (still in v1.9.2609, whose validator now refuses it)
 
 **Description**
 
 At `-O1` and above, a loop that sums its counter is replaced by `n * (n - 1) / 2` computed in `i33`, which DXIL does not allow.
-DXC 1.9.2602's validator accepts the module; a build of 01b62ad47 refuses it with `Int type 'i33' has an invalid width`.
-WARP crashes compiling the 1.9.2602 output.
+DXC 1.9.2602's validator accepts the module, and WARP crashes compiling it.
+v1.9.2609 still writes the same i33, and its validator refuses it with `Int type 'i33' has an invalid width`, so a valid shader no longer compiles.
 
 **Steps to reproduce**
 
@@ -111,7 +116,7 @@ void main(uint3 id : SV_DispatchThreadID)
 ```
 
 ```
-dxc -T cs_6_0 -E main repro.hlsl -Fc out.ll
+dxc -T cs_6_0 -E main -Vd repro.hlsl -Fc out.ll
 ```
 
 **Actual behavior**
@@ -120,9 +125,9 @@ dxc -T cs_6_0 -E main repro.hlsl -Fc out.ll
 
 **Expected behavior**
 
-Only DXIL's integer types, as at `-Od`.
+Only DXIL's integer types, as at `-Od`, and the shader compiling with validation on.
 
 **Environment**
 
-- DXC: 1.9.2602.24 (d355aa836) and the Windows SDK 10.0.28000.0's 1.9.2602.17 write and validate it; 1.9.0.5512 (01b62ad47) writes it and refuses it.
+- DXC: v1.9.2609 (1.9.2609.5, 01b62ad47) writes it and refuses it; 1.9.2602.24 (d355aa836) and the Windows SDK 10.0.28000.0's 1.9.2602.17 write it and validate it.
 - Host: Windows 11 x64.

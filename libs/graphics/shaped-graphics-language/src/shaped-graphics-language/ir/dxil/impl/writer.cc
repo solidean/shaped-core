@@ -952,10 +952,19 @@ void writer::not_lanes(u32 index, instruction const& i)
     auto const a = value_ref(_p.operands_of(i)[0]);
     auto const type = _m.type_of(leaf_at(a));
     auto const ones = _m.constant_int(type, ~u64(0));
+    auto const is_bool = _m.bits_of(type) == 1;
     _scratch.clear();
     for (auto l = u32(0); l < count_of(a); ++l)
-        _scratch.push_back(_m.binary(binary_op::bit_xor, leaf_at(a, l), ones));
+        _scratch.push_back(is_bool ? negated_bool(leaf_at(a, l)) : _m.binary(binary_op::bit_xor, leaf_at(a, l), ones));
     define(index);
+}
+
+/// WORKAROUND for an AMD D3D12 driver defect, RDNA 4 on driver 26.11.2 (32.0.32029.2010):
+/// in a raygen whose pipeline's closest hit traces a ray of its own, `xor b, true` of a bool a loop carries reads true where `b` is true.
+/// docs/bugs-external/amd-d3d12-raygen-negated-loop-bool-reads-true has the reproduction; `icmp eq b, false` runs right.
+ll_value writer::negated_bool(ll_value b)
+{
+    return _m.compare(predicate::i_eq, b, _m.constant_bool(false));
 }
 
 void writer::dx_lanes(u32 index, instruction const& i, dx_op op)

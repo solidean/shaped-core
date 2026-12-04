@@ -24,6 +24,7 @@ constexpr u32 k_di_subroutine_type = 19;
 constexpr u32 k_di_compile_unit = 20;
 constexpr u32 k_di_subprogram = 21;
 constexpr u32 k_di_lexical_block = 22;
+constexpr u32 k_di_lexical_block_file = 23;
 constexpr u32 k_di_local_variable = 28;
 constexpr u32 k_di_expression = 29;
 
@@ -60,27 +61,34 @@ void writer::write_debug_info()
     _m.set_location(0);
     auto const& lines = _p.lines;
     auto const count = u32(lines.statements.size());
-    auto const used = _m.locations_used(count);
+    // each statement's location, then each call a variable is stated at (EMIT-267)
+    auto const keys = count + u32(_call_site_places.size());
+    auto const used = _m.locations_used(keys);
+    auto const place_at
+        = [&](u32 k) -> source_place const& { return k < count ? lines.statements[k] : _call_site_places[k - count]; };
     auto const file_count = isize(lines.names.size());
 
-    // what the located operations name: each file, and the file of the entry point's own body
+    // what the located operations name: each file, and the file declaring the entry point, as a pipeline stage's body may
+    // start with the prelude's statements that make its parameter; the outermost place's where the table names none
     auto names_file = cc::vector<bool>::create_filled(file_count, false);
-    auto entry_file = i32(-1);
-    for (auto s = u32(0); s < count; ++s)
+    auto first_file = i32(-1);
+    for (auto s = u32(0); s < keys; ++s)
     {
         if (!used[s])
             continue;
-        auto const& place = lines.statements[s];
+        auto const& place = place_at(s);
         names_file[place.file] = true;
         for (auto k = u32(0); k < place.calls_count; ++k)
             if (auto const f = lines.calls[place.calls_first + k].file; f >= 0 && f < file_count)
                 names_file[f] = true;
-        if (entry_file < 0)
-            entry_file
+        if (first_file < 0)
+            first_file
                 = place.calls_count == 0 ? place.file : lines.calls[place.calls_first + place.calls_count - 1].file;
     }
-    if (entry_file < 0)
+    if (first_file < 0)
         return;
+    auto const entry_file = lines.entry_file >= 0 && lines.entry_file < file_count ? lines.entry_file : first_file;
+    names_file[entry_file] = true;
     // a variable names the file of the statement that declares it
     for (auto const& key : _debug_keys)
         if (auto const f = lines.place_of(_p.debug_variables[key.variable].statement).file; f >= 0 && f < file_count)
@@ -127,8 +135,22 @@ void writer::write_debug_info()
         }
         return scope;
     };
+    // a place inlined through no call stands in the entry point's subprogram, as LLVM's verifier asks of a location
+    // with no `inlinedAt`; one of another file, as the prelude's, in a block naming that file (EMIT-257)
+    auto other_files = cc::vector<u32>::create_filled(file_count, 0u);
+    auto const entry_scope = [&](i32 f)
+    {
+        if (f < 0 || f >= file_count || files[f] == 0 || f == entry_file)
+            return entry;
+        if (other_files[f] == 0)
+        {
+            u64 const fields[] = {0, entry, files[f], 0};
+            other_files[f] = _m.md_record(k_di_lexical_block_file, fields);
+        }
+        return other_files[f];
+    };
     auto const function_scope_of = [&](source_place const& place)
-    { return place.calls_count == 0 && place.file == entry_file ? entry : inlined_scope(place.file, place.function); };
+    { return place.calls_count == 0 ? entry_scope(place.file) : inlined_scope(place.file, place.function); };
     // EMIT-267: a block of the line table in the function scope its place stands in, made with its parents on first use
     auto blocks = cc::vector<u32>::create_filled(lines.blocks.size(), 0u);
     auto const block_scope = [&](auto const& self, i32 b, u32 function) -> u32
@@ -151,17 +173,17 @@ void writer::write_debug_info()
     };
 
     // each location's scope, and the chain of calls it was inlined through, outermost first
-    auto locations = cc::vector<module_builder::debug_location>::create_defaulted(count);
-    for (auto s = u32(0); s < count; ++s)
+    auto locations = cc::vector<module_builder::debug_location>::create_defaulted(keys);
+    for (auto s = u32(0); s < keys; ++s)
     {
         if (!used[s])
             continue;
-        auto const& place = lines.statements[s];
+        auto const& place = place_at(s);
         auto at = u32(0);
         for (auto k = place.calls_count; k > 0; --k)
         {
             auto const& call = lines.calls[place.calls_first + k - 1];
-            auto const scope = k == place.calls_count ? entry : inlined_scope(call.file, call.function);
+            auto const scope = k == place.calls_count ? entry_scope(call.file) : inlined_scope(call.file, call.function);
             // a location record names its scope by its position, unlike every other operand here
             u64 const fields[] = {1, u64(call.line), 0, u64(scope - 1), at};
             at = _m.md_record(k_di_location, fields);
@@ -285,18 +307,61 @@ bool writer::locate_debug(instruction const& i)
 {
     // LLVM's verifier asks each `llvm.dbg.*` a location: one with no line of its own, as a copy a pass made, takes the
     // line that declares its variable, and one with neither is stated nowhere
+    auto const& lines = _p.lines;
     auto const& variable = _p.debug_variables[_p.operands_of(i)[0]];
-    auto const names = [&](u32 statement)
+    auto const names = [&](source_place const& place) { return place.file >= 0 && place.file < i32(lines.names.size()); };
+    auto const at = lines.place_of(i.statement);
+    auto const declared = lines.place_of(variable.statement);
+    if (!names(at) || !names(declared))
     {
-        auto const place = _p.lines.place_of(statement);
-        return place.file >= 0 && place.file < i32(_p.lines.names.size());
-    };
-    if (names(i.statement))
+        if (names(at))
+            _m.set_location(i.statement + 1);
+        else if (names(declared))
+            _m.set_location(variable.statement + 1);
+        else
+            return false;
+        return true;
+    }
+
+    // it also asks the location to stand in the variable's subprogram: a value the variable's function computes in a
+    // function inlined into it is stated at the call it makes there, and any other place at the variable's own line
+    auto const same_call = [](source_place const& a, source_place const& b)
+    { return a.file == b.file && a.line == b.line && a.function == b.function && a.block == b.block; };
+    auto const depth = declared.calls_count;
+    auto is_beneath = at.calls_count >= depth;
+    // the calls are innermost first, so the variable's chain is the last `depth` of the place's
+    for (auto k = u32(0); is_beneath && k < depth; ++k)
+        is_beneath
+            = same_call(lines.calls[at.calls_first + at.calls_count - depth + k], lines.calls[declared.calls_first + k]);
+    if (is_beneath && at.calls_count == depth && at.function == declared.function && at.file == declared.file)
+    {
         _m.set_location(i.statement + 1);
-    else if (names(variable.statement))
+        return true;
+    }
+    if (!is_beneath || at.calls_count == depth)
+    {
         _m.set_location(variable.statement + 1);
-    else
-        return false;
+        return true;
+    }
+    auto const call_index = at.calls_first + at.calls_count - depth - 1;
+    auto const& call = lines.calls[call_index];
+    if (call.function != declared.function || call.file != declared.file)
+    {
+        _m.set_location(variable.statement + 1);
+        return true;
+    }
+    auto const chain_end = at.calls_first + at.calls_count;
+    auto const key = (u64(call_index) << 32) | u64(chain_end);
+    auto& slot = _call_site_keys[key];
+    if (slot == 0)
+    {
+        auto place = call;
+        place.calls_first = call_index + 1;
+        place.calls_count = depth;
+        _call_site_places.push_back(place);
+        slot = u32(lines.statements.size() + _call_site_places.size());
+    }
+    _m.set_location(slot);
     return true;
 }
 

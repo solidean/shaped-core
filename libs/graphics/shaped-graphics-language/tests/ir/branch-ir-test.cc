@@ -53,3 +53,10 @@ TEST("sgl dxil - a branch on a negation branches on what it negates, its ways sw
     CHECK(xors_leaving_where("not (v != 3)") == xors_leaving_where("v == 3"));
     CHECK(xors_leaving_where("not (v < 3)") == xors_leaving_where("v >= 3"));
 }
+
+TEST("sgl dxil - a bool's `not` is `icmp eq b, false`, never `xor b, true` (EMIT-303)")
+{
+    // AMD's RDNA 4 D3D12 driver reads `xor b, true` of a loop-carried bool as true in a raygen
+    CHECK(xors_leaving_where("v == 1 or not (v > 5)") == 0);
+    CHECK(xors_leaving_where("v == 1 and not (v > 5)") == 0);
+}

@@ -196,10 +196,10 @@ public:
     /// Whether SGL shaders for this context are written as SPIR-V by SGL itself rather than compiled through DXC, where
     /// SGL has a lowering for them yet: a vulkan context, unless it was created with `vulkan_config::native_spirv` off.
     /// shaped-shader-library asks it, as it asks `weakens_float_guarantees`.
-    [[nodiscard]] virtual bool prefers_native_spirv() const { return false; }
+    [[nodiscard]] virtual bool prefers_native_spirv() const { return false; } // vulkan overrides: true by default
 
     /// The same of DXIL: a dx12 context, unless it was created with `dx12_config::native_dxil` off.
-    [[nodiscard]] virtual bool prefers_native_dxil() const { return false; }
+    [[nodiscard]] virtual bool prefers_native_dxil() const { return false; } // dx12 overrides: true by default
     /// What SGL's own SPIR-V and DXIL carry of the source, for a debugger (EMIT-257): the config's `native_debug_info`,
     /// or `SC_SG_NATIVE_DEBUG_INFO` where it is set (`native_debug_info_from_environment`).
     [[nodiscard]] virtual sg::native_debug_info native_debug_info() const { return sg::native_debug_info::none; }

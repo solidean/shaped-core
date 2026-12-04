@@ -902,6 +902,8 @@ struct sgl::ir::line_table
     cc::vector<cc::string> functions;
     /// Each nested body a place stands in, its parent ahead of it (EMIT-267).
     cc::vector<lexical_block> blocks;
+    /// A position in `names`: the file declaring the entry point, which its subprogram names; -1 where not known.
+    i32 entry_file = -1;
 
     [[nodiscard]] bool is_empty() const { return statements.empty(); }
     /// The place of statement `s`, or one with no file.

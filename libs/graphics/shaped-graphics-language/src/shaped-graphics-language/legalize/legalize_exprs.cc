@@ -240,14 +240,14 @@ struct expr_lowering
             if (!is_marked)
                 return out.local(pin.local);
             flat_expr_id const arguments[] = {out.local(pin.local)};
-            auto const from = out.from;
-            out.from = mark.from;
+            auto const before = out.current_attribution();
+            out.attribute_to(mark);
             auto const result = out.add_expr(mark.type, flat_call{.callee = call->callee,
                                                                   .intrinsic = call->intrinsic,
                                                                   .is_pure = call->is_pure,
                                                                   .arguments = out.expr_list(arguments),
                                                                   .text = call->text});
-            out.from = from;
+            out.attribute_to(before);
             return result;
         };
         if (auto* const element = copy.node.try_as<flat_buffer_element>())
@@ -282,7 +282,7 @@ struct expr_lowering
                     continue;
                 if (!has_effect(out.e, operand) && !reads_any(out.e, operand, moved))
                     continue;
-                out.from = out.e.at(operand).from;
+                out.attribute_to(out.e.at(operand));
                 // an atomic names the memory a call updates, and a binding array's element a resource, so either's
                 // index is pinned, and never its value
                 if (auto const kind = out.m.at(out.e.at(operand).type).kind;
@@ -318,13 +318,13 @@ struct expr_lowering
             return lower_expr(value, pre);
         }
 
-        out.from = x.from;
+        out.attribute_to(x);
         auto const result = add_temporary_var(out, cc::format("{}_result", label_name(block.label, "block")), x.type);
         if (is_valid(block.label) && index_of(block.label) < result_of.size())
             result_of[index_of(block.label)] = result;
         pre.push_back(out.var(result));
         auto const inner = lower_body(body);
-        out.from = x.from;
+        out.attribute_to(x);
         pre.push_back(out.block(block.label, inner));
         return out.local(result);
     }
@@ -344,12 +344,12 @@ struct expr_lowering
         {
             if (new_lhs == lhs && new_rhs == rhs)
                 return id;
-            out.from = x.from;
+            out.attribute_to(x);
             return is_and ? out.add_expr(x.type, flat_and{.lhs = new_lhs, .rhs = new_rhs})
                           : out.add_expr(x.type, flat_or{.lhs = new_lhs, .rhs = new_rhs});
         }
 
-        out.from = x.from;
+        out.attribute_to(x);
         auto const result = add_temporary_var(out, is_and ? "and_result" : "or_result", x.type);
         pre.push_back(out.var(result, new_lhs));
         rhs_pre.push_back(out.assign(out.local(result), new_rhs));
@@ -389,7 +389,7 @@ struct expr_lowering
         if (is_same)
             return id;
 
-        out.from = x.from;
+        out.attribute_to(x);
         auto copy = x;
         if (auto* const member = copy.node.try_as<flat_member>())
             member->object = lowered[0];
@@ -461,11 +461,9 @@ struct expr_lowering
     void lower_stmt_unguarded(flat_stmt_id id, stmt_list& into)
     {
         auto const s = out.e.at(id);
-        auto const from = s.from;
         auto const attributed = [&]() -> flat_builder&
         {
-            out.from = from;
-            out.inlined_through = s.inlined_through;
+            out.attribute_to(s);
             return out;
         };
 
@@ -532,9 +530,9 @@ struct expr_lowering
             into.push_back(attributed().loop(label, body));
         }
         else if (auto const* const w = s.node.try_as<flat_while>())
-            lower_while(*w, from, into);
+            lower_while(*w, s, into);
         else if (auto const* const f = s.node.try_as<flat_for>())
-            lower_for(*f, from, into);
+            lower_for(*f, s, into);
         else if (auto const* const c = s.node.try_as<flat_continue>())
         {
             auto const target = is_known(out.e, c->target) || loops.empty() ? c->target : loops.back();
@@ -618,7 +616,7 @@ struct expr_lowering
     /// A `let` of `index` at the end of `into`, and the local that holds it.
     flat_expr_id pin_index(flat_expr_id index, stmt_list& into)
     {
-        out.from = out.e.at(index).from;
+        out.attribute_to(out.e.at(index));
         auto const pin = out.let("index", index);
         out.e.locals[index_of(pin.local)].kind = local_kind::temporary;
         into.push_back(pin.stmt);
@@ -644,7 +642,7 @@ struct expr_lowering
             index = pin_index(index, into);
         if (index != written.index)
         {
-            out.from = x.from;
+            out.attribute_to(x);
             place = out.add_expr(x.type, flat_buffer_element{.buffer = written.buffer, .index = index});
         }
         into.push_back_range(value_pre);
@@ -712,13 +710,13 @@ struct expr_lowering
     }
 
     /// Rule E4.
-    void lower_while(flat_while const& w, origin from, stmt_list& into)
+    void lower_while(flat_while const& w, flat_stmt const& s, stmt_list& into)
     {
         auto const label = label_or_new(w.label, "while");
         auto condition_pre = stmt_list();
         auto const condition = lower_expr(w.condition, condition_pre);
         auto body = lower_loop_body(label, w.body);
-        out.from = from;
+        out.attribute_to(s);
         if (condition_pre.empty())
         {
             into.push_back(out.while_(label, condition, body));
@@ -732,7 +730,7 @@ struct expr_lowering
         into.push_back(out.loop(label, condition_pre));
     }
 
-    void lower_for(flat_for const& f, origin from, stmt_list& into)
+    void lower_for(flat_for const& f, flat_stmt const& s, stmt_list& into)
     {
         auto const label = label_or_new(f.label, "for");
         flat_expr_id const bounds[] = {f.first, f.end};
@@ -744,7 +742,7 @@ struct expr_lowering
             && (has_effect(out.e, lowered[1]) || reads_mutable(out.e, lowered[1])
                 || takes_derivatives(out.m, out.e, lowered[1])))
         {
-            out.from = from;
+            out.attribute_to(s);
             if (is_known(out.e, lowered[0]) && has_effect(out.e, lowered[0]))
             {
                 auto const first = out.let("first", lowered[0]);
@@ -760,7 +758,7 @@ struct expr_lowering
         }
 
         auto const body = lower_loop_body(label, f.body);
-        out.from = from;
+        out.attribute_to(s);
         into.push_back(out.for_(label, f.index, lowered[0], lowered[1], body, f.is_inclusive, f.counts_values));
     }
 };

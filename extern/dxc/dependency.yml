@@ -10,17 +10,17 @@ upstreams:
     source: github-release
     repo: https://github.com/microsoft/DirectXShaderCompiler
     track: github-releases
-    version: 1.9.2602.24
-    tag: v1.9.2602.24
+    version: 1.9.2609
+    tag: v1.9.2609
     digest_algo: sha256
     # Per-OS assets: the same release ships a Windows zip and a Linux tarball, with different layouts and different
     # license members. `pin_hash` for the host is resolved at load, so everything downstream sees one value.
     # prereqs.py's line scan looks for the host's suffixed key first, which is what keeps a Linux checkout from
     # re-fetching on every configure because it matched the Windows hash.
-    asset_windows: dxc_2026_05_27.zip
-    pin_hash_windows: cf658aacf070d3045e31b8f1f8a696c2945f37c1095019481ef7c513368db3b4
-    asset_linux: linux_dxc_2026_05_26.x86_64.tar.gz
-    pin_hash_linux: 928b3e9986d11dc4279050e02340950c29bcbd1e5efb9d3ded9669dade37639d
+    asset_windows: dxc_2026_09_29.zip
+    pin_hash_windows: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
+    asset_linux: linux_dxc_2026_09_28.x86_x64.tar.gz
+    pin_hash_linux: 96faadc7f5c282d2ffda49804beb4c3ee38127bc252b723234e3c5cdf7aa39a1
     # The release ships no macOS build at all, and its Linux tarball is x86_64 only, so there is nothing to pin on either.
     # Declared rather than left missing: a per-OS key absent for the host is an un-ported dependency and stays an error,
     # and without this the whole manifest set failed to load on a Mac — taking `deps list` and `deps licenses` with it.
@@ -38,7 +38,10 @@ upstreams:
       Building DXC from source instead would be an LLVM-scale build, which is why we take the binary.
       The releases name their license members per platform, so download-dxc.py maps each by name onto the files `license_files` declares.
 
-      HELD BACK DELIBERATELY: the two newer candidates are both unusable, for unrelated reasons, so this pin stays until a release fixes one of them.
+      v1.9.2609 is the first release past 1.9.2602.24 we can take: its release notes fix the Linux packaging below, its Linux tarball holds WinAdapter.h again, and its terms keep the DISTRIBUTABLE CODE section.
+      It also validates what 1.9.2602 let through: its validator refuses an integer DXIL lacks, which DXC's own loop lowering still writes (docs/bugs-external/dxc-loop-sum-closed-form-emits-i33).
+
+      Skipped, and why, for the next bump to weigh.
 
       v1.9.2607 is tainted by its packaging.
       Its Linux asset ships the WINDOWS header set, member for member, so there is no WinAdapter.h in it at all — and dxcapi.h includes that header unconditionally off Windows.

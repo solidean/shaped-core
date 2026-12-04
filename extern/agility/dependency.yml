@@ -9,10 +9,10 @@ upstreams:
     # The package id on nuget.org, which with `version` names the download.
     repo: Microsoft.Direct3D.D3D12
     track: none
-    version: 1.620.1
-    asset: Microsoft.Direct3D.D3D12.1.620.1.nupkg
+    version: 1.621.0
+    asset: Microsoft.Direct3D.D3D12.1.621.0.nupkg
     digest_algo: sha256
-    pin_hash: a8a494c3e5f687d9be0a465ec8248da70781ab689d888db8806b600422722be6
+    pin_hash: 560fb6b1904812529fb505a71840674ec1f34bbe48fba47729170370cdaf0141
     # The D3D12 runtime: there is nothing to run it on anywhere else.
     unavailable_on: [linux, macos]
     license: LicenseRef-Microsoft-DirectX

@@ -101,6 +101,156 @@ constexpr cc::string_view k_vectors = "binding work:\n"
     cc::sort(found);
     return found;
 }
+
+/// The metadata node `!id` refers to after `field`, as in `scope: !12`; -1 where the node names none.
+[[nodiscard]] isize referenced(cc::string_view node, cc::string_view field)
+{
+    auto at = node.find(field);
+    if (at < 0)
+        return -1;
+    at += field.size();
+    auto id = isize(-1);
+    for (; at < node.size() && node[at] >= '0' && node[at] <= '9'; ++at)
+        id = (id < 0 ? 0 : id * 10) + (node[at] - '0');
+    return id;
+}
+
+/// What LLVM's verifier refuses of a debug module's scopes, which D3D12's debug layer and NVIDIA's driver run on it and
+/// DXC's validator does not: a location in an inlined function's scope with no `inlinedAt` (EMIT-257), and an
+/// `llvm.dbg.*` whose location stands in another subprogram than its variable (EMIT-267). Read off DXC's disassembly.
+[[nodiscard]] cc::vector<cc::string> scope_problems(cc::string_view t)
+{
+    // each metadata node's text, by its number
+    auto nodes = cc::vector<cc::string_view>();
+    for (auto at = isize(0); at < t.size();)
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const line = t.subview(cc::start_end{at, end});
+        at = end + 1;
+        if (!line.starts_with('!'))
+            continue;
+        auto const id = referenced(line, "!");
+        auto const equals = line.find(" = ");
+        if (id < 0 || equals < 0)
+            continue;
+        auto body = line.subview(equals + 3);
+        if (body.starts_with("distinct "))
+            body = body.subview(9);
+        while (nodes.size() <= id)
+            nodes.push_back(cc::string_view());
+        nodes[id] = body;
+    }
+    auto const node = [&](isize id) { return id >= 0 && id < nodes.size() ? nodes[id] : cc::string_view(); };
+    auto const subprogram_of = [&](isize scope)
+    {
+        for (auto steps = 0; scope >= 0 && steps < 256; ++steps)
+        {
+            if (node(scope).starts_with("!DISubprogram("))
+                return scope;
+            scope = referenced(node(scope), "scope: !");
+        }
+        return isize(-1);
+    };
+    auto const name_of = [&](isize id)
+    {
+        auto const n = node(id);
+        auto const at = n.find("name: \"");
+        return at < 0 ? cc::string_view("?") : n.subview(cc::start_end{at + 7, n.find('"', at + 7)});
+    };
+
+    auto problems = cc::vector<cc::string>();
+    for (auto id = isize(0); id < nodes.size(); ++id)
+        if (nodes[id].starts_with("!DILocation(") && !nodes[id].contains("inlinedAt:"))
+        {
+            // the entry point's subprogram names its function, and an inlined one's names none
+            auto const function = subprogram_of(referenced(nodes[id], "scope: !"));
+            if (function >= 0 && !node(function).contains("function:"))
+                problems.push_back(
+                    cc::format("!{} = {}: in {}'s scope, with no inlinedAt", id, nodes[id], name_of(function)));
+        }
+    for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const call = t.subview(cc::start_end{at, end});
+        // `(metadata <value>, [i64 0,] metadata !variable, metadata !expression), !dbg !location`
+        auto const location = referenced(call, "!dbg !");
+        auto const expression = call.find(", metadata !");
+        auto const variable = expression < 0 ? isize(-1) : referenced(call.subview(expression), "metadata !");
+        if (location < 0 || variable < 0)
+            continue;
+        auto const of_variable = subprogram_of(referenced(node(variable), "scope: !"));
+        auto const of_location = subprogram_of(referenced(node(location), "scope: !"));
+        if (of_variable != of_location)
+            problems.push_back(cc::format("{}'s variable `{}` stated in {}'s scope: {}", name_of(of_variable),
+                                          name_of(variable), name_of(of_location), call));
+    }
+    return problems;
+}
+
+/// The text of metadata node `!id` in DXC's disassembly `t`, empty where it holds none.
+[[nodiscard]] cc::string_view node_of(cc::string_view t, isize id)
+{
+    auto const key = cc::format("\n!{} = ", id);
+    auto const at = t.find(key);
+    if (at < 0)
+        return {};
+    auto end = t.find('\n', at + 1);
+    if (end < 0)
+        end = t.size();
+    return t.subview(cc::start_end{at + 1, end});
+}
+
+/// The line of each `llvm.dbg.*` call's location that states variable `name`, in the order the calls stand.
+[[nodiscard]] cc::vector<isize> lines_stating(cc::string_view t, cc::string_view name)
+{
+    auto lines = cc::vector<isize>();
+    for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const call = t.subview(cc::start_end{at, end});
+        auto const expression = call.find(", metadata !");
+        auto const variable = expression < 0 ? isize(-1) : referenced(call.subview(expression), "metadata !");
+        if (variable < 0 || !node_of(t, variable).contains(cc::format("name: \"{}\"", name)))
+            continue;
+        lines.push_back(referenced(node_of(t, referenced(call, "!dbg !")), "line: "));
+    }
+    return lines;
+}
+
+/// Whether `lines` holds `line`.
+[[nodiscard]] bool holds(cc::span<isize const> lines, isize line)
+{
+    for (auto const l : lines)
+        if (l == line)
+            return true;
+    return false;
+}
+
+/// The disassembly of the debug module `source`'s entry point `entry` compiles to at `level`, after the validator.
+[[nodiscard]] cc::string debug_module_of(ssc::dxc::compiler const& compiler,
+                                         cc::string_view source,
+                                         cc::string_view entry,
+                                         sgl::emit::debug_info level)
+{
+    auto const e = sgl::compile_to_text({.source = source,
+                                         .source_name = "scopes.sgl",
+                                         .entry_point = entry,
+                                         .target = sgl::emit::target::hlsl_dx12,
+                                         .native = sgl::emit::native_route::require,
+                                         .native_debug_info = level});
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const refused = compiler.validate(e.value().dxil);
+    CHECK(!refused.has_value()).dump("validator", refused.value_or(cc::string()));
+    auto const text = compiler.disassemble(part_as_program(e.value().dxil, "ILDB"));
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error().to_string() : cc::string());
+    return text.value();
+}
 } // namespace
 
 TEST("slib - SGL's DXIL with its line table passes the validator, and DXC reads each .sgl line out of it (EMIT-257)")
@@ -743,6 +893,176 @@ TEST("slib - SGL's DXIL at full names each inlined parameter, a split struct's f
     CHECK(fields.value().contains("name: \"Boxes\""));
 }
 
+TEST("slib - SGL's DXIL places a candidate loop of an inlined function in that function, inlined at its call "
+     "(EMIT-257)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the prelude's `while` that steps the candidates is lowered after its body, the loop's, which stands in
+    // open_above's frame: the `while` keeps its own chain of calls, open_above's line 12 called at line 18
+    auto const source = "require ray_query\n"                                                            // 1
+                        "\n"                                                                             // 2
+                        "binding traced:\n"                                                              // 3
+                        "    world: acceleration_structure[.triangles]\n"                                // 4
+                        "    hits: mut buffer[uint]\n"                                                   // 5
+                        "\n"                                                                             // 6
+                        "fun open_above(x: float){traced} -> bool:\n"                                    // 7
+                        "    if x < 0.0:\n"                                                              // 8
+                        "        return false\n"                                                         // 9
+                        "    let r = ray(origin = pos3(x, 0.0, 0.0), direction = vec3(0.0, 1.0, 0.0))\n" // 10
+                        "    let q = traced.world.query(r)\n"                                            // 11
+                        "    for c in q.candidates:\n"                                                   // 12
+                        "        continue\n"                                                             // 13
+                        "    return q.hit.t > 1.0\n"                                                     // 14
+                        "\n"                                                                             // 15
+                        "@compute(64) fun cs(@thread_id id: int3){traced}:\n"                            // 16
+                        "    if id.x == 0:\n"                                                            // 17
+                        "        traced.hits[0] = if open_above(id.y as float) => 1u else 0u\n"          // 18
+                        "    traced.hits[id.x] = traced.hits[id.x] + 1u\n";                              // 19
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "cs", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        // the step itself, at the loop's line
+        auto const step = t.find("@dx.op.rayQuery_Proceed.i1(i32 180");
+        REQUIRE(step >= 0);
+        auto const end = t.find('\n', step);
+        CHECK(cc::string_view(t).subview(cc::start_end{step, end}).contains("; line:12")).dump("debug", t);
+    }
+}
+
+TEST("slib - SGL's DXIL places an `if` whose arm ends in an inlined call at its own line, in its own function "
+     "(EMIT-181)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the `if` at line 10 is rebuilt after its arm, whose last statement is leaf's line 6 inlined at line 12: it keeps
+    // its own chain of calls, none, and never leaf's, which would place line 10 in leaf inlined at line 12
+    auto const source = "binding work:\n"                                  // 1
+                        "    values: mut buffer[float]\n"                  // 2
+                        "\n"                                               // 3
+                        "fun leaf(c: mut float, by: float):\n"             // 4
+                        "    let d = c * by\n"                             // 5
+                        "    c = d + 1.0\n"                                // 6
+                        "\n"                                               // 7
+                        "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 8
+                        "    let mut total = work.values[0]\n"             // 9
+                        "    if total > 0.0:\n"                            // 10
+                        "        work.values[3] = total\n"                 // 11
+                        "        leaf(mut total, work.values[1])\n"        // 12
+                        "    work.values[2] = total\n";                    // 13
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "cs", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        auto at_if = isize(0);
+        auto inlined_at_if = cc::vector<cc::string>();
+        for (auto at = t.find("!DILocation(line: 10, "); at >= 0; at = t.find("!DILocation(line: 10, ", at + 1))
+        {
+            auto end = t.find('\n', at);
+            if (end < 0)
+                end = t.size();
+            auto const node = cc::string_view(t).subview(cc::start_end{at, end});
+            ++at_if;
+            if (node.contains("inlinedAt:"))
+                inlined_at_if.push_back(cc::string(node));
+        }
+        CHECK(at_if > 0).dump("debug", t);
+        CHECK(inlined_at_if.empty()).dump("locations", inlined_at_if).dump("debug", t);
+    }
+}
+
+TEST("slib - SGL's DXIL states a caller's variable an inlined function writes at the call, in the caller's subprogram "
+     "(EMIT-267)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // `total` is cs's, and its new value is computed in bump's body: it is stated at line 9, the call
+    auto const once = "binding work:\n"                                  // 1
+                      "    values: mut buffer[float]\n"                  // 2
+                      "\n"                                               // 3
+                      "fun bump(c: mut float, by: float):\n"             // 4
+                      "    c = c + by\n"                                 // 5
+                      "\n"                                               // 6
+                      "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 7
+                      "    let mut total = work.values[0]\n"             // 8
+                      "    bump(mut total, work.values[1])\n"            // 9
+                      "    work.values[2] = total\n";                    // 10
+    auto const t = debug_module_of(compiler.value(), once, "cs", sgl::emit::debug_info::full);
+    CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+    // stated at line 8, where it is declared, then at line 9, the call: never at bump's line 5
+    auto const total = lines_stating(t, "total");
+    CHECK(total.size() >= 2).dump("debug", t);
+    CHECK(holds(total, 9)).dump("lines", total).dump("debug", t);
+    CHECK(!holds(total, 5)).dump("lines", total).dump("debug", t);
+
+    // two deep: `acc` is middle's, written in inner's body, so it stands at middle's call of inner, inlined at cs's
+    auto const nested = "binding work:\n"                                  // 1
+                        "    values: mut buffer[float]\n"                  // 2
+                        "\n"                                               // 3
+                        "fun inner(c: mut float, by: float):\n"            // 4
+                        "    c = c * by + 1.0\n"                           // 5
+                        "\n"                                               // 6
+                        "fun middle(x: float) -> float:\n"                 // 7
+                        "    let mut acc = x\n"                            // 8
+                        "    inner(mut acc, x)\n"                          // 9
+                        "    inner(mut acc, 2.0)\n"                        // 10
+                        "    return acc\n"                                 // 11
+                        "\n"                                               // 12
+                        "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 13
+                        "    let mut total = work.values[0]\n"             // 14
+                        "    inner(mut total, 3.0)\n"                      // 15
+                        "    work.values[1] = middle(total)\n";            // 16
+    auto const deep = debug_module_of(compiler.value(), nested, "cs", sgl::emit::debug_info::full);
+    CHECK(scope_problems(deep).empty()).dump("problems", scope_problems(deep)).dump("debug", deep);
+    // `acc` at middle's calls of inner, lines 9 and 10, and cs's `total` at cs's call, line 15: never at inner's line 5
+    auto const acc = lines_stating(deep, "acc");
+    CHECK(holds(acc, 10)).dump("lines", acc).dump("debug", deep);
+    CHECK(!holds(acc, 5)).dump("lines", acc).dump("debug", deep);
+    auto const outer = lines_stating(deep, "total");
+    CHECK(holds(outer, 15)).dump("lines", outer).dump("debug", deep);
+    CHECK(!holds(outer, 5)).dump("lines", outer).dump("debug", deep);
+}
+
+TEST("slib - SGL's DXIL places a pipeline stage's own lines in its function, and the prelude lines that make its "
+     "parameter in their file (EMIT-257)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the stage's body starts with the prelude's, which makes `b` and stands in no call: the stage is still the
+    // entry point's subprogram, and the prelude's lines a file of it
+    auto const source = "require raytracing_pipeline\n"                                                  // 1
+                        "\n"                                                                             // 2
+                        "struct sphere_attributes:\n"                                                    // 3
+                        "    normal: vec3\n"                                                             // 4
+                        "\n"                                                                             // 5
+                        "@intersection fun sphere(b: procedural_box) -> report[sphere_attributes]:\n"    // 6
+                        "    let o = float3(b.object_ray.origin.x, b.object_ray.origin.y, 0.0)\n"        // 7
+                        "    let t = dot(o, o) + (b.primitive_index as float)\n"                         // 8
+                        "    if t < 0.0 => return report.none()\n"                                       // 9
+                        "    return report(t = t, attributes = sphere_attributes(vec3(o.x, o.y, t)))\n"; // 10
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "sphere", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        // one subprogram is the stage's, and it names its function and the stage's file
+        auto const first = t.find("!DISubprogram(name: \"sphere\"");
+        REQUIRE(first >= 0);
+        CHECK(t.find("!DISubprogram(name: \"sphere\"", first + 1) < 0).dump("debug", t);
+        auto const end = t.find('\n', first);
+        auto const stage = cc::string_view(t).subview(cc::start_end{first, end});
+        CHECK(stage.contains("function: void ()* @sphere")).dump("debug", t);
+        auto const file = referenced(stage, "file: !");
+        CHECK(t.contains(cc::format("!{} = !DIFile(filename: \"scopes.sgl\"", file))).dump("debug", t);
+        // the prelude's lines in their own file, inside the stage
+        CHECK(t.contains("!DILexicalBlockFile(scope: !")).dump("debug", t);
+    }
+}
+
 TEST("slib - every entry point SGL's DXIL lowers passes the validator with its line table")
 {
     auto compiler = ssc::dxc::compiler::create();
@@ -783,13 +1103,18 @@ TEST("slib - every entry point SGL's DXIL lowers passes the validator with its l
                     .context(cc::format("{} {} at {}", file, entry.entry_point,
                                         level == sgl::emit::debug_info::full ? "full" : "lines"))
                     .dump("validator", refused.value_or(cc::string()));
-                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks every `llvm.dbg.*` a
-                // location
-                if (level != sgl::emit::debug_info::full)
-                    continue;
+                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks each location of an
+                // inlined function its call, and every `llvm.dbg.*` a location in its variable's subprogram
                 auto const text = compiler.value().disassemble(part_as_program(e.value().dxil, "ILDB"));
                 REQUIRE(text.has_value());
                 auto const& t = text.value();
+                auto const problems = scope_problems(t);
+                CHECK(problems.empty())
+                    .context(cc::format("{} {} at {}", file, entry.entry_point,
+                                        level == sgl::emit::debug_info::full ? "full" : "lines"))
+                    .dump("problems", problems);
+                if (level != sgl::emit::debug_info::full)
+                    continue;
                 for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
                 {
                     auto const end = t.find('\n', at);
