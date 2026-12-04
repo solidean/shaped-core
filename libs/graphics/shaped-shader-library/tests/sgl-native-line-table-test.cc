@@ -1027,6 +1027,42 @@ TEST("slib - SGL's DXIL states a caller's variable an inlined function writes at
     CHECK(!holds(outer, 5)).dump("lines", outer).dump("debug", deep);
 }
 
+TEST("slib - SGL's DXIL places a pipeline stage's own lines in its function, and the prelude lines that make its "
+     "parameter in their file (EMIT-257)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the stage's body starts with the prelude's, which makes `b` and stands in no call: the stage is still the
+    // entry point's subprogram, and the prelude's lines a file of it
+    auto const source = "require raytracing_pipeline\n"                                                  // 1
+                        "\n"                                                                             // 2
+                        "struct sphere_attributes:\n"                                                    // 3
+                        "    normal: vec3\n"                                                             // 4
+                        "\n"                                                                             // 5
+                        "@intersection fun sphere(b: procedural_box) -> report[sphere_attributes]:\n"    // 6
+                        "    let o = float3(b.object_ray.origin.x, b.object_ray.origin.y, 0.0)\n"        // 7
+                        "    let t = dot(o, o) + (b.primitive_index as float)\n"                         // 8
+                        "    if t < 0.0 => return report.none()\n"                                       // 9
+                        "    return report(t = t, attributes = sphere_attributes(vec3(o.x, o.y, t)))\n"; // 10
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "sphere", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        // one subprogram is the stage's, and it names its function and the stage's file
+        auto const first = t.find("!DISubprogram(name: \"sphere\"");
+        REQUIRE(first >= 0);
+        CHECK(t.find("!DISubprogram(name: \"sphere\"", first + 1) < 0).dump("debug", t);
+        auto const end = t.find('\n', first);
+        auto const stage = cc::string_view(t).subview(cc::start_end{first, end});
+        CHECK(stage.contains("function: void ()* @sphere")).dump("debug", t);
+        auto const file = referenced(stage, "file: !");
+        CHECK(t.contains(cc::format("!{} = !DIFile(filename: \"scopes.sgl\"", file))).dump("debug", t);
+        // the prelude's lines in their own file, inside the stage
+        CHECK(t.contains("!DILexicalBlockFile(scope: !")).dump("debug", t);
+    }
+}
+
 TEST("slib - every entry point SGL's DXIL lowers passes the validator with its line table")
 {
     auto compiler = ssc::dxc::compiler::create();
@@ -1067,13 +1103,18 @@ TEST("slib - every entry point SGL's DXIL lowers passes the validator with its l
                     .context(cc::format("{} {} at {}", file, entry.entry_point,
                                         level == sgl::emit::debug_info::full ? "full" : "lines"))
                     .dump("validator", refused.value_or(cc::string()));
-                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks every `llvm.dbg.*` a
-                // location
-                if (level != sgl::emit::debug_info::full)
-                    continue;
+                // LLVM's verifier, which D3D12's debug layer runs on the debug module, asks each location of an
+                // inlined function its call, and every `llvm.dbg.*` a location in its variable's subprogram
                 auto const text = compiler.value().disassemble(part_as_program(e.value().dxil, "ILDB"));
                 REQUIRE(text.has_value());
                 auto const& t = text.value();
+                auto const problems = scope_problems(t);
+                CHECK(problems.empty())
+                    .context(cc::format("{} {} at {}", file, entry.entry_point,
+                                        level == sgl::emit::debug_info::full ? "full" : "lines"))
+                    .dump("problems", problems);
+                if (level != sgl::emit::debug_info::full)
+                    continue;
                 for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
                 {
                     auto const end = t.find('\n', at);

@@ -777,6 +777,8 @@ fn main_ps(p: pixel_input) -> target_ {
   The files' ids are the module's last, so every other id is the one it has without the table.
   DXIL keeps its `DXIL` part byte for byte and writes DXC's `-Zi` form beside it: an `ILDB` part and an `ILDN` part naming `<entry>.pdb`.
   `ILDB` is the module again, each instruction with a `DILocation`, an inlined statement's in a `DISubprogram` of its file with the chain of `inlinedAt` calls.
+  A line inlined through no call stands in the entry point's own `DISubprogram`, which names the entry point's file, as LLVM's verifier asks of a location with no `inlinedAt`.
+  One of another file among them, as the prelude's that makes a pipeline stage's parameter, stands in a `DILexicalBlockFile` of it naming that file.
   It holds `dx.source.contents`, so a debugger shows each line without the file, and no variable is described.
   A function's expression inlines into the statement that calls it, so only a function's own statements keep an inlined line.
 * **EMIT-267** Asked for `full`, a native route writes EMIT-257's lines and describes each local the source wrote: a `let`, a `var`, a parameter and a `for` counter.

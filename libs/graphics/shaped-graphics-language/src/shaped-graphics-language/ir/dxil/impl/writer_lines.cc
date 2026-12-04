@@ -24,6 +24,7 @@ constexpr u32 k_di_subroutine_type = 19;
 constexpr u32 k_di_compile_unit = 20;
 constexpr u32 k_di_subprogram = 21;
 constexpr u32 k_di_lexical_block = 22;
+constexpr u32 k_di_lexical_block_file = 23;
 constexpr u32 k_di_local_variable = 28;
 constexpr u32 k_di_expression = 29;
 
@@ -67,9 +68,10 @@ void writer::write_debug_info()
         = [&](u32 k) -> source_place const& { return k < count ? lines.statements[k] : _call_site_places[k - count]; };
     auto const file_count = isize(lines.names.size());
 
-    // what the located operations name: each file, and the file of the entry point's own body
+    // what the located operations name: each file, and the file declaring the entry point, as a pipeline stage's body may
+    // start with the prelude's statements that make its parameter; the outermost place's where the table names none
     auto names_file = cc::vector<bool>::create_filled(file_count, false);
-    auto entry_file = i32(-1);
+    auto first_file = i32(-1);
     for (auto s = u32(0); s < keys; ++s)
     {
         if (!used[s])
@@ -79,12 +81,14 @@ void writer::write_debug_info()
         for (auto k = u32(0); k < place.calls_count; ++k)
             if (auto const f = lines.calls[place.calls_first + k].file; f >= 0 && f < file_count)
                 names_file[f] = true;
-        if (entry_file < 0)
-            entry_file
+        if (first_file < 0)
+            first_file
                 = place.calls_count == 0 ? place.file : lines.calls[place.calls_first + place.calls_count - 1].file;
     }
-    if (entry_file < 0)
+    if (first_file < 0)
         return;
+    auto const entry_file = lines.entry_file >= 0 && lines.entry_file < file_count ? lines.entry_file : first_file;
+    names_file[entry_file] = true;
     // a variable names the file of the statement that declares it
     for (auto const& key : _debug_keys)
         if (auto const f = lines.place_of(_p.debug_variables[key.variable].statement).file; f >= 0 && f < file_count)
@@ -131,8 +135,22 @@ void writer::write_debug_info()
         }
         return scope;
     };
+    // a place inlined through no call stands in the entry point's subprogram, as LLVM's verifier asks of a location
+    // with no `inlinedAt`; one of another file, as the prelude's, in a block naming that file (EMIT-257)
+    auto other_files = cc::vector<u32>::create_filled(file_count, 0u);
+    auto const entry_scope = [&](i32 f)
+    {
+        if (f < 0 || f >= file_count || files[f] == 0 || f == entry_file)
+            return entry;
+        if (other_files[f] == 0)
+        {
+            u64 const fields[] = {0, entry, files[f], 0};
+            other_files[f] = _m.md_record(k_di_lexical_block_file, fields);
+        }
+        return other_files[f];
+    };
     auto const function_scope_of = [&](source_place const& place)
-    { return place.calls_count == 0 && place.file == entry_file ? entry : inlined_scope(place.file, place.function); };
+    { return place.calls_count == 0 ? entry_scope(place.file) : inlined_scope(place.file, place.function); };
     // EMIT-267: a block of the line table in the function scope its place stands in, made with its parents on first use
     auto blocks = cc::vector<u32>::create_filled(lines.blocks.size(), 0u);
     auto const block_scope = [&](auto const& self, i32 b, u32 function) -> u32
@@ -165,7 +183,7 @@ void writer::write_debug_info()
         for (auto k = place.calls_count; k > 0; --k)
         {
             auto const& call = lines.calls[place.calls_first + k - 1];
-            auto const scope = k == place.calls_count ? entry : inlined_scope(call.file, call.function);
+            auto const scope = k == place.calls_count ? entry_scope(call.file) : inlined_scope(call.file, call.function);
             // a location record names its scope by its position, unlike every other operand here
             u64 const fields[] = {1, u64(call.line), 0, u64(scope - 1), at};
             at = _m.md_record(k_di_location, fields);
