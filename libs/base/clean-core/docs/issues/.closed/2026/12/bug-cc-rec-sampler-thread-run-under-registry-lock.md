@@ -4,6 +4,8 @@ priority: next
 refs:
   - file: libs/base/clean-core/src/clean-core/record/sampling.cc
   - test: "record/sampling - a sampler writing into a pool under backpressure*"
+closed: 2026-12-04
+resolution: fixed
 ---
 
 # The sampler wrote record.thread_run under the thread registry lock and deadlocked with the drain under backpressure
