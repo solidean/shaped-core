@@ -1,9 +1,11 @@
 # DXC: a short circuit over a struct copied out of a constant buffer crashes the compiler
 
-**Status:** open, not yet filed upstream (the draft report below waits for review); SGL's HLSL writes around it (EMIT-297).
+**Status:** open, filed with DXC; SGL's HLSL writes around it (EMIT-297).
+**Filed:** DXC issue 9189, <https://github.com/microsoft/DirectXShaderCompiler/issues/9189>, on 2026-12-04, from the draft below with Compiler Explorer's link added; public.
 **Affects:** DXIL at `ps_6_6` and above, from every DXC tried:
-1.9.2602.24 (shaped-core's fetched dxc), 1.9.2607 (1.9.0.5402) and 1.9.2609.5 (the newest release, 2026-09-29);
+1.9.2602.24 (shaped-core's fetched dxc), 1.9.2607 (1.9.0.5402) and 1.9.2609.5 (released 2026-09-29);
 the Vulkan SDK 1.4.363.0's build of that same commit, 1.10.2605.37 (the Shader Model 6.10 preview) and 1.8.2502.11 (Windows SDK 10.0.26100.0).
+v1.10.2611 (1.10.2611.19, b6a4228f9), released 2026-12-02, crashes the same, every row of the table below alike; measured on 2026-12-04.
 **Found by:** a project's G-buffer pixel shader, compiled from SGL's HLSL text through DXC.
 
 ## What happens
@@ -96,8 +98,7 @@ Once it exits 0, EMIT-297 is no longer needed for the crash, though its `and()` 
 
 ## Draft upstream report
 
-Not filed: it waits for review first.
-It goes to https://github.com/microsoft/DirectXShaderCompiler/issues.
+Filed as https://github.com/microsoft/DirectXShaderCompiler/issues/9189, with DXC's bug template's sections, v1.10.2611 as its version and a Compiler Explorer link.
 
 **Title:** Crash "llvm::cast<X>() argument of incompatible type" on `&&` over a struct copied from a constant buffer after another short circuit (SM 6.6+)
 

@@ -1,7 +1,13 @@
 # DXC: jump threading copies a mesh shader's one SetMeshOutputCounts, and its own validator refuses the copies
 
-**Status:** open, not yet filed upstream; one test shader is written around it, and SGL's HLSL does nothing about it.
+**Status:** open, known upstream, a fix in review; one test shader is written around it, and SGL's HLSL does nothing about it.
+**Filed:** as a comment on DXC issue 8104, <https://github.com/microsoft/DirectXShaderCompiler/issues/8104#issuecomment-7408626803>, on 2026-12-04; public.
+Issue 8104 is the same duplication from counts computed in a branch; this entry adds constant counts and jump threading as another trigger.
+Its fix, [PR 8438](https://github.com/microsoft/DirectXShaderCompiler/pull/8438), marks the operation `noduplicate`; it is open and waits for review.
 **Affects:** DXC 1.9.2602.24 (shaped-core's fetched dxc), 1.9.2602.17 (Windows SDK 10.0.28000.0) and 1.9.0.5512 (Vulkan SDK 1.4.363.1), DXIL at `ms_6_6` and above.
+v1.10.2611 (1.10.2611.19, b6a4228f9) refuses it the same, every row alike, and so does DXC's `main` at 44d065933; measured on 2026-12-04.
+PR 8438 built locally, its head c74aecc18 and its first commit b62b3953f alike, compiles every row with one call.
+`SetMeshOutputCounts(WaveReadLaneFirst(3u), 1)` also compiles on v1.10.2611, with one call, though the counts are constants.
 **Found by:** `halves` in shaped-graphics' `tests/shaders/sgl/meshes.sgl`, once it held a barrier under a branch on its workgroup id ahead of `set_counts`.
 
 ## What happens
@@ -63,3 +69,4 @@ A user's mesh stage written the other way round fails its pipeline's build on dx
 ## What to re-check after a DXC update
 
 Run `uv run run.py`; once it exits 0, the barrier in `meshes.sgl` may move back ahead of `set_counts`.
+That should be the first DXC release holding PR 8438.
