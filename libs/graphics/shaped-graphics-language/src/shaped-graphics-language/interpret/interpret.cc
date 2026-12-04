@@ -273,8 +273,6 @@ struct machine
     /// The value a `leave` or a `return` under way carries.
     value carried;
     int depth = 0;
-    /// A bounding run's licenses, from the entry point's level and the floor.
-    float_licenses licenses;
     /// Whether a branch, an arm or an index went by an unbounded value, after which no store is bounded.
     bool follows_undecided = false;
     /// A bounding run that explores: each condition the range leaves open goes the way `forced` says, in the order
@@ -1086,7 +1084,10 @@ struct machine
             auto leaves = cc::vector<scalar>();
             for (auto const& a : args)
                 leaves.push_back_range(a.leaves);
-            bound_call(*record, leaves, licenses, result.leaves);
+            // CHK-435: the call's own scope licenses it, as the native routes keep each operation's guarantee
+            auto const level = float_level_at(m, e, x.inlined_through);
+            bound_call(*record, leaves, licenses_of(u8(limits.float_floor) > u8(level) ? limits.float_floor : level),
+                       result.leaves);
         }
         else if (limits.bounds_floats)
             for (auto& leaf : result.leaves)
@@ -2156,9 +2157,6 @@ outcome run_lane(checked_module const& m,
     run.lane_count = inputs.lane_count < 1 ? 1 : inputs.lane_count;
     run.previous = &previous;
     run.current = &current;
-    if (limits.bounds_floats)
-        run.licenses
-            = licenses_of(u8(limits.float_floor) > u8(e.float_guarantee) ? limits.float_floor : e.float_guarantee);
     run.out.sites.resize_to_defaulted(e.check_sites.size());
     run.locals.resize_to_defaulted(e.locals.size());
     run.is_set.resize_to_filled(e.locals.size(), false);

@@ -9,7 +9,7 @@ using namespace sgl::ir::impl;
 
 lowering::lowering(emit::impl::plan const& plan, program& out) : _plan(plan), _m(plan.m), _e(plan.e), _out(out)
 {
-    _guarantee = _e.float_guarantee;
+    _guarantee = _e.float_base;
     _out.entry_name = plan.entry_name;
     _out.guarantee = _e.float_guarantee;
     for (auto axis = 0; axis < 3; ++axis)
@@ -396,6 +396,9 @@ void lowering::statement(flat_stmt_id id)
 {
     auto const& s = _e.at(id);
     _statement = u32(index_of(id));
+    // CHK-435: what a statement adds itself, a loop's counter or a stored conversion, keeps its own scope's guarantee
+    auto const outer = _guarantee;
+    _guarantee = float_level_at(_m, _e, s.inlined_through);
     if (!_bound_parameters.empty())
         describe_bound_parameters(id);
     s.node.visit(
@@ -419,6 +422,7 @@ void lowering::statement(flat_stmt_id id)
         },
         // none of these is in a core tree
         [&](flat_block const&) {}, [&](flat_leave const&) {}, [&](flat_case const&) {}, [&](flat_check const&) {});
+    _guarantee = outer;
 }
 
 void lowering::if_(flat_if const& s)
