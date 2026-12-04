@@ -261,6 +261,7 @@ Each entry above names what it depends on, and the `CMakeLists.txt` files are th
 * **Work goes straight to `main`** (see Git workflow).
 * **When everything points at a driver, runtime or compiler bug, reduce it to a standalone repro in [docs/bugs-external/](docs/bugs-external/_index.md),**
   then work around it or skip it keyed to what was measured, and link the two — the procedure is that index's.
+  Before preparing a vendor report, check the installed driver or compiler against the vendor's newest release, and reproduce on it.
 * **Never wait for CI.** Push and move on; a red run is fixed after the fact, directly on `main`.
 * **No force-push to `main`.**
 

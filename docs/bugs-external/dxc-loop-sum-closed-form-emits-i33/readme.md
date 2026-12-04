@@ -1,10 +1,13 @@
 # DXC: a loop summing its counter is written as a closed form in i33, which WARP crashes on
 
-**Status:** open, not yet filed upstream; SGL's HLSL for dx12 writes around it (EMIT-302).
+**Status:** open, known upstream since 2023; SGL's HLSL for dx12 writes around it (EMIT-302).
+**Filed:** as a comment on DXC issue 5059, <https://github.com/microsoft/DirectXShaderCompiler/issues/5059#issuecomment-7408627517>, on 2026-12-04, from the draft below; public.
+Issue 5059 is this bug, with the same IR; the comment adds that v1.10.2611 still writes the i33, that 1.9.2609's validator now refuses it, and the WARP crash.
 **Affects:** every DXC tried writes the i33, the newest release v1.9.2609 included.
 1.9.2602.24 and the Windows SDK 10.0.28000.0's 1.9.2602.17 validate the module and ship it.
 v1.9.2609 (1.9.2609.5, 01b62ad47; shaped-core's fetched dxc, and the Vulkan SDK 1.4.363.1's) refuses it in its validator: `Int type 'i33' has an invalid width`.
 So on 1.9.2609 the shape is a compile error rather than a module a driver meets.
+v1.10.2611 (1.10.2611.19, b6a4228f9) behaves as 1.9.2609, every row alike; measured on 2026-12-04.
 **Crashes:** from 1.9.2602's output, the pinned WARP 1.0.21 (`Microsoft.Direct3D.WARP` from NuGet), with an access violation while it compiles the compute pipeline.
 **Found by:** `inclusive_ranges.sgl` in shaped-graphics' differential corpus, on the Windows Clang CI job's DXC route.
 
@@ -88,8 +91,7 @@ Once it exits 0, EMIT-302 is no longer needed, and its `min` may go.
 
 ## Draft upstream report
 
-Not filed: it waits for review first.
-It goes to https://github.com/microsoft/DirectXShaderCompiler/issues.
+Posted as a comment on https://github.com/microsoft/DirectXShaderCompiler/issues/5059, which already reported the i33 in 2023, rather than as a new issue.
 
 **Title:** A loop summing its counter is written with an i33 closed form (still in v1.9.2609, whose validator now refuses it)
 

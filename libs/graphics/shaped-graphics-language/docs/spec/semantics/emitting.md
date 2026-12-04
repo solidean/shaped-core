@@ -1045,6 +1045,16 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   A text route writes the division, and its target's compiler decides, so the routes may differ there.
   DXC writes the product at `.fast`; from `-Gis` on, which the text routes pass from `.specials` on, it keeps every division but a power of two's on DXIL.
   The interpreter keeps a float's exact meaning (EVAL-6): the quotient.
+* **EMIT-306** SGL's own DXIL and SPIR-V write a float comparison of an integer converted to a float with a constant as a comparison of the integer, at every level ([why](why/emitting.md#emit-306)).
+  `float(i) <= c` is `i <= floor(c)`, `float(i) < c` is `i < ceil(c)`, `float(i) >= c` is `i >= ceil(c)` and `float(i) > c` is `i > floor(c)`.
+  `float(i) == c` is `i == c` where `c` is an integer, and false where it is not; `!=` is its negation.
+  The constant may stand on either side: `c < float(i)` is `float(i) > c`.
+  The integer is signed or unsigned, a `short` or `ushort` to a `half`, an `int` or `uint` to a `float`, a `long` or `ulong` to a `double`, and the comparison a scalar's.
+  The constant is finite, no denormal, and within `2^p` of zero, `p` the float's significand bits: `|c| < 2^11` for a half, `2^24` for a float and `2^53` for a double.
+  A bound past the type's integers decides the comparison: `float(u) < -0.5` of a `uint` is false, and `float(u) >= -0.5` true.
+  A NaN, an infinity, a denormal, a constant at or past `2^p`, and a vector's comparison stay as they are.
+  A text route writes the comparison as the source has it, and its target's compiler decides.
+  The interpreter keeps the float comparison, which this form equals.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.
