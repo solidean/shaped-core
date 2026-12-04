@@ -3,6 +3,8 @@ created: 2026-11-29
 refs:
   - test: "sg - an SGL ray-tracing pipeline's raygen, closest hit and miss each report a failed assert"
   - file: libs/graphics/shaped-graphics/backends/vulkan/src/shaped-graphics/backends/vulkan/vulkan_command_list.compute.cc
+claimed-by: Claude (for Philip Trettner)
+claimed-at: 2026-12-04T08:12Z
 ---
 
 # A vulkan ray dispatch never waits on the uploads of the buffers its first binding group holds
