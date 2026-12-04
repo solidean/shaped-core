@@ -1312,22 +1312,22 @@ void checker::flatten_entry_point(symbol_id id, traversal_request const* travers
     f.entry.features |= used;
     for (auto const& u : f.unroll_reports)
         of_entry([&]() -> located_diagnostic& { return report_unroll(*this, u); });
-    // CHK-436: at `fast` a target may assume no NaN or infinity arises, and decide a test for one ahead of time
-    if (f.entry.float_guarantee == float_level::fast)
-        for (auto const& x : f.entry.exprs)
-            if (auto const* const call = x.node.try_as<flat_call>(); call != nullptr && ast::is_valid(x.from.expr)
-                                                                     && !is_prelude_file(x.from.file)
-                                                                     && is_special_value_test(f.entry, *call))
-                of_entry(
-                    [&]() -> located_diagnostic&
-                    {
-                        return report_once(diagnostic_kind::nan_test_at_fast, x.from.file,
-                                           span_of(x.from.file, x.from.expr),
-                                           "a float compared with itself tests for a NaN, which code at "
-                                           "@float(.fast) may assume never arises, so a target may fold the test; "
-                                           "is_nan tests the bits and holds at every level, or the function needs "
-                                           "@float(.specials)");
-                    });
+    // CHK-436: at `fast` a target may assume no NaN or infinity arises, and decide a test for one ahead of time; each
+    // comparison by its own level, the strictest of the functions it stands in (CHK-435)
+    for (auto const& x : f.entry.exprs)
+        if (auto const* const call = x.node.try_as<flat_call>();
+            call != nullptr && ast::is_valid(x.from.expr) && !is_prelude_file(x.from.file)
+            && is_special_value_test(f.entry, *call)
+            && float_level_at(out, f.entry, x.inlined_through) == float_level::fast)
+            of_entry(
+                [&]() -> located_diagnostic&
+                {
+                    return report_once(diagnostic_kind::nan_test_at_fast, x.from.file, span_of(x.from.file, x.from.expr),
+                                       "a float compared with itself tests for a NaN, which code at "
+                                       "@float(.fast) may assume never arises, so a target may fold the test; "
+                                       "is_nan tests the bits and holds at every level, or the function needs "
+                                       "@float(.specials)");
+                });
     // CHK-563: a named NaN or infinity stands where its scope keeps the special values, the strictest `@float` of
     // the entry point and of each function its expression was inlined through (CHK-435)
     for (auto const& x : f.entry.exprs)

@@ -246,3 +246,144 @@ TEST("sgl emit - the HLSL texts still raise the whole entry point to its stricte
         CHECK(text.value().float_raised_by == "scaled");
     }
 }
+
+// ---- what levels differing within one entry point must not mix -----------------------------------------------------
+
+namespace
+{
+/// The DXIL module of a container SGL wrote.
+[[nodiscard]] babel::llvm37::module module_of(cc::span<std::byte const> dxil)
+{
+    auto const c = babel::dxil::read(dxil);
+    REQUIRE(c.has_value());
+    auto const* const part = c.value().part_named("DXIL");
+    REQUIRE(part != nullptr);
+    auto const p = babel::dxil::program_of(*part);
+    REQUIRE(p.has_value());
+    auto const bc = babel::llvm::read_bitstream(p.value().bitcode);
+    REQUIRE(bc.has_value());
+    auto m = babel::llvm37::read(bc.value());
+    REQUIRE(m.has_value());
+    return cc::move(m.value());
+}
+} // namespace
+
+TEST("sgl emit - a .specials sum is not reassociated with a .fast one, which would hand its operand to a fast "
+     "addition (CHK-435, chain_sums)")
+{
+    // `x + t` is the .specials function's own addition, `t = a + b` the entry point's: chain_sums must not reorder the
+    // two into `(x + a) + b`, which makes `x`, that the .specials scope keeps an infinity or a NaN of, the operand of an
+    // addition that may assume neither
+    constexpr auto source = "binding work:\n"
+                            "    floats: mut buffer[float]\n"
+                            "    res: mut buffer[float]\n"
+                            "\n"
+                            "@float(.specials)\n"
+                            "fun keep(x: float, y: float) -> float => x + y\n"
+                            "\n"
+                            "@compute(64) fun cs(@thread_id id: int3){work}:\n"
+                            "    let x = work.floats[id.x]\n"
+                            "    let a = work.floats[id.x + 1]\n"
+                            "    let b = work.floats[id.x + 2]\n"
+                            "    let t = a + b\n"
+                            "    work.res[id.x] = keep(x, t)\n";
+    auto const dxil = sgl::compile_to_text(
+        {.source = source, .entry_point = "cs", .target = target::hlsl_dx12, .native = native_route::require});
+    REQUIRE(dxil.has_value()).dump("error", dxil.has_error() ? dxil.error() : cc::string());
+    auto const m = module_of(dxil.value().dxil);
+    for (auto const& f : m.functions)
+    {
+        if (f.body < 0)
+            continue;
+        auto const& b = m.bodies[f.body];
+        // the value of each buffer load, in the order the source reads them: x, a, b
+        auto loads = cc::vector<u32>();
+        auto x_value = 0xffffffffu;
+        for (auto const& i : b.instructions)
+        {
+            if (i.code == babel::llvm37::inst_code::call && m.callee_name(b, i).contains("BufferLoad"))
+                loads.push_back(i.result);
+            if (i.code == babel::llvm37::inst_code::extract_value && !loads.empty()
+                && m.operands_of(b, i)[0] == loads[0] && x_value == 0xffffffffu)
+                x_value = i.result;
+        }
+        REQUIRE(x_value != 0xffffffffu);
+        for (auto const& i : b.instructions)
+        {
+            if (i.code != babel::llvm37::inst_code::binop || (i.flags & k_unsafe_algebra) == 0)
+                continue;
+            for (auto const o : m.operands_of(b, i))
+                CHECK(o != x_value).dump("note", "a .fast addition reads the .specials function's operand x");
+        }
+    }
+}
+
+TEST("sgl emit - a float compared with itself in .fast code warns, where a .specials function elsewhere in the "
+     "entry point leaves it at .fast on SGL's DXIL (CHK-436)")
+{
+    // the comparison stands in no .specials function: SGL's DXIL writes it `fcmp fast une`, which a driver may fold
+    constexpr auto source = "binding work:\n"
+                            "    floats: mut buffer[float]\n"
+                            "    res: mut buffer[float]\n"
+                            "\n"
+                            "@float(.specials)\n"
+                            "fun keep(x: float, y: float) -> float => x + y\n"
+                            "\n"
+                            "@compute(64) fun cs(@thread_id id: int3){work}:\n"
+                            "    let x = work.floats[id.x] * work.floats[id.x + 3]\n"
+                            "    let a = work.floats[id.x + 1]\n"
+                            "    work.res[id.x] = if x != x => 1.0 else keep(a, a)\n";
+    auto const dxil = sgl::compile_to_text(
+        {.source = source, .entry_point = "cs", .target = target::hlsl_dx12, .native = native_route::require});
+    REQUIRE(dxil.has_value()).dump("error", dxil.has_error() ? dxil.error() : cc::string());
+    auto warned = false;
+    for (auto const& w : dxil.value().warnings)
+        warned = warned || w.contains("nan-test-at-fast");
+    CHECK(warned);
+}
+
+TEST("sgl emit - what legalization and lowering expand inside a .precise function stays precise in a .fast "
+     "entry point (CHK-435)")
+{
+    // pow forms, normalize, mix, smoothstep, distance, length, dot, cross, fract, saturate, step, refract, a loop's
+    // accumulator, a branch's values, divisions by constants and an int's conversion, all in the one precise function;
+    // the entry point itself computes no float
+    constexpr auto helpers
+        = "@float(.precise)\n"
+          "fun heavy(a: float4, b: float4, c: float4, n: int) -> float4:\n"
+          "    let unit = normalize(a.xyz)\n"
+          "    let p3 = pow(b, float4(3.0))\n"
+          "    let ph = pow(b.x, 2.5)\n"
+          "    let pn = pow(b.y, -2.0)\n"
+          "    let l = mix(a, b, c.x)\n"
+          "    let s = smoothstep(a, b, c)\n"
+          "    let d = distance(a.xyz, b.xyz) + length(c.xyz) + dot(a, b)\n"
+          "    let x = cross(a.xyz, b.xyz)\n"
+          "    let f = fract(c) + saturate(a) + step(b, c)\n"
+          "    let r = refract(unit as vec3, normalize(b.xyz) as vec3, 0.7) as float3\n"
+          "    let mut acc = a\n"
+          "    for i in 0 ..< n:\n"
+          "        acc = acc * b + c\n"
+          "    let q = if c.w > 0.5 => a / 3.0 + b / 4.0 else a * float(n) + b\n"
+          "    let w = float4(x.x, x.y, x.z, ph) + float4(r.x, r.y, r.z, pn) + float4(unit.x, unit.y, unit.z, d)\n"
+          "    return p3 + l + s + f + acc + q + w + inverse_sqrt(abs(a) + 1.0)\n";
+    auto const source = cc::format("binding work:\n"
+                                   "    floats: mut buffer[float4]\n"
+                                   "    first: mut buffer[float4]\n"
+                                   "\n"
+                                   "{0}\n"
+                                   "@compute(64) fun cs(@thread_id id: int3){{work}}:\n"
+                                   "    let a = work.floats[id.x]\n"
+                                   "    let b = work.floats[id.x + 1]\n"
+                                   "    let c = work.floats[id.x + 2]\n"
+                                   "    work.first[id.x] = heavy(a, b, c, id.y)\n",
+                                   helpers);
+    auto const both = compiled(source);
+    auto const d = counted_dxil(both.dxil);
+    CHECK(d.strict > 100);
+    CHECK(d.fast == 0);
+    CHECK(d.reciprocal_only == 0);
+    auto const s = counted_spirv(both.spirv);
+    CHECK(s.uncontracted > 50);
+    CHECK(s.contracted == 0);
+}

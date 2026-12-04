@@ -1172,7 +1172,7 @@ fun f() -> float:
   A compile may ask for a floor, a level every entry point is raised to as if it stated it, which then names no function; one that reaches a stricter level keeps its own.
   What each level lets a target do to a float is EVAL-6's, and what a target keeps is EMIT-185's.
   Any other argument is `invalid-attribute-arguments`.
-* **CHK-436** A float compared with itself, `x != x` or `x == x`, in code an entry point compiles at `.fast` is the warning `nan-test-at-fast`.
+* **CHK-436** A float compared with itself, `x != x` or `x == x`, in code at `.fast` by its own level (CHK-435) is the warning `nan-test-at-fast`.
   It tests for a NaN, which a target may assume never arises at `.fast` and fold.
   `is_nan` and `is_inf` test the bits on every target, and hold at every level.
 * **CHK-267** `@expect(footprint = "slot: access, ...")` on an entry point pins its [footprint](../bindings.md#footprint): each touched slot once, as `read`, `write` or `read write`, in any order.
