@@ -1,6 +1,6 @@
 # NVIDIA: an inlined function's debug info without a linkageName ends the process under the debug layer
 
-**Status:** open, reproduced standalone, not yet filed, not yet worked around; measured on 2026-12-04.
+**Status:** open, reproduced standalone, not yet filed, worked around in SGL's DXIL writer; measured on 2026-12-04.
 **Affects:** NVIDIA D3D12 driver 621.47 (32.0.16.2147), GeForce RTX 5080, Windows 11; the system runtime and the Agility SDK 1.619.6 alike, DXC 1.8.2502.11.
 Seen first in Lumion (Quest3D's bug B26-M6DL1) on an RTX 4070 Ti with 621.47 and an RTX 4060 Laptop GPU with 621.24, where driver 610.88 compiled the same DXIL.
 610.88 is not measured with `run.py`.
@@ -111,10 +111,11 @@ REPRODUCED: with the debug layer on, the driver fails a module whose inlined fun
 
 ## What we do about it
 
-Nothing yet.
-The proposed workaround: SGL's DXIL writer writes each subprogram's own name as its linkageName, in `writer_lines.cc`'s `subprogram`, the entry point's and the inlined functions' alike.
+SGL's DXIL writer writes each subprogram's own name as its linkageName, the entry point's and the inlined functions' alike.
+[writer_lines.cc](../../../libs/graphics/shaped-graphics-language/src/shaped-graphics-language/ir/dxil/impl/writer_lines.cc) does it in `subprogram`, which names this directory.
 It changes only the debug module, so the DXIL that runs stays byte for byte the same.
-It would name this directory, and a test would hold that every `DISubprogram` SGL writes carries a linkageName.
+In [sgl-native-line-table-test.cc](../../../libs/graphics/shaped-shader-library/tests/sgl-native-line-table-test.cc), `scope_problems` refuses a `DISubprogram` without a linkageName.
+So the sweep over every entry point SGL's DXIL lowers holds it, and `slib - SGL's DXIL names each subprogram's linkage by its name, an inlined function's and the raygen's alike` checks the names.
 
 ## What to re-check
 
