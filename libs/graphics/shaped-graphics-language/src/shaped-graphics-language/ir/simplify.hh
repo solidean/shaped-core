@@ -1,7 +1,6 @@
 #pragma once
 
 #include <shaped-graphics-language/fwd.hh>
-#include <shaped-graphics-language/ir/ir.hh>
 
 namespace sgl::ir
 {
@@ -32,7 +31,7 @@ struct sgl::ir::integer_comparison
         decided,
     };
     form kind = form::stays;
-    op code = op::unreachable;
+    op code = {};
     u64 bound = 0;
     bool value = false;
 };

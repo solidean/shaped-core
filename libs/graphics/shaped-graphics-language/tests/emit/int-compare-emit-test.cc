@@ -4,6 +4,7 @@
 #include <nexus/tests/thorough.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
+#include <shaped-graphics-language/ir/ir.hh>
 #include <shaped-graphics-language/ir/simplify.hh>
 
 using namespace sgl_test;
@@ -445,4 +446,199 @@ TEST("sgl ir - EMIT-306's integer comparison agrees with the float one for every
                 visit(i);
             CHECK(wrong == 0).dump("constant", c).dump("code", int(code)).dump("first", first);
         }
+}
+
+namespace
+{
+/// What the integer comparison `made` gives for `i`, an unsigned integer of up to 64 bits.
+[[nodiscard]] bool unsigned_compared(integer_comparison const& made, u64 i)
+{
+    if (made.kind == integer_comparison::form::decided)
+        return made.value;
+    auto const bound = made.bound;
+    switch (made.code)
+    {
+    case op::ule:
+        return i <= bound;
+    case op::ult:
+        return i < bound;
+    case op::uge:
+        return i >= bound;
+    case op::ugt:
+        return i > bound;
+    case op::ieq:
+        return i == bound;
+    case op::ine:
+        return i != bound;
+    default:
+        return false; // a signed comparison of an unsigned integer is wrong here
+    }
+}
+} // namespace
+
+TEST("sgl ir - EMIT-306 agrees for every short and ushort against a sweep of halves, rounded and at a float's precision (thorough: every one)")
+{
+    namespace soft = sgl::builtins::impl;
+    auto constants = cc::vector<u32>();
+    // every 37th half under 2^11 in a thorough run and every 296th in a quick one, of either sign, and the edges
+    for (auto h = u32(0); h < 0x6800u; h += nx::is_thorough() ? 37u : 296u)
+    {
+        constants.push_back(h);
+        constants.push_back(h | 0x8000u);
+    }
+    for (auto const h : {0x0000u, 0x8000u, 0x0400u, 0x8400u, 0x3800u, 0xb800u, 0x3c00u, 0xbc00u, 0x67ffu, 0xe7ffu,
+                         0x6400u, 0xe400u, 0x63ffu, 0xe3ffu, 0x5fffu, 0xdfffu})
+        constants.push_back(h);
+    auto wrong = 0;
+    auto first = cc::string();
+    for (auto const is_signed : {true, false})
+        for (auto const h : constants)
+        {
+            if ((h & 0x7c00u) == 0 && (h & 0x3ffu) != 0)
+                continue; // a denormal stays, tested above
+            auto const c = f64(soft::float_of_half_bits(h));
+            for (auto const code : k_compares)
+            {
+                auto const made = integer_comparison_of(code, is_signed, 16, 16, h);
+                if (made.kind == integer_comparison::form::stays)
+                {
+                    ++wrong;
+                    first = cc::format("stays: {} {}", c, int(code));
+                    continue;
+                }
+                for (auto n = 0; n < 65536; ++n)
+                {
+                    auto const i = is_signed ? i64(i16(u16(n))) : i64(n);
+                    // a quick run takes every integer within 2^11 + 64 of zero, where the halves are exact and the
+                    // bounds lie, either type's ends, and a stride through the rest; a thorough one every integer
+                    auto const magnitude = i < 0 ? -i : i;
+                    auto const kept = magnitude <= 2112 || magnitude >= 32704 || n <= 64 || n >= 65536 - 64 || n % 61 == 0;
+                    if (!kept && !nx::is_thorough())
+                        continue;
+                    auto const rounded = f64(soft::float_of_half_bits(soft::half_bits_of(f64(i))));
+                    auto const wide = f64(f32(i)); // EVAL-96: the conversion kept at a float's precision
+                    auto const expected = compared(code, rounded, c);
+                    auto const got = is_signed ? integer_compared(made, i, true, 16) : unsigned_compared(made, u64(i));
+                    if (expected != got || compared(code, wide, c) != got)
+                        if (wrong++ == 0)
+                            first = cc::format("signed {} c {} code {} i {}", is_signed, c, int(code), i);
+                }
+            }
+        }
+    CHECK(wrong == 0).dump("first", first);
+}
+
+TEST("sgl ir - EMIT-306 agrees for ulongs at 2^53, 2^63 and the type's greatest, and for longs at their least")
+{
+    constexpr auto p53 = u64(1) << 53;
+    constexpr double constants[] = {7.5,
+                                    -7.5,
+                                    -0.5,
+                                    -0.0,
+                                    0.0,
+                                    0.3,
+                                    -1.0,
+                                    9007199254740991.0,
+                                    -9007199254740991.0,
+                                    4503599627370495.5,
+                                    -4503599627370495.5,
+                                    2.2250738585072014e-308,
+                                    -2.2250738585072014e-308};
+    auto centres = cc::vector<u64>{0, p53, p53 / 2, u64(1) << 63, ~u64(0), ~u64(0) - p53};
+    auto wrong = 0;
+    auto first = cc::string();
+    for (auto const c : constants)
+        for (auto const code : k_compares)
+        {
+            auto const u = integer_comparison_of(code, false, 64, 64, bits_of(c));
+            auto const s = integer_comparison_of(code, true, 64, 64, bits_of(c));
+            CHECK(u.kind != integer_comparison::form::stays).dump("c", c);
+            CHECK(s.kind != integer_comparison::form::stays).dump("c", c);
+            for (auto const centre : centres)
+                for (auto d = u64(0); d <= 8192; ++d)
+                {
+                    auto const i = centre - 4096 + d;
+                    if (compared(code, f64(i), c) != unsigned_compared(u, i) && wrong++ == 0)
+                        first = cc::format("ulong c {} code {} i {}", c, int(code), i);
+                    if (compared(code, f64(i64(i)), c) != integer_compared(s, i64(i), true, 64) && wrong++ == 0)
+                        first = cc::format("long c {} code {} i {}", c, int(code), i64(i));
+                }
+        }
+    CHECK(wrong == 0).dump("first", first);
+}
+
+TEST("sgl ir - EMIT-306 agrees for ints and uints near 2^23, 2^24 and the types' extremes with negative fractions")
+{
+    constexpr f32 constants[] = {-8388607.5f, 8388607.5f, -0.5f, 0.5f, -1.0f, 1.0f, 2e-38f, -2e-38f, -4194303.75f,
+                                 4194303.75f, -16777215.0f, 16777215.0f, -8388608.0f, 8388608.0f};
+    constexpr i64 centres[] = {0, 1 << 23, -(1 << 23), 1 << 24, -(1 << 24), i64(-2147483648), 2147483647,
+                               i64(4294967295), i64(2147483648)};
+    auto wrong = 0;
+    auto first = cc::string();
+    for (auto const c : constants)
+        for (auto const code : k_compares)
+        {
+            auto const u = integer_comparison_of(code, false, 32, 32, bits_of(c));
+            auto const s = integer_comparison_of(code, true, 32, 32, bits_of(c));
+            CHECK(u.kind != integer_comparison::form::stays).dump("c", f64(c));
+            CHECK(s.kind != integer_comparison::form::stays).dump("c", f64(c));
+            for (auto const centre : centres)
+                for (auto i = centre - 4096; i <= centre + 4096; ++i)
+                {
+                    if (i >= 0 && i <= i64(4294967295)
+                        && compared(code, f32(u32(i)), c) != unsigned_compared(u, u64(i)) && wrong++ == 0)
+                        first = cc::format("uint c {} code {} i {}", f64(c), int(code), i);
+                    if (i >= i64(-2147483648) && i <= 2147483647
+                        && compared(code, f32(i32(i)), c) != integer_compared(s, i, true, 32) && wrong++ == 0)
+                        first = cc::format("int c {} code {} i {}", f64(c), int(code), i);
+                }
+        }
+    CHECK(wrong == 0).dump("first", first);
+}
+
+TEST("sgl emit - EMIT-306 mirrors each comparison, folds through a widening, and leaves a resized float and a vector")
+{
+    struct row
+    {
+        cc::string_view condition;
+        cc::string_view code;
+    };
+    constexpr row folded[] = {
+        {"7.5 >= float(i)", "sle"},
+        {"7.5 < float(i)", "sgt"},
+        {"7.0 == float(i)", "ieq"},
+        {"7.0 != float(i)", "ine"},
+        {"-7.5 >= (s as half)", "sle"},
+        {"-7.5 < (us as half)", ""}, // decided: every ushort is past -7.5
+        {"(l as double) == -9007199254740991.0", "ieq"},
+        // a short widened to an int, then converted: the int's comparison
+        {"float(s as int) <= 7.5", "sle"},
+    };
+    for (auto const& r : folded)
+    {
+        auto const routes = compiled(program_of(r.condition));
+        if (!r.code.empty())
+            CHECK(both_hold(routes, r.code)).dump("condition", r.condition).dump("program", routes.spirv_program);
+        CHECK(no_float_comparison(routes)).dump("condition", r.condition).dump("program", routes.spirv_program);
+    }
+    // a half converted on to a float keeps the float comparison: the fold matches the conversion itself alone
+    {
+        auto const routes = compiled(program_of("((s as half) as float) <= 7.5"));
+        CHECK(both_hold(routes, "fle")).dump("program", routes.spirv_program);
+    }
+    // a vector's comparison stays a float one
+    {
+        auto const routes = compiled(program_of("all(float2(float(i), float(i + 1)) <= float2(7.5, 8.5))"));
+        CHECK(both_hold(routes, "fle")).dump("program", routes.spirv_program);
+    }
+}
+
+TEST("sgl emit - EMIT-306's bound is the floor or the ceiling in the written program")
+{
+    auto const routes = compiled(program_of("(float(i) <= -7.5) == ((s as half) > -7.5)"));
+    // `float(i) <= -7.5` is `i <= -8`, and `half(s) > -7.5` is `s > -8`, a short's bits
+    for (auto const text : {"= sle %4 0xfffffff8", "= sgt %5 0xfff8"})
+        CHECK((routes.dxil_program.contains(text) && routes.spirv_program.contains(text)))
+            .dump("text", text)
+            .dump("program", routes.spirv_program);
 }
