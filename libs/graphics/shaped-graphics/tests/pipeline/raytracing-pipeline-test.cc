@@ -155,6 +155,79 @@ ASYNC_INVOCABLE_TEST("sg - an SGL ray-tracing pipeline traces two ray types, one
     CHECK((co_await first_wrong_cell(ctx, shaders::raytracing_pipeline::path)) == "");
 }
 
+// A ray dispatch declares the buffers of every group its code touches, group 0 included: here the TLAS's group.
+// An inline upload between two traces into a buffer both write is ordered after the first and before the second, and
+// that costs barriers; were group 0 untracked, the list would record none, and the upload could land last.
+ASYNC_INVOCABLE_TEST("sg - an inline upload between two ray dispatches into a buffer of their first group is ordered "
+                     "between them",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::raytracing_pipeline))
+        SKIP("this device has no ray-tracing pipelines");
+
+    auto const pipeline = co_await ctx->cached.acquire_raytracing_pipeline(
+        co_await shaders::raytracing_pipeline::path.description(*ctx));
+    REQUIRE(pipeline != nullptr);
+    auto table_desc = path_t::table_description(pipeline);
+    auto const row = path_t::add_row(table_desc, path_t::hit_groups_t::textured);
+    auto const table = ctx->uncached.create_raytracing_shader_table(table_desc);
+    REQUIRE(table != nullptr);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst;
+    auto const hits
+        = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4f>::create_defaulted(grid * grid), usage);
+    auto const ids = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4i>::create_defaulted(grid * grid), usage);
+    auto const garbage = cc::vector<tg::vec4f>::create_filled(grid * grid, tg::vec4f(-7));
+
+    // The scene, and a first trace that settles every buffer, in a list of its own so its barriers are not counted.
+    auto cmd = ctx->create_command_list();
+    auto const triangles = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6, .is_opaque = false};
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1),
+                                                 sg::accel_build_flag::fast_trace, path_t::ray_count);
+    auto const offset = table->offset_of(row);
+    sg::tlas_instance const instances[] = {
+        {.blas = blas, .instance_id = 10, .hit_group_offset = offset},
+        {.blas = blas, .transform = {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 2}, .instance_id = 20, .hit_group_offset = offset},
+    };
+    auto const tlas = cmd->raytracing.build_tlas(instances);
+    auto const group = ctx->transient.create_binding_group(
+        *cmd, ctx->cached.acquire_binding_group_layout<shaders::raytracing_pipeline::traced>(),
+        shaders::raytracing_pipeline::traced{
+            .world = tlas->as_view(), .hits = hits.as_readwrite_buffer(), .ids = ids.as_readwrite_buffer()});
+    cmd->raytracing.bind_pipeline(*pipeline);
+    cmd->raytracing.bind_group(0, *group);
+    cmd->raytracing.dispatch_rays(*table, sg::raygen_index(0), grid, grid);
+    ctx->submit_command_list(cc::move(cmd));
+
+    cmd = ctx->create_command_list();
+    auto const before = ctx->metrics.stats();
+    cmd->raytracing.bind_pipeline(*pipeline);
+    cmd->raytracing.bind_group(0, *group);
+    cmd->raytracing.dispatch_rays(*table, sg::raygen_index(0), grid, grid);
+    cmd->upload.data_to_buffer(hits, cc::span<tg::vec4f const>(garbage));
+    cmd->raytracing.dispatch_rays(*table, sg::raygen_index(0), grid, grid);
+    ctx->submit_command_list(cc::move(cmd));
+    auto const d = ctx->metrics.stats() - before;
+
+    auto readback = ctx->create_command_list();
+    auto const hits_back = readback->download.data_from_buffer(hits);
+    ctx->submit_command_list(cc::move(readback));
+    auto const got = co_await hits_back.data();
+    REQUIRE(got.size() == grid * grid);
+    // the last trace rewrites every cell, so nothing of the upload survives
+    for (auto at = 0; at < grid * grid; ++at)
+        CHECK(got[at][0] != -7.0f).context(cc::format("cell {}", at));
+
+    sg_test::require_counted(d, sg::stat::buffer_barriers);
+    // the upload after the first trace's writes, and the second trace after the upload
+    CHECK(d[sg::stat::buffer_barriers] >= 2);
+}
+
 ASYNC_INVOCABLE_TEST("sg - an SGL trace whose flags are combined at run time traces what constant flags would",
                      (sg::context_handle const& ctx))
 {
