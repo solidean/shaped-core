@@ -173,6 +173,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
     ComPtr<ID3D12Resource> resource;
     sg::memory_heap_handle heap_handle; // held by the buffer for a placed resource; null when dedicated
     auto pooled = cc::optional<dx12_placed_pool::key>();
+    auto committed_bytes = i64(0);
 
     // Empty buffer: no allocation (D3D12 rejects a zero-width resource); null is the representation.
     if (size_in_bytes > 0)
@@ -246,7 +247,13 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         }
         else
         {
-            // Dedicated: a committed resource owns its own allocation.
+            // Dedicated: a committed resource owns its own allocation, which counts into ctx.metrics.committed_memory().
+            // The acceleration-structure flag changes no size, and the query takes no flag only the enhanced calls know.
+            auto sized = desc;
+#if SG_HAS_AGILITY
+            sized.Flags &= ~D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+#endif
+            committed_bytes = i64(_device->GetResourceAllocationInfo(0, 1, &sized).SizeInBytes);
             D3D12_HEAP_PROPERTIES heap = {};
             heap.Type = D3D12_HEAP_TYPE_DEFAULT; // GPU-resident: sg exposes no host-visible buffers.
 #if SG_HAS_AGILITY
@@ -271,6 +278,8 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
     auto kept_heap = pooled.has_value() ? heap_handle : nullptr;
     auto buffer = std::make_shared<dx12_buffer>(*this, current_epoch(), size_in_bytes, usage, cc::move(resource),
                                                 cc::move(heap_handle));
+    if (committed_bytes > 0)
+        sg::impl::count_committed(_committed_memory, *buffer, committed_bytes);
     if (pooled.has_value())
         buffer->add_finalizer(give_back_to_pool(pooled.value(), cc::move(kept), cc::move(kept_heap)));
 

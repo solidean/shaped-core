@@ -197,6 +197,13 @@ public:
     {
         return cc::impl::seq_contiguous_values<false>(cc::forward<decltype(self)>(self));
     }
+    /// Whether some element equals v, by a linear scan; the same as values().contains(v).
+    template <class V>
+    [[nodiscard]] constexpr bool contains(V const& v) const
+    {
+        return values().contains(v);
+    }
+
     /// The index sequence 0 .. size(), whose contains(i) is a bounds check.
     [[nodiscard]] constexpr auto indices() const { return cc::impl::seq_index_values<false>(*this); }
 

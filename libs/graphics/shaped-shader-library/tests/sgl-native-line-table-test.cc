@@ -118,6 +118,8 @@ constexpr cc::string_view k_vectors = "binding work:\n"
 /// What LLVM's verifier refuses of a debug module's scopes, which D3D12's debug layer and NVIDIA's driver run on it and
 /// DXC's validator does not: a location in an inlined function's scope with no `inlinedAt` (EMIT-257), and an
 /// `llvm.dbg.*` whose location stands in another subprogram than its variable (EMIT-267). Read off DXC's disassembly.
+/// Also a subprogram without a linkageName, which LLVM allows and NVIDIA's driver 621 ends the process on
+/// (docs/bugs-external/nvidia-d3d12-inlined-function-debug-info-without-linkage-name-ends-process).
 [[nodiscard]] cc::vector<cc::string> scope_problems(cc::string_view t)
 {
     // each metadata node's text, by its number
@@ -161,6 +163,9 @@ constexpr cc::string_view k_vectors = "binding work:\n"
     };
 
     auto problems = cc::vector<cc::string>();
+    for (auto id = isize(0); id < nodes.size(); ++id)
+        if (nodes[id].starts_with("!DISubprogram(") && !nodes[id].contains("linkageName: \""))
+            problems.push_back(cc::format("!{} = {}: a subprogram without a linkageName", id, nodes[id]));
     for (auto id = isize(0); id < nodes.size(); ++id)
         if (nodes[id].starts_with("!DILocation(") && !nodes[id].contains("inlinedAt:"))
         {
@@ -1025,6 +1030,35 @@ TEST("slib - SGL's DXIL states a caller's variable an inlined function writes at
     auto const outer = lines_stating(deep, "total");
     CHECK(holds(outer, 15)).dump("lines", outer).dump("debug", deep);
     CHECK(!holds(outer, 5)).dump("lines", outer).dump("debug", deep);
+}
+
+TEST("slib - SGL's DXIL names each subprogram's linkage by its name, an inlined function's and the raygen's alike")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // NVIDIA's driver 621 ends the process on an inlined function's subprogram without a linkageName when the debug
+    // layer is on (docs/bugs-external/nvidia-d3d12-inlined-function-debug-info-without-linkage-name-ends-process)
+    auto const source = "require raytracing_pipeline\n"
+                        "\n"
+                        "binding scaled:\n"
+                        "    values: mut buffer[float]\n"
+                        "\n"
+                        "fun scale(x: float) -> float:\n"
+                        "    let y = x * 3.0\n"
+                        "    if y > 100.0:\n"
+                        "        return 100.0\n"
+                        "    return y\n"
+                        "\n"
+                        "@raygen fun rg(@launch_id id: int3){scaled}:\n"
+                        "    scaled.values[id.x] = scale(scaled.values[id.x])\n";
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "rg", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        CHECK(t.contains("!DISubprogram(name: \"rg\", linkageName: \"rg\"")).dump("debug", t);
+        CHECK(t.contains("!DISubprogram(name: \"scale\", linkageName: \"scale\"")).dump("debug", t);
+    }
 }
 
 TEST("slib - SGL's DXIL places a pipeline stage's own lines in its function, and the prelude lines that make its "

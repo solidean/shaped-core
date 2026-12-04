@@ -350,13 +350,14 @@ struct transfer_pin;  // the subresources a texture's transfers in flight hold i
 void notify_transfer_drained(sg::context& ctx); // a drain reached zero; defined in context/context.cc
 struct stat_counts;                             // what one command list counted while recording (context/metrics.hh)
 class stat_totals;                              // a context's running stat totals
-class gpu_wait_scope;                           // times a CPU wait on the GPU into gpu_wait_nanoseconds
-struct slot_use;                                // how a pipeline's code touches one binding slot (barrier/footprint.hh)
-class pipeline_footprint;                       // a pipeline's footprint, resolved against its layout
-class debug_windows;                            // what shaders write print and assert records into
-struct view_access;                             // the access and stages a bound view is declared with at an op
-struct array_declarations;                      // what a dispatch's declarations say about one bound array
-struct array_plan;                              // how a dispatch tracks one bound array, given its declarations
+class committed_memory; // the device-local bytes a context holds in committed resources and heaps (context/metrics.hh)
+class gpu_wait_scope;   // times a CPU wait on the GPU into gpu_wait_nanoseconds
+struct slot_use;        // how a pipeline's code touches one binding slot (barrier/footprint.hh)
+class pipeline_footprint;  // a pipeline's footprint, resolved against its layout
+class debug_windows;       // what shaders write print and assert records into
+struct view_access;        // the access and stages a bound view is declared with at an op
+struct array_declarations; // what a dispatch's declarations say about one bound array
+struct array_plan;         // how a dispatch tracks one bound array, given its declarations
 struct array_declaration_link; // what a live array declaration and its list share (command_list/array_access_declaration.hh)
 using array_declaration_token = std::shared_ptr<array_declaration_link>;
 class array_declaration_book; // one bind point's live array declarations (barrier/array_declarations.hh)

@@ -4,6 +4,7 @@
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/backends/dx12/dx12_common.hh>
 #include <shaped-graphics/backends/dx12/fwd.hh>
+#include <shaped-graphics/context/metrics.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/memory/memory_heap.hh>
 
@@ -18,20 +19,36 @@ public:
     /// Creates a DEFAULT heap holding `contents`.
     /// `size_in_bytes` must be >= 0; size 0 yields an empty heap (null ID3D12Heap) that holds no placements.
     /// A textures heap needs resource heap tier 2, and is refused below it.
+    /// It counts into `committed` for as long as it lives.
     [[nodiscard]] static cc::result<dx12_memory_heap_handle> create(ID3D12Device* device,
                                                                     isize size_in_bytes,
-                                                                    sg::memory_heap_contents contents);
+                                                                    sg::memory_heap_contents contents,
+                                                                    std::shared_ptr<sg::impl::committed_memory> committed);
 
     dx12_memory_heap(ComPtr<ID3D12Device> device,
                      ComPtr<ID3D12Heap> heap,
                      isize size_in_bytes,
-                     sg::memory_heap_contents contents)
-      : sg::memory_heap(size_in_bytes, contents), _device(cc::move(device)), _heap(cc::move(heap))
+                     sg::memory_heap_contents contents,
+                     std::shared_ptr<sg::impl::committed_memory> committed)
+      : sg::memory_heap(size_in_bytes, contents),
+        _device(cc::move(device)),
+        _heap(cc::move(heap)),
+        _committed(cc::move(committed))
     {
+        if (_heap != nullptr && _committed != nullptr)
+            _committed->add(size_in_bytes);
+    }
+
+    // A placed resource holds its heap, so the heap goes only once nothing placed in it is left.
+    ~dx12_memory_heap() override
+    {
+        if (_heap != nullptr && _committed != nullptr)
+            _committed->release(size_in_bytes());
     }
 
     ComPtr<ID3D12Device> _device;
     ComPtr<ID3D12Heap> _heap; // null for a size-0 (empty) heap
+    std::shared_ptr<sg::impl::committed_memory> _committed;
 
 protected:
     [[nodiscard]] sg::memory_requirements query_buffer_requirements(isize size_in_bytes,
