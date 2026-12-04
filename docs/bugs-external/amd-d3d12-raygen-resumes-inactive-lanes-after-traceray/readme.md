@@ -1,6 +1,8 @@
 # AMD D3D12: after a TraceRay, a raygen resumes lanes that were not on it, and they run on with stale registers
 
-**Status:** reduced to a standalone repro by the engine's team on 2026-12-04, kept with them, not in this folder; seen in a downstream engine, not in shaped-core; not yet filed upstream.
+**Status:** reduced to a standalone repro by the engine's team on 2026-12-04, kept with them, not in this folder; seen in a downstream engine, not in shaped-core; reported to AMD.
+**Filed:** with AMD on 2026-12-04 through the AMD Bug Report Tool 1.7, which returns no ticket number or link; a reply comes by email, if any.
+It was sent from our machine with the engine team's package attached unchanged, so its attached system information is the RDNA 2 iGPU's; the report says so and names the RX 7900 XTX.
 The reduction does not reproduce on our RDNA 2 iGPU (below).
 **Affects:** AMD D3D12 driver 32.0.32029.2010 (Adrenalin 26.11.2) on a Radeon RX 7900 XTX (RDNA 3, Navi 31, device 0x744C), Windows 11 10.0.26300.
 Also driver 32.0.31041.1004 on a Radeon RX 9060 XT (RDNA 4, Navi 44, device 0x7590), Windows 11 10.0.26200, in a different form.
