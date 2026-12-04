@@ -87,6 +87,7 @@ v.resize_to_defaulted(n);                        // also resize_to_filled/_unini
 v.reserve(n);  v.reserve_exact(n);  v.shrink_to_fit();
 v.size();  v.empty();  v.capacity();  v[i];  v.front();  v.back();  v.data();  v.begin();  v.end();
 v.clear();  v.fill(x);  auto a = v.extract_allocation();
+v.contains(x);                                   // -> bool, a linear scan; every linear container and span has it
 
 #include <clean-core/container/unique_vector.hh>  // cc::unique_vector<T> — move-only, else same API
 #include <clean-core/container/array.hh>          // cc::array<T> — fixed-size heap, no growth ops

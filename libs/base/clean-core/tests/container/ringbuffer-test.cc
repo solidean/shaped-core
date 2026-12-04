@@ -420,3 +420,18 @@ TEST("ringbuffer - preconditions assert")
     CHECK_ASSERTS(full.push_back_stable(1));
     CHECK_ASSERTS(full.push_front_stable(1));
 }
+
+TEST("ringbuffer - contains across the wrap")
+{
+    auto rb = cc::ringbuffer<int>::create_with_capacity(4);
+    for (auto i : {0, 1, 2, 3})
+        rb.push_back(i);
+    rb.remove_front();
+    rb.remove_front();
+    rb.push_back(4);
+    rb.push_back(5);
+    CHECK(rb.contains(2));
+    CHECK(rb.contains(5));
+    CHECK(!rb.contains(0));
+    CHECK(!rb.contains(6));
+}
