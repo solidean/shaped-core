@@ -718,3 +718,63 @@ REC_TEST("record/sampling - each tick tells a thread that ran from one the OS ke
     CHECK(2 * asleep_in_scope > asleep.size());
 #endif
 }
+
+REC_TEST("record/sampling - a sampler writing into a pool under backpressure never waits for a chunk while holding the "
+         "thread registry")
+{
+    if (!sampling_possible())
+        SKIP("this build has no sampler — no foreign-thread walk, or no threads at all");
+
+    // A pool of four small chunks, drained by the background thread alone, which takes the registry lock every pass.
+    // A sampler that wrote its `record.thread_run` under that lock deadlocked with the drain once the pool ran dry.
+    auto cfg = cc::rec::config{};
+    cfg.threaded = true;
+    cfg.chunk_bytes = 16 * 1024;
+    cfg.budget_bytes = 4 * cfg.chunk_bytes;
+    cfg.overflow = cc::rec::overflow_policy::backpressure;
+    cfg.ready_chunks = 1;
+    rec_fixture const fixture(cfg);
+
+    // Counts and keeps nothing: a retained chunk would hold the pool dry by itself.
+    struct sample_counter final : cc::rec::listener
+    {
+        isize count = 0;
+
+        void on_chunk(cc::rec::chunk_view const& view) override
+        {
+            for (auto it = view.begin(); it != view.end(); ++it)
+                if ((*it).kind() == cc::rec::event_kind::sample)
+                    ++count;
+        }
+    };
+
+    auto counter = sample_counter{};
+    auto stop = cc::atomic<bool>(false);
+    auto marks = isize(0);
+    {
+        scoped_listener const reg(counter);
+        {
+            cc::rec::sampling_scope const sampling({.rate_hz = 5000.0, .thread_run = true});
+
+            // a second writer, so the pool stays dry while the sampler rotates its own chunks
+            auto writer = cc::native_thread::start(
+                [&]
+                {
+                    while (!stop.load(cc::memory_order_acquire))
+                        CC_RECORD_MARK("writer");
+                });
+            auto const start = cc::current_time_steady_secs();
+            while (cc::current_time_steady_secs() - start < 0.5)
+            {
+                CC_RECORD_MARK("main");
+                ++marks;
+            }
+            stop.store(true, cc::memory_order_release);
+            writer.join();
+        }
+        cc::rec::flush_blocking();
+    }
+
+    CHECK(marks > 0);
+    CHECK(counter.count > 0);
+}

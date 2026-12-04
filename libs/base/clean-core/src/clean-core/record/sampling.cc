@@ -729,6 +729,10 @@ void sampler_main()
 
                 if (slot < known_at_tick || unknown_count == 0)
                 {
+                    // Written after the registry lock is released: a write may wait for a free chunk, and only the
+                    // drain, which takes that lock, frees one.
+                    auto run = thread_run{};
+                    auto run_index = u32(0);
                     known_count = cc::rec::impl::with_nth_thread_state(
                         slot,
                         [&](cc::rec::impl::thread_state& ts)
@@ -740,12 +744,12 @@ void sampler_main()
                             s.native_tid = ts.native_tid;
                             if (auto* const h = handles.get(ts.native_tid); h != nullptr)
                             {
-                                auto const run
-                                    = cfg.thread_run ? read_thread_run(h, run_marks[ts.native_tid]) : thread_run{};
+                                run = cfg.thread_run ? read_thread_run(h, run_marks[ts.native_tid]) : thread_run{};
+                                run_index = ts.index;
                                 took = sample_suspended(h, unwind, &ts, frames, cfg.stop_at_scope, s);
-                                record_thread_run(run, ts.index, ts.native_tid, took && s.in_scope);
                             }
                         });
+                    record_thread_run(run, run_index, s.native_tid, took && s.in_scope);
                 }
                 else
                 {
