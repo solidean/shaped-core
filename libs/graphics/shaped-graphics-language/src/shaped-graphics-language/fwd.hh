@@ -487,6 +487,7 @@ class dominance;
 class marked_walks;
 enum class lane_reads : u8;
 struct integer_comparison;
+struct integer_compare_match;
 } // namespace sgl::ir
 
 namespace sgl::ir::dxil

@@ -48,4 +48,26 @@ namespace sgl::ir
                                                        u32 integer_width,
                                                        u32 float_width,
                                                        u64 constant_bits);
+
+} // namespace sgl::ir
+
+/// What EMIT-306 makes of a float comparison: `made`, and `source`, the integer it compares where `made` does not stay.
+struct sgl::ir::integer_compare_match
+{
+    integer_comparison made;
+    value_ref source = {};
+};
+
+namespace sgl::ir
+{
+
+/// EMIT-306's match of the float comparison `i` of `a` and `b`, both resolved, in `p`, `resolve` resolving the
+/// integer a conversion reads.
+/// It matches where one side converts an integer to a float, the other is a scalar constant of that float, and the
+/// comparison's a scalar's, and stays elsewhere.
+[[nodiscard]] integer_compare_match integer_compare_of(program const& p,
+                                                       instruction const& i,
+                                                       value_ref a,
+                                                       value_ref b,
+                                                       cc::function_ref<value_ref(value_ref)> resolve);
 } // namespace sgl::ir
