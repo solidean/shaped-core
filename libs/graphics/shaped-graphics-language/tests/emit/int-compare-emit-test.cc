@@ -476,7 +476,8 @@ namespace
 }
 } // namespace
 
-TEST("sgl ir - EMIT-306 agrees for every short and ushort against a sweep of halves, rounded and at a float's precision (thorough: every one)")
+TEST("sgl ir - EMIT-306 agrees for every short and ushort against a sweep of halves, rounded and at a float's "
+     "precision (thorough: every one)")
 {
     namespace soft = sgl::builtins::impl;
     auto constants = cc::vector<u32>();
@@ -512,7 +513,8 @@ TEST("sgl ir - EMIT-306 agrees for every short and ushort against a sweep of hal
                     // a quick run takes every integer within 2^11 + 64 of zero, where the halves are exact and the
                     // bounds lie, either type's ends, and a stride through the rest; a thorough one every integer
                     auto const magnitude = i < 0 ? -i : i;
-                    auto const kept = magnitude <= 2112 || magnitude >= 32704 || n <= 64 || n >= 65536 - 64 || n % 61 == 0;
+                    auto const kept
+                        = magnitude <= 2112 || magnitude >= 32704 || n <= 64 || n >= 65536 - 64 || n % 61 == 0;
                     if (!kept && !nx::is_thorough())
                         continue;
                     auto const rounded = f64(soft::float_of_half_bits(soft::half_bits_of(f64(i))));
@@ -569,10 +571,11 @@ TEST("sgl ir - EMIT-306 agrees for ulongs at 2^53, 2^63 and the type's greatest,
 
 TEST("sgl ir - EMIT-306 agrees for ints and uints near 2^23, 2^24 and the types' extremes with negative fractions")
 {
-    constexpr f32 constants[] = {-8388607.5f, 8388607.5f, -0.5f, 0.5f, -1.0f, 1.0f, 2e-38f, -2e-38f, -4194303.75f,
-                                 4194303.75f, -16777215.0f, 16777215.0f, -8388608.0f, 8388608.0f};
-    constexpr i64 centres[] = {0, 1 << 23, -(1 << 23), 1 << 24, -(1 << 24), i64(-2147483648), 2147483647,
-                               i64(4294967295), i64(2147483648)};
+    constexpr f32 constants[]
+        = {-8388607.5f, 8388607.5f,   -0.5f,       0.5f,         -1.0f,       1.0f,        2e-38f,
+           -2e-38f,     -4194303.75f, 4194303.75f, -16777215.0f, 16777215.0f, -8388608.0f, 8388608.0f};
+    constexpr i64 centres[]
+        = {0, 1 << 23, -(1 << 23), 1 << 24, -(1 << 24), i64(-2147483648), 2147483647, i64(4294967295), i64(2147483648)};
     auto wrong = 0;
     auto first = cc::string();
     for (auto const c : constants)
@@ -585,8 +588,8 @@ TEST("sgl ir - EMIT-306 agrees for ints and uints near 2^23, 2^24 and the types'
             for (auto const centre : centres)
                 for (auto i = centre - 4096; i <= centre + 4096; ++i)
                 {
-                    if (i >= 0 && i <= i64(4294967295)
-                        && compared(code, f32(u32(i)), c) != unsigned_compared(u, u64(i)) && wrong++ == 0)
+                    if (i >= 0 && i <= i64(4294967295) && compared(code, f32(u32(i)), c) != unsigned_compared(u, u64(i))
+                        && wrong++ == 0)
                         first = cc::format("uint c {} code {} i {}", f64(c), int(code), i);
                     if (i >= i64(-2147483648) && i <= 2147483647
                         && compared(code, f32(i32(i)), c) != integer_compared(s, i, true, 32) && wrong++ == 0)
@@ -641,4 +644,36 @@ TEST("sgl emit - EMIT-306's bound is the floor or the ceiling in the written pro
         CHECK((routes.dxil_program.contains(text) && routes.spirv_program.contains(text)))
             .dump("text", text)
             .dump("program", routes.spirv_program);
+}
+
+TEST("sgl emit - EMIT-306's negative bound of a short is a sign-extended literal in SPIR-V, as Vulkan validates it")
+{
+    // `h >= -7.5` is `s >= -7`, a fold's bits masked to 16; SPIR-V's literal of a signed 16-bit integer fills its word
+    auto const features = sgl::check::feature_set(feature::shader_f16, feature::shader_f64) | feature::shader_int16
+                        | feature::shader_int64;
+    auto const spirv = sgl::compile_to_text({.source = program_of("(s as half) >= -7.5"),
+                                             .entry_point = "cs",
+                                             .target = target::hlsl_vulkan,
+                                             .device_features = features,
+                                             .native = native_route::require});
+    REQUIRE(spirv.has_value()).dump("error", spirv.has_error() ? spirv.error() : cc::string());
+    auto const& words = spirv.value().spirv;
+    REQUIRE(words.size() > 5);
+    auto sign_extended = 0;
+    auto masked = 0;
+    // an OpConstant of one literal word: its word count 4 and opcode 43, then the type, the id and the literal
+    for (auto at = isize(5); at < words.size();)
+    {
+        auto const count = isize(words[at] >> 16);
+        if (count == 0)
+            break;
+        if (words[at] == ((4u << 16) | 43u) && at + 3 < words.size())
+        {
+            sign_extended += words[at + 3] == 0xfffffff9u ? 1 : 0;
+            masked += words[at + 3] == 0x0000fff9u ? 1 : 0;
+        }
+        at += count;
+    }
+    CHECK(sign_extended == 1);
+    CHECK(masked == 0);
 }
