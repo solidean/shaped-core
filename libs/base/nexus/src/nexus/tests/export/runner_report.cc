@@ -172,6 +172,8 @@ void write_files(babel::json::array_writer& files, cc::span<cc::file_access::rec
     namespace json = babel::json;
     for (auto const* r : records)
     {
+        if (r->gpu)
+            continue;
         auto f = files.write_object(json::layout::compact);
         f.write("path", cc::string_view(r->path));
         if (r->read)
@@ -185,6 +187,21 @@ void write_files(babel::json::array_writer& files, cc::span<cc::file_access::rec
         if (r->bytes_written > 0)
             f.write("bytes_written", r->bytes_written);
     }
+}
+/// Writes `gpu`, the sorted APIs the records say a GPU was used through, when there is any.
+void write_gpu(babel::json::object_writer& obj, cc::span<cc::file_access::record const* const> records)
+{
+    auto apis = cc::vector<cc::string_view>();
+    for (auto const* r : records)
+        if (r->gpu)
+            apis.push_back(r->path);
+    if (apis.empty())
+        return;
+    cc::sort(apis);
+    auto arr = obj.write_array("gpu", babel::json::layout::compact);
+    for (auto i = isize(0); i < apis.size(); ++i)
+        if (i == 0 || apis[i] != apis[i - 1])
+            arr.write(apis[i]);
 }
 } // namespace
 
@@ -323,6 +340,8 @@ cc::string nx::write_runner_report(test_schedule_execution const& execution,
         auto root = w.object();
         root.write("format", "nexus-runner-report");
         root.write("version", 1);
+        // Added within version 1: a reader seeing it knows each test's missing "gpu" means it used none.
+        root.write("gpu_noted", true);
         if (run_seed.has_value())
             root.write("seed", run_seed.value());
         if (sampled != nullptr)
@@ -380,6 +399,7 @@ cc::string nx::write_runner_report(test_schedule_execution const& execution,
                 }
                 if (covered != nullptr)
                     write_covered(t, covered->by_context.get_ptr(context));
+                write_gpu(t, files_of(context));
                 auto files = t.write_array("files");
                 write_files(files, files_of(context));
             }
@@ -428,6 +448,13 @@ cc::string nx::write_runner_report(test_schedule_execution const& execution,
                     if (unique.empty() || unique.back() != i)
                         unique.push_back(i);
                 write_covered(unattributed, &unique);
+            }
+            {
+                auto rest = cc::vector<cc::file_access::record const*>();
+                for (auto const& [context, records] : by_context)
+                    if (!claimed.contains(context))
+                        rest.push_back_range(records);
+                write_gpu(unattributed, rest);
             }
             auto files = unattributed.write_array("files");
             for (auto const& [context, records] : by_context)
