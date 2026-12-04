@@ -1,6 +1,7 @@
 # AMD D3D12: after a TraceRay, a raygen resumes lanes that were not on it, and they run on with stale registers
 
-**Status:** not reduced to a standalone repro; seen in a downstream engine, not in shaped-core; not yet filed upstream, a report to AMD is drafted by the engine's team.
+**Status:** reduced to a standalone repro by the engine's team on 2026-12-04, kept with them, not in this folder; seen in a downstream engine, not in shaped-core; not yet filed upstream.
+The reduction does not reproduce on our RDNA 2 iGPU (below).
 **Affects:** AMD D3D12 driver 32.0.32029.2010 (Adrenalin 26.11.2) on a Radeon RX 7900 XTX (RDNA 3, Navi 31, device 0x744C), Windows 11 10.0.26300.
 Also driver 32.0.31041.1004 on a Radeon RX 9060 XT (RDNA 4, Navi 44, device 0x7590), Windows 11 10.0.26200, in a different form.
 Both through Agility SDK 1.619.6, a DXR state object pipeline and DispatchRays, shaders from DXC 1.9.2609.
@@ -17,6 +18,32 @@ Taking parts of the scene out shrinks the difference, but every frame with glass
 
 The RDNA 4 form, the engine team's earlier finding, looked different: whole 8x4 tiles, one wave32 each, lost all their stores.
 RDNA 3 was unaffected on the older driver of that finding, and is affected on 32.0.32029.2010.
+
+## The reduction: 12 shader exports
+
+The engine's team reduced it on 2026-12-04 to one D3D12 program, one HLSL file and a `cl` build script, with no data files and no prebuilt DXIL.
+It compiles the shaders at run time with DXC 1.9.2609 (`-T lib_6_6 -O3`) and dispatches 96 x 64 rays 20 times from identical inputs.
+166 raygen invocations each add `(0, 0, 0, 1)` to their own pixel; every other one returns at once.
+
+The trigger they found is the state object's export count: from 12 shader exports on, the fault appears, and at 11 it does not.
+The extra exports are never reached: copies of the closest hit in hit groups of their own, or copies of the callable, alike.
+At 12 every one of the 166 stores lands at pixel (0, 0), so `DispatchRaysIndex()` held across the `TraceRay` calls comes back as (0, 0), and the racing read-modify-writes differ from run to run.
+In the engine, a raygen in a state object of 28 exports gives correct, identical results when a captured dispatch is replayed with the state object cut to 10 or 11 exports.
+
+The count is necessary but not sufficient: six small raygens with 12 or more exports ran correctly.
+This one also needs a small local array that bounds a loop, two first traces, a clip-plane test around each `TraceRay`, and a callable parameter of 16 words or more (it uses 54).
+Their workaround below, at 12 exports, only hides the fault there: the early-out test read again at the wrong pixel fails, so nothing is stored at all.
+
+| arm | RX 7900 XTX (RDNA 3), 32.0.32029.2010 | Radeon iGPU (RDNA 2), 32.0.21045.29003 |
+|---|---|---|
+| 12 exports, the extra ones closest hits | all 166 stores at (0, 0), 19 of 19 dispatches differ | correct, 0 of 19 differ |
+| 11 exports | correct | correct |
+| 12 exports, the extra ones callables | as the first arm | correct |
+| the workaround, 12 exports | nothing stored, 0 of 19 differ | correct |
+| the workaround, 11 exports | correct | correct |
+
+On the RDNA 2 iGPU (Adrenalin 26.11.2, Agility SDK 1.621.0, DXC 1.9.2609), 13, 16, 21, 28, 40 and 64 exports were correct too, on 2026-12-04.
+So the RDNA 2 iGPU on that driver does not take the path that breaks, at any count tried; whether it lacks the fault or the threshold is elsewhere there is not known.
 
 ## The mechanism they caught
 
@@ -128,7 +155,7 @@ With every buffer and UAV texture filled with garbage at first use, the frame is
 The probe above shows a lane that returned writing a store, which no valid execution of the shader allows.
 
 A small synthetic DXR test shaped like the faulty raygen (loops of rays, two callables, an array live across them) is identical run to run, so the trigger needs more than that shape.
-That is why there is no `repro.cc` or `run.py` here.
+The reduction above found what was missing: 12 or more exports in the state object.
 
 ## The questions their draft report asks AMD
 
@@ -169,5 +196,5 @@ If it shows up, this entry gains a known issue in sg's `known_issues.cc` and the
 
 ## What to re-check after a driver update
 
-Nothing here can be run.
+The reduction is the engine team's and is not in this folder; on an RDNA 3 or RDNA 4 machine, ask them for it and run its five arms.
 If AMD answers or a later driver ships a fix, record it here; once shaped-core has a test of the shape above, that test is what retires the entry.
