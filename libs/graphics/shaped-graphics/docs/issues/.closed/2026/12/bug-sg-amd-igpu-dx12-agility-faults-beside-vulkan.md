@@ -3,6 +3,8 @@ created: 2026-12-03
 refs:
   - file: docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high/readme.md
   - file: libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_runtime.cc
+closed: 2026-12-04
+resolution: wontfix
 ---
 
 # AMD's iGPU loses its dx12 device on the Agility SDK when a Vulkan device shares the process
@@ -13,7 +15,7 @@ DRED places the page fault 4 GiB above a live `sg CBV/SRV/UAV heap`, the heap's 
 It needs the Agility SDK and Vulkan contexts in the same process: 7 of 14 runs of the backend fixtures, against 0 of 12 on the system runtime and 0 of 6 with dx12 alone.
 The inline-transfer tests this issue first named were only in flight when it happened.
 
-[The external entry](../../../../../docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high/readme.md) has the evidence and the matrix.
+[The external entry](../../../../../../../../docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high/readme.md) has the evidence and the matrix.
 shaped-graphics keeps that driver on the system runtime, keyed to its version; with that, the backend fixtures ran 0 of 6 hung.
 
 Open for the standalone reduction: the entry's harness reproduces the heap layout, two contexts on one device and Vulkan descriptor buffers beside them, and runs clean.
