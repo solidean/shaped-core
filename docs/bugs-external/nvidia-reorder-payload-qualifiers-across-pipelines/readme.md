@@ -2,6 +2,7 @@
 
 **Status:** open, reproduced standalone, filed with NVIDIA, worked around in SGL's DXIL writer; measured on 2026-11-09.
 **Filed:** NVIDIA bug 7188552, <https://developer.nvidia.com/bugs/7188552>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** still reproduces on 2026-12-04 on an RTX 5080 with driver 621.47: both mixed arms lose the payload and every control keeps it.
 **Affects:** NVIDIA D3D12 driver 621.01, GeForce RTX 5070 Ti, Windows 11; the Agility SDK 1.620.1 at Shader Model 6.9, DXC 1.9.2602.24.
 Also driver 610.88 on a GeForce RTX 5080, `run.py` unchanged (2026-12-02).
 **Found by:** `sg - an SGL raygen that reorders its invocations traces what it would have traced` in shaped-graphics-test.

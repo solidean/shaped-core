@@ -2,6 +2,7 @@
 
 **Status:** open, reproduced standalone, filed with NVIDIA, its one test skipped on NVIDIA in shaped-rendering; measured on 2026-11-09.
 **Filed:** NVIDIA bug 7188447, <https://developer.nvidia.com/bugs/7188447>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** still reproduces on 2026-12-04 on an RTX 5080 with driver 621.47: the failing shader loses marks and every control keeps them.
 **Affects:** NVIDIA D3D12 driver 621.01, GeForce RTX 5070 Ti, Windows 11; DXC 1.8.2502.11 from the Windows SDK 10.0.26100.
 Also driver 610.88 on a GeForce RTX 5080, `run.py` unchanged (2026-12-02).
 **Found by:** the shaped-rendering test `sr - a mesh stage's read of workgroup memory no invocation stored is reported where it would have run (LEGAL-69)`.
