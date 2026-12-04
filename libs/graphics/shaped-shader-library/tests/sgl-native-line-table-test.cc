@@ -191,6 +191,47 @@ constexpr cc::string_view k_vectors = "binding work:\n"
     return problems;
 }
 
+/// The text of metadata node `!id` in DXC's disassembly `t`, empty where it holds none.
+[[nodiscard]] cc::string_view node_of(cc::string_view t, isize id)
+{
+    auto const key = cc::format("\n!{} = ", id);
+    auto const at = t.find(key);
+    if (at < 0)
+        return {};
+    auto end = t.find('\n', at + 1);
+    if (end < 0)
+        end = t.size();
+    return t.subview(cc::start_end{at + 1, end});
+}
+
+/// The line of each `llvm.dbg.*` call's location that states variable `name`, in the order the calls stand.
+[[nodiscard]] cc::vector<isize> lines_stating(cc::string_view t, cc::string_view name)
+{
+    auto lines = cc::vector<isize>();
+    for (auto at = t.find("call void @llvm.dbg."); at >= 0; at = t.find("call void @llvm.dbg.", at + 1))
+    {
+        auto end = t.find('\n', at);
+        if (end < 0)
+            end = t.size();
+        auto const call = t.subview(cc::start_end{at, end});
+        auto const expression = call.find(", metadata !");
+        auto const variable = expression < 0 ? isize(-1) : referenced(call.subview(expression), "metadata !");
+        if (variable < 0 || !node_of(t, variable).contains(cc::format("name: \"{}\"", name)))
+            continue;
+        lines.push_back(referenced(node_of(t, referenced(call, "!dbg !")), "line: "));
+    }
+    return lines;
+}
+
+/// Whether `lines` holds `line`.
+[[nodiscard]] bool holds(cc::span<isize const> lines, isize line)
+{
+    for (auto const l : lines)
+        if (l == line)
+            return true;
+    return false;
+}
+
 /// The disassembly of the debug module `source`'s entry point `entry` compiles to at `level`, after the validator.
 [[nodiscard]] cc::string debug_module_of(ssc::dxc::compiler const& compiler,
                                          cc::string_view source,
@@ -889,6 +930,101 @@ TEST("slib - SGL's DXIL places a candidate loop of an inlined function in that f
         auto const end = t.find('\n', step);
         CHECK(cc::string_view(t).subview(cc::start_end{step, end}).contains("; line:12")).dump("debug", t);
     }
+}
+
+TEST("slib - SGL's DXIL places an `if` whose arm ends in an inlined call at its own line, in its own function "
+     "(EMIT-181)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // the `if` at line 10 is rebuilt after its arm, whose last statement is leaf's line 6 inlined at line 12: it keeps
+    // its own chain of calls, none, and never leaf's, which would place line 10 in leaf inlined at line 12
+    auto const source = "binding work:\n"                                  // 1
+                        "    values: mut buffer[float]\n"                  // 2
+                        "\n"                                               // 3
+                        "fun leaf(c: mut float, by: float):\n"             // 4
+                        "    let d = c * by\n"                             // 5
+                        "    c = d + 1.0\n"                                // 6
+                        "\n"                                               // 7
+                        "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 8
+                        "    let mut total = work.values[0]\n"             // 9
+                        "    if total > 0.0:\n"                            // 10
+                        "        work.values[3] = total\n"                 // 11
+                        "        leaf(mut total, work.values[1])\n"        // 12
+                        "    work.values[2] = total\n";                    // 13
+    for (auto const level : {sgl::emit::debug_info::lines, sgl::emit::debug_info::full})
+    {
+        auto const t = debug_module_of(compiler.value(), source, "cs", level);
+        CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+        auto at_if = isize(0);
+        auto inlined_at_if = cc::vector<cc::string>();
+        for (auto at = t.find("!DILocation(line: 10, "); at >= 0; at = t.find("!DILocation(line: 10, ", at + 1))
+        {
+            auto end = t.find('\n', at);
+            if (end < 0)
+                end = t.size();
+            auto const node = cc::string_view(t).subview(cc::start_end{at, end});
+            ++at_if;
+            if (node.contains("inlinedAt:"))
+                inlined_at_if.push_back(cc::string(node));
+        }
+        CHECK(at_if > 0).dump("debug", t);
+        CHECK(inlined_at_if.empty()).dump("locations", inlined_at_if).dump("debug", t);
+    }
+}
+
+TEST("slib - SGL's DXIL states a caller's variable an inlined function writes at the call, in the caller's subprogram "
+     "(EMIT-267)")
+{
+    auto compiler = ssc::dxc::compiler::create();
+    if (compiler.has_error())
+        SKIP("no DXC");
+    // `total` is cs's, and its new value is computed in bump's body: it is stated at line 9, the call
+    auto const once = "binding work:\n"                                  // 1
+                      "    values: mut buffer[float]\n"                  // 2
+                      "\n"                                               // 3
+                      "fun bump(c: mut float, by: float):\n"             // 4
+                      "    c = c + by\n"                                 // 5
+                      "\n"                                               // 6
+                      "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 7
+                      "    let mut total = work.values[0]\n"             // 8
+                      "    bump(mut total, work.values[1])\n"            // 9
+                      "    work.values[2] = total\n";                    // 10
+    auto const t = debug_module_of(compiler.value(), once, "cs", sgl::emit::debug_info::full);
+    CHECK(scope_problems(t).empty()).dump("problems", scope_problems(t)).dump("debug", t);
+    // stated at line 8, where it is declared, then at line 9, the call: never at bump's line 5
+    auto const total = lines_stating(t, "total");
+    CHECK(total.size() >= 2).dump("debug", t);
+    CHECK(holds(total, 9)).dump("lines", total).dump("debug", t);
+    CHECK(!holds(total, 5)).dump("lines", total).dump("debug", t);
+
+    // two deep: `acc` is middle's, written in inner's body, so it stands at middle's call of inner, inlined at cs's
+    auto const nested = "binding work:\n"                                  // 1
+                        "    values: mut buffer[float]\n"                  // 2
+                        "\n"                                               // 3
+                        "fun inner(c: mut float, by: float):\n"            // 4
+                        "    c = c * by + 1.0\n"                           // 5
+                        "\n"                                               // 6
+                        "fun middle(x: float) -> float:\n"                 // 7
+                        "    let mut acc = x\n"                            // 8
+                        "    inner(mut acc, x)\n"                          // 9
+                        "    inner(mut acc, 2.0)\n"                        // 10
+                        "    return acc\n"                                 // 11
+                        "\n"                                               // 12
+                        "@compute(1) fun cs(@thread_id id: int3){work}:\n" // 13
+                        "    let mut total = work.values[0]\n"             // 14
+                        "    inner(mut total, 3.0)\n"                      // 15
+                        "    work.values[1] = middle(total)\n";            // 16
+    auto const deep = debug_module_of(compiler.value(), nested, "cs", sgl::emit::debug_info::full);
+    CHECK(scope_problems(deep).empty()).dump("problems", scope_problems(deep)).dump("debug", deep);
+    // `acc` at middle's calls of inner, lines 9 and 10, and cs's `total` at cs's call, line 15: never at inner's line 5
+    auto const acc = lines_stating(deep, "acc");
+    CHECK(holds(acc, 10)).dump("lines", acc).dump("debug", deep);
+    CHECK(!holds(acc, 5)).dump("lines", acc).dump("debug", deep);
+    auto const outer = lines_stating(deep, "total");
+    CHECK(holds(outer, 15)).dump("lines", outer).dump("debug", deep);
+    CHECK(!holds(outer, 5)).dump("lines", outer).dump("debug", deep);
 }
 
 TEST("slib - every entry point SGL's DXIL lowers passes the validator with its line table")

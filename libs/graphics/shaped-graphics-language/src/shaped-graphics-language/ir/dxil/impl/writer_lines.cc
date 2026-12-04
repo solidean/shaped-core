@@ -60,17 +60,21 @@ void writer::write_debug_info()
     _m.set_location(0);
     auto const& lines = _p.lines;
     auto const count = u32(lines.statements.size());
-    auto const used = _m.locations_used(count);
+    // each statement's location, then each call a variable is stated at (EMIT-267)
+    auto const keys = count + u32(_call_site_places.size());
+    auto const used = _m.locations_used(keys);
+    auto const place_at
+        = [&](u32 k) -> source_place const& { return k < count ? lines.statements[k] : _call_site_places[k - count]; };
     auto const file_count = isize(lines.names.size());
 
     // what the located operations name: each file, and the file of the entry point's own body
     auto names_file = cc::vector<bool>::create_filled(file_count, false);
     auto entry_file = i32(-1);
-    for (auto s = u32(0); s < count; ++s)
+    for (auto s = u32(0); s < keys; ++s)
     {
         if (!used[s])
             continue;
-        auto const& place = lines.statements[s];
+        auto const& place = place_at(s);
         names_file[place.file] = true;
         for (auto k = u32(0); k < place.calls_count; ++k)
             if (auto const f = lines.calls[place.calls_first + k].file; f >= 0 && f < file_count)
@@ -151,12 +155,12 @@ void writer::write_debug_info()
     };
 
     // each location's scope, and the chain of calls it was inlined through, outermost first
-    auto locations = cc::vector<module_builder::debug_location>::create_defaulted(count);
-    for (auto s = u32(0); s < count; ++s)
+    auto locations = cc::vector<module_builder::debug_location>::create_defaulted(keys);
+    for (auto s = u32(0); s < keys; ++s)
     {
         if (!used[s])
             continue;
-        auto const& place = lines.statements[s];
+        auto const& place = place_at(s);
         auto at = u32(0);
         for (auto k = place.calls_count; k > 0; --k)
         {
@@ -285,18 +289,61 @@ bool writer::locate_debug(instruction const& i)
 {
     // LLVM's verifier asks each `llvm.dbg.*` a location: one with no line of its own, as a copy a pass made, takes the
     // line that declares its variable, and one with neither is stated nowhere
+    auto const& lines = _p.lines;
     auto const& variable = _p.debug_variables[_p.operands_of(i)[0]];
-    auto const names = [&](u32 statement)
+    auto const names = [&](source_place const& place) { return place.file >= 0 && place.file < i32(lines.names.size()); };
+    auto const at = lines.place_of(i.statement);
+    auto const declared = lines.place_of(variable.statement);
+    if (!names(at) || !names(declared))
     {
-        auto const place = _p.lines.place_of(statement);
-        return place.file >= 0 && place.file < i32(_p.lines.names.size());
-    };
-    if (names(i.statement))
+        if (names(at))
+            _m.set_location(i.statement + 1);
+        else if (names(declared))
+            _m.set_location(variable.statement + 1);
+        else
+            return false;
+        return true;
+    }
+
+    // it also asks the location to stand in the variable's subprogram: a value the variable's function computes in a
+    // function inlined into it is stated at the call it makes there, and any other place at the variable's own line
+    auto const same_call = [](source_place const& a, source_place const& b)
+    { return a.file == b.file && a.line == b.line && a.function == b.function && a.block == b.block; };
+    auto const depth = declared.calls_count;
+    auto is_beneath = at.calls_count >= depth;
+    // the calls are innermost first, so the variable's chain is the last `depth` of the place's
+    for (auto k = u32(0); is_beneath && k < depth; ++k)
+        is_beneath
+            = same_call(lines.calls[at.calls_first + at.calls_count - depth + k], lines.calls[declared.calls_first + k]);
+    if (is_beneath && at.calls_count == depth && at.function == declared.function && at.file == declared.file)
+    {
         _m.set_location(i.statement + 1);
-    else if (names(variable.statement))
+        return true;
+    }
+    if (!is_beneath || at.calls_count == depth)
+    {
         _m.set_location(variable.statement + 1);
-    else
-        return false;
+        return true;
+    }
+    auto const call_index = at.calls_first + at.calls_count - depth - 1;
+    auto const& call = lines.calls[call_index];
+    if (call.function != declared.function || call.file != declared.file)
+    {
+        _m.set_location(variable.statement + 1);
+        return true;
+    }
+    auto const chain_end = at.calls_first + at.calls_count;
+    auto const key = (u64(call_index) << 32) | u64(chain_end);
+    auto& slot = _call_site_keys[key];
+    if (slot == 0)
+    {
+        auto place = call;
+        place.calls_first = call_index + 1;
+        place.calls_count = depth;
+        _call_site_places.push_back(place);
+        slot = u32(lines.statements.size() + _call_site_places.size());
+    }
+    _m.set_location(slot);
     return true;
 }
 

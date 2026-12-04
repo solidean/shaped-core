@@ -5,6 +5,8 @@ tags: [sgl]
 refs:
   - file: libs/graphics/shaped-graphics-language/src/shaped-graphics-language/ir/dxil/impl/writer_lines.cc
   - file: libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md
+closed: 2026-12-04
+resolution: fixed
 ---
 
 # DXIL at `full` states a caller's variable at a line of a callee inlined into it

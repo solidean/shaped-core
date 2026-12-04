@@ -791,6 +791,7 @@ fn main_ps(p: pixel_input) -> target_ {
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
   Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
+  Its location stands in the variable's own function, as LLVM's verifier asks: a value a function inlined into the variable's computes is stated at the call the variable's function makes.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
   A part stated undefined is a `llvm.dbg.value` of an `undef` of each of its lanes' types, which only the `ILDB` part holds.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.
