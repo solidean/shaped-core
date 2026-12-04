@@ -372,6 +372,9 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
         entry.float_guarantee = float_floor;
         entry.float_raised_by = check::symbol_id::none;
     }
+    // the floor raises every operation, those of a function stating a level below it too
+    if (u8(float_floor) > u8(entry.float_base))
+        entry.float_base = float_floor;
     // EMIT-185: vulkan keeps a level through execution modes the device must have
     if (target == emit::target::hlsl_vulkan && float_guarantee != check::float_level::fast)
         entry.features.set(check::feature::float_specials);

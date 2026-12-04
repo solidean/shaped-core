@@ -54,7 +54,9 @@ void sgl::ir::chain_sums(program& p)
                     auto const v = value_ref(operands[k]);
                     auto const is_here
                         = is_operation(v) && index_of(v) >= block.first && index_of(v) < block.first + block.count;
-                    if (is_here && uses[index_of(v)] == 1 && is_sum(p.instructions[index_of(v)]))
+                    // a sum only joins the root's own guarantee: one of another scope keeps its operands and order
+                    if (is_here && uses[index_of(v)] == 1 && is_sum(p.instructions[index_of(v)])
+                        && p.instructions[index_of(v)].guarantee == p.instructions[root].guarantee)
                         pending.push_back(index_of(v));
                     else
                         leaves.push_back({.value = u32(v), .position = is_here ? index_of(v) - block.first + 1 : 0u});
