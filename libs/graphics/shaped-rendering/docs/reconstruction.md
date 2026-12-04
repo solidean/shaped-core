@@ -61,6 +61,13 @@ The ratio itself comes from `reconstruct_settings::scale`.
 FSR and MetalFX each settled theirs by a comparison against a flipped run, and dlss-rr-jitter-test is that comparison for `dlss_rr`.
 On an RTX 5070 Ti (dx12, DLSS 310.9.1) the negated jitter scores 0.046, against 0.242 with sr's passed through.
 
+**Its motion is negated too**, since NGX's vector points from this frame back to the last, as FSR's, MetalFX's and NRD's scales already say.
+dlss-rr-jitter-test pans the stripes 1.5 input pixels a frame: on a laptop RTX 5070 the negated motion scores 0.067, against 0.152 with sr's passed through.
+Until that test the motion went through as it is, and every moving surface was reprojected away from where its history lay.
+
+**NGX's Ray Reconstruction reads neither `InPreExposure` nor the `MVLowRes` flag**, measured on that stream: the output does not change by a bit.
+So `reconstruct_settings::exposure` reaches `dlss_rr` and does nothing there.
+
 **NRD is a planner rather than a renderer, which is why it asks nothing of the adapter.**
 It compiles nothing at run time, owns no device memory and records nothing.
 What it answers is "which compute dispatches would denoise this frame, against which resources, with which constants", and sr executes that answer through sg.
