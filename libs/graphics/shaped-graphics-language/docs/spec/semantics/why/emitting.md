@@ -717,6 +717,34 @@ A divisor that is not constant keeps the division.
 It would also take from the driver the choice of a precise division where the level asks for one.
 DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
 
+## EMIT-306
+
+A loop counted in an integer and tested against a float is common in ported shaders: `while float(i) <= iterations`, `iterations` a float that inlines to 7.0.
+DXC's LLVM turns that test into an integer comparison, and SGL's routes wrote the conversion and a float comparison.
+So a driver sees a loop of an integer exit from one route and of a float exit from the other, and may treat the two apart.
+NVIDIA's dx12 driver did in the volume clouds' density loop, whose body divided by `iterations`.
+It rounded that division one way in DXC's loop and another in SGL's: 71 components apart at up to 41 units in the last place on the strict bake (2026-12-04).
+An integer exit is also one conversion less in each iteration, and a test a driver can count its loop by.
+Julius chose the rule for every level, since it is exact (2026-12-04).
+
+The proof needs two properties of the conversion, which every rounding IEEE 754 names has, to nearest or toward zero alike.
+It is exact on every integer of magnitude `2^p` and below, which a float of `p` significand bits holds.
+And it is monotone: `i <= j` gives `float(i) <= float(j)`, since rounding never swaps two values.
+A target that keeps a half's conversion at a float's precision (EVAL-96) keeps both properties.
+Take a finite `c` with `|c| < 2^p` and `k = floor(c)`: then `k` and `k + 1` lie within `2^p`, so both convert to themselves.
+Where `i <= k`, `float(i) <= float(k) = k <= c`.
+Where `i >= k + 1`, `float(i) >= float(k + 1) = k + 1 > c`.
+So `float(i) <= c` holds exactly where `i <= k`, for every integer `i`, whether `i` converts exactly or not.
+`<`, `>=` and `>` follow alike with the ceiling, and `==` is `<=` and `>=` together.
+The bound is tight: `2^24 + 1` lies halfway between two floats and rounds to `2^24` on the tie.
+So `float(2^24 + 1) <= 2^24` holds and `2^24 + 1 <= 2^24` does not.
+A check over every `int` against constants on both sides of the bound found that case and no other (2026-12-04).
+SGL converts an integer to the float of its own width alone, and each of those has integers past `2^p`: a short's past 2^11, an int's past 2^24, a long's past 2^53.
+So the bound applies to every conversion SGL has.
+A NaN or an infinity decides a comparison outright, which nothing here needs to fold.
+A denormal stays because a target that flushes reads it as a zero: `float(0) <= -1e-40` holds there and `0 <= -1` does not.
+Below `.ieee` either answer is the comparison's, and leaving it keeps the rule exact at every level without asking which.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.

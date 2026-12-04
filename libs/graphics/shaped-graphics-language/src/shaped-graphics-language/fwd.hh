@@ -486,6 +486,7 @@ enum class discard_form : u8;
 class dominance;
 class marked_walks;
 enum class lane_reads : u8;
+struct integer_comparison;
 } // namespace sgl::ir
 
 namespace sgl::ir::dxil

@@ -816,6 +816,59 @@ private:
         _reciprocals.clear();
     }
 
+    /// EMIT-306: a float comparison of an integer converted to a float with a constant is the integer's comparison with
+    /// the constant's floor or ceiling, at every level, as `integer_comparison_of` says; a vector's stays.
+    [[nodiscard]] bool integer_compare(u32 index, instruction const& i, value_ref a, value_ref b)
+    {
+        auto const converts = [&](value_ref v)
+        {
+            if (!is_operation(v))
+                return false;
+            auto const code = _p.instructions[index_of(v)].code;
+            return code == op::s_to_f || code == op::u_to_f;
+        };
+        auto code = i.code;
+        auto converted = a;
+        auto bound = b;
+        if (!converts(converted))
+        {
+            // `c < float(i)` is `float(i) > c`
+            converted = b;
+            bound = a;
+            code = code == op::flt ? op::fgt
+                 : code == op::fgt ? op::flt
+                 : code == op::fle ? op::fge
+                 : code == op::fge ? op::fle
+                                   : code;
+            if (!converts(converted))
+                return false;
+        }
+        auto const& conversion = _p.instructions[index_of(converted)];
+        auto const source = resolved(value_ref(_p.operands_of(conversion)[0]));
+        auto const source_type = _p.type_of(source);
+        auto const& from = _p.at(source_type);
+        auto const& to = _p.at(conversion.type);
+        if (from.kind != type_kind::int_ || to.kind != type_kind::float_ || _p.at(i.type).kind != type_kind::bool_)
+            return false;
+        auto bits = u64(0);
+        auto width = u32(0);
+        auto is_float = false;
+        if (!scalar_bits(bound, bits, width, is_float) || !is_float || width != to.width)
+            return false;
+        auto const made = integer_comparison_of(code, conversion.code == op::s_to_f, from.width, width, bits);
+        if (made.kind == integer_comparison::form::stays)
+            return false;
+        if (made.kind == integer_comparison::form::decided)
+            return set_alias(index, constant_of(i.type, made.value ? 1 : 0)), true;
+        auto const integer = constant_of(source_type, made.bound);
+        auto& self = _p.instructions[index];
+        self.code = made.code;
+        _p.operands[self.first] = u32(source);
+        _p.operands[self.first + 1] = u32(integer);
+        _changed = true;
+        return true;
+    }
+
     /// `.fast` reassociates, so `(v * c) / d` is `v * (c / d)`, and `v` itself where those cancel: bc7's `x * 255 / 255`.
     /// `by` is what the operation multiplies `a` by; a factor that is no splat of one leaves a scalar alone, since only
     /// a scalar's constant is made here.
@@ -1358,6 +1411,9 @@ private:
                 if (i.code == op::fdiv && i.guarantee != check::float_level::fast
                     && reciprocal_product(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
                     continue;
+                if (kind == fold_kind::real_compare
+                    && integer_compare(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
+                    continue;
                 if (kind != fold_kind::none)
                     fold_binary(index, i, kind, resolved(value_ref(operands[0])), resolved(value_ref(operands[1])));
             }
@@ -1563,4 +1619,81 @@ void sgl::ir::simplify(program& p, control_flow flow)
 void sgl::ir::simplify(program& p)
 {
     simplify(p, control_flow::unstructured);
+}
+
+// A conversion is monotone in whichever rounding its target picks, and exact on every integer of magnitude `2^p` and
+// below, `p` the float's significand bits, so where `|c| < 2^p` the floor and the integer past it convert to themselves
+// and decide the comparison as the integers do.
+// A bound past the type's integers decides the comparison outright.
+// A NaN, an infinity, a denormal, which a target that flushes reads as a zero, and a constant at or past `2^p` stay.
+sgl::ir::integer_comparison sgl::ir::integer_comparison_of(op code,
+                                                           bool is_signed,
+                                                           u32 integer_width,
+                                                           u32 float_width,
+                                                           u64 constant_bits)
+{
+    namespace soft = sgl::builtins::impl;
+    auto const stays = integer_comparison();
+    auto const fraction_bits = float_width == 16 ? 10u : float_width == 32 ? 23u : float_width == 64 ? 52u : 0u;
+    if (fraction_bits == 0 || integer_width == 0 || integer_width > 64)
+        return stays;
+    auto const top = (u64(1) << (float_width - 1 - fraction_bits)) - 1;
+    auto const exponent = (constant_bits >> fraction_bits) & top;
+    if (exponent == top || (exponent == 0 && (constant_bits & ((u64(1) << fraction_bits) - 1)) != 0))
+        return stays;
+    auto const c = float_width == 16 ? f64(soft::float_of_half_bits(u32(constant_bits)))
+                 : float_width == 32 ? f64(cc::bit_cast<f32>(u32(constant_bits)))
+                                     : cc::bit_cast<f64>(constant_bits);
+    auto const power = [](u32 n) { return n < 64 ? f64(u64(1) << n) : 2.0 * f64(u64(1) << 63); };
+    // only a constant inside `2^p` keeps the floor and the integer past it exact
+    if (!((c < 0 ? -c : c) < power(fraction_bits + 1)))
+        return stays;
+    // the type's least and greatest integer; a 64-bit one only gets here with `|c| < 2^53`, far inside it
+    auto const least = is_signed ? -power(integer_width - 1) : 0.0;
+    auto const greatest = is_signed ? power(integer_width - 1) - 1.0 : power(integer_width) - 1.0;
+    auto const below = soft::soft_floor(c);
+    auto const above = -soft::soft_floor(-c);
+    auto const decided
+        = [](bool value) { return integer_comparison{.kind = integer_comparison::form::decided, .value = value}; };
+    auto made = op::unreachable;
+    auto k = 0.0;
+    switch (code)
+    {
+    case op::fle: // i <= floor(c)
+        k = below;
+        if (k >= greatest || k < least)
+            return decided(k >= greatest);
+        made = is_signed ? op::sle : op::ule;
+        break;
+    case op::flt: // i < ceil(c)
+        k = above;
+        if (k > greatest || k <= least)
+            return decided(k > greatest);
+        made = is_signed ? op::slt : op::ult;
+        break;
+    case op::fge: // i >= ceil(c)
+        k = above;
+        if (k <= least || k > greatest)
+            return decided(k <= least);
+        made = is_signed ? op::sge : op::uge;
+        break;
+    case op::fgt: // i > floor(c)
+        k = below;
+        if (k < least || k >= greatest)
+            return decided(k < least);
+        made = is_signed ? op::sgt : op::ugt;
+        break;
+    case op::feq:
+    case op::fne:
+        // no integer converts to a constant that is no integer, nor to one past the type's integers
+        if (below != c || c < least || c > greatest)
+            return decided(code == op::fne);
+        k = c;
+        made = code == op::feq ? op::ieq : op::ine;
+        break;
+    default:
+        return stays;
+    }
+    auto const mask = integer_width >= 64 ? ~u64(0) : (u64(1) << integer_width) - 1;
+    return {.kind = integer_comparison::form::compares, .code = made, .bound = u64(i64(k)) & mask};
 }

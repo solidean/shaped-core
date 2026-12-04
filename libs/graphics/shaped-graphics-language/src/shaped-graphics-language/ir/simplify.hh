@@ -1,6 +1,7 @@
 #pragma once
 
 #include <shaped-graphics-language/fwd.hh>
+#include <shaped-graphics-language/ir/ir.hh>
 
 namespace sgl::ir
 {
@@ -16,4 +17,36 @@ void simplify(program& p, control_flow flow);
 
 /// `simplify` for DXIL, `unstructured`.
 void simplify(program& p);
+
+} // namespace sgl::ir
+
+/// What EMIT-306 makes of a float comparison of an integer converted to a float with a constant: `stays` where it keeps
+/// the float comparison, `compares` where it is the integer's comparison `code` with `bound`, the bits of an integer as
+/// wide as the source, and `decided` where it is `value` for every integer of the source's type.
+struct sgl::ir::integer_comparison
+{
+    enum class form : u8
+    {
+        stays,
+        compares,
+        decided,
+    };
+    form kind = form::stays;
+    op code = op::unreachable;
+    u64 bound = 0;
+    bool value = false;
+};
+
+namespace sgl::ir
+{
+
+/// EMIT-306 for `float(i) code c`: `code` a float comparison with the converted integer on its left, `i` an integer of
+/// `integer_width` bits, signed where `is_signed`, converted to a float of `float_width` bits, and `c` the bits of a
+/// constant of that float.
+/// It holds for any widths, and SGL converts an integer to the float of its own width alone.
+[[nodiscard]] integer_comparison integer_comparison_of(op code,
+                                                       bool is_signed,
+                                                       u32 integer_width,
+                                                       u32 float_width,
+                                                       u64 constant_bits);
 } // namespace sgl::ir
