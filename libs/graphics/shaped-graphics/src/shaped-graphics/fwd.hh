@@ -347,6 +347,7 @@ class slot_table;           // a bindless_array's key -> element-index map (bind
 class bindless_array_state; // what a bindless_array owns, shared so an element may outlive it
 class transfer_drain; // outstanding-job count a transfer system is drained against (transfer/impl/transfer_drain.hh)
 struct transfer_pin;  // the subresources a texture's transfers in flight hold in their layout (barrier/transfer_pin.hh)
+class freeze_state;   // where a resource stands on its way to being frozen (barrier/freeze.hh)
 void notify_transfer_drained(sg::context& ctx); // a drain reached zero; defined in context/context.cc
 struct stat_counts;                             // what one command list counted while recording (context/metrics.hh)
 class stat_totals;                              // a context's running stat totals
@@ -369,6 +370,10 @@ struct array_site; // one array binding of one bound group, as an op meets it
 stat_counts const& recorded_stats(command_list const& cmd);
 // ends every array declaration made on `cmd` that is alive, silently, which every backend's submit calls; command_list/command_list.cc
 void end_array_declarations_at_submit(command_list& cmd);
+// marks every resource `cmd` froze as frozen; a backend's submit calls it once the list is in its queue's order, command_list/command_list.cc
+void complete_freezes_at_submit(command_list& cmd);
+// whether `cmd` froze anything, which a backend whose lists carry state between them answers with a barrier at its end
+[[nodiscard]] bool has_freezes(command_list const& cmd);
 void record_stats(sg::stats const& delta); // each non-zero counted stat as one CC_RECORD_ACCUM; context/metrics.cc
 } // namespace impl
 

@@ -112,6 +112,11 @@ sg::blas_handle dx12_command_list::build_blas_common(cc::span<D3D12_RAYTRACING_G
         list4->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
     }
 
+    // A structure nothing may refit is written by this build alone, so its storage is frozen here, and every TLAS
+    // built over it after this list is submitted reads it untracked.
+    if (!flags.has(sg::accel_build_flag::allow_update))
+        freeze(result);
+
     return std::make_shared<dx12_blas>(result, isize(prebuild.ResultDataMaxSizeInBytes),
                                        isize(prebuild.ScratchDataSizeInBytes),
                                        isize(prebuild.UpdateScratchDataSizeInBytes), flags, geometry_count);

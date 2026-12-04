@@ -3,6 +3,7 @@
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
+#include <shaped-graphics/barrier/resource_access.hh>
 #include <shaped-graphics/bytes_future.hh>
 #include <shaped-graphics/command_list/array_access_declaration.hh>
 #include <shaped-graphics/command_list/compute.hh>
@@ -79,6 +80,21 @@ public:
                            async_direction direction,
                            cc::optional<subresource_range> range = {});
 
+    /// Freezes `buffer`: nothing writes it again, on any list, for the rest of its life.
+    /// Every write must be recorded before this, in this list or in one submitted before it.
+    /// **Once this list is submitted, a list recorded after that reads the buffer untracked**: no barrier, no transfer
+    /// wait and no entry in its touched sets, which is what makes a resource read by thousands of ops a frame cheap.
+    /// A list recorded while this one is still open tracks it as before, and may only read it.
+    /// A write after the freeze is an error, on any list and through any transfer, as is freezing it twice.
+    /// Dropping this list undoes the freeze.
+    void freeze(raw_buffer_handle buffer);
+
+    /// Freezes the whole of `texture` in `layout`, transitioning it there, on the same terms as a buffer.
+    /// Every later access reads it in `layout`, or in any layout where `layout` is `general`, which serves every read:
+    /// a texture frozen in `shader_texture` is sampled, never copied from.
+    /// `layout` must be one a texture is read in: `general`, `shader_texture`, `shader_image`, `depth_readonly` or `copy_src`.
+    void freeze(raw_texture_handle texture, texture_layout layout = texture_layout::shader_texture);
+
 protected:
     command_list(sg::context& ctx, epoch created_in);
 
@@ -103,6 +119,19 @@ protected:
     virtual void transition_texture_layout(raw_texture_handle texture,
                                            texture_layout layout,
                                            cc::optional<subresource_range> const& range) = 0;
+
+    /// Transition all of `texture` to `layout` for a freeze, declared as read by `stages` with `access`.
+    /// Unlike a pure transition this has a destination scope, so the reads after it in this list are ordered after it.
+    /// The default is `transition_texture_layout`, which serves a backend that orders textures by itself.
+    virtual void freeze_texture_layout(raw_texture_handle texture,
+                                       texture_layout layout,
+                                       pipeline_stage_flags stages,
+                                       access_flags access);
+
+    /// Files `buffer` into this list's touched set without declaring an access, so the list waits on any transfer still
+    /// filling it: the lists after the freeze read it untracked, and wait on nothing.
+    /// The default does nothing, which serves a backend that never skips tracking a frozen buffer.
+    virtual void touch_for_freeze(raw_buffer_handle const& buffer);
 
     virtual void upload_bytes_to_buffer(raw_buffer_handle buffer, cc::span<byte const> data, isize offset_in_bytes) = 0;
 
@@ -359,6 +388,8 @@ protected:
 
     friend impl::stat_counts const& impl::recorded_stats(command_list const& cmd);
     friend void impl::end_array_declarations_at_submit(command_list& cmd);
+    friend void impl::complete_freezes_at_submit(command_list& cmd);
+    friend bool impl::has_freezes(command_list const& cmd);
 
     /// Wraps declaration `id`, just made on the compute or the raster bind point, in the value that keeps it in force.
     [[nodiscard]] array_access_declaration adopt_array_declaration(u32 id, bool raster);
@@ -378,6 +409,10 @@ private:
 
     /// Ends every live declaration from this list's side: the raster ones at a rendering scope's end, or all at a submit or a drop.
     void end_array_declarations(bool raster_only);
+
+    // What this list froze, held until its submit completes the freezes or its drop undoes them.
+    cc::vector<raw_buffer_handle> _frozen_buffers;
+    cc::vector<raw_texture_handle> _frozen_textures;
 
     // Every declaration made on this list and still in force, each shared with its value.
     cc::vector<impl::array_declaration_token> _live_array_declarations;

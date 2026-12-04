@@ -10,6 +10,7 @@ void context_upload_scope::bytes_to_buffer(raw_buffer_handle buffer, cc::pinned_
 {
     CC_ASSERT(buffer != nullptr, "async upload target buffer is null");
     impl::assert_async_transfer_target(*buffer);
+    impl::assert_upload_target_not_frozen(*buffer);
     _ctx._stats.add(stat::bytes_uploaded_async, data.size());
     _ctx.async_upload_bytes_to_buffer(cc::move(buffer), cc::move(data), offset_in_bytes);
 }
@@ -22,6 +23,7 @@ void context_upload_scope::bytes_to_texture(raw_texture_handle texture,
     // No region copies the whole subresource; a given region is used as-is, bounds-checked, and an empty one is a no-op.
     CC_ASSERT(texture != nullptr, "async upload target texture is null");
     impl::assert_async_transfer_target(*texture);
+    impl::assert_upload_target_not_frozen(*texture);
     impl::assert_writable_from_bytes(texture);
     impl::assert_valid_subresource(texture, subresource);
     texture_region const box = region.has_value() ? region.value() : impl::full_subresource_region(texture, subresource);

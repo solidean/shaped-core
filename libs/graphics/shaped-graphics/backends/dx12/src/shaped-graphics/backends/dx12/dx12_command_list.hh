@@ -220,6 +220,11 @@ protected:
     void transition_texture_layout(sg::raw_texture_handle texture,
                                    sg::texture_layout layout,
                                    cc::optional<sg::subresource_range> const& range) override;
+    void freeze_texture_layout(sg::raw_texture_handle texture,
+                               sg::texture_layout layout,
+                               sg::pipeline_stage_flags stages,
+                               sg::access_flags access) override;
+    void touch_for_freeze(sg::raw_buffer_handle const& buffer) override;
 
     void upload_bytes_to_buffer(sg::raw_buffer_handle buffer, cc::span<byte const> data, isize offset_in_bytes) override;
 

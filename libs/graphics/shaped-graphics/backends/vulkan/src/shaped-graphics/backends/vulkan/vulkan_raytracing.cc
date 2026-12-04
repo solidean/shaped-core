@@ -299,6 +299,10 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_triangles(cc::span<sg
         track_buffer_access(*storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
     record_acceleration_structure_build(built);
 
+    // A structure nothing may refit is written by this build alone; see dx12_command_list::build_blas_common.
+    if (!flags.has(sg::accel_build_flag::allow_update))
+        freeze(built.result);
+
     return std::make_shared<vulkan_blas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
                                          built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes, flags,
                                          int(geometries.size()));
@@ -447,6 +451,10 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
     for (auto const& in : inputs)
         track_buffer_access(*in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
     record_acceleration_structure_build(built);
+
+    // A structure nothing may refit is written by this build alone; see dx12_command_list::build_blas_common.
+    if (!flags.has(sg::accel_build_flag::allow_update))
+        freeze(built.result);
 
     return std::make_shared<vulkan_blas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
                                          built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes, flags,

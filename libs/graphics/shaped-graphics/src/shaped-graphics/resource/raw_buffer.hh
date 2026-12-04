@@ -5,6 +5,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh> // cc::optional (the try_as_* view factories)
 #include <clean-core/function/unique_function.hh>
+#include <shaped-graphics/barrier/freeze.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/index_buffer_view.hh>
 #include <shaped-graphics/resource/vertex_buffer_view.hh>
@@ -242,6 +243,13 @@ public:
     /// The negation of is_expired(): the buffer still names live storage.
     [[nodiscard]] bool is_valid() const { return !is_expired(); }
 
+    /// Whether a submitted command list froze this buffer (`command_list::freeze`): nothing writes it again, and a list
+    /// reads it without tracking it.
+    [[nodiscard]] bool is_frozen() const { return _freeze.is_frozen(); }
+
+    /// Where this buffer stands on its way to being frozen, for the command lists that freeze and track it.
+    [[nodiscard]] impl::freeze_state const& freezing() const { return _freeze; }
+
     /// Expire the buffer now, releasing its GPU storage — deferred until it is no longer in flight.
     /// Idempotent, and const because expiry is a lifetime operation, not a change to the buffer's shape.
     void expire() const
@@ -360,4 +368,5 @@ private:
     friend class sg::context_transient_scope;
     mutable lifetime_scope _scope = lifetime_scope::persistent; // mutable: handles are const, and the stamp lands on one
     mutable std::atomic<u64> _warned_stream_wait = {0}; // highest stream value already warned about, or promoted
+    impl::freeze_state _freeze;
 };
