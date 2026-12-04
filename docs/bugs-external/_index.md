@@ -42,6 +42,10 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 - **Isolate the variable.** Two compilers, two optimization levels, two vendors' drivers — whatever separates "the tool is wrong" from "we are wrong".
   That table is usually the most valuable thing in the entry.
 - **Link both ways.** The workaround in the tree names this directory; this directory names the workaround.
+- **Before filing, update to the vendor's latest driver or compiler release and reproduce there.**
+  Vendors ask for it, rightly: NVIDIA bugs 7188530 and 7188512 were both already fixed in newer branches when they were filed.
+  An agent preparing a report checks the installed version against the vendor's newest release first, and asks the user to update when it lags.
+  The report then names the version it was reproduced on, and the readme records it.
 - **A filed bug links where its progress shows**: a `**Filed:**` line under the readme's status, and the same link in the status column below.
   The link is the one the reporter can open, which is not always the one the vendor's emails carry: NVIDIA's are `https://developer.nvidia.com/bugs/<id>`, never `partners.nvidia.com`.
   A channel that returns no link, as AMD's Bug Report Tool does, gets its date and channel instead, here and in [Filed with AMD](#filed-with-amd).
@@ -57,8 +61,8 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 |---|---|---|
 | [msvc-const-ref-through-type-erased-call](msvc-const-ref-through-type-erased-call/readme.md) | MSVC `cl` 19.51 at `/O2` | filed upstream, quarantined in `function_ref-test.cc` |
 | [msvc-coroutine-await-in-aggregate-init-crash](msvc-coroutine-await-in-aggregate-init-crash/readme.md) | MSVC `cl` 19.29 to 19.51 | not filed, compiles on the 19.52 preview, held off by the `co-await-in-initializer` lint rule |
-| [vulkan-concurrent-device-lifecycle-deadlock](vulkan-concurrent-device-lifecycle-deadlock/readme.md) | NVIDIA Vulkan driver 591.86 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512) with its cross-API form, worked around in shaped-graphics |
-| [nvidia-raytracing-device-lifecycle-cross-api-deadlock](nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md) | NVIDIA driver 591.86 and 610.88, Vulkan and D3D12 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512), worked around in shaped-graphics |
+| [vulkan-concurrent-device-lifecycle-deadlock](vulkan-concurrent-device-lifecycle-deadlock/readme.md) | NVIDIA Vulkan driver 591.86 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512) with its cross-API form, fixed from R615 per NVIDIA, not reproduced on 621.47, worked around in shaped-graphics |
+| [nvidia-raytracing-device-lifecycle-cross-api-deadlock](nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md) | NVIDIA driver 591.86 and 610.88, Vulkan and D3D12 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512), fixed from R615 per NVIDIA, not reproduced on 621.47, worked around in shaped-graphics |
 | [nvidia-device-create-vs-pending-wait-deadlock](nvidia-device-create-vs-pending-wait-deadlock/readme.md) | NVIDIA Vulkan driver, RTX 5070 Ti | [filed as NVIDIA 7188530](https://developer.nvidia.com/bugs/7188530), fixed from R610 per NVIDIA, not reproduced on 621.47, worked around in shaped-graphics |
 | [nvidia-reorder-payload-qualifiers-across-pipelines](nvidia-reorder-payload-qualifiers-across-pipelines/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti, Agility SDK 1.620.1 | reproduced standalone, [filed as NVIDIA 7188552](https://developer.nvidia.com/bugs/7188552), worked around in SGL's DXIL writer |
 | [nvidia-mesh-groupshared-atomics-lost](nvidia-mesh-groupshared-atomics-lost/readme.md) | NVIDIA D3D12 driver 621.01, RTX 5070 Ti | reproduced standalone, [filed as NVIDIA 7188447](https://developer.nvidia.com/bugs/7188447), its one test skipped on NVIDIA in shaped-rendering |
