@@ -106,10 +106,13 @@ void writer::write_debug_info()
     u64 const subroutine_fields[] = {0, 0, _m.md_node(no_types)};
     auto const subroutine = _m.md_record(k_di_subroutine_type, subroutine_fields);
 
+    // its name is its linkageName too: NVIDIA's D3D12 driver 621 ends the process on an inlined function's definition
+    // without one when the debug layer is on, though LLVM leaves it optional
+    // (docs/bugs-external/nvidia-d3d12-inlined-function-debug-info-without-linkage-name-ends-process)
     auto const subprogram = [&](u32 name, i32 file, u32 function)
     {
         u64 const fields[]
-            = {0, files[file], name, 0, files[file], 1, subroutine, 0, 1, 1, 0, 0, 0, 0, 0, function, 0, 0, 0};
+            = {0, files[file], name, name, files[file], 1, subroutine, 0, 1, 1, 0, 0, 0, 0, 0, function, 0, 0, 0};
         return _m.md_record(k_di_subprogram, fields);
     };
     auto subprograms = cc::vector<u32>();
