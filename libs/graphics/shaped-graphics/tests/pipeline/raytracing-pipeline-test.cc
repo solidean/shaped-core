@@ -168,8 +168,8 @@ ASYNC_INVOCABLE_TEST("sg - an inline upload between two ray dispatches into a bu
     if (!ctx->supports(sg::feature::raytracing_pipeline))
         SKIP("this device has no ray-tracing pipelines");
 
-    auto const pipeline = co_await ctx->cached.acquire_raytracing_pipeline(
-        co_await shaders::raytracing_pipeline::path.description(*ctx));
+    auto const pipeline
+        = co_await ctx->cached.acquire_raytracing_pipeline(co_await shaders::raytracing_pipeline::path.description(*ctx));
     REQUIRE(pipeline != nullptr);
     auto table_desc = path_t::table_description(pipeline);
     auto const row = path_t::add_row(table_desc, path_t::hit_groups_t::textured);
@@ -197,8 +197,9 @@ ASYNC_INVOCABLE_TEST("sg - an inline upload between two ray dispatches into a bu
     auto const tlas = cmd->raytracing.build_tlas(instances);
     auto const group = ctx->transient.create_binding_group(
         *cmd, ctx->cached.acquire_binding_group_layout<shaders::raytracing_pipeline::traced>(),
-        shaders::raytracing_pipeline::traced{
-            .world = tlas->as_view(), .hits = hits.as_readwrite_buffer(), .ids = ids.as_readwrite_buffer()});
+        shaders::raytracing_pipeline::traced{.world = tlas->as_view(),
+                                             .hits = hits.as_readwrite_buffer(),
+                                             .ids = ids.as_readwrite_buffer()});
     cmd->raytracing.bind_pipeline(*pipeline);
     cmd->raytracing.bind_group(0, *group);
     cmd->raytracing.dispatch_rays(*table, sg::raygen_index(0), grid, grid);
