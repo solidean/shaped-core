@@ -688,6 +688,35 @@ Below `.ieee` a zero's sign is a target's own.
 Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
 `0.25`, `0.75` and every other fraction stay as they were, a target's own `pow`.
 
+## EMIT-305
+
+A division costs a GPU more than a product: a reciprocal on its special-function unit, which runs at a fraction of the arithmetic rate, and a multiplication.
+A division that must be precise costs a longer sequence still.
+A division by a constant need not pay it, since its reciprocal can be computed when the shader compiles.
+A driver may fold it so, but nothing in DXIL or SPIR-V makes it, so SGL computes it.
+The volume clouds' pixel shader took 33 divisions on SGL's SPIR-V, and 16 once those by a constant were products (2026-12-03).
+Its DXIL had already made the product for a float alone, lane by lane at its writer, so the two routes differed.
+The rule now lives in the IR both routes share, for every float type, and is no longer the DXIL writer's.
+`.fast` may divide through a reciprocal (EVAL-6), and `.specials` is `.fast` that also gives NaNs and infinities, so both take every constant divisor (Julius, 2026-12-03).
+The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient.
+That is inside the 2.5 units D3D and Vulkan state for a division at those levels.
+The product keeps what `.specials` keeps: the reciprocal of a finite, nonzero, normal divisor is finite, nonzero and of its sign.
+So an infinite or NaN operand and a zero's sign come out of the product as they come out of the division.
+A quotient at the edge of overflow may not: `x / c` that rounds to infinity may be the largest finite float as `x * (1 / c)`.
+That happens when the rounded reciprocal is below `1 / c`, and a division within 2.5 units may do so too.
+A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
+A power of two's reciprocal is exact where it is normal, and a product by it rounds the same exact value the division rounds.
+So the two are one IEEE result, denormals, zeros' signs, infinities and NaNs included.
+EMIT-281's levels keep that result, so `.precise` and `.ieee` take the product of such a divisor too (Julius, 2026-12-03).
+Any other divisor's reciprocal rounds, which those levels do not allow.
+A divisor that is a denormal, or whose reciprocal is no normal number, keeps the division at every level.
+A level that flushes denormals would read a denormal divisor as zero, or make a denormal reciprocal zero and every product with it zero, where the quotient is a normal number.
+An infinite reciprocal would make a zero divided a NaN.
+A divisor that is not constant keeps the division.
+`x * (1 / y)` computes at run time what a driver's own fast division computes, a reciprocal and a product, so it saves nothing.
+It would also take from the driver the choice of a precise division where the level asks for one.
+DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.

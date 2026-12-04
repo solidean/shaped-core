@@ -761,6 +761,7 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-181** Each line of the function body maps to the source line it writes, and to every call it was inlined through, innermost first.
   A line belongs to the statement being written, so a brace, an `else` and a let the emitter hoisted map to their statement's line.
   The prelude's frames are left out wherever another frame remains: a builtin written in SGL maps to the line that called it, which is a line its author wrote.
+  A statement a pass rewrites keeps its own line and calls, never those of a statement in its body: a candidate loop maps to its `for`, in the function that wrote it.
   The table is the emitter's result, written when the caller hands it the source files; a line is counted as the text holds it, directives included.
 * **EMIT-182** Asked for directives, HLSL and MSL write `#line n "file"` before a statement's first line wherever the compiler would otherwise take it for another line.
   So the target's compiler and debugger name the SGL line themselves, and a run of statements on consecutive lines takes one directive.
@@ -776,6 +777,8 @@ fn main_ps(p: pixel_input) -> target_ {
   The files' ids are the module's last, so every other id is the one it has without the table.
   DXIL keeps its `DXIL` part byte for byte and writes DXC's `-Zi` form beside it: an `ILDB` part and an `ILDN` part naming `<entry>.pdb`.
   `ILDB` is the module again, each instruction with a `DILocation`, an inlined statement's in a `DISubprogram` of its file with the chain of `inlinedAt` calls.
+  A line inlined through no call stands in the entry point's own `DISubprogram`, which names the entry point's file, as LLVM's verifier asks of a location with no `inlinedAt`.
+  One of another file among them, as the prelude's that makes a pipeline stage's parameter, stands in a `DILexicalBlockFile` of it naming that file.
   It holds `dx.source.contents`, so a debugger shows each line without the file, and no variable is described.
   A function's expression inlines into the statement that calls it, so only a function's own statements keep an inlined line.
 * **EMIT-267** Asked for `full`, a native route writes EMIT-257's lines and describes each local the source wrote: a `let`, a `var`, a parameter and a `for` counter.
@@ -790,6 +793,7 @@ fn main_ps(p: pixel_input) -> target_ {
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
   Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
+  Its location stands in the variable's own function, as LLVM's verifier asks: a value a function inlined into the variable's computes is stated at the call the variable's function makes.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
   A part stated undefined is a `llvm.dbg.value` of an `undef` of each of its lanes' types, which only the `ILDB` part holds.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.
@@ -1020,8 +1024,25 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
   F1 has folded a transcendental of literals on the tree at every level (LEGAL-58); one lowering leaves of constants folds at `.fast` alone.
   At `.fast` a builtin folds through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
+  A division by a constant is a product by its reciprocal, as EMIT-305 says.
   A text route leaves what the tree has to its target's compiler.
   DXC folds a transcendental of a literal at every level from its host's maths, as EVAL-153 allows, so its last bit may differ from SGL's own fold.
+* **EMIT-305** SGL's own DXIL and SPIR-V write a float division by a constant as a product by its reciprocal, the same on both ([why](why/emitting.md#emit-305)).
+  The reciprocal is `1 / c` of each lane `c` of the divisor, rounded once to nearest in its type, a `half`'s, a `float`'s or a `double`'s, from the exact value, as EVAL-153 folds.
+  A divisor is constant where it is after EMIT-301's folds: a literal, a `const`, an inlined call's argument bound to one, or a vector of such.
+  A vector's lanes may differ: `v / float3(3.0, 5.0, 7.0)` is `v * float3(r3, r5, r7)`, each lane's reciprocal rounded on its own.
+  At `.fast` and `.specials` every such divisor takes it.
+  At `.precise` and `.ieee` only an exact one does: a power of two, whose reciprocal is exact, so the product is the quotient to the bit, a zero's sign, a NaN and an infinity included.
+  `v / 4.0` is `v * 0.25` at every level, and `v / 5.0` stays a division at `.precise` and `.ieee`.
+  The division stays at every level where a lane's divisor is zero, a denormal, a NaN or an infinity, or where its rounded reciprocal is no normal number of its type.
+  So a divisor past `2^126` for a float, `2^14` for a half or `2^1022` for a double stays a division.
+  A vector with one such lane stays a division whole, and so does one with a lane that is no power of two at `.precise` and `.ieee`.
+  A dividend that is constant too folds as one division (EVAL-153).
+  A divisor that is not constant stays a division at every level, `x * (1 / y)` written by neither route: DXIL's carries the level's flags and SPIR-V's `OpFDiv` its marks (EMIT-281).
+  An integer's division never takes this form, and SGL has no division of a matrix.
+  A text route writes the division, and its target's compiler decides, so the routes may differ there.
+  DXC writes the product at `.fast`; from `-Gis` on, which the text routes pass from `.specials` on, it keeps every division but a power of two's on DXIL.
+  The interpreter keeps a float's exact meaning (EVAL-6): the quotient.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.
