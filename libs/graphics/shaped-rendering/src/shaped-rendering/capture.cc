@@ -207,6 +207,17 @@ namespace
     CC_RETURN_IF_ERROR(out.flush());
     return cc::unit{};
 }
+
+/// The whole of `texture` streamed back on the async tier, since a full frame outgrows the inline readback ring.
+/// A list of its own leaves the texture where the transfer queue reads it, and the read waits on every list submitted before it.
+/// A later list that writes the texture waits on the read, so the image is the one drawn before this call.
+[[nodiscard]] sg::bytes_future read_back_async(sg::context& ctx, sg::texture_2d const& texture)
+{
+    auto cmd = ctx.create_command_list();
+    cmd->prepare_for_async(texture.raw(), sg::async_direction::download);
+    (void)ctx.submit_command_list(cc::move(cmd));
+    return ctx.download.bytes_from_texture(texture.raw());
+}
 } // namespace
 
 cc::shared_async<cc::result<cc::unit>> write_capture_image_async(sg::context& ctx,
@@ -221,11 +232,7 @@ cc::shared_async<cc::result<cc::unit>> write_capture_image_async(sg::context& ct
     if (auto* const home = ctx.device_home())
         co_await cc::async_resume_on(*home);
 
-    // Read back through a list rather than the async tier: the target rests in a render-target layout the transfer queue
-    // cannot use, and a list transitions it inline where the async tier would submit a list of its own to do so.
-    auto cmd = ctx.create_command_list();
-    auto const future = cmd->download.bytes_from_texture(texture.raw());
-    (void)ctx.submit_command_list(cc::move(cmd));
+    auto const future = read_back_async(ctx, texture);
 
     // The encode below touches only the bytes and the file, so it may run wherever the download resumes this.
     auto const bytes = co_await future.bytes();
@@ -236,11 +243,7 @@ sg::bytes_future submit_capture_readback(sg::context& ctx, sg::texture_2d const&
 {
     CC_ASSERT(texture.format() == sg::pixel_format::bgra8_unorm, "a capture target must be bgra8_unorm");
 
-    // A list rather than the async tier, for the same render-target layout as write_capture_image_async.
-    auto cmd = ctx.create_command_list();
-    auto future = cmd->download.bytes_from_texture(texture.raw());
-    (void)ctx.submit_command_list(cc::move(cmd));
-    return future;
+    return read_back_async(ctx, texture);
 }
 
 cc::shared_async<cc::result<cc::unit>> encode_capture_image_async(sg::bytes_future readback,

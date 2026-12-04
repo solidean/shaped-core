@@ -82,6 +82,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/spirv/impl/writer_operations.cc
     src/shaped-graphics-language/ir/spirv/impl/writer_variables.cc
     src/shaped-graphics-language/ir/dominance.cc
+    src/shaped-graphics-language/ir/integer_compare.cc
     src/shaped-graphics-language/ir/simplify.cc
     src/shaped-graphics-language/ir/ssa.cc
     src/shaped-graphics-language/ir/tables.cc
@@ -600,6 +601,7 @@ if(SC_BUILD_TESTS)
         tests/emit/double-maths-emit-test.cc
         tests/emit/reciprocal-emit-test.cc
         tests/emit/float-scope-emit-test.cc
+        tests/emit/int-compare-emit-test.cc
         tests/emit/native-debug-support.hh
         tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc

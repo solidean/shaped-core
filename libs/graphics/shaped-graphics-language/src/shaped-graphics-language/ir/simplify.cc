@@ -1,5 +1,6 @@
 #include "simplify.hh"
 
+#include <clean-core/function/function_ref.hh>
 #include <clean-core/math/bit.hh>
 #include <clean-core/math/float.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
@@ -816,6 +817,25 @@ private:
         _reciprocals.clear();
     }
 
+    /// EMIT-306: a float comparison of an integer converted to a float with a constant is the integer's comparison with
+    /// the constant's floor or ceiling, at every level, as `integer_compare_of` matches it; a vector's stays.
+    [[nodiscard]] bool integer_compare(u32 index, instruction const& i, value_ref a, value_ref b)
+    {
+        auto const match = integer_compare_of(_p, i, a, b, [this](value_ref v) { return resolved(v); });
+        auto const& made = match.made;
+        if (made.kind == integer_comparison::form::stays)
+            return false;
+        if (made.kind == integer_comparison::form::decided)
+            return set_alias(index, constant_of(i.type, made.value ? 1 : 0)), true;
+        auto const integer = constant_of(_p.type_of(match.source), made.bound);
+        auto& self = _p.instructions[index];
+        self.code = made.code;
+        _p.operands[self.first] = u32(match.source);
+        _p.operands[self.first + 1] = u32(integer);
+        _changed = true;
+        return true;
+    }
+
     /// `.fast` reassociates, so `(v * c) / d` is `v * (c / d)`, and `v` itself where those cancel: bc7's `x * 255 / 255`.
     /// `by` is what the operation multiplies `a` by; a factor that is no splat of one leaves a scalar alone, since only
     /// a scalar's constant is made here.
@@ -1357,6 +1377,9 @@ private:
                 // EMIT-305 above `.fast`: `.specials` takes any reciprocal, `.precise` and `.ieee` an exact one alone
                 if (i.code == op::fdiv && i.guarantee != check::float_level::fast
                     && reciprocal_product(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
+                    continue;
+                if (kind == fold_kind::real_compare
+                    && integer_compare(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
                     continue;
                 if (kind != fold_kind::none)
                     fold_binary(index, i, kind, resolved(value_ref(operands[0])), resolved(value_ref(operands[1])));

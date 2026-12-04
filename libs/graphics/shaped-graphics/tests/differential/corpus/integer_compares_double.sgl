@@ -1,0 +1,37 @@
+// differential: setup words
+// A long or ulong converted to a double and compared with a constant, which SGL's own routes write as the 64-bit
+// integer's comparison (EMIT-306), and the interpreter keeps as the double one: every result is exact on every route
+// and API.
+// The integers are small ones, those either side of 2^53, where the conversion starts to round, and the setup's
+// hashed bits spread over 64 bits.
+require shader_f64, shader_int64
+use diff_words
+
+fun bit(b: bool, n: uint) -> uint => (b as uint) << n
+
+// A long's comparison with constants either side of it, negative ones and the largest double under 2^53 among them.
+fun signed_double(l: long) -> uint:
+    let d = l as double
+    return bit(d <= 7.5, 0u) | bit(d < -7.5, 1u) | bit(d >= -7.5, 2u) | bit(d > 3e9, 3u) | bit(d == -3e9, 4u)
+        | bit(d != 7.0, 5u) | bit(d <= 9007199254740991.0, 6u) | bit(d > -9007199254740991.0, 7u)
+        | bit(-0.5 < d, 8u) | bit(d >= 9007199254740992.0, 9u)
+
+// A ulong's: never below a negative constant, and unsigned past the longs.
+fun unsigned_double(u: ulong) -> uint:
+    let d = u as double
+    return bit(d <= 7.5, 0u) | bit(d < -0.5, 1u) | bit(d >= -3e9, 2u) | bit(d > 9007199254740991.0, 3u)
+        | bit(d == 4294967296.0, 4u)
+
+@compute(64) fun integer_compares_double(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let word = diff_words.io.input[i]
+    let other = diff_words.io.input[(i + 11) & 255]
+    let x = reinterpret_as_int(word)
+    let edge = (x & 7) - 4
+    diff_words.io.output[4 * i] = signed_double((((x & 31) - 16) as long))
+    diff_words.io.output[4 * i + 1] = signed_double((1i64 << 53i64) + (edge as long))
+        | (signed_double(-(1i64 << 53i64) + (edge as long)) << 16u)
+    let spread = ((word as ulong) << 32u64) | (other as ulong)
+    diff_words.io.output[4 * i + 2] = signed_double(spread as long) | (signed_double((x as long) * 3000000i64) << 16u)
+    diff_words.io.output[4 * i + 3] = unsigned_double(spread) | (unsigned_double((1u64 << 53u64) + ((edge as long) as ulong)) << 8u)
+        | (unsigned_double((word as ulong) * 2u64) << 16u)
