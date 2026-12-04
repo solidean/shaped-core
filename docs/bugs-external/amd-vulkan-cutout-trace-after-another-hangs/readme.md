@@ -1,7 +1,11 @@
 # AMD Vulkan: an any-hit runs the reads of a branch it does not take, so their bytes change the image
 
-**Status:** reproduced standalone, not yet filed upstream (report drafted below); worked around in shaped-viewer's cutout reader.
+**Status:** reproduced standalone, reported to AMD; worked around in shaped-viewer's cutout reader.
+**Filed:** with AMD on 2026-12-04 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc`, the three variants' directories built as `run.py` builds them, and a `cl` build script, with no Python; a reply comes by email, if any.
+Its modules are these with their debug names stripped and the entry points renamed; they reproduce the same.
 **Affects:** an AMD Radeon iGPU (RDNA 2), AMD's proprietary Vulkan driver 2.0.353 (2026.04.17) on its older proprietary shader compiler, Windows 11.
+Reproduced again on 2026-12-04 on the same iGPU under Adrenalin 26.11.2, whose vulkan driver still reports 2.0.353: the block at 112 drew a mean of 0.159 to 0.161.
 The Radeon RX 9070 XT (RDNA 4) on driver 26.11.2, whose compiler is LLPC, and the Intel Arc B580 replay it right.
 RADV on the same chip generation traced the original right, and so does AMD's own D3D12 driver.
 **Found by:** `sv - the path tracer through SGL's binary traces what DXC's traces, on dx12 and on vulkan`, whose cutout case traced black, or lost the device, after an earlier case.
@@ -80,6 +84,8 @@ Run `uv run run.py`; once it exits 0, the clamp may go.
 Run `uv run dev.py test "sv vulkan - the path tracer traces what it traces on dx12, to rounding" --thorough --known-issues` on the iGPU; once it passes, the known issue may go too.
 
 ## Draft upstream report
+
+The report filed with AMD on 2026-12-04 grew from this draft, with the three variants' results inline.
 
 **Title:** Vulkan (RDNA 2, older shader compiler): an any-hit shader executes buffer reads of an untaken branch, and indexes a descriptor array with what they return
 
