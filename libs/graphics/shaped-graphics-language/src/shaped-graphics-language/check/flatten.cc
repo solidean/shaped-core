@@ -1059,6 +1059,7 @@ void checker::flatten_entry_point(symbol_id id, traversal_request const* travers
     f.entry.names.reserve(s.name);
 
     f.raise_float_level(id);
+    f.entry.float_base = f.entry.float_guarantee;
     f.frames.push_back({.function = id, .file = s.file, .result = info.result});
     // CHK-326: a ray-tracing stage's one parameter of the target is its payload, `locals[0]`, which the stage writes
     // through; its launch, its ray and its hit it reads from the target where the entry point starts
@@ -1329,26 +1330,12 @@ void checker::flatten_entry_point(symbol_id id, traversal_request const* travers
                     });
     // CHK-563: a named NaN or infinity stands where its scope keeps the special values, the strictest `@float` of
     // the entry point and of each function its expression was inlined through (CHK-435)
-    auto const stated_level = [&](symbol_id function)
-    {
-        if (!is_valid(function) || index_of(function) >= out.symbols.size())
-            return float_level::fast;
-        auto const& fs = out.at(function);
-        if (fs.kind != symbol_kind::function || fs.info < 0 || fs.info >= out.functions.size())
-            return float_level::fast;
-        return out.functions[fs.info].float_guarantee;
-    };
     for (auto const& x : f.entry.exprs)
     {
         auto const* const literal = x.node.try_as<flat_literal>();
         if (literal == nullptr || literal->value - literal->value == 0)
             continue;
-        auto level = stated_level(f.entry.function);
-        for (auto i = isize(0); i < isize(x.inlined_through.count); ++i)
-            if (auto const callee = stated_level(f.entry.call_sites[isize(x.inlined_through.first) + i].callee);
-                u8(callee) > u8(level))
-                level = callee;
-        if (level != float_level::fast)
+        if (float_level_at(out, f.entry, x.inlined_through) != float_level::fast)
             continue;
         of_entry(
             [&]() -> located_diagnostic&
@@ -1653,4 +1640,24 @@ void checker::flatten_metal_traversals()
     f.frames.push_back({.file = i32(out.files.size()) - 1});
     f.entry.body = f.root_body();
     out.entry_points.push_back(cc::move(f.entry));
+}
+
+float_level sgl::check::float_level_at(checked_module const& m, flat_entry_point const& e, ast::range_of<call_site> through)
+{
+    auto level = e.float_base;
+    for (auto i = isize(0); i < isize(through.count); ++i)
+    {
+        auto const index = isize(through.first) + i;
+        if (index >= e.call_sites.size())
+            break;
+        auto const function = e.call_sites[index].callee;
+        if (!is_valid(function) || index_of(function) >= m.symbols.size())
+            continue;
+        auto const& s = m.at(function);
+        if (s.kind != symbol_kind::function || s.info < 0 || s.info >= m.functions.size())
+            continue;
+        if (auto const stated = m.functions[s.info].float_guarantee; u8(stated) > u8(level))
+            level = stated;
+    }
+    return level;
 }

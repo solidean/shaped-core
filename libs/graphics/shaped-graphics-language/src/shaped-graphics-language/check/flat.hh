@@ -939,6 +939,10 @@ struct sgl::check::flat_entry_point
     /// stated it; `none` at `fast`.
     float_level float_guarantee = float_level::fast;
     symbol_id float_raised_by = symbol_id::none;
+    /// The guarantee of its own body (CHK-435): its function's `@float`, the compile's floor, each merged stage's level.
+    /// An operation keeps the strictest of this and each function it was inlined through (`float_level_at`).
+    /// The native routes keep that per operation, the HLSL route `float_guarantee` for the whole entry point.
+    float_level float_base = float_level::fast;
     /// The options it reaches, each once, in declaration order (CHK-355); empty for a test.
     cc::vector<symbol_id> options;
     /// This entry point legalized with the default options, where its check did so already to judge its uniformity.
@@ -1023,9 +1027,19 @@ struct sgl::check::flat_entry_point
             && is_equal(check_nodes, rhs.check_nodes) && is_equal(messages, rhs.messages) && body == rhs.body
             && names == rhs.names && is_equal(traced_rays, rhs.traced_rays) && is_equal(text_types, rhs.text_types)
             && attributes == rhs.attributes && is_equal(options, rhs.options) && float_guarantee == rhs.float_guarantee
-            && float_raised_by == rhs.float_raised_by && written_words == rhs.written_words
-            && zeroes_workgroup == rhs.zeroes_workgroup && maximally_reconverges == rhs.maximally_reconverges
-            && unshadowed_bytes == rhs.unshadowed_bytes && workgroup_index == rhs.workgroup_index
-            && is_equal(reserved, rhs.reserved) && is_equal(debug_sites, rhs.debug_sites);
+            && float_raised_by == rhs.float_raised_by && float_base == rhs.float_base
+            && written_words == rhs.written_words && zeroes_workgroup == rhs.zeroes_workgroup
+            && maximally_reconverges == rhs.maximally_reconverges && unshadowed_bytes == rhs.unshadowed_bytes
+            && workgroup_index == rhs.workgroup_index && is_equal(reserved, rhs.reserved)
+            && is_equal(debug_sites, rhs.debug_sites);
     }
 };
+
+namespace sgl::check
+{
+/// CHK-435: the guarantee an operation keeps, inlined through `through`: the strictest of the entry point's own
+/// (`float_base`) and the `@float` of each function on that chain.
+[[nodiscard]] float_level float_level_at(checked_module const& m,
+                                         flat_entry_point const& e,
+                                         ast::range_of<call_site> through);
+} // namespace sgl::check

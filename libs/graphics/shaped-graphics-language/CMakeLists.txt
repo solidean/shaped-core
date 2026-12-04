@@ -599,6 +599,7 @@ if(SC_BUILD_TESTS)
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
         tests/emit/reciprocal-emit-test.cc
+        tests/emit/float-scope-emit-test.cc
         tests/emit/native-debug-support.hh
         tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc

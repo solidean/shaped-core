@@ -129,8 +129,8 @@ struct power_finder
             return false;
         auto const is_float = gives_float(*record);
         auto const is_stated_precision = builtins::has_stated_precision(*m.builtins, *record);
-        if (e.float_guarantee == float_level::ieee && is_float && !builtins::is_ieee_fixed(*m.builtins, *record)
-            && !is_stated_precision)
+        if (float_level_at(m, e, x.inlined_through) == float_level::ieee && is_float
+            && !builtins::is_ieee_fixed(*m.builtins, *record) && !is_stated_precision)
             return false;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e.at(call->arguments))
@@ -267,7 +267,8 @@ void lower_power(flat_builder& out, power const& p)
     auto const divide = operator_of(out.m, x.type, "/");
     auto const add = operator_of(out.m, x.type, "+");
     // `.precise` and `.ieee` divide by a square root, as `normalize` does there (EMIT-281); the others take `rsqrt`
-    auto const level = out.e.float_guarantee;
+    // CHK-435: the power's own scope, the functions it was inlined through, not the entry point's strictest
+    auto const level = float_level_at(out.m, out.e, x.inlined_through);
     auto const is_ordered = u8(level) >= u8(float_level::precise);
     if ((!is_valid(multiply) && (p.w.n > 1 || (p.w.n > 0 && p.w.has_half))) || (!is_valid(divide) && p.w.is_negative)
         || (!is_valid(add) && p.w.has_half && level == float_level::ieee))
