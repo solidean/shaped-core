@@ -4,7 +4,7 @@
 **Affects:** AMD Radeon iGPU (RDNA 2), D3D12 driver 32.0.21042.62, on the Agility SDK 1.620, Windows 11 Pro 10.0.26300.
 The RX 9070 XT (RDNA 4, 32.0.32029.2010) was not seen to fault, and neither was any other GPU.
 **Found by:** `shaped-graphics-test` on the iGPU, which lost its dx12 device within seconds in about half of its runs.
-The tracking issue is shaped-graphics' `bug-sg-amd-igpu-dx12-agility-faults-beside-vulkan`.
+The reduction is shelved, with the workaround in place, so this entry is the whole record; no issue tracks it.
 
 ## What happens
 

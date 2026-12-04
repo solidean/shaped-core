@@ -241,7 +241,7 @@ struct selected_adapter
     }
     // WORKAROUND for an AMD driver defect, measured on the RDNA 2 iGPU's driver 32.0.21042.62 alone:
     // on the Agility SDK, with a Vulkan device in the same process, its D3D12 reads a descriptor heap 4 GiB above it.
-    // docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high has what is known; issue: bug-sg-amd-igpu-dx12-agility-faults-beside-vulkan.
+    // docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high has what is known.
     if (adapter.vendor_id == k_amd_vendor_id && adapter.driver_version == driver_version(32, 0, 21042, 62))
     {
         CC_LOG_INFO("dx12 runs on the system runtime on this AMD driver, without SM 6.9, shader execution reordering "

@@ -21,3 +21,6 @@ Compute, a draw and an inline ray query through each context's heap ran 1.5 mill
 Two Vulkan devices beside them doing the same through descriptor buffers ran clean too, on 2026-12-04.
 Bisecting the test binary instead stalled on the rate, which fell to 1 run in 24 later the same afternoon, likely with the machine's load.
 Next: raise the rate first, with a fixed background load on the GPU, then bisect the fixtures.
+
+Closed on 2026-12-04 without the reduction: the workaround holds, and a further reduction was judged not worth its cost.
+The external entry stays the record, and its re-check after a driver update still applies.
