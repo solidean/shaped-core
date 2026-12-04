@@ -1,7 +1,9 @@
 # NVIDIA: vkCreateRayTracingPipelinesKHR deadlocks against concurrent device create/destroy
 
-**Status:** open, not yet filed upstream; worked around in shaped-core.
+**Status:** open, filed with NVIDIA together with its cross-API form; worked around in shaped-core.
+**Filed:** NVIDIA bug 7188512, <https://developer.nvidia.com/bugs/7188512>, visible to the reporter's NVIDIA developer account.
 **Affects:** NVIDIA proprietary driver 591.86 on Windows, RTX 4090. **Not** AMD 2.0.5 on the same machine, same binary.
+Driver 610.88 on a GeForce RTX 5080 (2026-12-02): `run.py --quick --device 1` ran clean three times, and the cross-API repro's `vk vs vk-pipeline` pair hung in one of five.
 **Found by:** `shaped-graphics-vulkan-test` hanging past 120 s on Windows while passing in 4.6 s at `--jobs 1`.
 
 ## What happens
@@ -87,6 +89,11 @@ That is the price of per-test isolation rather than of the workaround.
 
 **It is a workaround, not a fix.**
 It removes the deadlock for anything going through sg, and an application reaching the driver another way is on its own.
+
+## Draft upstream report
+
+It is filed together with its cross-API form, whose readme holds the draft:
+[nvidia-raytracing-device-lifecycle-cross-api-deadlock](../nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md#draft-upstream-report).
 
 ## What to check when a new NVIDIA driver lands
 

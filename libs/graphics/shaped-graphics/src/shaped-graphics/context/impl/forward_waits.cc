@@ -76,6 +76,22 @@ void sg::impl::note_signal_submitted(forward_wait_state& state, u64 value)
     waits.changed.notify_all();
 }
 
+void sg::impl::wait_for_signal_submitted(forward_wait_state& state, u64 value)
+{
+    auto& waits = g_forward_waits();
+#if CC_HAS_THREADS
+    waits.state.wait(waits.changed, [&](tracker const&) { return value <= state.signal_submitted; }, [](tracker&) {});
+#else
+    while (waits.state.lock([&](tracker const&) { return value > state.signal_submitted; }))
+    {
+        auto const progressed = cc::thread_pump_all();
+        CC_ASSERT(progressed, "a submission waits on a signal for its own queue that nothing is left to queue");
+        if (!progressed)
+            break;
+    }
+#endif
+}
+
 sg::impl::device_driver_barrier::device_driver_barrier()
 {
     auto& waits = g_forward_waits();

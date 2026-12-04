@@ -66,6 +66,7 @@ SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] =
         ("tools/dev/monado-self-test.py", [], ("tools/monado.version",)),
         ("tools/dev/android-sdk-self-test.py", [], ("tools/android-sdk.version",)),
         ("tools/dev/msvc-env-self-test.py", [], ()),
+        ("tools/dev/toolset-self-test.py", [], ()),
     ]),
     "dev-selftest-submodules": ("submodule sync, tip and bump, against real repositories", [
         ("tools/dev/submodules-self-test.py", [], ()),
@@ -105,6 +106,9 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p.add_argument("--all-presets", action="store_true",
                    help="Also build and test the debug, release, single-threaded and sanitizer presets, "
                         "each under --smoke. Off by default: every extra preset is a whole build, and CI runs them.")
+    p.add_argument("--toolset", metavar="VERSION", default=None,
+                   help="Build every gate's presets with this compiler, as `build --toolset` does: a bare version or a "
+                        "compiler path, in a build directory of its own. For a machine whose default compiler cannot build.")
     return p
 
 
@@ -1012,6 +1016,8 @@ def _build_for_gates(ctx: Context, *, mirror: bool, verbose: bool):
 def run(args: argparse.Namespace, ctx: Context) -> None:
     # Every gate build and test run asks the environment, so that is where the flags go (Context.build_server).
     build_server.export(a.server_flag(args))
+    # Every gate resolves its presets through the context, so a pinned toolset set here reaches each of them.
+    ctx.toolset = args.toolset
     # A deliberate full run (--all) and a gate named on the command line bypass the memo's reads, unless --memo asks; both still record.
     memo = _memo(ctx, read=args.memo or not (args.all or bool(args.names)))
     try:

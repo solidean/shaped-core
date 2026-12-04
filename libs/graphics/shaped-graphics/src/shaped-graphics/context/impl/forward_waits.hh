@@ -43,6 +43,12 @@ void before_forward_wait(forward_wait_state& state, u64 value);
 /// After a submission that signals `value` on the timeline `state` belongs to has been queued.
 void note_signal_submitted(forward_wait_state& state, u64 value);
 
+/// Returns once the signal of `value` on the timeline `state` belongs to has been queued.
+/// For a submission to the very queue that signal goes to: a queue runs its submissions in order, so a wait queued
+/// there ahead of its signal blocks the queue, and the signal behind it, for good.
+/// Without threads it drives the transfer actors through cc::thread_pump_all until the signal is queued.
+void wait_for_signal_submitted(forward_wait_state& state, u64 value);
+
 /// How many device_driver_barriers are up, and how many timelines have a wait queued ahead of its signal, process-wide.
 /// For a test to know a driver call has reached a barrier that must wait; nothing else should branch on them.
 [[nodiscard]] int device_driver_barriers_up();

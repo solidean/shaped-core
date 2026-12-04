@@ -17,11 +17,14 @@ No DXC switch reaches the pass, so the text has to keep the shape from it.
 
 The closed form exists where the sum is a polynomial of degree two or more in the trip count, which is where the step itself changes from one iteration to the next.
 A `min` with the type's largest value is an identity that DXC writes as one `IMin` or `UMin` and does not fold away, and LLVM's analysis cannot see through it, so the loop stays a loop.
-That costs one integer `min` an iteration, against a closed form DXIL cannot hold.
-A constant step's closed form is a plain product, which fits, so the rule leaves it alone.
+That costs one integer `min` an iteration, so the rule is kept to the steps LLVM can follow.
+A constant step's closed form is a plain product, which fits.
+A step through a load, a bitwise operation or any call is opaque to the analysis, so it never has a closed form, and a `min` there would cost and buy nothing.
 
-"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares, which errs towards writing the `min`.
+"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares.
 A step that only an outer loop changes counts, since the outer loop then sums the inner one's sums.
+
+It costs only entry points that take DXC's route: on a default dx12 context, those SGL has no DXIL of its own for yet.
 Only dx12's text reaches DXC's LLVM passes: vulkan's goes through its SPIR-V backend, and SGL's own DXIL never meets DXC.
 
 ## EMIT-299
@@ -684,6 +687,35 @@ The square root of `-0` is `-0`, and the chain of `-0` is `+0` for an even `n`, 
 Below `.ieee` a zero's sign is a target's own.
 Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
 `0.25`, `0.75` and every other fraction stay as they were, a target's own `pow`.
+
+## EMIT-305
+
+A division costs a GPU more than a product: a reciprocal on its special-function unit, which runs at a fraction of the arithmetic rate, and a multiplication.
+A division that must be precise costs a longer sequence still.
+A division by a constant need not pay it, since its reciprocal can be computed when the shader compiles.
+A driver may fold it so, but nothing in DXIL or SPIR-V makes it, so SGL computes it.
+The volume clouds' pixel shader took 33 divisions on SGL's SPIR-V, and 16 once those by a constant were products (2026-12-03).
+Its DXIL had already made the product for a float alone, lane by lane at its writer, so the two routes differed.
+The rule now lives in the IR both routes share, for every float type, and is no longer the DXIL writer's.
+`.fast` may divide through a reciprocal (EVAL-6), and `.specials` is `.fast` that also gives NaNs and infinities, so both take every constant divisor (Julius, 2026-12-03).
+The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient.
+That is inside the 2.5 units D3D and Vulkan state for a division at those levels.
+The product keeps what `.specials` keeps: the reciprocal of a finite, nonzero, normal divisor is finite, nonzero and of its sign.
+So an infinite or NaN operand and a zero's sign come out of the product as they come out of the division.
+A quotient at the edge of overflow may not: `x / c` that rounds to infinity may be the largest finite float as `x * (1 / c)`.
+That happens when the rounded reciprocal is below `1 / c`, and a division within 2.5 units may do so too.
+A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
+A power of two's reciprocal is exact where it is normal, and a product by it rounds the same exact value the division rounds.
+So the two are one IEEE result, denormals, zeros' signs, infinities and NaNs included.
+EMIT-281's levels keep that result, so `.precise` and `.ieee` take the product of such a divisor too (Julius, 2026-12-03).
+Any other divisor's reciprocal rounds, which those levels do not allow.
+A divisor that is a denormal, or whose reciprocal is no normal number, keeps the division at every level.
+A level that flushes denormals would read a denormal divisor as zero, or make a denormal reciprocal zero and every product with it zero, where the quotient is a normal number.
+An infinite reciprocal would make a zero divided a NaN.
+A divisor that is not constant keeps the division.
+`x * (1 / y)` computes at run time what a driver's own fast division computes, a reciprocal and a product, so it saves nothing.
+It would also take from the driver the choice of a precise division where the level asks for one.
+DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
 
 ## EMIT-282
 

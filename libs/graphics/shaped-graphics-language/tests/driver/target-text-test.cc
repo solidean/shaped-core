@@ -811,6 +811,22 @@ TEST("sgl target text - HLSL for dx12 writes an if whose one statement is a disc
         }
 }
 
+TEST("sgl target text - a local named clip does not hide the clip a discard is written as")
+{
+    constexpr auto source = "struct varyings:\n"
+                            "    @position position: hpos4\n"
+                            "    uv: float2\n"
+                            "\n"
+                            "@pixel fun cut_ps(p: varyings) -> float4:\n"
+                            "    let clip = p.uv.x * 2.0\n"
+                            "    if clip < 0.5 => discard\n"
+                            "    return float4(clip, p.uv.y, 0.0, 1.0)\n";
+    auto const e = sgl::compile_to_text({.source = source, .entry_point = "cut_ps", .target = target::hlsl_dx12});
+    REQUIRE(e.has_value());
+    auto const& text = e.value().text;
+    CHECK(text.contains("    clip(clip_ < 0.5 ? -1.0 : 1.0);\n")).dump("text", text);
+}
+
 TEST("sgl target text - HLSL for dx12 keeps an if that only discards a branch where costly work may follow it "
      "(EMIT-296)")
 {

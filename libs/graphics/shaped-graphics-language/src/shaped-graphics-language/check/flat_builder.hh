@@ -29,9 +29,28 @@ struct sgl::check::flat_builder
 
     checked_module const& m;
     flat_entry_point e;
-    /// What every node added from here on is attributed to.
+    /// What every node added from here on is attributed to: where it came from, and the calls it was inlined through.
     origin from;
     ast::range_of<call_site> inlined_through;
+
+    /// The two together, as a pass keeps them to restore them.
+    struct attribution
+    {
+        origin from;
+        ast::range_of<call_site> inlined_through;
+    };
+
+    [[nodiscard]] attribution current_attribution() const { return {.from = from, .inlined_through = inlined_through}; }
+
+    /// Attributes every node added from here on to what `node` is: a statement, an expression or an `attribution`.
+    /// Both are set together, since a statement rebuilt after its body would otherwise keep its last statement's calls,
+    /// and a debugger would place it in the wrong function (EMIT-181).
+    template <class Node>
+    void attribute_to(Node const& node)
+    {
+        from = node.from;
+        inlined_through = node.inlined_through;
+    }
     /// The names of `e.labels`, which are unique among the labels alone.
     name_mint label_names;
 

@@ -1,0 +1,123 @@
+; SPIR-V
+; Version: 1.6
+; Generator: SGL, as shaped-graphics compiled it for this device
+; Bound: 88
+; Schema: 0
+               OpCapability Shader
+               OpCapability GroupNonUniform
+               OpCapability GroupNonUniformBallot
+               OpCapability GroupNonUniformArithmetic
+               OpCapability ShaderNonUniform
+               OpExtension "SPV_KHR_maximal_reconvergence"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %79 "tally" %21 %22
+               OpExecutionMode %79 MaximallyReconvergesKHR
+               OpExecutionMode %79 LocalSize 64 1 1
+               OpName %10 "tallies_slots"
+               OpMemberName %10 0 "data"
+               OpName %21 "id_in"
+               OpName %22 "tallies_slots"
+               OpName %79 "tally"
+               OpDecorate %9 ArrayStride 4
+               OpDecorate %10 Block
+               OpMemberDecorate %10 0 Offset 0
+               OpDecorate %21 BuiltIn GlobalInvocationId
+               OpDecorate %22 DescriptorSet 0
+               OpDecorate %22 Binding 0
+               OpDecorate %35 NonUniform
+               OpDecorate %26 NonUniform
+               OpDecorate %37 NonUniform
+               OpDecorate %53 NonUniform
+          %1 = OpTypeVoid
+          %2 = OpTypeBool
+          %3 = OpTypeInt 32 1
+          %4 = OpTypeInt 32 0
+          %5 = OpTypeFloat 32
+          %6 = OpTypeVector %3 3
+          %7 = OpTypeVector %4 3
+          %8 = OpTypePointer Function %4
+          %9 = OpTypeRuntimeArray %4
+         %10 = OpTypeStruct %9
+         %81 = OpConstant %4 2
+         %11 = OpTypeArray %10 %81
+         %12 = OpTypePointer StorageBuffer %11
+         %13 = OpTypePointer StorageBuffer %10
+         %14 = OpTypePointer StorageBuffer %4
+         %80 = OpTypeFunction %1
+         %15 = OpConstant %3 2
+         %16 = OpConstant %4 0
+         %17 = OpConstant %4 1
+         %18 = OpConstant %3 0
+         %19 = OpConstant %4 4294967295
+         %20 = OpConstant %3 1
+         %82 = OpTypePointer Input %7
+         %21 = OpVariable %82 Input
+         %22 = OpVariable %12 StorageBuffer
+         %85 = OpConstant %4 3
+         %86 = OpConstant %4 1
+         %87 = OpConstant %4 0
+         %79 = OpFunction %1 None %80
+         %61 = OpLabel
+         %23 = OpLoad %7 %21
+         %24 = OpBitcast %6 %23
+         %25 = OpCompositeExtract %3 %24 0
+         %83 = OpSDiv %3 %25 %15
+         %84 = OpIMul %3 %83 %15
+         %26 = OpISub %3 %25 %84
+         %27 = OpBitcast %4 %26
+               OpBranch %62
+         %62 = OpLabel
+               OpLoopMerge %69 %68 None
+               OpBranch %63
+         %63 = OpLabel
+         %30 = OpGroupNonUniformBroadcastFirst %4 %85 %27
+         %31 = OpIEqual %2 %30 %27
+         %32 = OpSelect %4 %31 %17 %16
+         %33 = OpGroupNonUniformIAdd %4 %85 Reduce %32
+         %34 = OpGroupNonUniformElect %2 %85
+         %35 = OpAccessChain %13 %22 %26
+               OpSelectionMerge %65 None
+               OpBranchConditional %34 %64 %65
+         %64 = OpLabel
+         %37 = OpAccessChain %14 %35 %16 %18
+         %38 = OpAtomicIAdd %4 %37 %86 %87 %33
+               OpBranch %65
+         %65 = OpLabel
+               OpSelectionMerge %67 None
+               OpBranchConditional %31 %66 %67
+         %66 = OpLabel
+               OpBranch %69
+         %67 = OpLabel
+               OpBranch %68
+         %68 = OpLabel
+               OpBranch %62
+         %69 = OpLabel
+         %44 = OpBitcast %4 %25
+               OpBranch %70
+         %70 = OpLabel
+               OpLoopMerge %77 %76 None
+               OpBranch %71
+         %71 = OpLabel
+         %47 = OpGroupNonUniformBroadcastFirst %4 %85 %27
+         %48 = OpIEqual %2 %47 %27
+         %49 = OpSelect %4 %48 %44 %19
+         %50 = OpGroupNonUniformUMin %4 %85 Reduce %49
+         %51 = OpGroupNonUniformElect %2 %85
+               OpSelectionMerge %73 None
+               OpBranchConditional %51 %72 %73
+         %72 = OpLabel
+         %53 = OpAccessChain %14 %35 %16 %20
+         %54 = OpAtomicUMin %4 %53 %86 %87 %50
+               OpBranch %73
+         %73 = OpLabel
+               OpSelectionMerge %75 None
+               OpBranchConditional %48 %74 %75
+         %74 = OpLabel
+               OpBranch %77
+         %75 = OpLabel
+               OpBranch %76
+         %76 = OpLabel
+               OpBranch %70
+         %77 = OpLabel
+               OpReturn
+               OpFunctionEnd

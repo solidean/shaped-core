@@ -1,7 +1,10 @@
 # AMD: a DXIL module without `!llvm.ident` crashes the driver's compiler
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in SGL's DXIL writer; measured on 2026-11-07.
+**Status:** open, reproduced standalone, reported to AMD, worked around in SGL's DXIL writer; measured on 2026-11-07.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc`, a `cl` build script and the two containers, with no Python; a reply comes by email, if any.
 **Affects:** AMD D3D12 driver 32.0.21042.62 (`amdxc64.dll`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11; the system runtime and the Agility SDK alike.
+Reproduced again on 2026-12-03 on the same iGPU, D3D12 driver 32.0.21045.29003 (Adrenalin 26.11.2), and on the Radeon RX 9070 XT (RDNA 4), D3D12 driver 26.11.2 (32.0.32029.2010).
 **Found by:** `shaped-graphics-test` on that GPU, `SC_GPU=amd`: the native DXIL driver's first compute pipeline ended the process.
 
 ## What happens

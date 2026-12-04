@@ -51,3 +51,19 @@ Not it, each tried:
 Validation, synchronization validation and GPU-assisted validation report nothing before the loss.
 So one pipeline, from the same modules and the same scene, traces or hangs by what the process ran before, which points at state in AMD's driver.
 Next: reduce outside sv, from the dumped modules and the layout they bind, or ask whether the driver caches compiled hit shaders across pipelines.
+
+**2026-12-03: reduced to sv's shared resource manager, and the 9070 XT on LLPC traces it.**
+Unlit's floor and panel, then cutout's panel alone, fail; the same through a manager per case trace, kept alive or not.
+The pipelines, their layout and the dispatch's descriptor offsets are the same either way; the bindless group's contents differ.
+The surface any-hit decides it even where it reads nothing; the dispatch writes nothing, and the loss is a hang with no fault reported.
+docs/bugs-external/amd-vulkan-cutout-trace-after-another-hangs has the whole table and what was ruled out; the known issue now spares LLPC.
+Next: tell whether sv's bindless data is wrong for the rays the any-hit lets through, for instance by AMD's crash analysis.
+GPU-assisted validation, tried the same day, is no help here.
+A planted out-of-range index into `bindless.buffers` drew no message, since GPU-AV does not check indexing through descriptor buffers.
+
+**2026-12-03, later: reproduced standalone, and worked around.**
+The iGPU's compiler runs the reads of the cutout reader's untaken texture branch, and indexes `bindless.buffers` with what they return.
+`opacity_uv_offset`'s sentinel lands that read on the bytes below the parameter block, which a shared manager fills with another block's.
+docs/bugs-external/amd-vulkan-cutout-trace-after-another-hangs replays the dispatch from sv's own modules and data; shaped-viewer's `instance_opacity` clamps those indices.
+The native routes now trace every case right on the iGPU.
+Still open: `sv vulkan - the path tracer traces what it traces on dx12, to rounding` finds about 170 cutout pixels differing from dx12, without a hang.
