@@ -751,12 +751,12 @@ void metal_command_list::copy_buffer_region(raw_buffer_handle src,
                                       NS::UInteger(dst_offset_in_bytes), NS::UInteger(size_in_bytes));
 }
 
-void metal_command_list::copy_fill_buffer(raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+void metal_command_list::copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
 {
     auto const byte_value = value & 0xffu;
     if (value != byte_value * 0x01010101u)
     {
-        sg::command_list::copy_fill_buffer(cc::move(dst), offset_in_bytes, size_in_bytes, value);
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
         return;
     }
     CC_ASSERT(!dst->is_expired(), "fill target is a transient buffer used past its epoch");

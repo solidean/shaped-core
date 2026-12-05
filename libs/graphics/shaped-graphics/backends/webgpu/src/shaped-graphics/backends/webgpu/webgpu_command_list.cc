@@ -538,11 +538,14 @@ void webgpu_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
     touch(dst);
 }
 
-void webgpu_command_list::copy_fill_buffer(sg::raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+void webgpu_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                           isize offset_in_bytes,
+                                           isize size_in_bytes,
+                                           u32 value)
 {
     if (value != 0)
     {
-        sg::command_list::copy_fill_buffer(cc::move(dst), offset_in_bytes, size_in_bytes, value);
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
         return;
     }
     auto const& d = as_webgpu_buffer(dst);

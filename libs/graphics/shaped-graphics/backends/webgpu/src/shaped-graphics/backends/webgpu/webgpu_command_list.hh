@@ -310,7 +310,7 @@ protected:
                                 isize dst_row_pitch_in_bytes) override;
 
     // WebGPU clears a buffer to zero and nothing else, so any other word takes sg::command_list's upload.
-    void copy_fill_buffer(sg::raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+    void copy_fill_buffer(sg::raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
 
     // Debug groups on the encoder, between passes; inside a rendering scope they record nothing, since the scope's
     // pass may end and reopen under them.

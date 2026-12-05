@@ -211,7 +211,7 @@ private:
     friend class command_list;
     explicit command_list_copy_scope(command_list& cmd) : _cmd(cmd) {}
 
-    void clear_texture(raw_texture_handle texture,
+    void clear_texture(raw_texture_handle const& texture,
                        cc::optional<subresource_range> range,
                        impl::texture_clear_value const& value);
 

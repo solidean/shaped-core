@@ -991,13 +991,16 @@ dx12_command_list::uav_clear_handles dx12_command_list::write_uav_clear_view(ID3
     return {.gpu = _ctx._descriptor_heap.gpu_at(shader_visible.offset), .cpu = cpu};
 }
 
-void dx12_command_list::copy_fill_buffer(sg::raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+void dx12_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                         isize offset_in_bytes,
+                                         isize size_in_bytes,
+                                         u32 value)
 {
     auto const d = std::dynamic_pointer_cast<dx12_buffer const>(dst);
     CC_ASSERT(d != nullptr, "buffer is not a dx12 buffer");
     if (!d->usage().has(sg::buffer_usage::readwrite_buffer))
     {
-        sg::command_list::copy_fill_buffer(cc::move(dst), offset_in_bytes, size_in_bytes, value);
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
         return;
     }
 
@@ -1015,7 +1018,7 @@ void dx12_command_list::copy_fill_buffer(sg::raw_buffer_handle dst, isize offset
     _list->ClearUnorderedAccessViewUint(handles.gpu, handles.cpu, d->_resource.Get(), values, 0, nullptr);
 }
 
-void dx12_command_list::copy_clear_texture(sg::raw_texture_handle texture,
+void dx12_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
                                            sg::subresource_range const& range,
                                            sg::impl::texture_clear_value const& value)
 {
@@ -1023,7 +1026,7 @@ void dx12_command_list::copy_clear_texture(sg::raw_texture_handle texture,
     CC_ASSERT(t != nullptr, "texture is not a dx12 texture");
     if (!t->usage().has(sg::texture_usage::image))
     {
-        sg::command_list::copy_clear_texture(cc::move(texture), range, value);
+        sg::command_list::copy_clear_texture(texture, range, value);
         return;
     }
 

@@ -353,8 +353,8 @@ protected:
                                 isize dst_row_pitch_in_bytes) override;
 
     // vkCmdFillBuffer and vkCmdClearColorImage, both transfer writes.
-    void copy_fill_buffer(sg::raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
-    void copy_clear_texture(sg::raw_texture_handle texture,
+    void copy_fill_buffer(sg::raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+    void copy_clear_texture(sg::raw_texture_handle const& texture,
                             sg::subresource_range const& range,
                             sg::impl::texture_clear_value const& value) override;
 

@@ -351,7 +351,7 @@ void command_list_copy_scope::clear_texture_uint(texture_clear_uint args)
     clear_texture(cc::move(args.texture), args.range, value);
 }
 
-void command_list_copy_scope::clear_texture(raw_texture_handle texture,
+void command_list_copy_scope::clear_texture(raw_texture_handle const& texture,
                                             cc::optional<subresource_range> range,
                                             impl::texture_clear_value const& value)
 {
@@ -373,10 +373,10 @@ void command_list_copy_scope::clear_texture(raw_texture_handle texture,
         for (auto layer = r.array_range.start; layer < r.array_range.end; ++layer)
             _cmd.check_copy_outside_rendering_targets(texture.get(), {.mip_level = int(mip), .array_layer = int(layer)},
                                                       "a clear of a texture");
-    _cmd.copy_clear_texture(cc::move(texture), r, value);
+    _cmd.copy_clear_texture(texture, r, value);
 }
 
-void command_list::copy_fill_buffer(raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+void command_list::copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
 {
     // Chunked, so a large fill never needs its whole size in staging at once.
     auto const words = cc::vector<u32>::create_filled(cc::min(size_in_bytes, fallback_chunk_bytes) / 4, value);
@@ -389,7 +389,7 @@ void command_list::copy_fill_buffer(raw_buffer_handle dst, isize offset_in_bytes
     }
 }
 
-void command_list::copy_clear_texture(raw_texture_handle texture,
+void command_list::copy_clear_texture(raw_texture_handle const& texture,
                                       subresource_range const& range,
                                       impl::texture_clear_value const& value)
 {

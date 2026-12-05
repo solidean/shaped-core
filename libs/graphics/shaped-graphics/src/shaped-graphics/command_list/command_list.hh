@@ -194,11 +194,11 @@ protected:
 
     // The facade has checked the usage, the alignment and the bounds, and the range is not empty.
     // This default uploads the words, which every backend can do; a backend with a native fill overrides it.
-    virtual void copy_fill_buffer(raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value);
+    virtual void copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value);
 
     // The facade has checked the usage, the format against the value's kind and the range, which is not empty.
     // This default uploads the texels of each subresource; a backend with a native clear overrides it.
-    virtual void copy_clear_texture(raw_texture_handle texture,
+    virtual void copy_clear_texture(raw_texture_handle const& texture,
                                     subresource_range const& range,
                                     impl::texture_clear_value const& value);
 

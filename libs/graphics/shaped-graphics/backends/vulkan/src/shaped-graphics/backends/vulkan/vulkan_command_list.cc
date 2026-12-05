@@ -1061,7 +1061,10 @@ void vulkan_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
     vkCmdCopyImage(_buffer, s->_image, vk_layout_from(src_layout), d->_image, vk_layout_from(dst_layout), 1, &copy);
 }
 
-void vulkan_command_list::copy_fill_buffer(sg::raw_buffer_handle dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+void vulkan_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                           isize offset_in_bytes,
+                                           isize size_in_bytes,
+                                           u32 value)
 {
     auto const d = std::dynamic_pointer_cast<vulkan_buffer const>(dst);
     CC_ASSERT(d != nullptr, "buffer is not a vulkan buffer");
@@ -1072,7 +1075,7 @@ void vulkan_command_list::copy_fill_buffer(sg::raw_buffer_handle dst, isize offs
     vkCmdFillBuffer(_buffer, d->_buffer, VkDeviceSize(offset_in_bytes), VkDeviceSize(size_in_bytes), value);
 }
 
-void vulkan_command_list::copy_clear_texture(sg::raw_texture_handle texture,
+void vulkan_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
                                              sg::subresource_range const& range,
                                              sg::impl::texture_clear_value const& value)
 {
