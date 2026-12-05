@@ -10,6 +10,7 @@ Headers are included by full path from `src/`: `#include <clean-core/<topic>/<na
 
 This is a fast-recall map — for the *why*, read the header `///` docs and [coding-guidelines](../../../docs/coding-guidelines.md).
 [docs/containers.md](docs/containers.md) has the contracts every container shares: choosing one, what `T` must be, bounds checking, and invalidation.
+Coming from `std::`? [docs/migrate-from-stdlib.md](docs/migrate-from-stdlib.md) maps each `std::` name you would grep for onto ours.
 
 How to read this: each block leads with the include; one symbol per line with a trailing comment giving the return type / intuition.
 Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/cheat-sheets.md).

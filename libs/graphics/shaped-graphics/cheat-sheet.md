@@ -7,6 +7,7 @@ Headers are included by full path from `src/`, and the tree is grouped by topic:
 The folders are `barrier/ binding/ command_list/ compute/ context/ memory/ present/ query/ raster/ raytracing/ resource/ routine/`.
 Only `fwd.hh`, `all.hh`, `types.hh`, `exceptions.hh` and `bytes_future.hh` sit at the root.
 See the [readme](readme.md#file-organization) for what each folder holds.
+Coming from Vulkan or Direct3D 12? [docs/migrate-from-vulkan.md](docs/migrate-from-vulkan.md) and [docs/migrate-from-d3d12.md](docs/migrate-from-d3d12.md) map their calls onto sg.
 
 > **Scope note:** this sheet covers the surface that exists today.
 > The sg core API and the **dx12** backend are real.

@@ -7,6 +7,7 @@ Depends on clean-core.
 
 The language itself is specified in [docs/spec/](docs/spec/_index.md); this sheet is the C++ API.
 Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/cheat-sheets.md).
+Coming from HLSL? [docs/migrate-from-hlsl.md](docs/migrate-from-hlsl.md) maps each HLSL spelling onto SGL's.
 
 ---
 

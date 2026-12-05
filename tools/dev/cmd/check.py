@@ -394,6 +394,12 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
 
         return run_licenses(ctx, check=True, verbose=verbose)
 
+    def check_migration_guides(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
+        # Not fixable: a missing symbol is renamed by hand, or the line becomes plain words.
+        from tools.dev.lib.quality import migration_guides
+
+        return migration_guides.gate(ctx.root, dev.ui.write_line)
+
     def check_review(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
         # The review tool's own suite: coverage math, change identity and the entry grammar.
         # It builds throwaway git repositories and reaches no network, so it is cheap enough to sit here.
@@ -778,6 +784,11 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
                   watches=("libs/base/clean-simd/**",)),
         standard["format"],
         standard["crossrefs"],
+        # A renamed symbol breaks a guide the change never touched, so it watches every library's sources.
+        dev.Check("migration-guides",
+                  "every one of our symbols a libs/*/*/docs/migrate-from-*.md guide maps to still exists",
+                  False, check_migration_guides,
+                  watches=("libs/**", "tools/dev/lib/quality/migration_guides.py")),
         dev.Check("deps-licenses", "verify docs/licenses/ matches the extern/ manifests, and each license is on the allowlist",
                   False, check_deps_licenses,
                   watches=("extern/**", "docs/licenses/**", "tools/dev/**")),
