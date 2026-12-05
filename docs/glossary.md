@@ -121,3 +121,46 @@ A word missing here goes in the first time somebody stumbles on it.
 - **native route**: SGL writing DXIL or SPIR-V itself, instead of emitting shader text for DXC to compile.
 - **polyfill**: a feature SGL emulates on a target lacking it, as ray tracing on webgpu ([raytracing-polyfill.md](../libs/graphics/shaped-graphics-language/docs/raytracing-polyfill.md)).
 - **shader diagnostics**: a shader's `print` and `assert`, read back after the epoch and logged, so a failed GPU assert fails a test.
+
+## Graphics words, not ours
+
+The industry's vocabulary, which these docs use without defining it.
+
+- **dx12, D3D12**: Direct3D 12, Microsoft's low-level graphics API on Windows and Xbox.
+- **vulkan**: Khronos' cross-platform low-level graphics API, on Windows, Linux and Android.
+- **metal**: Apple's graphics API; sg targets Metal 4.
+- **webgpu**: the W3C's graphics API for the browser; on wasm, sg reaches it through **emdawnwebgpu**, Emscripten's binding to Google's Dawn implementation.
+- **HLSL**: Microsoft's shading language, the one D3D12 consumes and the one most of our older shaders are written in.
+- **WGSL**: WebGPU's shading language, consumed as text.
+- **MSL**: Metal Shading Language, a C++-based language Apple compiles to a **metallib**, a container of Apple's AIR bytecode.
+- **DXC**: the DirectX Shader Compiler, turning HLSL into DXIL, or into SPIR-V for vulkan.
+- **DXIL**: D3D12's shader bytecode, an LLVM 3.7 bitcode module inside a DXBC container.
+- **SPIR-V**: Vulkan's shader bytecode, a stream of 32-bit words in SSA form.
+- **SSA, phi**: static single assignment, the compiler form where every value is written once; a phi picks a value by which branch arrived.
+- **PSO, pipeline**: a pipeline state object: shaders and fixed-function state compiled together, expensive to create and so cached.
+- **root signature, binding layout**: the declaration of which resources a pipeline's shaders read, and where the host binds them.
+- **descriptor, descriptor heap**: a GPU-visible record describing one resource view; a heap is an array of them that shaders index.
+- **bindless**: shaders indexing one large descriptor heap rather than binding resources slot by slot per draw.
+- **barrier**: a command telling the GPU that a resource changes use, such as from being written to being sampled, so caches and layouts follow.
+- **fence**: a GPU-to-CPU synchronization value the GPU signals when it reaches a point in its work.
+- **command list, command buffer**: recorded GPU work, submitted to a queue as a unit.
+- **swapchain**: the ring of images a window presents from, one shown while the next is drawn.
+- **upload, readback**: moving bytes from the CPU into GPU memory, and back out of it after the GPU wrote them.
+- **compute shader, workgroup**: a general-purpose GPU program, launched as a grid of workgroups of threads that share fast memory.
+- **wave, lane**: the threads a GPU runs in lockstep (a warp on NVIDIA, a wavefront on AMD, a SIMD-group on Apple), and one thread within it.
+- **uniform, divergent**: whether a value is the same across a wave; divergent branches make the wave run both sides.
+- **acceleration structure, BLAS, TLAS**: ray tracing's search trees: a bottom-level one over a mesh's triangles, a top-level one over placed instances of those.
+- **ray query**: ray tracing inline from any shader, which loops over candidate hits itself.
+- **ray-tracing pipeline**: ray tracing through separate shader stages the driver schedules: ray generation, closest-hit, any-hit, miss and callables.
+- **hit group, any-hit, closest-hit**: the shaders run where a ray meets geometry: any-hit decides whether a candidate counts, closest-hit shades the final one.
+- **shader table**: the GPU buffer mapping each instance and ray type to the hit group that runs for it.
+- **mip, mipmap**: a texture's chain of half-size copies, sampled at the level that matches its size on screen.
+- **anisotropic filtering**: sampling a texture seen at a grazing angle along its stretched footprint, rather than one blurrier mip.
+- **BCn, BC1 - BC7**: the block-compressed GPU texture formats, decoded by the GPU in hardware as it samples.
+- **reverse-Z**: depth stored from 1 at the near plane to 0 at the far one, which spends float precision where it is needed.
+- **view instancing, multiview**: drawing several views, such as a headset's two eyes, in one pass.
+- **tonemapping**: mapping high-dynamic-range light values to the range a display shows.
+- **denoising, upscaling**: rebuilding a clean image from a noisy path-traced one, and a sharp full-resolution one from a lower resolution.
+- **FSR, DLSS**: AMD's and NVIDIA's upscalers; FSR runs on any GPU, DLSS on NVIDIA's alone.
+- **OpenXR**: Khronos' API for headsets, through which an application talks to a runtime such as Quest Link or Monado.
+- **SDL3**: the cross-platform windowing and input library sr's window abstraction runs on.
