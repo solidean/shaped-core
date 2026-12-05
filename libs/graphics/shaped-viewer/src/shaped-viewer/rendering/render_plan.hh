@@ -100,7 +100,7 @@ struct sv::layout_draw
     /// drawings only: which of `render_plan::drawing_jobs` this draws.
     u32 job = 0;
 
-    /// backdrop only: x and y the blur's radius in the source's uv, z where the elliptical fade begins.
+    /// backdrop only: x and y the blur's radius in the source's uv, z and w how far in from its rect's edges it fades in, as fractions of it.
     tg::vec4f backdrop = tg::vec4f(0, 0, 0, 0);
 };
 

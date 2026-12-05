@@ -43,7 +43,7 @@ enum class sv::layer_blend : sv::u8
 };
 
 /// Frosted glass on a canvas: the traced image of the scene layer under it, blurred in linear light and shown through
-/// that layer's display transform, inside `rect` with its edge faded out, drawn before the canvas's drawings.
+/// that layer's display transform, inside `rect`, its edges faded in, drawn before the canvas's drawings.
 /// What a title reads well over without hiding what lies behind it.
 struct sv::backdrop
 {
@@ -51,8 +51,8 @@ struct sv::backdrop
     tg::aabb2f rect = {};
     /// The blur's radius, in logical pixels.
     f32 blur_radius = 24.0f;
-    /// Where the fade begins, as a fraction of the ellipse that fills `rect`: 1 a hard edge, 0 a fade from the middle out.
-    f32 inner = 0.6f;
+    /// How far in from `rect`'s edges it fades in, in logical pixels: a soft-edged box.
+    f32 feather = 24.0f;
     /// Premultiplied, multiplied into what is shown: its alpha the backdrop's opacity.
     tg::vec4f tint = tg::vec4f(1, 1, 1, 1);
 };

@@ -354,15 +354,16 @@ struct builder
                 continue;
             auto const uv = tg::aabb2f(tg::pos2f(f32(lo[0]) / size[0], f32(lo[1]) / size[1]),
                                        tg::pos2f(f32(hi[0]) / size[0], f32(hi[1]) / size[1]));
-            local.push_back(
-                {.kind = draw_kind::backdrop,
-                 .dst_rect = tg::aabb2i(lo, hi),
-                 .color = b.tint,
-                 .primary = {.kind = draw_source_kind::trace, .index = under->primary.index, .uv = uv},
-                 .blend = layer_blend::over,
-                 .opacity = 1.0f,
-                 .display = under->display,
-                 .backdrop = tg::vec4f(b.blur_radius * scale / size[0], b.blur_radius * scale / size[1], b.inner, 0)});
+            local.push_back({.kind = draw_kind::backdrop,
+                             .dst_rect = tg::aabb2i(lo, hi),
+                             .color = b.tint,
+                             .primary = {.kind = draw_source_kind::trace, .index = under->primary.index, .uv = uv},
+                             .blend = layer_blend::over,
+                             .opacity = 1.0f,
+                             .display = under->display,
+                             .backdrop = tg::vec4f(b.blur_radius * scale / size[0], b.blur_radius * scale / size[1],
+                                                   b.feather * scale / f32(hi[0] - lo[0]),
+                                                   b.feather * scale / f32(hi[1] - lo[1]))});
         }
     }
 

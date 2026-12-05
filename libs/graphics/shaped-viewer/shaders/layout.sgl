@@ -26,7 +26,7 @@ use display
     grade_balance: float4
     /// view only: the grade's contrast and saturation, and z 1 where the source is opaque
     grade_tone: float4
-    /// backdrop only: xy the blur's radius in the source's uv, z where the elliptical fade begins, w unused
+    /// backdrop only: xy the blur's radius in the source's uv, zw how far in from the edges it fades in, in the draw's [0,1]
     backdrop: float4
 
 /// The sampler is dynamic rather than static: a draw picks nearest or linear, so its state is the caller's.
@@ -91,7 +91,7 @@ struct layout_varyings:
     return {color = c * layout_constants.tint}
 
 // A canvas's frosted glass: the trace under it blurred in linear light, then shown through its display transform,
-// faded out toward the ellipse that fills the draw's rect.
+// faded in from the draw's rect's edges: a soft-edged box.
 // The blur is a disc of 48 taps on a golden-angle spiral, evenly spread over its area and weighted toward its middle,
 // each a bilinear sample, so it smooths what a title stands over without a pass of its own.
 @pixel fun backdrop_ps(v: layout_varyings){layout_sources, layout_constants} -> layout_target:
@@ -109,6 +109,6 @@ struct layout_varyings:
     let sample = float4(..(sum / weight), 1.0)
     let graded = layout_constants.display.z > 0.0
     let shown = if graded => display.transform_graded(sample, layout_constants.display.x, layout_constants.display.y as uint, layout_constants.grade_balance.xyz, layout_constants.grade_tone.xy, v.local) else display.transform_premultiplied(sample, layout_constants.display.x, layout_constants.display.y as uint)
-    let d = length((v.local - 0.5) * 2.0)
-    let fade = 1.0 - smoothstep(layout_constants.backdrop.z, 1.0, d)
+    let edge = min(v.local, 1.0 - v.local)
+    let fade = smoothstep(0.0, layout_constants.backdrop.z, edge.x) * smoothstep(0.0, layout_constants.backdrop.w, edge.y)
     return {color = float4(..shown.xyz, 1.0) * fade * layout_constants.tint}
