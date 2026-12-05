@@ -380,6 +380,9 @@ public:
     /// The style's size is in logical pixels, 14 by default; one drawing per glyph, from the font's glyph sets.
     void add_text(cc::string_view text, instance_2d const& instance, text_style const& style = {});
 
+    /// Frosted glass under what this canvas draws: see `sv::backdrop`.
+    void add_backdrop(backdrop const& b);
+
     /// The same at `at`, unscaled.
     void add_text(cc::string_view text, tg::pos2f at, text_style const& style = {})
     {

@@ -306,6 +306,7 @@ struct builder
                 emit_layout(view, l, res, map, depth, local);
                 break;
             case layer_kind::canvas:
+                emit_backdrops(l, res, local);
                 emit_drawings(view, layer_index, l, res, u32(-1), local);
                 break;
             case layer_kind::ui:
@@ -326,6 +327,43 @@ struct builder
 
         plan.targets.push_back({.id = v.id, .view = view, .resolution = res, .refresh = refreshes});
         return target;
+    }
+
+    /// Appends a draw for each of a canvas's backdrops, over the last traced scene layer drawn into this target before it.
+    /// A canvas over no traced layer has nothing to frost, and its backdrops draw nothing.
+    void emit_backdrops(layer const& l, tg::vec2i res, cc::vector<layout_draw>& local)
+    {
+        if (l.backdrops.empty() || res[0] <= 0 || res[1] <= 0)
+            return;
+        auto const* under = static_cast<layout_draw const*>(nullptr);
+        for (auto const& d : local)
+            if (d.kind == draw_kind::view && d.primary.kind == draw_source_kind::trace)
+                under = &d;
+        if (under == nullptr)
+            return;
+        auto const scale = def.display_scale > 0.0f ? def.display_scale : 1.0f;
+        auto const size = tg::vec2f(f32(res[0]), f32(res[1]));
+        for (auto const& b : l.backdrops)
+        {
+            // in the target's pixels, clamped to it; the trace covers the whole target, so its uv is the pixel over the size
+            auto const lo = tg::pos2i(cc::clamp(i32(b.rect.min[0] * scale), 0, res[0]),
+                                      cc::clamp(i32(b.rect.min[1] * scale), 0, res[1]));
+            auto const hi = tg::pos2i(cc::clamp(i32(b.rect.max[0] * scale + 0.999f), 0, res[0]),
+                                      cc::clamp(i32(b.rect.max[1] * scale + 0.999f), 0, res[1]));
+            if (hi[0] <= lo[0] || hi[1] <= lo[1])
+                continue;
+            auto const uv = tg::aabb2f(tg::pos2f(f32(lo[0]) / size[0], f32(lo[1]) / size[1]),
+                                       tg::pos2f(f32(hi[0]) / size[0], f32(hi[1]) / size[1]));
+            local.push_back(
+                {.kind = draw_kind::backdrop,
+                 .dst_rect = tg::aabb2i(lo, hi),
+                 .color = b.tint,
+                 .primary = {.kind = draw_source_kind::trace, .index = under->primary.index, .uv = uv},
+                 .blend = layer_blend::over,
+                 .opacity = 1.0f,
+                 .display = under->display,
+                 .backdrop = tg::vec4f(b.blur_radius * scale / size[0], b.blur_radius * scale / size[1], b.inner, 0)});
+        }
     }
 
     /// Appends one job for `l`'s drawings, if it has any, and the draw that places it in the target's pass.

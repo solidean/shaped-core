@@ -10,6 +10,7 @@
 #include <shaped-viewer/scene/light.hh>
 #include <shaped-viewer/scene/scene_item.hh>
 #include <shaped-viewer/view/render_settings.hh>
+#include <typed-geometry/geometry/primitives/aabb.hh>
 
 /// What a layer draws into the view that holds it.
 enum class sv::layer_kind : sv::u8
@@ -39,6 +40,21 @@ enum class sv::layer_blend : sv::u8
 
     /// Source over destination, premultiplied.
     over,
+};
+
+/// Frosted glass on a canvas: the traced image of the scene layer under it, blurred in linear light and shown through
+/// that layer's display transform, inside `rect` with its edge faded out, drawn before the canvas's drawings.
+/// What a title reads well over without hiding what lies behind it.
+struct sv::backdrop
+{
+    /// In the view's logical pixels, as a canvas's drawings are.
+    tg::aabb2f rect = {};
+    /// The blur's radius, in logical pixels.
+    f32 blur_radius = 24.0f;
+    /// Where the fade begins, as a fraction of the ellipse that fills `rect`: 1 a hard edge, 0 a fade from the middle out.
+    f32 inner = 0.6f;
+    /// Premultiplied, multiplied into what is shown: its alpha the backdrop's opacity.
+    tg::vec4f tint = tg::vec4f(1, 1, 1, 1);
 };
 
 /// One composited stratum of a view.
@@ -73,6 +89,9 @@ struct sv::layer
     /// scene_3d and canvas: the drawings instanced on this layer, in the order they were added.
     /// A scene's are 3D, in world units, drawn after its trace; a canvas's are 2D, in the view's logical pixels.
     cc::vector<drawing_placement> drawings;
+
+    /// canvas: frosted backdrops over the scene layer before it, drawn before its drawings.
+    cc::vector<backdrop> backdrops;
 
     /// scene_3d: labels flat on screen at points of the scene, placed every frame through the view's camera.
     cc::vector<annotation_record> annotations;

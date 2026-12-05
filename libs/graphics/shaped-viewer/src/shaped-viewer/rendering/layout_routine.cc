@@ -20,6 +20,7 @@ struct layout_constants_gpu
     tg::vec4f display = tg::vec4f(1, 0, 0, 0);
     tg::vec4f grade_balance = tg::vec4f(0, 0, 0, 0);
     tg::vec4f grade_tone = tg::vec4f(1, 1, 0, 0);
+    tg::vec4f backdrop = tg::vec4f(0, 0, 0, 0);
 };
 
 // A field moved in the shader is a compile error here rather than a wrong sample.
@@ -62,7 +63,7 @@ constexpr sg::blend_state over_blend = sg::blend_premultiplied_alpha;
 /// it frames.
 [[nodiscard]] bool is_blended(layout_draw const& d)
 {
-    return is_flat_fill(d.kind) || d.blend == layer_blend::over;
+    return is_flat_fill(d.kind) || d.kind == draw_kind::backdrop || d.blend == layer_blend::over;
 }
 
 [[nodiscard]] sg::texture_2d const* source_texture(draw_source const& s, plan_textures const& textures)
@@ -80,17 +81,20 @@ cc::shared_async<cc::unit> layout_routine::init(sg::routine_init_scope scope)
     auto const border_ps = sv::shaders::layout::border_ps->acquire(ctx);
     auto const view_ps = sv::shaders::layout::view_ps->acquire(ctx);
     auto const wipe_ps = sv::shaders::layout::wipe_ps->acquire(ctx);
+    auto const backdrop_ps = sv::shaders::layout::backdrop_ps->acquire(ctx);
 
-    // All four are in flight from their acquire, so settling them one after another costs no concurrency.
+    // All five are in flight from their acquire, so settling them one after another costs no concurrency.
     co_await cc::async_settled(vs);
     co_await cc::async_settled(border_ps);
     co_await cc::async_settled(view_ps);
     co_await cc::async_settled(wipe_ps);
+    co_await cc::async_settled(backdrop_ps);
 
     auto const* const compiled_vs = vs->try_value();
     auto const* const compiled_border = border_ps->try_value();
     auto const* const compiled_view = view_ps->try_value();
     auto const* const compiled_wipe = wipe_ps->try_value();
+    auto const* const compiled_backdrop = backdrop_ps->try_value();
 
     // Cleared first, so a shader that was never good leaves nothing behind to draw with.
     _group_layout = nullptr;
@@ -98,7 +102,8 @@ cc::shared_async<cc::unit> layout_routine::init(sg::routine_init_scope scope)
         for (auto& p : by_kind)
             p = nullptr;
 
-    if (compiled_vs == nullptr || compiled_border == nullptr || compiled_view == nullptr || compiled_wipe == nullptr)
+    if (compiled_vs == nullptr || compiled_border == nullptr || compiled_view == nullptr || compiled_wipe == nullptr
+        || compiled_backdrop == nullptr)
     {
         fail_init(scope);
         co_return;
@@ -126,9 +131,10 @@ cc::shared_async<cc::unit> layout_routine::init(sg::routine_init_scope scope)
                 continue; // unreachable: a flat fill always blends
 
             // The border stage is the flat-color one, so a background renders through it too.
-            auto const& fragment_shader = is_flat_fill(kind)      ? *compiled_border
-                                        : kind == draw_kind::wipe ? *compiled_wipe
-                                                                  : *compiled_view;
+            auto const& fragment_shader = is_flat_fill(kind)          ? *compiled_border
+                                        : kind == draw_kind::wipe     ? *compiled_wipe
+                                        : kind == draw_kind::backdrop ? *compiled_backdrop
+                                                                      : *compiled_view;
 
             auto target = sg::color_target_state{.format = params()};
             if (blended != 0)
@@ -238,6 +244,9 @@ sg::routine_outcome layout_routine::execute(sg::rendering_scope& scope,
             constants.wipe = tg::vec4f(d.post.split, d.post.horizontal ? 0.0f : 1.0f,
                                        w > 0 ? 0.5f * float(d.post.separator_width) / float(w) : 0.0f, 0.0f);
             constants.separator_color = d.post.separator_color;
+            constants.backdrop = d.backdrop;
+            if (d.kind == draw_kind::backdrop)
+                constants.tint = d.color;
             constants.display = tg::vec4f(d.display.exposure_scale(), f32(d.display.curve),
                                           d.display.grade.is_identity() ? 0.0f : 1.0f, d.display.dither ? 1.0f : 0.0f);
             constants.grade_balance

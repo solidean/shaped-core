@@ -70,7 +70,7 @@ protected:
 
 private:
     /// The kinds this routine draws: every `draw_kind` before `drawings`.
-    static constexpr int k_draw_kinds = 4;
+    static constexpr int k_draw_kinds = 5;
 
     sg::binding_group_layout_handle _group_layout;
 

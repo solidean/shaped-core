@@ -23,6 +23,7 @@ enum class sv::draw_kind : sv::u8
     border,     ///< one band of a node's border ring, in a flat color
     view,       ///< one view's texture across a rect
     wipe,       ///< two views split along an axis — the leaf's post-process
+    backdrop,   ///< a canvas's frosted glass: a trace blurred under a rect, its edge faded out
     drawings,   ///< one layer's drawings, through one `render_plan::drawing_jobs` entry
 };
 
@@ -98,6 +99,9 @@ struct sv::layout_draw
 
     /// drawings only: which of `render_plan::drawing_jobs` this draws.
     u32 job = 0;
+
+    /// backdrop only: x and y the blur's radius in the source's uv, z where the elliptical fade begins.
+    tg::vec4f backdrop = tg::vec4f(0, 0, 0, 0);
 };
 
 /// Where a drawing job's placements come from.

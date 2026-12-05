@@ -688,6 +688,11 @@ void canvas_ref::add_text(cc::string_view text, instance_2d const& instance, tex
         tg::vec3f(instance.y_axis[0], instance.y_axis[1], 0) * instance.scale, instance.tint, instance.from);
 }
 
+void canvas_ref::add_backdrop(backdrop const& b)
+{
+    target().backdrops.push_back(b);
+}
+
 layout_ref view_ref::open_layout(box_style style, grid_params params)
 {
     auto& v = target();
