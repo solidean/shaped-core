@@ -6,7 +6,7 @@ module scene
 /// A camera's basis, as `sv::camera_record_of` fills `tracer.camera_record`, lane for lane.
 ///
 /// Each `float3` is followed by a scalar, so it fills one 16-byte row of a constant block and the same 16 bytes of a buffer's element.
-/// The two unused ones are named pads rather than left to the layout, since this is a byte layout the host writes, not a description of one.
+/// The two scalars after `right_scaled` and `up_scaled` are a thin lens's, 0 aperture for a pinhole.
 struct camera:
     position: float3
     /// 1 for an orthographic camera, whose rays all run along `forward`; 0 for a pinhole, whose rays all leave `position`
@@ -16,10 +16,12 @@ struct camera:
     far_plane: float
     /// A pinhole's right * aspect * tan(fov_y / 2); an orthographic camera's right * half the image's width in meters.
     right_scaled: float3
-    pad2: float
+    /// a thin lens's aperture radius in meters; 0 for a pinhole, whose every ray leaves `position`
+    aperture: float
     /// A pinhole's true_up * tan(fov_y / 2); an orthographic camera's true_up * half the image's height in meters.
     up_scaled: float3
-    pad3: float
+    /// how far along `forward` a thin lens focuses, in meters; read only where `aperture` is above 0
+    focus: float
 
 /// Whether `cam` is orthographic.
 fun camera_is_orthographic(cam: camera) -> bool:
@@ -74,3 +76,26 @@ fun camera_project(cam: camera, offset: float3, dim: float2) -> float2:
     if camera_is_orthographic(cam) => return (ndc + 1.0) * 0.5 * dim
     if z <= 1e-6 => return float2(-1e6, -1e6)
     return (ndc / z + 1.0) * 0.5 * dim
+
+/// Whether `cam` is a thin lens rather than a pinhole: whether its primary rays leave from across an aperture.
+fun camera_has_lens(cam: camera) -> bool:
+    return cam.aperture > 0.0 and not camera_is_orthographic(cam)
+
+/// A point on a thin lens's aperture for two uniform numbers `u`, relative to the camera's position: a disc of radius
+/// `aperture` across the image's right and up, by the concentric map, so stratified numbers stay stratified on the disc.
+///
+/// A primary ray leaves from `camera_origin` plus this point and aims where the pinhole ray through the same pixel crosses
+/// the plane `focus` along `forward`: its direction `camera_ray_offset - lens / focus`, which keeps a forward length of 1.
+/// So what lies on that plane is sharp, and the blur of the rest grows with its distance from it, as through a real lens.
+fun camera_lens(cam: camera, u: float2) -> float3:
+    let a = u * 2.0 - 1.0
+    if a.x == 0.0 and a.y == 0.0 => return float3(0.0)
+    let mut r = 0.0
+    let mut phi = 0.0
+    if abs(a.x) > abs(a.y):
+        r = a.x
+        phi = 0.78539816 * (a.y / a.x)
+    else:
+        r = a.y
+        phi = 1.57079633 - 0.78539816 * (a.x / a.y)
+    return (normalize(cam.right_scaled) * cos(phi) + normalize(cam.up_scaled) * sin(phi)) * (r * cam.aperture)

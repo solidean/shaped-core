@@ -20,9 +20,9 @@ struct camera_record:
     forward: float3
     far_plane: float
     right_scaled: float3
-    pad2: float
+    aperture: float
     up_scaled: float3
-    pad3: float
+    focus: float
 
 /// `scene.light` as `traced.lights` holds it, 96 bytes; the host fills it through `sv::light_record_of`.
 struct light_record:

@@ -251,10 +251,19 @@ fun start_sample(slot: uint, rng_in: uint){traced, wavefront_step}:
     let jitter = if f.fixed_jitter != 0u => f.jitter else float2(jitter_x, jitter_y)
     let cam = scene.camera(..f.camera)
     let pixel = float2(px.x as float, px.y as float) + jitter
-    let dir = normalize(scene.camera_ray_offset(cam, pixel, image_size()))
+    let mut origin = scene.camera_origin(cam, pixel, image_size())
+    let mut offset = scene.camera_ray_offset(cam, pixel, image_size())
+    // a thin lens: from across its aperture toward the same point of the plane in focus; a pinhole draws no more numbers
+    if scene.camera_has_lens(cam):
+        let lens_x = pt.rand(mut rng)
+        let lens_y = pt.rand(mut rng)
+        let lens = scene.camera_lens(cam, float2(lens_x, lens_y))
+        origin = origin + lens
+        offset = offset - lens / cam.focus
+    let dir = normalize(offset)
 
     let s = slot as int
-    traced.path_rays[s] = path_ray(scene.camera_origin(cam, pixel, image_size()), dir)
+    traced.path_rays[s] = path_ray(origin, dir)
     traced.path_states[s] = path_state(float3(1.0), 0.0, rng, path_flag_alive | path_flag_primary | path_flag_prev_nee_reachable, 0u, 0u, f.generation, jitter, 0u, f.pixel_width * f.primary_scale, f.pixel_spread * f.primary_scale)
     traced.path_media[s] = path_medium(float3(0.0), float3(0.0), 0.0, 3u)
     traced.path_lights[s] = path_light(float3(0.0), float3(0.0))

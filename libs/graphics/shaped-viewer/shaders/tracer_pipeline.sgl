@@ -91,6 +91,13 @@ fun noise_settled(f: tracer.frame_constants, frames: float, m2: float, mean: flo
         let cam = scene.camera(..f.camera)
         let mut origin = scene.camera_origin(cam, px_f + jitter, dim_f)
         let mut dir = normalize(scene.camera_ray_offset(cam, px_f + jitter, dim_f))
+        // a thin lens: from across its aperture toward the same point of the plane in focus; a pinhole draws no more numbers
+        if scene.camera_has_lens(cam):
+            let lens_x = pt.rand(mut rng)
+            let lens_y = pt.rand(mut rng)
+            let lens = scene.camera_lens(cam, float2(lens_x, lens_y))
+            origin = origin + lens
+            dir = normalize(scene.camera_ray_offset(cam, px_f + jitter, dim_f) - lens / cam.focus)
 
         // Where a partial coverage can cut out, the guides and the motion come from a guide ray through the same point,
         // since the path's camera ray takes or skips a partial coverage at random and guides of its hit would flicker with it.

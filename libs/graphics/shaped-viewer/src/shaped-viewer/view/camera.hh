@@ -21,7 +21,7 @@ struct sv::camera_matrices
 
 namespace sv
 {
-/// `cam`'s basis as the tracer reads it, module `tracer`'s `camera_record`, its pads zero.
+/// `cam`'s basis as the tracer reads it, module `tracer`'s `camera_record`, with its thin lens.
 /// A pinhole's `right_scaled` and `up_scaled` carry the aspect and the field of view baked in, `right * aspect * tan(fov_y / 2)` and
 /// `up * tan(fov_y / 2)`, so the raygen forms `forward + right_scaled * ndc.x - up_scaled * ndc.y`.
 /// An orthographic camera's carry half its image's width and height in meters, and the raygen moves the origin by them instead.
@@ -78,6 +78,13 @@ struct sv::camera_projection
     /// Where an orthographic camera's raster depth ends, in meters along the view; a perspective camera's has no end.
     /// Nothing past it is drawn by raster, and a traced hit past it writes the far depth, 1.
     f64 far_plane = 1000.0;
+
+    /// A thin lens's aperture radius in meters, 0 for a pinhole: half the focal length over the f-number.
+    /// Only the path tracers read it (the wavefront and the megakernel); raster passes and an orthographic camera stay pinholes.
+    f64 aperture_radius = 0.0;
+
+    /// How far along the view a thin lens focuses, in meters.
+    f64 focus_distance = 1.0;
 };
 
 /// A camera's axes in world space — where the camera frame's +x, +y and +z point.

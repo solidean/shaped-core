@@ -44,9 +44,9 @@ shaders::tracer::camera_record camera_record_of(camera const& cam)
             .forward = to_f(b.forward),
             .far_plane = f32(cam.projection.far_plane),
             .right_scaled = to_f(b.right * (cam.projection.aspect_ratio * t)),
-            .pad2 = 0,
+            .aperture = orthographic ? 0.0f : f32(cam.projection.aperture_radius),
             .up_scaled = to_f(b.up * t),
-            .pad3 = 0};
+            .focus = f32(cam.projection.focus_distance)};
 }
 
 camera_matrices matrices_of(shaders::tracer::camera_record const& cam, f32 near_plane)
