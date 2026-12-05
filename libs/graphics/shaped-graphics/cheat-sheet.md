@@ -998,6 +998,7 @@ sg::blas_aabbs     { aabbs(6 floats each), aabb_count/stride/offset; is_opaque=t
 sg::tlas_instance  { blas_handle blas; float transform[12] ROW-MAJOR 3x4 (transform[r*4+c], not tg col-major);
                      u32 instance_id:24; u32 hit_group_offset:24; u8 mask=0xFF; instance_cull_mode; optional opaque_override;
                      optional<fixed_array<float, 12>> transform_at_end — moving, needs ray_tracing_motion_blur }
+sg::tlas_instance_ref  // tlas_instance with `blas const* blas` BORROWED, for build_transient_tlas; tlas_instance::borrowed() makes one, .held() turns it back
 sg::accel_build_flag    // fast_trace(default)/fast_build/allow_update/allow_compaction/software_trace/minimize_memory
                         // software_trace: dx12/vulkan also write the software walk's structure, from the cpu_* spans; what moves needs it
 sg::accel_build_flags   // cc::flags<accel_build_flag> — a set of them; combine with |, test with .has()
@@ -1026,6 +1027,7 @@ cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
 cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
+cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
 cmd.raytracing.build_micromap(micromap_triangles)  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
                                         .max_global_instances, .allows_partition_translation, .flags})

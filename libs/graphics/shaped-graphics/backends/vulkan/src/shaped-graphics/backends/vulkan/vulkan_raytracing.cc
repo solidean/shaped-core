@@ -24,6 +24,8 @@
 #include <shaped-graphics/backends/vulkan/vulkan_texture.hh>
 #include <shaped-graphics/barrier/access_inference.hh>
 
+#include <type_traits>
+
 namespace sg::backend::vulkan
 {
 namespace
@@ -465,6 +467,20 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
                                                            sg::accel_build_flags flags,
                                                            sg::lifetime_scope scope)
 {
+    return build_tlas_of(instances, flags, scope);
+}
+
+sg::tlas_handle vulkan_command_list::raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                     sg::accel_build_flags flags)
+{
+    return build_tlas_of(instances, flags, sg::lifetime_scope::transient);
+}
+
+template <class Instance>
+sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> instances,
+                                                   sg::accel_build_flags flags,
+                                                   sg::lifetime_scope scope)
+{
     CC_ASSERT(_ctx.is_raytracing_supported(), "ray tracing is not supported on this device (check "
                                               "cmd.raytracing.is_supported())");
     CC_ASSERT(!instances.empty(), "build_tlas needs at least one instance");
@@ -476,21 +492,26 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
     cc::vector<vulkan_buffer_handle> referenced_storage;
     instance_descs.reserve(instances.size());
     // Each BLAS is collected once however many instances name it, and nothing per instance touches a reference count.
+    // A held one is kept alive, and the storage of one not frozen is barriered for accel_read.
+    // A borrowed BLAS is not kept: the TLAS is transient, and a BLAS dropped in its epoch is released once that retires.
+    constexpr auto holds = std::is_same_v<Instance, sg::tlas_instance>;
     auto const build = sg::impl::next_tlas_build();
 
     for (auto const& inst : instances)
     {
-        CC_ASSERT(inst.blas != nullptr, "tlas_instance.blas is null");
-        CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
+        auto const* const blas = sg::impl::blas_of(inst);
+        CC_ASSERT(blas != nullptr, "tlas_instance.blas is null");
+        CC_ASSERT(!blas->is_expired(), "tlas_instance.blas is expired");
         CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
         CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
-        auto const* const vk_blas = static_cast<vulkan_blas const*>(inst.blas.get());
-        if (sg::impl::first_take(*inst.blas, build))
+        auto const* const vk_blas = static_cast<vulkan_blas const*>(blas);
+        if (sg::impl::first_take(*blas, build))
         {
-            CC_ASSERT(dynamic_cast<vulkan_blas const*>(inst.blas.get()) != nullptr, "tlas_instance.blas is not a "
-                                                                                    "vulkan blas");
-            referenced_blases.push_back(inst.blas);
-            referenced_storage.push_back(vk_blas->_vulkan_storage);
+            CC_ASSERT(dynamic_cast<vulkan_blas const*>(blas) != nullptr, "tlas_instance.blas is not a vulkan blas");
+            if constexpr (holds)
+                referenced_blases.push_back(inst.blas);
+            if (!vk_blas->_vulkan_storage->is_frozen())
+                referenced_storage.push_back(vk_blas->_vulkan_storage);
         }
 
         VkAccelerationStructureInstanceKHR d = {};

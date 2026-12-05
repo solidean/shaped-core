@@ -45,7 +45,9 @@ struct acceleration_tree
 void invert_affine(float const (&m)[12], float (&out)[12]);
 
 /// Appends instance `index` of a TLAS as the pool holds it, 7 units, or 10 in a TLAS where one moves.
-void append_instance_words(cc::vector<u32>& words, tlas_instance const& instance, u32 blas_unit, u32 index, bool tlas_moves);
+/// Defined for tlas_instance and tlas_instance_ref.
+template <class Instance>
+void append_instance_words(cc::vector<u32>& words, Instance const& instance, u32 blas_unit, u32 index, bool tlas_moves);
 
 /// Where an acceleration member of `bindings` stands among them, by binding index, which is the order roots take.
 [[nodiscard]] isize acceleration_position(cc::span<binding const> bindings, u32 binding_index);
@@ -115,4 +117,6 @@ private:
 /// Every instance's BLAS must have been built with `accel_build_flag::software_trace`.
 [[nodiscard]] software_region build_software_tlas(software_acceleration_pool& pool,
                                                   cc::span<tlas_instance const> instances);
+[[nodiscard]] software_region build_software_tlas(software_acceleration_pool& pool,
+                                                  cc::span<tlas_instance_ref const> instances);
 } // namespace sg::impl
