@@ -399,6 +399,10 @@ sg::tlas_handle dx12_command_list::build_tlas_of(cc::span<Instance const> instan
         if (inst.opaque_override.has_value())
             iflags |= inst.opaque_override.value() ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE
                                                    : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
+#if SG_HAS_AGILITY
+        if (!inst.uses_micromaps)
+            iflags |= D3D12_RAYTRACING_INSTANCE_FLAG_DISABLE_OMMS;
+#endif
         d.Flags = UINT(iflags);
         d.AccelerationStructure = dx_blas->_address;
 

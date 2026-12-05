@@ -537,6 +537,8 @@ sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> inst
             iflags |= inst.opaque_override.value()
                         ? VkGeometryInstanceFlagsKHR(VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR)
                         : VkGeometryInstanceFlagsKHR(VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR);
+        if (!inst.uses_micromaps)
+            iflags |= VkGeometryInstanceFlagsKHR(VK_GEOMETRY_INSTANCE_DISABLE_OPACITY_MICROMAPS_EXT);
         d.flags = iflags;
         d.accelerationStructureReference = u64(vk_blas->_address);
 
