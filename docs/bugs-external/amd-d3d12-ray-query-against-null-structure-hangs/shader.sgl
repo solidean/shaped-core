@@ -1,0 +1,80 @@
+// The three ray query shapes of amd-d3d12-ray-query-against-null-structure-hangs: `sgl emit --target dxil` wrote sgl-*.dxil, `--target hlsl-dx12` the *.hlsl.
+// Every lane must store 2, a miss, against the null structure and the stand-in alike.
+
+require ray_query
+
+binding probe:
+    world: acceleration_structure[.triangles]
+    values: mut buffer[uint]
+
+fun covered(c: triangle_candidate) -> hit_decision:
+    return if c.barycentrics.x > 0.25 => hit_decision.accept else hit_decision.ignore
+
+fun direction_of(i: int) -> float3:
+    let a = (i as float) * 0.1
+    return normalize(float3(cos(a), sin(a), 0.5))
+
+// the bounce's trace: the closest hit, each candidate decided by a callback
+@compute(64) fun closest(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let h = probe.world.trace(ray(origin = pos3(0.0, 0.0, 0.0), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c))
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// the shadow ray's trace, which completed against the same null structure
+@compute(64) fun first_hit(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let h = probe.world.trace(ray(origin = pos3(0.0, 0.0, 0.0), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.accept_first_hit_and_end_search | ray_flags.skip_closest_hit)
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// no candidate loop at all
+@compute(64) fun opaque(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let h = probe.world.trace(ray(origin = pos3(0.0, 0.0, 0.0), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), flags = ray_flags.force_opaque)
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// the bounce's trace with rays a G-buffer may hand it: by lane, a plain one, a zero direction, a NaN direction, a NaN origin, an infinite range
+@compute(64) fun odd_rays(@thread_id id: int3){probe}:
+    let zero = ((id.x / 100000) as float)
+    let nan = zero / zero
+    let kind = id.x % 5
+    let mut o = float3(0.0, 0.0, 0.0)
+    let mut d = direction_of(id.x)
+    let mut far = 3e38
+    if kind == 1 => d = float3(0.0, 0.0, 0.0)
+    if kind == 2 => d = float3(nan, nan, nan)
+    if kind == 3 => o = float3(nan, 0.0, 0.0)
+    if kind == 4 => far = 1.0 / zero
+    let h = probe.world.trace(ray(origin = pos3(o.x, o.y, o.z), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = far), c => covered(c))
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// A light's trace through layers of glass: a closest-hit trace under the seen mask, then up to four more from where it hit while it keeps hitting
+@compute(64) fun layered(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let mut from = float3(0.0, 0.0, 0.0)
+    let mut h = probe.world.trace(ray(origin = pos3(from.x, from.y, from.z), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.force_omm_2_state, mask = 3)
+    for layer in 0 ..< 4:
+        if not h.is_hit => break
+        from = from + d * (h.t + 1e-3)
+        h = probe.world.trace(ray(origin = pos3(from.x, from.y, from.z), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.force_omm_2_state, mask = 3)
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// layered without its loop: one trace, and a second from where it hit only if it hit
+@compute(64) fun twice(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let mut h = probe.world.trace(ray(origin = pos3(0.0, 0.0, 0.0), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.force_omm_2_state, mask = 3)
+    if h.is_hit:
+        let from = d * (h.t + 1e-3)
+        h = probe.world.trace(ray(origin = pos3(from.x, from.y, from.z), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.force_omm_2_state, mask = 3)
+    probe.values[id.x] = if h.is_hit => 1u else 2u
+
+// layered with no query before its loop: the one query is the loop's, re-traced from where it hit while it keeps hitting
+@compute(64) fun looped(@thread_id id: int3){probe}:
+    let d = direction_of(id.x)
+    let mut from = float3(0.0, 0.0, 0.0)
+    let mut hit = false
+    for layer in 0 ..< 4:
+        let h = probe.world.trace(ray(origin = pos3(from.x, from.y, from.z), direction = vec3(d.x, d.y, d.z), t_min = 0.0, t_max = 3e38), c => covered(c), flags = ray_flags.force_omm_2_state, mask = 3)
+        hit = h.is_hit
+        if not hit => break
+        from = from + d * (h.t + 1e-3)
+    probe.values[id.x] = if hit => 1u else 2u
