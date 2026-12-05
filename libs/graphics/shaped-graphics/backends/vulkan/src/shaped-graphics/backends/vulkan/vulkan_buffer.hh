@@ -65,6 +65,9 @@ public:
     // Body in vulkan_buffer.cc.
     ~vulkan_buffer() override;
 
+    // Body in vulkan_buffer.cc, where the context is complete.
+    void set_debug_name(cc::string_view name) const override;
+
 protected:
     // A transient buffer expires when its epoch advances, and its storage goes then rather than at destruction:
     // the heap reuses those bytes for the next epoch either way, so holding a handle must not hold the memory.

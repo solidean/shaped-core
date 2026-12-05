@@ -1,5 +1,6 @@
 #include "simplify.hh"
 
+#include <clean-core/function/function_ref.hh>
 #include <clean-core/math/bit.hh>
 #include <clean-core/math/float.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
@@ -150,6 +151,7 @@ public:
         {
             prepare();
             fold();
+            place_reciprocals();
             auto const changed = _changed;
             rebuild();
             if (!changed)
@@ -208,6 +210,7 @@ private:
             if (_p.blocks[isize(b)].count > 0)
                 _order.push_back(b);
         _alias = cc::vector<value_ref>::create_filled(_p.instructions.size(), value_ref::none);
+        _before = cc::vector<u32>::create_filled(_p.instructions.size(), k_no_target);
         _reached = cc::vector<bool>::create_filled(_p.blocks.size(), false);
         _visited = cc::vector<bool>::create_filled(_p.blocks.size(), false);
         _target = cc::vector<u32>::create_filled(_p.blocks.size(), k_no_target);
@@ -677,10 +680,160 @@ private:
                 return set_alias(index, a), true;
             if (has_a && x == 0.0)
                 return set_alias(index, zero_of(i.type)), true;
-            return has_b && y != 0.0 && reassociate(index, i, a, 1.0 / y);
+            if (has_b && y != 0.0 && reassociate(index, i, a, 1.0 / y))
+                return true;
+            return reciprocal_product(index, i, a, b);
         default:
             return false;
         }
+    }
+
+    /// EMIT-305: a division by a constant is a product by its reciprocal, each lane's `1 / c` rounded once to its type, at
+    /// `.fast` and `.specials`; at `.precise` and `.ieee` only where every lane's reciprocal is exact, a power of two's.
+    /// A lane that is a denormal, or whose reciprocal is no normal number, leaves it a division; so does a constant
+    /// dividend, which folds as one division instead.
+    /// A scalar's product is this operation, and a vector's reciprocal a construct `place_reciprocals` adds after the walk.
+    [[nodiscard]] bool reciprocal_product(u32 index, instruction const& i, value_ref dividend, value_ref divisor)
+    {
+        if (is_constant(dividend) || _p.type_of(divisor) != i.type)
+            return false;
+        auto const exact_only = u8(i.guarantee) >= u8(check::float_level::precise);
+        auto const& t = _p.at(i.type);
+        auto made = reciprocal{.index = index, .element = t.kind == type_kind::vector ? t.element : i.type};
+        made.count = t.kind == type_kind::vector ? t.count : 1;
+        auto const& e = _p.at(made.element);
+        if (e.kind != type_kind::float_ || made.count > 4 || !divisor_lanes(divisor, made))
+            return false;
+        // a vector dividend of constants is a construct of them, not a constant: it stays the one division as well
+        if (auto dividend_lanes = reciprocal{.element = made.element, .count = made.count};
+            divisor_lanes(dividend, dividend_lanes))
+            return false;
+        for (auto k = u32(0); k < made.count; ++k)
+        {
+            auto is_exact = false;
+            if (!reciprocal_bits(made.bits[k], e.width, made.bits[k], is_exact) || (exact_only && !is_exact))
+                return false;
+        }
+        _changed = true;
+        if (made.count > 1)
+            return _reciprocals.push_back(made), true;
+        auto& self = _p.instructions[index];
+        self.code = op::fmul;
+        _p.operands[self.first + 1] = u32(constant_of(i.type, made.bits[0]));
+        return true;
+    }
+
+    /// A division `reciprocal_product` makes a product, where its divisor is a vector.
+    struct reciprocal
+    {
+        u32 index = 0;
+        type_ref element = type_ref::none;
+        u32 count = 0;
+        /// Each lane's divisor, then its reciprocal.
+        u64 bits[4] = {};
+    };
+
+    /// The bits of each lane of `v`, a constant of `made`'s element or a construct of one per lane.
+    [[nodiscard]] bool divisor_lanes(value_ref v, reciprocal& made) const
+    {
+        auto const lane = [&](value_ref c, u64& out)
+        {
+            if (!is_constant(c))
+                return false;
+            auto const& k = _p.constants[index_of(c)];
+            if (k.is_undefined || k.type != made.element)
+                return false;
+            out = k.is_null ? 0 : (u64(k.high) << 32) | k.low;
+            return true;
+        };
+        if (made.count == 1)
+            return lane(v, made.bits[0]);
+        if (!is_operation(v))
+            return false;
+        auto const& c = _p.instructions[index_of(v)];
+        auto const parts = _p.operands_of(c);
+        if (c.code != op::construct || parts.size() != isize(made.count))
+            return false;
+        for (auto k = u32(0); k < made.count; ++k)
+            if (!lane(resolved(value_ref(parts[k])), made.bits[k]))
+                return false;
+        return true;
+    }
+
+    /// `1 / c` of `bits`, a float of `width` bits, rounded once to that width, and whether it is exact, `c` a power of
+    /// two: false where `c` is zero, a denormal, a NaN or an infinity, or where the reciprocal overflows or is a
+    /// denormal, which a level that flushes would make zero, and every product with it.
+    /// A power of two's reciprocal is exact where it is normal, so its product is the quotient to the bit, a zero's
+    /// sign, a NaN and an infinity too.
+    /// A double's 53 bits are at least twice a float's 24 and a half's 11 and two more, so rounding the double's
+    /// reciprocal again to either rounds the exact one once.
+    [[nodiscard]] static bool reciprocal_bits(u64 bits, u32 width, u64& out, bool& is_exact)
+    {
+        namespace soft = sgl::builtins::impl;
+        if (width != 16 && width != 32 && width != 64)
+            return false;
+        auto const fraction_bits = width == 16 ? 10u : width == 32 ? 23u : 52u;
+        auto const top = (u64(1) << (width - 1 - fraction_bits)) - 1;
+        auto const exponent_of = [&](u64 b) { return (b >> fraction_bits) & top; };
+        // a normal number alone: zero, a denormal, an infinity and a NaN keep the division
+        if (exponent_of(bits) == 0 || exponent_of(bits) == top)
+            return false;
+        is_exact = (bits & ((u64(1) << fraction_bits) - 1)) == 0;
+        auto const c = width == 16 ? f64(soft::float_of_half_bits(u32(bits)))
+                     : width == 32 ? f64(cc::bit_cast<f32>(u32(bits)))
+                                   : cc::bit_cast<f64>(bits);
+        auto const r = 1.0 / c;
+        out = width == 16 ? u64(soft::half_bits_of(r))
+            : width == 32 ? u64(cc::bit_cast<u32>(f32(r)))
+                          : cc::bit_cast<u64>(r);
+        return exponent_of(out) != 0 && exponent_of(out) != top;
+    }
+
+    /// Each vector product `reciprocal_product` made, its reciprocal a construct of constants placed right before it.
+    /// The walk is over, so no reference into the instructions it held moves under it.
+    void place_reciprocals()
+    {
+        for (auto const& made : _reciprocals)
+        {
+            auto const first = u32(_p.operands.size());
+            for (auto k = u32(0); k < made.count; ++k)
+                _p.operands.push_back(u32(constant_of(made.element, made.bits[k])));
+            auto const at = u32(_p.instructions.size());
+            auto const& division = _p.instructions[made.index];
+            auto const lanes = instruction{.code = op::construct,
+                                           .guarantee = division.guarantee,
+                                           .type = division.type,
+                                           .first = first,
+                                           .count = made.count,
+                                           .statement = division.statement};
+            _p.instructions.push_back(lanes);
+            auto& product = _p.instructions[made.index];
+            product.code = op::fmul;
+            _p.operands[product.first + 1] = at;
+            _alias.push_back(value_ref::none);
+            _before.push_back(k_no_target);
+            _before[made.index] = at;
+        }
+        _reciprocals.clear();
+    }
+
+    /// EMIT-306: a float comparison of an integer converted to a float with a constant is the integer's comparison with
+    /// the constant's floor or ceiling, at every level, as `integer_compare_of` matches it; a vector's stays.
+    [[nodiscard]] bool integer_compare(u32 index, instruction const& i, value_ref a, value_ref b)
+    {
+        auto const match = integer_compare_of(_p, i, a, b, [this](value_ref v) { return resolved(v); });
+        auto const& made = match.made;
+        if (made.kind == integer_comparison::form::stays)
+            return false;
+        if (made.kind == integer_comparison::form::decided)
+            return set_alias(index, constant_of(i.type, made.value ? 1 : 0)), true;
+        auto const integer = constant_of(_p.type_of(match.source), made.bound);
+        auto& self = _p.instructions[index];
+        self.code = made.code;
+        _p.operands[self.first] = u32(match.source);
+        _p.operands[self.first + 1] = u32(integer);
+        _changed = true;
+        return true;
     }
 
     /// `.fast` reassociates, so `(v * c) / d` is `v * (c / d)`, and `v` itself where those cancel: bc7's `x * 255 / 255`.
@@ -1221,6 +1374,13 @@ private:
                 if (kind == fold_kind::real && i.guarantee == check::float_level::fast
                     && fold_fast(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
                     continue;
+                // EMIT-305 above `.fast`: `.specials` takes any reciprocal, `.precise` and `.ieee` an exact one alone
+                if (i.code == op::fdiv && i.guarantee != check::float_level::fast
+                    && reciprocal_product(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
+                    continue;
+                if (kind == fold_kind::real_compare
+                    && integer_compare(index, i, resolved(value_ref(operands[0])), resolved(value_ref(operands[1]))))
+                    continue;
                 if (kind != fold_kind::none)
                     fold_binary(index, i, kind, resolved(value_ref(operands[0])), resolved(value_ref(operands[1])));
             }
@@ -1274,8 +1434,12 @@ private:
             }
             auto const& block = _p.blocks[isize(b)];
             for (auto i = block.first; i < block.first + block.count; ++i)
+            {
+                if (_before[i] != k_no_target)
+                    place[_before[i]] = next++;
                 if (!is_valid(_alias[i]))
                     place[i] = next++;
+            }
         }
 
         auto const moved = [&](u32 raw) -> u32
@@ -1312,6 +1476,15 @@ private:
             }
             for (auto i = block.first; i < block.first + block.count; ++i)
             {
+                if (auto const made = _before[i]; made != k_no_target)
+                {
+                    auto lanes = _p.instructions[made];
+                    auto const first = u32(operands.size());
+                    for (auto const v : _p.operands_of(lanes))
+                        operands.push_back(moved(v));
+                    lanes.first = first;
+                    instructions.push_back(lanes);
+                }
                 if (is_valid(_alias[i]))
                     continue;
                 auto copy = _p.instructions[i];
@@ -1387,6 +1560,9 @@ private:
     bool _keeps_structure = false;
     cc::vector<block_ref> _order;
     cc::vector<value_ref> _alias;
+    /// Parallel to the instructions: one a round added, which `rebuild` places right before it, or `k_no_target`.
+    cc::vector<u32> _before;
+    cc::vector<reciprocal> _reciprocals;
     cc::vector<bool> _reached;
     cc::vector<bool> _visited;
     cc::vector<bool> _named;

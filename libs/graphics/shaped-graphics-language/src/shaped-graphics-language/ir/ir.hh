@@ -563,7 +563,8 @@ struct sgl::ir::instruction
     u8 sub = 0;
     /// A `group_fold`, or that an optional operand stands.
     u8 aux = 0;
-    /// The float guarantee this operation keeps; never weaker than the entry point's today.
+    /// The float guarantee this operation keeps: the strictest of the functions it stands in, the entry point and the
+    /// floor (CHK-435), which may be weaker than the program's `guarantee`.
     check::float_level guarantee = check::float_level::fast;
     type_ref type = type_ref::none;
     /// A range of `program::operands`.
@@ -902,6 +903,8 @@ struct sgl::ir::line_table
     cc::vector<cc::string> functions;
     /// Each nested body a place stands in, its parent ahead of it (EMIT-267).
     cc::vector<lexical_block> blocks;
+    /// A position in `names`: the file declaring the entry point, which its subprogram names; -1 where not known.
+    i32 entry_file = -1;
 
     [[nodiscard]] bool is_empty() const { return statements.empty(); }
     /// The place of statement `s`, or one with no file.

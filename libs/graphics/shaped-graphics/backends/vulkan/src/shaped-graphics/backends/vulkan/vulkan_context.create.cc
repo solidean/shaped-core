@@ -741,13 +741,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .apiVersion = k_required_api_version, // the floor every feature below is core in; see k_required_api_version
     };
 
+    // Debug utils is enabled wherever the loader has it, validation or not: it is what names objects and labels
+    // command buffers for a capture tool, and it costs nothing a caller does not call.
+    bool const enable_debug_utils = debug_utils_extension_available();
+
     cc::vector<char const*> layers;
     cc::vector<char const*> extensions;
     if (enable_validation)
-    {
         layers.push_back(k_validation_layer);
+    if (enable_debug_utils)
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-    }
     if (enable_sync_validation)
         extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
 
@@ -1494,6 +1497,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     }
     if (mesh_shader_supported)
         ctx->_cmd_draw_mesh_tasks = PFN_vkCmdDrawMeshTasksEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksEXT"));
+    if (enable_debug_utils)
+        ctx->_debug_utils = {
+            .set_object_name = PFN_vkSetDebugUtilsObjectNameEXT(vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectN"
+                                                                                                "ameEXT")),
+            .begin_label = PFN_vkCmdBeginDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelE"
+                                                                                            "XT")),
+            .end_label = PFN_vkCmdEndDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT")),
+            .insert_label = PFN_vkCmdInsertDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdInsertDebugUtilsLab"
+                                                                                              "elEXT")),
+        };
     ctx->_cmd_draw_mesh_tasks_indirect
         = PFN_vkCmdDrawMeshTasksIndirectEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksIndirectEXT"));
     ctx->_mesh_shader = ctx->_cmd_draw_mesh_tasks != nullptr;

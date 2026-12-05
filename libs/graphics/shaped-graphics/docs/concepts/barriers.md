@@ -345,6 +345,29 @@ hazards ever need a barrier.
 Vulkan has no such decay, so a vulkan buffer carries the same current state and entry requirement a texture does, minus
 the subresource partition.
 
+## A frozen resource is read untracked
+
+`cmd.freeze(resource)` declares that nothing writes the resource again, on any list, for the rest of its life.
+**Once the freezing list is submitted, every list recorded after that reads the resource untracked**: no state machine, no barrier, no transfer wait, no entry in the touched sets.
+So a resource read by thousands of ops a frame, such as a BLAS every TLAS build names, costs one atomic load per read instead of the whole tracking path.
+
+What makes skipping safe is what the freezing list does on the way to its submit.
+- It files the resource into its touched set, so it waits on any upload still filling it, which the untracked readers never would.
+- A texture is transitioned to its frozen layout there, declared as read by that layout's readers, so the reads after it in the same list are ordered after it.
+  A pure transition would not do: [bug-sg-pure-layout-transition-empty-scope](../issues/bug-sg-pure-layout-transition-empty-scope.md) is why.
+- On dx12 that is all: the `ExecuteCommandLists` boundary orders everything before it against everything after.
+- On vulkan the list ends with one global memory barrier, every write before it to every read after, which is what the untracked readers rely on.
+- The freeze completes inside the submission lock, past the queue submit, so a list that finds it frozen is behind all of this in the queue's order.
+
+**A list recorded while the freezing list is still open tracks the resource as before**, and may only read it.
+A write after the freeze asserts, whichever list or transfer makes it, as does reading a texture in another layout than the one it was frozen in.
+`general` serves every read, so a texture frozen there is read there whatever layout an access names.
+Dropping the freezing list undoes the freeze.
+
+**A BLAS built without `allow_update` is frozen by its build**, since nothing else ever writes it.
+Cluster BLASes are rebuilt in their pools, and stay tracked.
+Metal and webgpu track a frozen resource as any other: it only ever gets reads, which their tracking handles already.
+
 ## dx12: buffer barriers + texture layout transitions
 
 dx12 tracks intra-list hazards with the shared state machine and emits **enhanced barriers** (`ID3D12GraphicsCommandList7::Barrier`).

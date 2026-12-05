@@ -1,6 +1,10 @@
 # AMD vulkan: an any-hit that never touches its payload loses the hits it accepts, when another payload is larger
 
-**Status:** reproduced standalone, not yet filed upstream (report drafted below); worked around in SGL's SPIR-V writer (EMIT-304).
+**Status:** reproduced standalone, reported to AMD; worked around in SGL's SPIR-V writer (EMIT-304).
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+It was sent from the machine with the RDNA 2 iGPU, so its collected system data is that machine's; the report says the RX 9070 XT is in another machine.
+The report carries a standalone package: `repro.cc`, the modules as `.spvasm` and assembled, and a `cl` build script, with no Python.
+A reply comes by email, if any.
 **Affects:** AMD Radeon RX 9070 XT (RDNA 4), vulkan driver 26.11.2 on its LLPC compiler, Windows 11 Pro 10.0.26300.
 The RDNA 2 iGPU beside it (driver 2026.04.17, AMD's proprietary compiler) and the Arc B580 (101.9150) run the same modules right.
 **Found by:** `sr vulkan - native-spirv / sr::slug traced - a pipeline's hit group cuts the same rays with slug.decide as its any-hit`.
@@ -83,6 +87,8 @@ Run `uv run run.py`.
 Once it exits 0 on every AMD driver we care about, EMIT-304 may go, and `spirv-emit-test.cc`'s test of it with it.
 
 ## Draft upstream report
+
+The report filed with AMD on 2026-12-03 grew from this draft, with the controls' results inline.
 
 **Title:** Vulkan (LLPC): an any-hit shader that does not access its payload drops accepted hits when another payload in the pipeline is larger (RX 9070 XT, 26.11.2)
 

@@ -5,12 +5,15 @@
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
 #include <clean-core/common/profiling.hh>
+#include <clean-core/math/bit.hh>
 #include <clean-core/string/print.hh>
+#include <clean-core/string/string.hh>
 #include <shaped-graphics/backends/dx12/dx12_barrier.hh>
 #include <shaped-graphics/backends/dx12/dx12_binding_group.hh>
 #include <shaped-graphics/backends/dx12/dx12_binding_group_layout.hh>
 #include <shaped-graphics/backends/dx12/dx12_compute_pipeline.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/backends/dx12/dx12_format.hh>
 #include <shaped-graphics/backends/dx12/dx12_pipeline_layout.hh>
 #include <shaped-graphics/backends/dx12/dx12_raytracing_pipeline.hh>
 #include <shaped-graphics/backends/dx12/dx12_raytracing_shader_table.hh>
@@ -163,6 +166,16 @@ sg::impl::member_track dx12_command_list::track_buffer_access(dx12_buffer_handle
     if (buffer->_resource == nullptr)
         return {}; // empty (size 0) buffer: no GPU storage, nothing to order
 
+    // A frozen buffer's writes are all ordered before this list, by the ExecuteCommandLists boundary its freeze crossed.
+    // Nothing writes it any more, so a read needs no barrier, no transfer wait and no entry in this list's sets.
+    if (buffer->is_frozen())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen buffer, which nothing may write");
+        return {};
+    }
+    CC_ASSERT(!sg::has_write_access(access) || !buffer->freezing().is_declared(), "a command list writes a frozen "
+                                                                                  "buffer, which nothing may write");
+
     // Accumulate the access; no barrier yet.
     // Declaring rather than flushing here is what lets a buffer bound several times to one op merge into a single barrier with the union of its stages/access.
     // flush_barriers() does the merge just before the op.
@@ -189,6 +202,20 @@ sg::impl::member_track dx12_command_list::track_texture_access(dx12_texture_hand
 {
     if (texture->_resource == nullptr)
         return {}; // no GPU storage, nothing to order
+
+    // A frozen texture stays in its layout, so a read in it is ordered by its freeze as a frozen buffer's is.
+    // A texture frozen in `general` is read there whatever layout the access names, since that layout serves them all.
+    auto const& freezing = texture->freezing();
+    if (freezing.is_declared())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen texture, which nothing may write");
+        CC_ASSERTF(layout == freezing.layout() || freezing.layout() == sg::texture_layout::general,
+                   "a command list reads a texture frozen in layout {} in layout {}", u32(freezing.layout()),
+                   u32(layout));
+        if (freezing.is_frozen())
+            return {};
+        layout = freezing.layout();
+    }
 
     // Accumulate the access over the range; no barrier yet.
     // Declaring rather than flushing here is what lets a texture bound several times to one op merge its declares into one barrier per subresource box.
@@ -326,6 +353,27 @@ void dx12_command_list::transition_texture_layout(sg::raw_texture_handle texture
     flush_barriers();
 }
 
+void dx12_command_list::freeze_texture_layout(sg::raw_texture_handle texture,
+                                              sg::texture_layout layout,
+                                              sg::pipeline_stage_flags stages,
+                                              sg::access_flags access)
+{
+    auto const t = std::dynamic_pointer_cast<dx12_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a dx12 texture");
+    track_texture_access(t, sg::subresource_range::whole(subresource_extent_of(t->description())), stages, access,
+                         layout);
+    flush_barriers();
+}
+
+void dx12_command_list::touch_for_freeze(sg::raw_buffer_handle const& buffer)
+{
+    // Declares nothing, so no barrier comes of it, and files the buffer for the transfer waits folded at submit.
+    auto const b = std::dynamic_pointer_cast<dx12_buffer const>(buffer);
+    CC_ASSERT(b != nullptr, "buffer is not a dx12 buffer");
+    (void)track_buffer_access(b, {}, {});
+    flush_barriers();
+}
+
 void dx12_command_list::transition_texture_to(dx12_texture_handle const& texture, sg::texture_layout layout)
 {
     CC_ASSERT(texture != nullptr, "transition_texture_to: texture is null");
@@ -347,6 +395,7 @@ void dx12_command_list::compute_bind_pipeline(sg::compute_pipeline const& pipeli
     // heap and one SAMPLER heap (D3D12 allows at most one of each bound at a time).
     ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
     _list->SetDescriptorHeaps(2, heaps);
+    _descriptor_heaps_set = true;
     _list->SetComputeRootSignature(dp->layout->root_signature.Get());
     _list->SetPipelineState(dp->pipeline_state.Get());
     bind_sampler_tables(*dp->layout, false);
@@ -488,6 +537,7 @@ void dx12_command_list::raytracing_bind_pipeline(sg::raytracing_pipeline const& 
     // global root signature, then the state object (SetPipelineState1, not SetPipelineState).
     ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
     _list->SetDescriptorHeaps(2, heaps);
+    _descriptor_heaps_set = true;
     _list->SetComputeRootSignature(rp->layout->root_signature.Get());
     list4->SetPipelineState1(rp->state_object.Get());
     bind_sampler_tables(*rp->layout, false);
@@ -919,6 +969,126 @@ void dx12_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
     _list->CopyTextureRegion(&dst_loc, UINT(to.x), UINT(to.y), UINT(to.z), &src_loc, &box);
 }
 
+dx12_command_list::uav_clear_handles dx12_command_list::write_uav_clear_view(ID3D12Resource* resource,
+                                                                             D3D12_UNORDERED_ACCESS_VIEW_DESC const& desc)
+{
+    if (_uav_clear_slot == cpu_descriptor_slot::invalid)
+    {
+        _uav_clear_slot = _ctx._uav_clear_heap->allocate();
+        CC_ASSERT(_uav_clear_slot != cpu_descriptor_slot::invalid, "the UAV clear descriptor heap is exhausted");
+    }
+    auto const cpu = _ctx._uav_clear_heap->cpu_at(_uav_clear_slot);
+    auto const shader_visible = _ctx._descriptor_heap.allocate_transient(1);
+    _ctx._device->CreateUnorderedAccessView(resource, nullptr, &desc, cpu);
+    _ctx._device->CreateUnorderedAccessView(resource, nullptr, &desc,
+                                            _ctx._descriptor_heap.cpu_at(shader_visible.offset));
+    if (!_descriptor_heaps_set)
+    {
+        ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
+        _list->SetDescriptorHeaps(2, heaps);
+        _descriptor_heaps_set = true;
+    }
+    return {.gpu = _ctx._descriptor_heap.gpu_at(shader_visible.offset), .cpu = cpu};
+}
+
+void dx12_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                         isize offset_in_bytes,
+                                         isize size_in_bytes,
+                                         u32 value)
+{
+    auto const d = std::dynamic_pointer_cast<dx12_buffer const>(dst);
+    CC_ASSERT(d != nullptr, "buffer is not a dx12 buffer");
+    if (!d->usage().has(sg::buffer_usage::readwrite_buffer))
+    {
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
+        return;
+    }
+
+    // A typed R32_UINT view, whose clear writes the first value into every element.
+    auto desc = D3D12_UNORDERED_ACCESS_VIEW_DESC{};
+    desc.Format = DXGI_FORMAT_R32_UINT;
+    desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    desc.Buffer.FirstElement = UINT64(offset_in_bytes / 4);
+    desc.Buffer.NumElements = UINT(size_in_bytes / 4);
+
+    track_buffer_access(d, sg::pipeline_stage_flag::clear, sg::access_flag::shader_write);
+    flush_barriers();
+    auto const handles = write_uav_clear_view(d->_resource.Get(), desc);
+    UINT const values[4] = {value, value, value, value};
+    _list->ClearUnorderedAccessViewUint(handles.gpu, handles.cpu, d->_resource.Get(), values, 0, nullptr);
+}
+
+void dx12_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
+                                           sg::subresource_range const& range,
+                                           sg::impl::texture_clear_value const& value)
+{
+    auto const t = std::dynamic_pointer_cast<dx12_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a dx12 texture");
+    if (!t->usage().has(sg::texture_usage::image))
+    {
+        sg::command_list::copy_clear_texture(texture, range, value);
+        return;
+    }
+
+    track_texture_access(t, range, sg::pipeline_stage_flag::clear, sg::access_flag::shader_write,
+                         sg::texture_layout::shader_image);
+    flush_barriers();
+
+    auto const& description = t->description();
+    auto const first_layer = UINT(range.array_range.start);
+    auto const layers = UINT(range.array_range.end - range.array_range.start);
+    for (auto mip = range.mip_range.start; mip < range.mip_range.end; ++mip)
+    {
+        // One view over every layer of the range at this mip; a 3D view spans all of the mip's depth.
+        auto desc = D3D12_UNORDERED_ACCESS_VIEW_DESC{};
+        desc.Format = to_dxgi_format(description.format);
+        switch (description.dimension)
+        {
+        case sg::texture_dimension::d1:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1DARRAY;
+            desc.Texture1DArray = {.MipSlice = UINT(mip), .FirstArraySlice = first_layer, .ArraySize = layers};
+            break;
+        case sg::texture_dimension::d2:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+            desc.Texture2DArray
+                = {.MipSlice = UINT(mip), .FirstArraySlice = first_layer, .ArraySize = layers, .PlaneSlice = 0};
+            break;
+        case sg::texture_dimension::d3:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            desc.Texture3D = {.MipSlice = UINT(mip), .FirstWSlice = 0, .WSize = UINT(-1)};
+            break;
+        }
+
+        auto const handles = write_uav_clear_view(t->_resource.Get(), desc);
+        if (value.is_integer)
+            _list->ClearUnorderedAccessViewUint(handles.gpu, handles.cpu, t->_resource.Get(), value.words, 0, nullptr);
+        else
+        {
+            FLOAT const floats[4] = {cc::bit_cast<f32>(value.words[0]), cc::bit_cast<f32>(value.words[1]),
+                                     cc::bit_cast<f32>(value.words[2]), cc::bit_cast<f32>(value.words[3])};
+            _list->ClearUnorderedAccessViewFloat(handles.gpu, handles.cpu, t->_resource.Get(), floats, 0, nullptr);
+        }
+    }
+}
+
+void dx12_command_list::debug_marker_begin(cc::string_view name, bool)
+{
+    // PIX's metadata 1 is WINPIX_EVENT_ANSI_VERSION: the payload is the terminated name itself.
+    auto text = cc::string(name);
+    _list->BeginEvent(1, text.c_str_materialize(), UINT(text.size() + 1));
+}
+
+void dx12_command_list::debug_marker_end(bool)
+{
+    _list->EndEvent();
+}
+
+void dx12_command_list::debug_marker_insert(cc::string_view name, bool)
+{
+    auto text = cc::string(name);
+    _list->SetMarker(1, text.c_str_materialize(), UINT(text.size() + 1));
+}
+
 cc::result<std::unique_ptr<dx12_command_list>> dx12_context::create_dx12_command_list()
 {
     // Single DIRECT queue for now; the pool is per-queue-ready for the copy/compute/video queues to come.
@@ -1057,6 +1227,10 @@ sg::submission_token dx12_context::submit_dx12_command_list(std::unique_ptr<dx12
             sg::submission_token const t = next;
             next = sg::submission_token(u64(next) + 1);
             HRESULT const sig = _queue->Signal(_submission_fence.Get(), u64(t));
+
+            // Under this lock and past ExecuteCommandLists, so a list that finds a resource frozen is recorded after
+            // this one is in the queue's order, and every write the freeze closes runs before it.
+            sg::impl::complete_freezes_at_submit(*cmd);
             // Record device loss here but don't throw inside the lock; the throw happens after it releases.
             if (FAILED(sig) && !note_device_removed_if_lost(sig, "queue Signal"))
                 CC_ASSERT(false, "ID3D12CommandQueue::Signal failed");
@@ -1174,6 +1348,8 @@ dx12_command_list::~dx12_command_list()
         _ctx.free_dx12_render_target_view(slot);
     if (_dsv_slot != cpu_descriptor_slot::invalid)
         _ctx.free_dx12_depth_stencil_view(_dsv_slot);
+    if (_uav_clear_slot != cpu_descriptor_slot::invalid)
+        _ctx.free_dx12_uav_clear_view(_uav_clear_slot);
 
     if (_consumed)
         return; // submitted or dropped explicitly — nothing to reclaim

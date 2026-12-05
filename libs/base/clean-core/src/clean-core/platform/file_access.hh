@@ -7,7 +7,7 @@
 #include <clean-core/thread/atomic.hh>
 
 // =========================================================================================================
-// cc::file_access — opt-in recording of every path the process reads, writes or lists
+// cc::file_access — opt-in recording of every path the process reads, writes or lists, and of its GPU work
 // =========================================================================================================
 //
 // Off by default, and then free: every note is one relaxed atomic load and a branch.
@@ -22,6 +22,10 @@
 // **Code that touches files past clean-core is not seen** — std::filesystem, fopen, a third-party library's own IO.
 // Such code declares what it touches with note_read / note_write / note_list; undeclared, the access is not recorded.
 // clean-core has no directory iteration of its own, so every directory listing is such a declaration.
+//
+// GPU work is noted the same way (note_gpu), by the graphics layer as it opens a device or records commands,
+// so a runner can tell the tests that use a GPU from those that do not, and keep the former out of background runs.
+// Such a record names the API, not a file.
 //
 // Attribution: each note carries a context, a u64 a hook supplies (set_context_hook).
 // A test runner installs one naming the running test, read from wherever it tracks that, typically cc's ambient chain,
@@ -38,6 +42,8 @@ struct cc::file_access::record
     bool read = false;
     bool written = false;
     bool listed = false;
+    /// A GPU was used: `path` then names the API (`dx12`, `vulkan`, ...), and no file is meant.
+    bool gpu = false;
     /// Bytes moved through clean-core's file streams; a declared access moves none.
     i64 bytes_read = 0;
     i64 bytes_written = 0;
@@ -56,6 +62,7 @@ enum class access : u8
     read,
     write,
     list,
+    gpu,
 };
 
 /// The byte counters of one recorded (context, path); stable for the life of the process once handed out.
@@ -127,6 +134,13 @@ inline void note_write(cc::string_view path)
 inline void note_list(cc::string_view directory)
 {
     (void)impl::note(impl::access::list, directory);
+}
+
+/// Declares that the calling code used a GPU through `api` (`dx12`, `vulkan`, ...): opened a device on it, or recorded work for it.
+/// A graphics layer calls it, so every caller is covered; recorded as a record whose `path` is `api` and whose `gpu` is set.
+inline void note_gpu(cc::string_view api)
+{
+    (void)impl::note(impl::access::gpu, api);
 }
 
 /// Everything recorded so far, one record per (context, path), in no particular order.

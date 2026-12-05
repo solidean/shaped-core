@@ -907,6 +907,10 @@ protected:
     // What ctx.metrics.stats() reads; a backend adds to it directly, and folds each list's counts in at submit.
     impl::stat_totals _stats;
 
+    // What ctx.metrics.committed_memory() reads, where the backend counts it.
+    std::shared_ptr<impl::committed_memory> _committed_memory = std::make_shared<impl::committed_memory>();
+    bool _counts_committed_memory = false;
+
     // The reading the last advance_epoch recorded into cc::rec, which the next one differences against.
     sg::stats _recorded_stats;
 

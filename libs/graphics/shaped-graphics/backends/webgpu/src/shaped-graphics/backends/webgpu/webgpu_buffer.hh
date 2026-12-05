@@ -31,6 +31,13 @@ public:
     /// Marks this handle transient, so its WebGPU buffer is offered for reuse when it expires rather than destroyed.
     void mark_transient() { _transient = true; }
 
+    /// The buffer's WebGPU label; from the device thread, as every WebGPU call.
+    void set_debug_name(cc::string_view name) const override
+    {
+        if (auto* const buffer = raw())
+            wgpuBufferSetLabel(buffer, to_wgpu(name));
+    }
+
 protected:
     void on_expired() const override;
 

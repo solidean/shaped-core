@@ -414,9 +414,10 @@ bool dlss_evaluate(sg::command_list& cmd, dlss_stream& stream, dlss_eval_desc co
     eval.InJitterOffsetY = -desc.jitter[1];
     eval.InReset = desc.reset ? 1 : 0;
 
-    // Already in input pixels, which is what NGX wants and what the motion guide is specified in.
-    eval.InMVScaleX = 1.0f;
-    eval.InMVScaleY = 1.0f;
+    // In input pixels, as NGX wants, but NGX's vector points from this frame back to the last: the guide's, negated, as FSR's and MetalFX's are.
+    // dlss-rr-jitter-test's motion comparison settles it: 0.067 against 0.152 with the guide passed through, on a laptop RTX 5070.
+    eval.InMVScaleX = -1.0f;
+    eval.InMVScaleY = -1.0f;
 
     // The whole image; sub-rects are for a caller rendering into a corner of a larger target, which sv never does.
     eval.InRenderSubrectDimensions = {u32(desc.color.width()), u32(desc.color.height())};

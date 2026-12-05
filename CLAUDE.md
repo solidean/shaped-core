@@ -128,6 +128,7 @@ One-liner per library:
   **Ray tracing is two features**, `sg::feature::ray_query` and `raytracing_pipeline`; webgpu has ray queries alone, as a software polyfill `ctx.implementation_of` reports `emulated`.
   dx12 runs on the D3D12 Agility SDK where it was fetched, and on the system runtime otherwise; `SG_HAS_AGILITY` (1/0) says which.
   On an Intel GPU it defaults to the system runtime, since Intel's driver recompiles every shader of an Agility process; `SC_DX12_RUNTIME=agility` overrides.
+  So does AMD's iGPU driver 32.0.21042.62, whose D3D12 faults on the SDK once a Vulkan device shares the process.
   `SC_DX12_RUNTIME=system` keeps a process off it; every test process on an Intel GPU stays off it, since Intel's driver there compiles every shader anew.
   Fetching it is a choice nothing makes for you: `uv run extern/agility/fetch-agility.py --accept-license`.
   **metal** covers it too, on Metal 4 (macOS / iOS 26 floor, Apple silicon): windowed and headless presentation, ray tracing, and GPU timestamps.
@@ -260,6 +261,7 @@ Each entry above names what it depends on, and the `CMakeLists.txt` files are th
 * **Work goes straight to `main`** (see Git workflow).
 * **When everything points at a driver, runtime or compiler bug, reduce it to a standalone repro in [docs/bugs-external/](docs/bugs-external/_index.md),**
   then work around it or skip it keyed to what was measured, and link the two — the procedure is that index's.
+  Before preparing a vendor report, check the installed driver or compiler against the vendor's newest release, and reproduce on it.
 * **Never wait for CI.** Push and move on; a red run is fixed after the fact, directly on `main`.
 * **No force-push to `main`.**
 
@@ -529,6 +531,10 @@ Each library has a fast-recall API cheat sheet at `libs/<category>/<lib>/cheat-s
 See [docs/guides/cheat-sheets.md](docs/guides/cheat-sheets.md) for the format and how to write one (keep it current when public API changes).
 **When a sheet gains a capability that replaces something, also check the `.shaped-lint.yml` rules, hints and reasons that mention it.**
 A stale "no cc:: equivalent yet" reason sends the next author back to the old way.
+
+**Looking for an API you know from elsewhere? Grep the migration guides before concluding it is missing** — `libs/*/*/docs/migrate-from-*.md`.
+Each maps a familiar name onto ours, one line apiece: the stdlib onto clean-core, Catch2 and GoogleTest onto nexus, GLM onto typed-geometry, Vulkan and Direct3D 12 onto sg, HLSL and GLSL onto SGL.
+Many apparent gaps are a different name, or absent on purpose with the replacement named; [migration guides](docs/guides/cheat-sheets.md#migration-guides) is the format.
 
 ---
 

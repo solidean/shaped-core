@@ -1,8 +1,9 @@
-# Migrating from HLSL
+# Porting an HLSL renderer to SGL
 
 For a team, or an agent, porting an HLSL codebase to SGL.
 It says what maps one to one, what SGL asks you to write differently and why, and the traps a port of a real renderer fell into.
 The language itself is [the specification](spec/_index.md); this guide points into it rather than restating it.
+Looking up one HLSL name? [migrate-from-hlsl.md](migrate-from-hlsl.md) maps each spelling onto SGL's, one line apiece.
 
 ## How to port
 

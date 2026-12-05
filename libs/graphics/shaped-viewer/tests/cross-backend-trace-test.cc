@@ -681,10 +681,6 @@ ASYNC_TEST("sv - the path tracer through SGL's binary traces what DXC's traces, 
     auto vulkan_native = sg::create_vulkan_context({.enable_validation_layers = true, .native_spirv = true});
     if (vulkan_reference.has_value() && vulkan_native.has_value() && !cannot_trace(*vulkan_native.value()).has_value())
     {
-        // after the DXIL half, which the issue leaves alone
-        if (auto const* issue = sg::known_issue_affecting(*vulkan_native.value(), "amd-vulkan-cutout-trace-after-"
-                                                                                  "another-hangs"))
-            nx::skip_known_issue(issue->id, issue->symptom);
         co_await held_to_dxc(vulkan_native.value(), vulkan_reference.value(), "SPIR-V");
     }
 }

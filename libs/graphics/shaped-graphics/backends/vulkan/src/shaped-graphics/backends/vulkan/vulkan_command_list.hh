@@ -304,6 +304,11 @@ protected:
     void transition_texture_layout(sg::raw_texture_handle texture,
                                    sg::texture_layout layout,
                                    cc::optional<sg::subresource_range> const& range) override;
+    void freeze_texture_layout(sg::raw_texture_handle texture,
+                               sg::texture_layout layout,
+                               sg::pipeline_stage_flags stages,
+                               sg::access_flags access) override;
+    void touch_for_freeze(sg::raw_buffer_handle const& buffer) override;
 
     void upload_bytes_to_buffer(sg::raw_buffer_handle buffer, cc::span<byte const> data, isize offset_in_bytes) override;
     // Body in vulkan_command_list.cc.
@@ -346,6 +351,17 @@ protected:
                                 sg::raw_buffer_handle dst,
                                 isize dst_offset_in_bytes,
                                 isize dst_row_pitch_in_bytes) override;
+
+    // vkCmdFillBuffer and vkCmdClearColorImage, both transfer writes.
+    void copy_fill_buffer(sg::raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+    void copy_clear_texture(sg::raw_texture_handle const& texture,
+                            sg::subresource_range const& range,
+                            sg::impl::texture_clear_value const& value) override;
+
+    // Debug utils labels, where the context loaded them.
+    void debug_marker_begin(cc::string_view name, bool inside_rendering) override;
+    void debug_marker_end(bool inside_rendering) override;
+    void debug_marker_insert(cc::string_view name, bool inside_rendering) override;
 
     // Compute recording (reached through cmd.compute). Bodies in vulkan_command_list.compute.cc.
     void compute_bind_pipeline(sg::compute_pipeline const& pipeline) override;
@@ -411,6 +427,13 @@ protected:
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;
+    [[nodiscard]] sg::tlas_handle raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                  sg::accel_build_flags flags) override;
+    // Both builds above: `Instance` holds its BLAS or borrows it, and a borrowed one is not kept.
+    template <class Instance>
+    [[nodiscard]] sg::tlas_handle build_tlas_of(cc::span<Instance const> instances,
+                                                sg::accel_build_flags flags,
+                                                sg::lifetime_scope scope);
     void raytracing_update_partitioned_tlas(sg::partitioned_tlas const& ptlas,
                                             sg::ptlas_operations const& ops,
                                             bool is_first,

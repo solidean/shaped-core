@@ -190,6 +190,7 @@ struct sg::backend::dx12::dx12_config
     /// So these bound how many command lists that render can be open at once — 32 lists of eight targets at the default.
     int rtv_heap_capacity = 256;
     int dsv_heap_capacity = 256;
+    int uav_clear_heap_capacity = 256; ///< one slot per command list that fills or clears
 };
 
 /// DirectX 12 implementation of sg::context.
@@ -211,6 +212,7 @@ public:
         _download_async(*this),
         _query_system(*this)
     {
+        _counts_committed_memory = true;
     }
 
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.
@@ -467,6 +469,7 @@ public:
     [[nodiscard]] cc::result<dx12_descriptor_ref> create_dx12_depth_stencil_view(sg::depth_stencil_view const& view);
     void free_dx12_render_target_view(cpu_descriptor_slot slot) { _rtv_heap->free(slot); }
     void free_dx12_depth_stencil_view(cpu_descriptor_slot slot) { _dsv_heap->free(slot); }
+    void free_dx12_uav_clear_view(cpu_descriptor_slot slot) { _uav_clear_heap->free(slot); }
 
     /// Stages a refcount-zero GPU resource for deferred deletion, attributed to the epoch it dies in and freed once that epoch retires.
     /// Called from ~dx12_buffer; safe to call from any thread.
@@ -961,6 +964,9 @@ public:
     // Built by dx12_cpu_descriptor_heap::create in create_dx12_context.
     std::unique_ptr<dx12_cpu_descriptor_heap> _rtv_heap;
     std::unique_ptr<dx12_cpu_descriptor_heap> _dsv_heap;
+
+    // The non-shader-visible CBV/SRV/UAV heap a fill or a clear writes the CPU half of its UAV into, one slot per list.
+    std::unique_ptr<dx12_cpu_descriptor_heap> _uav_clear_heap;
 };
 
 namespace sg

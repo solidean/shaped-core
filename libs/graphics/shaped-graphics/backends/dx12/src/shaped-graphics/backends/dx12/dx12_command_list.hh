@@ -168,6 +168,23 @@ public:
     cc::fixed_vector<cpu_descriptor_slot, sg::max_color_targets> _rtv_slots;
     cpu_descriptor_slot _dsv_slot = cpu_descriptor_slot::invalid;
 
+    /// The CPU-only UAV slot a fill or a clear writes its view into, taken at the first and freed with the list.
+    /// Reused by every clear, since D3D12 reads it when ClearUnorderedAccessView* records, as it reads an RTV.
+    cpu_descriptor_slot _uav_clear_slot = cpu_descriptor_slot::invalid;
+
+    /// Whether the shader-visible heaps are set on this list, which a clear needs as a bind does.
+    bool _descriptor_heaps_set = false;
+
+    /// Writes `desc` over `resource` into the CPU-only slot and into a transient shader-visible one, the pair
+    /// ClearUnorderedAccessView* takes, and sets the heaps if nothing set them yet.
+    struct uav_clear_handles
+    {
+        D3D12_GPU_DESCRIPTOR_HANDLE gpu = {};
+        D3D12_CPU_DESCRIPTOR_HANDLE cpu = {};
+    };
+    [[nodiscard]] uav_clear_handles write_uav_clear_view(ID3D12Resource* resource,
+                                                         D3D12_UNORDERED_ACCESS_VIEW_DESC const& desc);
+
     // Raster (graphics) bind state, separate from the compute/RT state above: graphics binds through a distinct root-signature bind point.
     // That is SetGraphicsRootSignature / SetGraphicsRootDescriptorTable.
     // The bound layout supplies each slot's root-parameter indices; one bound group per slot, declared at draw.
@@ -220,6 +237,11 @@ protected:
     void transition_texture_layout(sg::raw_texture_handle texture,
                                    sg::texture_layout layout,
                                    cc::optional<sg::subresource_range> const& range) override;
+    void freeze_texture_layout(sg::raw_texture_handle texture,
+                               sg::texture_layout layout,
+                               sg::pipeline_stage_flags stages,
+                               sg::access_flags access) override;
+    void touch_for_freeze(sg::raw_buffer_handle const& buffer) override;
 
     void upload_bytes_to_buffer(sg::raw_buffer_handle buffer, cc::span<byte const> data, isize offset_in_bytes) override;
 
@@ -260,6 +282,17 @@ protected:
                                 sg::raw_buffer_handle dst,
                                 isize dst_offset_in_bytes,
                                 isize dst_row_pitch_in_bytes) override;
+
+    // ClearUnorderedAccessView* where the resource has a UAV, the upload sg::command_list falls back to otherwise.
+    void copy_fill_buffer(sg::raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+    void copy_clear_texture(sg::raw_texture_handle const& texture,
+                            sg::subresource_range const& range,
+                            sg::impl::texture_clear_value const& value) override;
+
+    // PIX events in their unformatted ANSI form, which PIX and RenderDoc read without WinPixEventRuntime.
+    void debug_marker_begin(cc::string_view name, bool inside_rendering) override;
+    void debug_marker_end(bool inside_rendering) override;
+    void debug_marker_insert(cc::string_view name, bool inside_rendering) override;
 
     // Compute recording (reached through cmd.compute). Bodies in dx12_command_list.cc.
     void compute_bind_pipeline(sg::compute_pipeline const& pipeline) override;
@@ -328,6 +361,13 @@ protected:
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;
+    [[nodiscard]] sg::tlas_handle raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                  sg::accel_build_flags flags) override;
+    // Both builds above: `Instance` holds its BLAS or borrows it, and a borrowed one is not kept.
+    template <class Instance>
+    [[nodiscard]] sg::tlas_handle build_tlas_of(cc::span<Instance const> instances,
+                                                sg::accel_build_flags flags,
+                                                sg::lifetime_scope scope);
     void raytracing_update_partitioned_tlas(sg::partitioned_tlas const& ptlas,
                                             sg::ptlas_operations const& ops,
                                             bool is_first,

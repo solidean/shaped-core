@@ -64,6 +64,11 @@ void vulkan_buffer::release_storage() const
     _ctx.schedule_deferred_deletion(cc::move(expiring));
 }
 
+void vulkan_buffer::set_debug_name(cc::string_view name) const
+{
+    _ctx.set_debug_name(VK_OBJECT_TYPE_BUFFER, u64(_buffer), name);
+}
+
 void vulkan_buffer::on_expired() const
 {
     release_storage();

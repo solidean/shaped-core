@@ -1,6 +1,10 @@
 # AMD Vulkan: two atomic loops in a maximally reconverging entry point crash the LLPC compiler
 
-**Status:** reproduced standalone, not yet filed; its two tests skip through sg's known issue on the affected driver.
+**Status:** reproduced standalone, reported to AMD; its three tests skip through sg's known issue on the affected driver.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+It was sent from the machine with the RDNA 2 iGPU, so its collected system data is that machine's; the report says the RX 9070 XT is in another machine.
+The report carries a standalone package: `repro.cc`, the six modules as `.spvasm` and assembled, and a `cl` build script, with no Python.
+A reply comes by email, if any.
 **Affects:** AMD's Vulkan driver on the Radeon RX 9070 XT (RDNA 4) through its LLPC compiler: 2026.04.17 and 26.11.2 (32.0.32029.2010, 2026-11-18) alike.
 Their `driverInfo` reads `2026.04.17 (LLPC)` and `26.11.2 (LLPC)`.
 The same driver on an RDNA 2 iGPU, which compiles with "AMD proprietary shader compiler" rather than LLPC, creates every module.
@@ -54,10 +58,12 @@ It exits 1 when a module as compiled crashes the driver, 0 when every module is 
 sg's known issue `amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler` names AMD hardware on Vulkan whose `driver_info` ends in `(LLPC)`.
 Both versions measured crash, so it names the compiler rather than one release, in [known_issues.cc](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc).
 Both tests in [compute-sync-test.cc](../../../libs/graphics/shaped-graphics/tests/compute/compute-sync-test.cc) skip through it.
+So does `sr - an index past an element of a binding array is measured against that element` in [debug-output-test.cc](../../../libs/graphics/shaped-rendering/tests/debug-output-test.cc),
+whose reporting guard appends to the debug window in such loops.
 Nothing changes SGL's output for that driver: a program that needs CHK-561's workaround there still meets the crash.
 
 ## What to re-check after a driver update
 
 Run `uv run run.py` on the RDNA 4 card.
-Once it exits 0, `uv run dev.py test --known-issues` runs the two tests anyway, and their passing says the entry may retire.
+Once it exits 0, `uv run dev.py test --known-issues` runs the three tests anyway, and their passing says the entry may retire.
 The known issue keeps matching every LLPC driver, so a fixed one shows only through `--known-issues` or `run.py`.

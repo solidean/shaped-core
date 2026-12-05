@@ -2,6 +2,7 @@
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/platform/file_access.hh>
 #include <clean-core/record/stamp.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/thread/async_coroutine.hh>
@@ -39,8 +40,34 @@ struct context::completion_signals
     cc::atomic<int> settlers = 0;
 };
 
+namespace
+{
+/// The API a context's GPU work goes through, as cc::file_access::note_gpu names it.
+cc::string_view api_name(backend_kind backend)
+{
+    switch (backend)
+    {
+    case backend_kind::dx12:
+        return "dx12";
+    case backend_kind::vulkan:
+        return "vulkan";
+    case backend_kind::metal:
+        return "metal";
+    case backend_kind::webgpu:
+        return "webgpu";
+    case backend_kind::opengl:
+        return "opengl";
+    case backend_kind::webgl:
+        return "webgl";
+    }
+    return "gpu";
+}
+} // namespace
+
 std::unique_ptr<command_list> context::create_command_list()
 {
+    // Every GPU command is recorded on a list from here, so a runner learns which tests use a GPU, a shared context's included.
+    cc::file_access::note_gpu(api_name(_backend));
     auto r = try_create_command_list();
     if (r.has_value())
         return cc::move(r.value());
@@ -121,6 +148,7 @@ context::context(backend_kind backend, thread_model threading, cc::span<shader_f
     _pipeline_cache(std::make_unique<pipeline_cache>())
 {
     CC_ASSERT(!accepted_shader_formats.empty(), "a context must accept at least one shader format");
+    cc::file_access::note_gpu(api_name(backend));
 
     // Made here rather than on the first completion: transfer actors read the pointer without the pending lock.
     _completion_signals = std::make_unique<completion_signals>();

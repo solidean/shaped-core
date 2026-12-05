@@ -156,6 +156,8 @@ public:
     /// Thread-safe.
     void discard_slot(sg::command_list_slot slot) const;
 
+    void set_debug_name(cc::string_view name) const override { set_dx12_debug_name(_resource.Get(), name); }
+
 protected:
     // Release the GPU storage, deferred to epoch retire, when the buffer is expired — see sg::raw_buffer.
     void on_expired() const override;

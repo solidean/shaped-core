@@ -25,7 +25,7 @@ u64 dx12_context::blas_address_of(sg::blas const& blas) const
 {
     auto const* const dx = dynamic_cast<dx12_blas const*>(&blas);
     CC_ASSERT(dx != nullptr, "blas_address_of: a blas is not a dx12 blas");
-    return u64(dx->_dx12_storage->gpu_virtual_address());
+    return u64(dx->_address);
 }
 
 u64 dx12_context::buffer_address_of(sg::raw_buffer const& buffer) const
@@ -144,7 +144,7 @@ void dx12_command_list::raytracing_update_partitioned_tlas(sg::partitioned_tlas 
             .InstanceMask = w.instance.mask,
             .InstanceContributionToHitGroupIndex = w.instance.hit_group_offset,
             .InstanceFlags = instance_flags_of(w.instance),
-            .AccelerationStructure = blas._dx12_storage->gpu_virtual_address(),
+            .AccelerationStructure = blas._address,
             .InstanceIndex = UINT(w.index),
             .PartitionIndex = partition_index_of(w.partition),
         };
@@ -163,7 +163,7 @@ void dx12_command_list::raytracing_update_partitioned_tlas(sg::partitioned_tlas 
         auto const& blas = dx12_blas_of(u.blas);
         updates.push_back({.InstanceIndex = UINT(u.index),
                            .InstanceContributionToHitGroupIndex = u.hit_group_offset,
-                           .AccelerationStructure = blas._dx12_storage->gpu_virtual_address()});
+                           .AccelerationStructure = blas._address});
         read_storage.push_back(blas._dx12_storage);
     }
     for (auto const& t : ops.translations)

@@ -10,6 +10,7 @@ Headers are included by full path from `src/`: `#include <clean-core/<topic>/<na
 
 This is a fast-recall map — for the *why*, read the header `///` docs and [coding-guidelines](../../../docs/coding-guidelines.md).
 [docs/containers.md](docs/containers.md) has the contracts every container shares: choosing one, what `T` must be, bounds checking, and invalidation.
+Coming from `std::`? [docs/migrate-from-stdlib.md](docs/migrate-from-stdlib.md) maps each `std::` name you would grep for onto ours.
 
 How to read this: each block leads with the include; one symbol per line with a trailing comment giving the return type / intuition.
 Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/cheat-sheets.md).
@@ -87,6 +88,7 @@ v.resize_to_defaulted(n);                        // also resize_to_filled/_unini
 v.reserve(n);  v.reserve_exact(n);  v.shrink_to_fit();
 v.size();  v.empty();  v.capacity();  v[i];  v.front();  v.back();  v.data();  v.begin();  v.end();
 v.clear();  v.fill(x);  auto a = v.extract_allocation();
+v.contains(x);                                   // -> bool, a linear scan; every linear container and span has it
 
 #include <clean-core/container/unique_vector.hh>  // cc::unique_vector<T> — move-only, else same API
 #include <clean-core/container/array.hh>          // cc::array<T> — fixed-size heap, no growth ops

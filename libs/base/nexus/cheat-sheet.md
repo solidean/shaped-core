@@ -6,6 +6,7 @@ Namespace `nx`, depends on clean-core (plus babel-data privately, for the JSON s
 You almost never call `nx::` directly — you write `TEST` / `CHECK` / `SECTION` macros and run them through `dev.py`.
 Headers are included by full path: `#include <nexus/...>`.
 [readme.md](readme.md) is the library overview and [docs/_index.md](docs/_index.md) the documentation hub.
+Coming from Catch2 or GoogleTest? [docs/migrate-from-catch2-and-googletest.md](docs/migrate-from-catch2-and-googletest.md) maps their macros onto nexus.
 Format conventions for this sheet live in [docs/guides/cheat-sheets.md](../../../docs/guides/cheat-sheets.md).
 
 ---

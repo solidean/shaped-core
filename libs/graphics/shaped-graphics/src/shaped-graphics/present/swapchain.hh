@@ -65,6 +65,20 @@ struct sg::swapchain_description
     void assert_valid() const;
 };
 
+/// When the display showed what a swapchain presented, as its presentation engine reports it.
+/// Presents and vertical blanks are each numbered by a counter that only grows,
+/// so a present shown more than one blank after the one before it missed a vertical blank.
+struct sg::present_statistics
+{
+    /// The number of the latest present queued, which counts every present of the chain.
+    u64 queued_present = 0;
+    /// The number of the latest present the display has shown, at most `queued_present`, and the vertical blank it was shown at.
+    u64 shown_present = 0;
+    u64 shown_blank = 0;
+    /// The display's refresh period in seconds, measured between blanks the engine reported; 0 until two reports measured it.
+    double refresh_period_secs = 0.0;
+};
+
 /// A presentation surface: a chain of back buffers you render into and hand to the display.
 /// Abstract — a backend subclasses it; obtain one from ctx.create_swapchain(...).
 /// A windowed chain auto-resizes: acquire_backbuffer resizes to the current client size, at most once per epoch.
@@ -104,6 +118,11 @@ public:
     /// most once per epoch, so calling this every frame costs nothing.
     /// A zero or negative component is ignored, so a minimized window needs no special case.
     void set_window_size(tg::vec2i size) { _requested_size = size; }
+
+    /// When the display showed this chain's presents, if its presentation engine reports it: dx12's windowed chain does.
+    /// None on every other backend and on a headless chain, and none until the first present reached the display.
+    /// Each call asks the engine, so call it once a frame, after the present.
+    [[nodiscard]] virtual cc::optional<present_statistics> try_present_statistics() { return cc::nullopt; }
 
 protected:
     explicit swapchain(swapchain_description const& desc);

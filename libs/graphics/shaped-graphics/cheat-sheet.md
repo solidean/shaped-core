@@ -7,6 +7,7 @@ Headers are included by full path from `src/`, and the tree is grouped by topic:
 The folders are `barrier/ binding/ command_list/ compute/ context/ memory/ present/ query/ raster/ raytracing/ resource/ routine/`.
 Only `fwd.hh`, `all.hh`, `types.hh`, `exceptions.hh` and `bytes_future.hh` sit at the root.
 See the [readme](readme.md#file-organization) for what each folder holds.
+Coming from Vulkan or Direct3D 12? [docs/migrate-from-vulkan.md](docs/migrate-from-vulkan.md) and [docs/migrate-from-d3d12.md](docs/migrate-from-d3d12.md) map their calls onto sg.
 
 > **Scope note:** this sheet covers the surface that exists today.
 > The sg core API and the **dx12** backend are real.
@@ -194,6 +195,8 @@ ctx.metrics.adapter().dedicated_video_memory_bytes // optional<i64> — what the
 ctx.metrics.query_gpu_memory()                     // result<gpu_memory_usage> — { budget_bytes, current_usage_bytes }
                                                    //   the budget is what THIS PROCESS may use now and shrinks as others take memory
                                                    //   NOT the same scale as the board size — dividing one by the other is the classic wrong dashboard
+ctx.metrics.committed_memory()                     // optional<i64> — device-local bytes held now in committed resources and heaps
+                                                   //   one atomic load; a placed resource counts in its heap; none where the backend does not count (dx12 does)
 ctx.metrics.read_gpu_counters()                    // result<gpu_counters> — monotone busy_secs per engine class
 sg::gpu_load_sampler s(ctx); s.sample();           // result<gpu_load> — total is the BUSIEST engine, not the sum
                                                    //   Windows reads the GPU Engine perf counters; elsewhere it refuses
@@ -423,6 +426,7 @@ cmd.download.data_from_buffer(typed_buf[, off, count])        // -> sg::data_fut
 cmd.download.bytes_from_texture(tex, subresource={}, region={}) // -> sg::bytes_future — inline read one texture (sub)region back (needs copy_src), tightly packed; ready once the submitted list runs
 cmd.ensure_layout(tex, layout, range={})                      // void — leave `tex` in `layout` when this list submits; saves the NEXT consumer a transition. no buffer overload (no layout)
 cmd.prepare_for_async(tex, direction, range={})               // void — ensure_layout with the layout the BACKEND picks for ctx.upload/download/stream. sg::async_direction::{upload,download,both}
+cmd.freeze(buf) / cmd.freeze(tex, layout=shader_texture)       // void — nothing writes it again; once this list submits, later lists read it UNTRACKED (no barrier, no wait). writes after assert; a BLAS without allow_update is frozen by its build
                                                               //   only needed after a list MOVED the texture: skip it then and the transfer submits a one-transition list itself and WARNS once per texture. general on all three backends today (see perf-sg-direction-specific-async-layout)
                                                               //   a FRESH texture needs nothing: its first async upload runs the one-time UNDEFINED transition on the transfer queue (vulkan), and dx12 starts in COMMON
 sg::subresource_index  // { int mip_level=0; int array_layer=0; texture_aspect aspect=color }, == — addresses one subresource (point analog of subresource_range); <shaped-graphics/resource/subresource.hh>
@@ -435,6 +439,14 @@ cmd.copy.texture_to_texture({.src, .dst, .src_subresource={}, .dst_subresource={
                                                    //   region is the source's (none = whole src subresource), dst_offset where it lands; one texture only between two subresources
                                                    //   pitch a multiple of sg::buffer_texture_row_pitch_alignment (256), offset of buffer_texture_offset_alignment (512)
 sg::buffer_texture_row_pitch(format, width)        // isize — the smallest legal pitch for `width` texels; how a compute shader writing blocks lays out its buffer
+cmd.copy.fill_buffer({.dst, .value, .offset_in_bytes=0, .size_in_bytes={}}) // void — the u32 `value` into every word; offset/size multiples of 4, none = to the end; needs copy_dst
+                                                   //   native: vulkan; dx12 with readwrite_buffer; webgpu for 0; metal for four equal bytes — else uploaded (costs its size in staging)
+cmd.copy.clear_texture_float({.texture, .value=tg::vec4f, .range={}})  // void — every texel of the range (none = whole texture); float/unorm/snorm format supports_typed_uav allows; needs copy_dst
+cmd.copy.clear_texture_uint({.texture, .value=tg::vec<4, u32>, .range={}}) // void — the integer twin (_uint / _sint; sint takes the two's-complement bits)
+                                                   //   native: vulkan; dx12 with texture_usage::image — else uploaded; no multisampled texture, no subresource an open scope draws into
+auto m = cmd.debug_marker("shadows");              // sg::debug_marker_scope — a GPU marker region until `m` dies; nests; must close on the side of a rendering scope it opened on
+cmd.insert_debug_marker("here")                    // void — a single named point
+                                                   //   PIX events on dx12, debug-utils labels on vulkan, debug groups on webgpu/metal (none inside a rendering scope there)
 // cmd.upload/download = INLINE (recorded in this list); ctx.upload/download = ASYNC (copy queue, off the
 // frame path — for bulk streaming/readback). See docs/concepts/{upload,download}.async.md.
 // a download's bytes land only after BOTH the submitted list runs on the GPU and the readback actor copies them.
@@ -525,6 +537,7 @@ b.size_in_bytes()                  // isize   (inline, cheap — no virtual call
 b.usage()                          // sg::buffer_usages
 b.is_expired() / b.is_valid()      // bool    — storage reclaimed? transient auto-expires at advance_epoch
 b.expire()                         // void    — free storage now (deferred); explicit early-free for persistent
+b.set_debug_name("shadow atlas")   // void    — a name PIX / RenderDoc / Nsight / Xcode / a browser shows; no-op where none; buffer<T>, texture<T> and raw_texture too
 // shape metadata (_size_in_bytes/_usage) is protected in the base; backend buffers inherit it
 // view factories are BYTE-LEVEL only (no C++ element type); the buffer's usage must cover the access.
 // For the ergonomic, element-typed views (as_readonly_buffer(), as_constants_buffer(), …) wrap in buffer<T>.
@@ -745,6 +758,8 @@ float aspect = rt.aspect_ratio();        // -> float, for the projection; rt.wid
 //   ... render into rt this frame (rt.cleared(color) / cmd.raster.render_to({.color_targets = {...}})) ...
 ctx.submit_command_list_and_present(*sc, std::move(cmd));  // the present path: folds the present-layout transition into cmd,
                                                            //   submits, then presents — exactly one per successful acquire
+auto st = sc->try_present_statistics();  // -> optional<present_statistics>, once a frame after the present: dx12 windowed only
+//   .queued_present, .shown_present, .shown_blank, .refresh_period_secs — two shown presents more than one blank apart missed a vblank
 sc->format() sc->buffer_count() sc->present_mode() sc->is_hdr_enabled() sc->window() sc->description()
 // acquire / submit_command_list_and_present throw sg::device_lost_exception on device loss. Bad handle / count / format asserts.
 ```
@@ -993,6 +1008,7 @@ sg::blas_aabbs     { aabbs(6 floats each), aabb_count/stride/offset; is_opaque=t
 sg::tlas_instance  { blas_handle blas; float transform[12] ROW-MAJOR 3x4 (transform[r*4+c], not tg col-major);
                      u32 instance_id:24; u32 hit_group_offset:24; u8 mask=0xFF; instance_cull_mode; optional opaque_override;
                      optional<fixed_array<float, 12>> transform_at_end — moving, needs ray_tracing_motion_blur }
+sg::tlas_instance_ref  // tlas_instance with `blas const* blas` BORROWED, for build_transient_tlas; tlas_instance::borrowed() makes one, .held() turns it back
 sg::accel_build_flag    // fast_trace(default)/fast_build/allow_update/allow_compaction/software_trace/minimize_memory
                         // software_trace: dx12/vulkan also write the software walk's structure, from the cpu_* spans; what moves needs it
 sg::accel_build_flags   // cc::flags<accel_build_flag> — a set of them; combine with |, test with .has()
@@ -1021,6 +1037,7 @@ cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
 cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
+cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
 cmd.raytracing.build_micromap(micromap_triangles)  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
                                         .max_global_instances, .allows_partition_translation, .flags})

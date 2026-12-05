@@ -146,3 +146,32 @@ ASYNC_INVOCABLE_TEST("sg - advance_epoch records what changed over the epoch it 
     CHECK(accumulated(r, "sg.buffers_created") >= 1.0);
     co_return;
 }
+
+ASYNC_INVOCABLE_TEST("sg - a committed buffer and a heap count in committed_memory until released and no longer in "
+                     "flight",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    auto const before = ctx->metrics.committed_memory();
+    if (ctx->backend() == sg::backend_kind::dx12)
+        REQUIRE(before.has_value());
+    if (!before.has_value())
+        co_return; // the backend does not count it, and says so
+
+    // a committed buffer counts at least its size, the allocation's alignment on top
+    auto const size = isize(4) << 20;
+    auto buffer = ctx->persistent.create_raw_buffer(size, sg::buffer_usage::copy_dst);
+    CHECK(ctx->metrics.committed_memory().value() - before.value() >= size);
+    // a heap counts its size, and what is placed in it counts nothing more
+    auto heap = ctx->persistent.create_memory_heap(size);
+    auto const with_heap = ctx->metrics.committed_memory().value();
+    CHECK(with_heap - before.value() >= 2 * size);
+
+    buffer = nullptr;
+    heap = nullptr;
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+    ctx->process_completed_epochs();
+    // what earlier work let go meanwhile releases too, so the count drops by at least what this test held
+    CHECK(with_heap - ctx->metrics.committed_memory().value() >= 2 * size);
+}

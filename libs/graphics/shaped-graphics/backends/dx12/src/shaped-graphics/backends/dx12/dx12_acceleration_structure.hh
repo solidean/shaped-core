@@ -23,11 +23,15 @@ public:
               sg::accel_build_flags build_flags,
               int geometry_count)
       : sg::blas(size_in_bytes, build_scratch_size_in_bytes, update_scratch_size_in_bytes, build_flags, geometry_count),
+        _address(storage->gpu_virtual_address()),
         _dx12_storage(cc::move(storage))
     {
     }
 
-    /// The storage buffer — its GPU virtual address is the acceleration structure location.
+    /// The structure's location: its storage's GPU virtual address, which never changes, read once here.
+    D3D12_GPU_VIRTUAL_ADDRESS const _address;
+
+    /// The storage buffer, whose GPU virtual address is the structure's location.
     dx12_buffer_handle _dx12_storage;
 
 private:

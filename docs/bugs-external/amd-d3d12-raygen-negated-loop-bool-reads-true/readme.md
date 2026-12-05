@@ -1,6 +1,10 @@
 # AMD D3D12: a raygen reads `not` of a bool its loop carries as true, once the closest hit traces
 
-**Status:** reproduced standalone, not yet filed upstream (report drafted below); worked around in SGL's DXIL writer (EMIT-303).
+**Status:** reproduced standalone, reported to AMD; worked around in SGL's DXIL writer (EMIT-303).
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+It was sent from the machine with the RDNA 2 iGPU, so its collected system data is that machine's; the report says the RX 9070 XT is in another machine.
+The report carries a standalone package: `repro.cc`, the containers with their disassembly, `shader.hlsl` and a `cl` build script, with no Python.
+A reply comes by email, if any.
 **Affects:** AMD Radeon RX 9070 XT (RDNA 4), D3D12 driver 26.11.2 (32.0.32029.2010), Windows 11 Pro 10.0.26300, on the system D3D12 runtime.
 The RDNA 2 iGPU beside it (32.0.21042.62), the Arc B580 (32.0.101.9150) and WARP (10.0.26100.9818) run the same containers right.
 **Found by:** shaped-viewer's path tracer, whose escaped rays took the environment at full weight on native DXIL.
@@ -81,6 +85,8 @@ Run `uv run run.py`.
 Once it exits 0 on every AMD driver we care about, EMIT-303 may go, and `branch-ir-test.cc`'s test of it with it.
 
 ## Draft upstream report
+
+The report filed with AMD on 2026-12-03 grew from this draft, with the controls' results inline.
 
 **Title:** D3D12 raygen reads `xor i1 %phi, true` as true when the pipeline's closest hit calls TraceRay (RX 9070 XT, 26.11.2)
 

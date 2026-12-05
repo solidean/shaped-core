@@ -3,6 +3,7 @@
 
 #include <clean-core/common/log.hh>
 #include <clean-core/record/domain.hh>
+#include <clean-core/string/string.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
 #include <shaped-graphics/context/impl/forward_waits.hh>
 #include <shaped-graphics/exceptions.hh>
@@ -275,6 +276,20 @@ void vulkan_context::shutdown()
     }
 
     _is_shut_down = true;
+}
+
+void vulkan_context::set_debug_name(VkObjectType type, u64 handle, cc::string_view name) const
+{
+    if (_debug_utils.set_object_name == nullptr || handle == 0)
+        return;
+    auto text = cc::string(name);
+    auto const info = VkDebugUtilsObjectNameInfoEXT{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+        .objectType = type,
+        .objectHandle = handle,
+        .pObjectName = text.c_str_materialize(),
+    };
+    _debug_utils.set_object_name(_device, &info);
 }
 } // namespace sg::backend::vulkan
 

@@ -1,8 +1,10 @@
 # AMD: a descriptor buffer layout's size leaves out its variable-count binding
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in shaped-graphics; measured on 2026-11-08.
+**Status:** open, reproduced standalone, reported to AMD, worked around in shaped-graphics; measured on 2026-11-08.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc` and a `cl` build script, with no Python; a reply comes by email, if any.
 **Affects:** AMD vulkan driver 2.0.353 (`0x00800161`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11, VK_EXT_descriptor_buffer.
-Reproduced again on 2026-12-03 on the Radeon RX 9070 XT (RDNA 4), vulkan driver 26.11.2 (32.0.32029.2010).
+Reproduced again on 2026-12-03 on the same iGPU under Adrenalin 26.11.2, whose vulkan driver still reports 2.0.353, and on the Radeon RX 9070 XT (RDNA 4), vulkan driver 26.11.2 (32.0.32029.2010).
 **Found by:** `shaped-graphics-test` on that GPU, `SC_GPU=amd`: a staging group over an unbounded binding array wrote more bytes than its layout's size.
 
 ## What happens
@@ -65,7 +67,7 @@ It needs no removal: on a driver that follows the spec the two agree.
 
 ## Draft upstream report
 
-Not posted; it is here for whoever files it with AMD.
+The report filed with AMD on 2026-12-03 grew from this draft, with the six layouts' results inline.
 
 > **Title:** vkGetDescriptorSetLayoutSizeEXT excludes a VARIABLE_DESCRIPTOR_COUNT binding from the layout size
 >

@@ -368,6 +368,16 @@ void writer::write_constants()
             emit(_declarations, c.low != 0 ? spv::ConstantTrue : spv::ConstantFalse, {id_of(c.type), id});
         else if (t.width == 64)
             emit(_declarations, spv::Constant, {id_of(c.type), id, c.low, c.high});
+        else if (t.kind == type_kind::int_ && t.width < 32)
+        {
+            // A narrow integer's literal fills its word, sign-extended where the type is signed and zero-extended
+            // where not, as SPIR-V asks.
+            // The IR may hold its bits either way: lowering writes a short's literal sign-extended and a fold masked.
+            auto const mask = (1u << t.width) - 1;
+            auto const bits = c.low & mask;
+            auto const negative = t.is_signed && (bits >> (t.width - 1)) != 0;
+            emit(_declarations, spv::Constant, {id_of(c.type), id, negative ? bits | ~mask : bits});
+        }
         else
             emit(_declarations, spv::Constant, {id_of(c.type), id, c.low});
     }

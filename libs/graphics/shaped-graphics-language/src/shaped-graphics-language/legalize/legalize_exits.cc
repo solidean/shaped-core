@@ -76,8 +76,7 @@ struct block_dissolver
                  stmt_list const& else_body,
                  stmt_list& into)
     {
-        out.from = original.from;
-        out.inlined_through = original.inlined_through;
+        out.attribute_to(original);
         if (then_body.empty() && else_body.empty())
         {
             if (has_effect(out.e, condition))
@@ -132,8 +131,7 @@ struct block_dissolver
                 auto default_body = stmt_list();
                 if (!tail(ids_of(out.e, sw->default_body), label, default_body, depth + 1))
                     return false;
-                out.from = s.from;
-                out.inlined_through = s.inlined_through;
+                out.attribute_to(s);
                 result.push_back(out.add_stmt(flat_switch{.scrutinee = sw->scrutinee,
                                                           .arms = out.arm_list(arms),
                                                           .default_body = out.stmt_list(default_body)}));
@@ -231,8 +229,7 @@ struct block_dissolver
                 continue;
             }
             auto const s = out.e.at(id);
-            out.from = s.from;
-            out.inlined_through = s.inlined_through;
+            out.attribute_to(s);
 
             if (auto const* const block = s.node.try_as<flat_block>())
             {
@@ -245,7 +242,7 @@ struct block_dissolver
                     result.push_back_range(tailed);
                 else
                 {
-                    out.from = s.from;
+                    out.attribute_to(s);
                     result.push_back(out.block(block->label, body));
                 }
             }
@@ -253,25 +250,25 @@ struct block_dissolver
             {
                 auto const then_body = dissolve(ids_of(out.e, branch->then_body), depth + 1);
                 auto const else_body = dissolve(ids_of(out.e, branch->else_body), depth + 1);
-                out.from = s.from;
+                out.attribute_to(s);
                 result.push_back(out.if_(branch->condition, then_body, else_body));
             }
             else if (auto const* const loop = s.node.try_as<flat_loop>())
             {
                 auto const body = dissolve(ids_of(out.e, loop->body), depth + 1);
-                out.from = s.from;
+                out.attribute_to(s);
                 result.push_back(out.loop(loop->label, body));
             }
             else if (auto const* const w = s.node.try_as<flat_while>())
             {
                 auto const body = dissolve(ids_of(out.e, w->body), depth + 1);
-                out.from = s.from;
+                out.attribute_to(s);
                 result.push_back(out.while_(w->label, w->condition, body));
             }
             else if (auto const* const f = s.node.try_as<flat_for>())
             {
                 auto const body = dissolve(ids_of(out.e, f->body), depth + 1);
-                out.from = s.from;
+                out.attribute_to(s);
                 result.push_back(out.for_(f->label, f->index, f->first, f->end, body, f->is_inclusive, f->counts_values));
             }
             else if (auto const* const sw = s.node.try_as<flat_switch>())
@@ -283,8 +280,7 @@ struct block_dissolver
                     arms.push_back(
                         {.patterns = a.patterns, .body = out.stmt_list(dissolve(ids_of(out.e, a.body), depth + 1))});
                 auto const default_body = out.stmt_list(dissolve(ids_of(out.e, sw->default_body), depth + 1));
-                out.from = s.from;
-                out.inlined_through = s.inlined_through;
+                out.attribute_to(s);
                 result.push_back(out.add_stmt(
                     flat_switch{.scrutinee = sw->scrutinee, .arms = out.arm_list(arms), .default_body = default_body}));
             }
@@ -376,8 +372,7 @@ struct exit_lowering
         auto inner = lower(ids_of(out.e, body), depth + 1);
         auto const done = frames.pop_back();
 
-        out.from = s.from;
-        out.inlined_through = s.inlined_through;
+        out.attribute_to(s);
         // A `once` ends where its body ends, so a `break` as its last statement says nothing.
         if (!is_loop && !inner.empty() && is_known(out.e, inner.back()) && out.e.at(inner.back()).node.is<flat_break>())
             inner.remove_back();
@@ -409,8 +404,7 @@ struct exit_lowering
         auto const default_body = out.stmt_list(lower(ids_of(out.e, sw.default_body), depth + 1));
         auto const done = frames.pop_back();
 
-        out.from = s.from;
-        out.inlined_through = s.inlined_through;
+        out.attribute_to(s);
         if (is_valid(done.leave_flag))
             into.push_back(declared_false(done.leave_flag));
         into.push_back(out.add_stmt(
@@ -437,8 +431,7 @@ struct exit_lowering
                 continue;
             }
             auto const s = out.e.at(id);
-            out.from = s.from;
-            out.inlined_through = s.inlined_through;
+            out.attribute_to(s);
 
             if (auto const* const leave = s.node.try_as<flat_leave>())
             {
@@ -485,7 +478,7 @@ struct exit_lowering
             {
                 auto const then_body = lower(ids_of(out.e, branch->then_body), depth + 1);
                 auto const else_body = lower(ids_of(out.e, branch->else_body), depth + 1);
-                out.from = s.from;
+                out.attribute_to(s);
                 result.push_back(out.if_(branch->condition, then_body, else_body));
             }
             else if (auto const* const sw = s.node.try_as<flat_switch>())
