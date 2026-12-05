@@ -283,6 +283,10 @@ struct path_medium:
     albedo: float3
     g: float
     channel: uint
+    /// The channel a walk through a scattering medium draws all its distances for, 3 until its first step.
+    hero: uint
+    /// Each channel's density of the walk so far over the hero's: the walk's weights are normalised by their mean.
+    ratio: float3
 
 /// The radiance a path has gathered, and its specular share.
 struct path_light:

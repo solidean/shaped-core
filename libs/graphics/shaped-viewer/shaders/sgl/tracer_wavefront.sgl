@@ -265,7 +265,7 @@ fun start_sample(slot: uint, rng_in: uint){traced, wavefront_step}:
     let s = slot as int
     traced.path_rays[s] = path_ray(origin, dir)
     traced.path_states[s] = path_state(float3(1.0), 0.0, rng, path_flag_alive | path_flag_primary | path_flag_prev_nee_reachable, 0u, 0u, f.generation, jitter, 0u, f.pixel_width * f.primary_scale, f.pixel_spread * f.primary_scale)
-    traced.path_media[s] = path_medium(float3(0.0), float3(0.0), 0.0, 3u)
+    traced.path_media[s] = path_medium(float3(0.0), float3(0.0), 0.0, 3u, 3u, float3(1.0))
     traced.path_lights[s] = path_light(float3(0.0), float3(0.0))
 
 /// Starts the guide ray of `slot` in place of its sample, which finalize starts once the guide is written.
@@ -466,10 +466,15 @@ fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
 
     if scattering:
         // A scattering interior is walked rather than crossed: the segment may end at a particle instead of at the surface.
-        // Distance is drawn against ONE channel's extinction and the estimate is corrected for all three.
-        let u_channel = pt.rand(mut rng)
-        let dc = min((u_channel * 3.0) as uint, 2u)
-        let sigma_pick = max(lane_of(md.sigma_t, dc), 1e-6)
+        // One channel, the walk's hero, draws every distance of the walk, and each channel's weight is normalised by the
+        // mean over the channels of the WHOLE walk's density: spectral MIS over the walk (Wilkie et al. 2014).
+        // Normalising step by step instead multiplies a hundred per-step ratios, whose product is so heavy-tailed where
+        // the channels' free paths differ that an image of finite samples misses most of its mean: dark and off in hue.
+        let mut hero = md.hero
+        if hero >= 3u:
+            let u_channel = pt.rand(mut rng)
+            hero = if md.channel < 3u => md.channel else min((u_channel * 3.0) as uint, 2u)
+        let sigma_pick = max(lane_of(md.sigma_t, hero), 1e-6)
         let u_distance = pt.rand(mut rng)
         let t = -log(max(1.0 - u_distance, 1e-9)) / sigma_pick
 
@@ -477,13 +482,20 @@ fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
         let traveled = if reaches_surface => hit_t else t
         let transmittance = exp(-md.sigma_t * traveled)
         let pdf3 = if reaches_surface => transmittance else md.sigma_t * transmittance
-        let dist_pdf = (pdf3.x + pdf3.y + pdf3.z) / 3.0
+        let hero_pdf = lane_of(pdf3, hero)
+        // the walk's densities after this step, over the hero's; the weight moves by the step's value over the hero's density
+        // and by how the mean of the ratios changed
+        let ratio = md.ratio * pdf3 / max(hero_pdf, 1e-30)
+        let mean_before = (md.ratio.x + md.ratio.y + md.ratio.z) / 3.0
+        let mean_after = (ratio.x + ratio.y + ratio.z) / 3.0
+        let renormal = mean_before / max(mean_after, 1e-30)
+        traced.path_media[s] = path_medium(md.sigma_t, md.albedo, md.g, md.channel, hero, ratio)
 
-        if dist_pdf <= 1e-12:
+        if hero_pdf <= 1e-12:
             ended = true
         else if not reaches_surface:
             // A real scattering event: the phase function is its own pdf, so the turn carries no weight beyond the albedo.
-            throughput *= (transmittance * md.sigma_t * md.albedo) / dist_pdf
+            throughput *= (transmittance * md.sigma_t * md.albedo) / hero_pdf * renormal
             origin = origin + dir * t
             let u_phase_1 = pt.rand(mut rng)
             let u_phase_2 = pt.rand(mut rng)
@@ -513,7 +525,7 @@ fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
             let route = if continues => route_next else route_finished
             return uint3(slot, route, 0u)
         else:
-            throughput *= transmittance / dist_pdf
+            throughput *= transmittance / hero_pdf * renormal
     else if inside and hit_t > 0.0:
         // A purely absorbing interior needs no walk: Beer-Lambert over the whole segment.
         throughput *= exp(-md.sigma_t * hit_t)
@@ -795,7 +807,10 @@ fun shade_stored(slot: uint, inst: scene.instance, n_obj: float3, reach: float, 
         // The offset follows the direction rather than the normal: a refracted continuation leaves on the far side.
         let leaving = if dot(p.direction, p.normal) < 0.0 => -p.normal else p.normal
         traced.path_rays[s] = path_ray(pt.offset_hit(ray_origin + ray_dir * hit.t, leaving, p.rounding), p.direction)
-        traced.path_media[s] = path_medium(p.medium_sigma_t, p.medium_albedo, p.medium_g, p.channel)
+        // A continuation that stays in the medium it walked, reflected inside its surface, carries the walk on: its hero and
+        // its densities; one into another medium, or out, starts afresh.
+        let same_walk = any(md.sigma_t > float3(0.0)) and p.medium_sigma_t == md.sigma_t and p.medium_albedo == md.albedo
+        traced.path_media[s] = path_medium(p.medium_sigma_t, p.medium_albedo, p.medium_g, p.channel, if same_walk => md.hero else 3u, if same_walk => md.ratio else float3(1.0))
 
         let spent = spent_bounces(st)
         if spent > (f.max_bounces as uint):
