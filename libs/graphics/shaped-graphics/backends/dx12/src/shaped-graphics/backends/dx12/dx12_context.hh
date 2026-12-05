@@ -211,6 +211,7 @@ public:
         _download_async(*this),
         _query_system(*this)
     {
+        _counts_committed_memory = true;
     }
 
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.

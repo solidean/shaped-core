@@ -177,40 +177,91 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const>
     return blas;
 }
 
+namespace
+{
+/// What every TLAS build checks of its instances, held or borrowed.
+template <class Instance>
+void check_instances([[maybe_unused]] command_list const& cmd,
+                     cc::span<Instance const> instances,
+                     [[maybe_unused]] bool software)
+{
+    // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
+    [[maybe_unused]] auto const has_native_trace
+        = cmd.context().implementation_of(feature::ray_query) == feature_implementation::native
+       && cmd.context().implementation_of(feature::ray_tracing_motion_blur) != feature_implementation::native;
+    for ([[maybe_unused]] auto const& instance : instances)
+    {
+        CC_ASSERT(impl::blas_of(instance) == nullptr || !impl::blas_of(instance)->is_stale(),
+                  "build_tlas: an instance's cluster BLAS is stale: its pool was rebuilt since");
+        CC_ASSERT(!instance.transform_at_end.has_value() || cmd.context().supports(feature::ray_tracing_motion_blur),
+                  "build_tlas: an instance moves, and this context has no sg::feature::ray_tracing_motion_blur");
+        CC_ASSERT(!instance.transform_at_end.has_value() || !has_native_trace || software,
+                  "build_tlas: an instance moves, which only the software walk sees, so the build takes "
+                  "accel_build_flag::software_trace");
+    }
+}
+
+/// What a built TLAS records beyond its backend's structure: its software walk, and what the hit-record check reads.
+/// The check's records hold each BLAS, borrowed or not, since a check may run after the BLAS is gone.
+template <class Instance>
+void record_built(command_list const& cmd,
+                  tlas const& built,
+                  cc::span<Instance const> instances,
+                  impl::software_acceleration_pool* pool)
+{
+    if (pool != nullptr)
+        impl::set_software_region(built, impl::build_software_tlas(*pool, instances));
+
+    // Only what the hit-record check at dispatch_rays reads, and only where it runs.
+    if (cmd.context().hit_record_checks())
+    {
+        auto records = cc::vector<impl::tlas_instance_record>();
+        records.reserve(instances.size());
+        for (auto const& inst : instances)
+        {
+            auto const* const blas = impl::blas_of(inst);
+            records.push_back({.blas = blas == nullptr ? nullptr : blas->shared_from_this(),
+                               .hit_group_offset = inst.hit_group_offset,
+                               .mask = inst.mask});
+        }
+        impl::set_instance_records(built, cc::move(records));
+    }
+}
+} // namespace
+
 tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances,
                                                       accel_build_flags flags,
                                                       lifetime_scope scope)
 {
     _cmd._stats.add(stat::tlas_builds);
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
-    // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
-    auto const has_native_trace
-        = _cmd.context().implementation_of(feature::ray_query) == feature_implementation::native
-       && _cmd.context().implementation_of(feature::ray_tracing_motion_blur) != feature_implementation::native;
-    for (auto const& instance : instances)
-    {
-        CC_ASSERT(instance.blas == nullptr || !instance.blas->is_stale(), "build_tlas: an instance's cluster BLAS is "
-                                                                          "stale: its pool was rebuilt since");
-        CC_ASSERT(!instance.transform_at_end.has_value() || _cmd.context().supports(feature::ray_tracing_motion_blur),
-                  "build_tlas: an instance moves, and this context has no sg::feature::ray_tracing_motion_blur");
-        CC_ASSERT(!instance.transform_at_end.has_value() || !has_native_trace || pool != nullptr,
-                  "build_tlas: an instance moves, which only the software walk sees, so the build takes "
-                  "accel_build_flag::software_trace");
-    }
+    check_instances(_cmd, instances, pool != nullptr);
     auto tlas = _cmd.raytracing_build_tlas(instances, flags, scope);
-    if (tlas != nullptr && pool != nullptr)
-        impl::set_software_region(*tlas, impl::build_software_tlas(*pool, instances));
-
-    // Only what the hit-record check at dispatch_rays reads, and only where it runs.
-    if (tlas != nullptr && _cmd.context().hit_record_checks())
-    {
-        auto records = cc::vector<impl::tlas_instance_record>();
-        records.reserve(instances.size());
-        for (auto const& inst : instances)
-            records.push_back({.blas = inst.blas, .hit_group_offset = inst.hit_group_offset, .mask = inst.mask});
-        impl::set_instance_records(*tlas, cc::move(records));
-    }
+    if (tlas != nullptr)
+        record_built(_cmd, *tlas, instances, pool);
     return tlas;
+}
+
+tlas_handle command_list_raytracing_scope::build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                accel_build_flags flags)
+{
+    _cmd._stats.add(stat::tlas_builds);
+    auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
+    check_instances(_cmd, instances, pool != nullptr);
+    auto tlas = _cmd.raytracing_build_transient_tlas(instances, flags);
+    if (tlas != nullptr)
+        record_built(_cmd, *tlas, instances, pool);
+    return tlas;
+}
+
+tlas_handle command_list::raytracing_build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                          accel_build_flags flags)
+{
+    auto held = cc::vector<tlas_instance>();
+    held.reserve(instances.size());
+    for (auto const& inst : instances)
+        held.push_back(inst.held());
+    return raytracing_build_tlas(held, flags, lifetime_scope::transient);
 }
 
 void command_list::raytracing_update_partitioned_tlas(partitioned_tlas const&,

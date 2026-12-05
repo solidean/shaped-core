@@ -74,6 +74,15 @@ vulkan counts the wait its inline-download actor makes for every readback, altho
 metal pumps other work while it waits, and that work's time counts too.
 No backend counts a swapchain's frame-pacing waits.
 
+## Committed memory is a gauge, not a stat
+
+**`ctx.metrics.committed_memory()` is what the context holds of device-local memory now**: its committed resources and its heaps.
+It goes up where a resource is created and back down once it is released and no longer in flight, so unlike a stat it is never differenced.
+A placed resource counts nothing of its own, since its heap already counts the memory it sits in; the transient heaps count too.
+What the API allocates itself is left out: the swapchain's images, and the host-visible memory of uploads and readbacks.
+A read is one atomic load, so a VRAM budget may take it every frame, where a walk of the resources would hold their locks.
+dx12 counts it; the other backends return none until they do.
+
 ## Stats in a recording
 
 `advance_epoch` records each counted stat's change over the epoch as one `CC_RECORD_ACCUM` under its `sg.` name.

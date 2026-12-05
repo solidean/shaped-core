@@ -9,6 +9,8 @@
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/context/impl/device_lifecycle.hh>
 
+#include <type_traits>
+
 namespace sg::backend::dx12
 {
 namespace
@@ -111,6 +113,11 @@ sg::blas_handle dx12_command_list::build_blas_common(cc::span<D3D12_RAYTRACING_G
         sg::impl::raytracing_driver_hold const driver_guard;
         list4->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
     }
+
+    // A structure nothing may refit is written by this build alone, so its storage is frozen here, and every TLAS
+    // built over it after this list is submitted reads it untracked.
+    if (!flags.has(sg::accel_build_flag::allow_update))
+        freeze(result);
 
     return std::make_shared<dx12_blas>(result, isize(prebuild.ResultDataMaxSizeInBytes),
                                        isize(prebuild.ScratchDataSizeInBytes),
@@ -316,6 +323,20 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
                                                          sg::accel_build_flags flags,
                                                          sg::lifetime_scope scope)
 {
+    return build_tlas_of(instances, flags, scope);
+}
+
+sg::tlas_handle dx12_command_list::raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                   sg::accel_build_flags flags)
+{
+    return build_tlas_of(instances, flags, sg::lifetime_scope::transient);
+}
+
+template <class Instance>
+sg::tlas_handle dx12_command_list::build_tlas_of(cc::span<Instance const> instances,
+                                                 sg::accel_build_flags flags,
+                                                 sg::lifetime_scope scope)
+{
     CC_ASSERT(_ctx.supports_raytracing(), "ray tracing is not supported on this device (check "
                                           "cmd.raytracing.is_supported())");
     CC_ASSERT(!instances.empty(), "build_tlas needs at least one instance");
@@ -328,8 +349,11 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
     [[maybe_unused]] HRESULT const list4_hr = _list.As(&list4);
     CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
 
-    // Pack the instances into DXR descs, collecting the referenced BLASes (to keep alive + barrier accel_read).
+    // Pack the instances into DXR descs, collecting the referenced BLASes: held ones to keep alive, and the storage of
+    // those not frozen to barrier accel_read.
     // Each BLAS is collected once however many instances name it, and nothing per instance touches a reference count.
+    // A borrowed BLAS is not kept: the TLAS is transient, and a BLAS dropped in its epoch is released once that retires.
+    constexpr auto holds = std::is_same_v<Instance, sg::tlas_instance>;
     cc::vector<D3D12_RAYTRACING_INSTANCE_DESC> instance_descs;
     instance_descs.reserve(instances.size());
     cc::vector<sg::blas_handle> referenced_blases;
@@ -338,17 +362,19 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
 
     for (auto const& inst : instances)
     {
-        CC_ASSERT(inst.blas != nullptr, "tlas_instance.blas is null");
-        CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
+        auto const* const blas = sg::impl::blas_of(inst);
+        CC_ASSERT(blas != nullptr, "tlas_instance.blas is null");
+        CC_ASSERT(!blas->is_expired(), "tlas_instance.blas is expired");
         CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
         CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
-        auto const* const dx_blas = static_cast<dx12_blas const*>(inst.blas.get());
-        if (sg::impl::first_take(*inst.blas, build))
+        auto const* const dx_blas = static_cast<dx12_blas const*>(blas);
+        if (sg::impl::first_take(*blas, build))
         {
-            CC_ASSERT(dynamic_cast<dx12_blas const*>(inst.blas.get()) != nullptr, "tlas_instance.blas is not a dx12 "
-                                                                                  "blas");
-            referenced_blases.push_back(inst.blas);
-            referenced_storage.push_back(dx_blas->_dx12_storage);
+            CC_ASSERT(dynamic_cast<dx12_blas const*>(blas) != nullptr, "tlas_instance.blas is not a dx12 blas");
+            if constexpr (holds)
+                referenced_blases.push_back(inst.blas);
+            if (!dx_blas->_dx12_storage->is_frozen())
+                referenced_storage.push_back(dx_blas->_dx12_storage);
         }
 
         D3D12_RAYTRACING_INSTANCE_DESC d = {};
@@ -374,7 +400,7 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
             iflags |= inst.opaque_override.value() ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE
                                                    : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
         d.Flags = UINT(iflags);
-        d.AccelerationStructure = dx_blas->_dx12_storage->gpu_virtual_address();
+        d.AccelerationStructure = dx_blas->_address;
 
         instance_descs.push_back(d);
     }

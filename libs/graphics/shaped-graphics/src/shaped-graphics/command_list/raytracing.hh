@@ -59,6 +59,15 @@ public:
                                          accel_build_flags flags = accel_build_flag::fast_trace,
                                          lifetime_scope scope = lifetime_scope::persistent);
 
+    /// Build a transient TLAS over `instances`, whose BLASes it borrows: build_tlas with `scope` transient, minus a
+    /// reference taken and dropped per BLAS.
+    /// Each instance's `blas` must stay alive until this call returns, and need not after it.
+    /// The TLAS must not be named after this epoch, which is already the rule for a transient one: it is what makes
+    /// borrowing safe, since a BLAS dropped in this epoch is released only once the epoch retires.
+    /// metal and webgpu, which keep no transient structures, take a reference to each BLAS after all.
+    [[nodiscard]] tlas_handle build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                   accel_build_flags flags = accel_build_flag::fast_trace);
+
     /// Applies `ops` to `ptlas` in place, rebuilding only the partitions they touch; its first update builds it.
     /// A slot is named once at most across the writes, updates and clears, and each blas they name must be built.
     /// The partitioned_tlas holds every blas its slots name, and this list keeps the ones it replaces until it has run.

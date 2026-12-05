@@ -174,7 +174,43 @@ struct sg::tlas_instance
     /// Optional per-instance opaque override: unset uses each geometry's own flag.
     /// A value forces the whole instance opaque or non-opaque — DX12 FORCE_OPAQUE / FORCE_NON_OPAQUE.
     cc::optional<bool> opaque_override = {};
+
+    /// The same instance with its BLAS borrowed, for `build_transient_tlas`; it holds no reference to it.
+    [[nodiscard]] tlas_instance_ref borrowed() const;
 };
+
+/// One instance of a transient TLAS: a tlas_instance whose BLAS is borrowed, not held.
+/// `blas` must stay alive through the build_transient_tlas call that reads it, and nothing after that call needs it:
+/// a BLAS dropped later is released only once the epoch it died in retires, and the transient TLAS lives in its epoch alone.
+/// The fields past `blas` are tlas_instance's, with its constraints.
+struct sg::tlas_instance_ref
+{
+    blas const* blas = nullptr;
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    cc::optional<cc::fixed_array<float, 12>> transform_at_end = {};
+    u32 instance_id = 0;
+    u32 hit_group_offset = 0;
+    u8 mask = 0xFF;
+    instance_cull_mode cull_mode = instance_cull_mode::back;
+    cc::optional<bool> opaque_override = {};
+
+    /// The same instance holding its BLAS, for a TLAS that outlives the epoch.
+    [[nodiscard]] tlas_instance held() const;
+};
+
+inline sg::tlas_instance_ref sg::tlas_instance::borrowed() const
+{
+    auto ref = tlas_instance_ref{.blas = blas.get(),
+                                 .transform_at_end = transform_at_end,
+                                 .instance_id = instance_id,
+                                 .hit_group_offset = hit_group_offset,
+                                 .mask = mask,
+                                 .cull_mode = cull_mode,
+                                 .opaque_override = opaque_override};
+    for (auto k = 0; k < 12; ++k)
+        ref.transform[k] = transform[k];
+    return ref;
+}
 
 namespace sg::impl
 {
@@ -244,6 +280,16 @@ void set_scope(tlas const& tlas, lifetime_scope scope);
 /// tracks it and keeps it alive once.
 /// Two builds taking it at once may each be told so more than once, which costs a repeat and never a miss.
 [[nodiscard]] bool first_take(blas const& blas, u64 build);
+
+/// The BLAS an instance places, whether it holds it or borrows it.
+[[nodiscard]] inline blas const* blas_of(tlas_instance const& instance)
+{
+    return instance.blas.get();
+}
+[[nodiscard]] inline blas const* blas_of(tlas_instance_ref const& instance)
+{
+    return instance.blas;
+}
 } // namespace sg::impl
 
 /// A bottom-level acceleration structure: an opaque, driver-built index over one mesh's triangles or procedural primitives.
@@ -400,3 +446,17 @@ private:
     mutable cc::mutex<cc::vector<impl::reached_pool>> _reached_pools; // of the records, set and cleared with them
     mutable lifetime_scope _scope = lifetime_scope::persistent; // mutable: handles are const, and the mark lands on one
 };
+
+inline sg::tlas_instance sg::tlas_instance_ref::held() const
+{
+    auto instance = tlas_instance{.blas = blas == nullptr ? nullptr : blas->shared_from_this(),
+                                  .transform_at_end = transform_at_end,
+                                  .instance_id = instance_id,
+                                  .hit_group_offset = hit_group_offset,
+                                  .mask = mask,
+                                  .cull_mode = cull_mode,
+                                  .opaque_override = opaque_override};
+    for (auto k = 0; k < 12; ++k)
+        instance.transform[k] = transform[k];
+    return instance;
+}

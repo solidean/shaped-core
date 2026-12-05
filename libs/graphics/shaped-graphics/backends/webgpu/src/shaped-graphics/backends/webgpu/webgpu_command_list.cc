@@ -102,6 +102,8 @@ sg::submission_token webgpu_context::submit_webgpu_command_list(std::unique_ptr<
 {
     CC_ASSERT(cmd != nullptr, "cannot submit a null command list");
     sg::impl::end_array_declarations_at_submit(*cmd);
+    // This backend tracks a frozen resource as any other, so nothing orders by when its freeze completes.
+    sg::impl::complete_freezes_at_submit(*cmd);
     assert_on_device_thread();
     CC_ASSERT(cmd->created_in_epoch() == current_epoch(), "a command list must be submitted in the epoch it was opened "
                                                           "in (it cannot span epochs)");

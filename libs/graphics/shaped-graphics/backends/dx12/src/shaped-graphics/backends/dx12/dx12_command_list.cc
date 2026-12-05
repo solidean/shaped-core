@@ -163,6 +163,16 @@ sg::impl::member_track dx12_command_list::track_buffer_access(dx12_buffer_handle
     if (buffer->_resource == nullptr)
         return {}; // empty (size 0) buffer: no GPU storage, nothing to order
 
+    // A frozen buffer's writes are all ordered before this list, by the ExecuteCommandLists boundary its freeze crossed.
+    // Nothing writes it any more, so a read needs no barrier, no transfer wait and no entry in this list's sets.
+    if (buffer->is_frozen())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen buffer, which nothing may write");
+        return {};
+    }
+    CC_ASSERT(!sg::has_write_access(access) || !buffer->freezing().is_declared(), "a command list writes a frozen "
+                                                                                  "buffer, which nothing may write");
+
     // Accumulate the access; no barrier yet.
     // Declaring rather than flushing here is what lets a buffer bound several times to one op merge into a single barrier with the union of its stages/access.
     // flush_barriers() does the merge just before the op.
@@ -189,6 +199,20 @@ sg::impl::member_track dx12_command_list::track_texture_access(dx12_texture_hand
 {
     if (texture->_resource == nullptr)
         return {}; // no GPU storage, nothing to order
+
+    // A frozen texture stays in its layout, so a read in it is ordered by its freeze as a frozen buffer's is.
+    // A texture frozen in `general` is read there whatever layout the access names, since that layout serves them all.
+    auto const& freezing = texture->freezing();
+    if (freezing.is_declared())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen texture, which nothing may write");
+        CC_ASSERTF(layout == freezing.layout() || freezing.layout() == sg::texture_layout::general,
+                   "a command list reads a texture frozen in layout {} in layout {}", u32(freezing.layout()),
+                   u32(layout));
+        if (freezing.is_frozen())
+            return {};
+        layout = freezing.layout();
+    }
 
     // Accumulate the access over the range; no barrier yet.
     // Declaring rather than flushing here is what lets a texture bound several times to one op merge its declares into one barrier per subresource box.
@@ -323,6 +347,27 @@ void dx12_command_list::transition_texture_layout(sg::raw_texture_handle texture
     // change and the barrier it produces carries the transition alone.
     auto const whole = sg::subresource_range::whole(subresource_extent_of(t->description()));
     track_texture_access(t, range.has_value() ? range.value() : whole, {}, {}, layout);
+    flush_barriers();
+}
+
+void dx12_command_list::freeze_texture_layout(sg::raw_texture_handle texture,
+                                              sg::texture_layout layout,
+                                              sg::pipeline_stage_flags stages,
+                                              sg::access_flags access)
+{
+    auto const t = std::dynamic_pointer_cast<dx12_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a dx12 texture");
+    track_texture_access(t, sg::subresource_range::whole(subresource_extent_of(t->description())), stages, access,
+                         layout);
+    flush_barriers();
+}
+
+void dx12_command_list::touch_for_freeze(sg::raw_buffer_handle const& buffer)
+{
+    // Declares nothing, so no barrier comes of it, and files the buffer for the transfer waits folded at submit.
+    auto const b = std::dynamic_pointer_cast<dx12_buffer const>(buffer);
+    CC_ASSERT(b != nullptr, "buffer is not a dx12 buffer");
+    (void)track_buffer_access(b, {}, {});
     flush_barriers();
 }
 
@@ -1057,6 +1102,10 @@ sg::submission_token dx12_context::submit_dx12_command_list(std::unique_ptr<dx12
             sg::submission_token const t = next;
             next = sg::submission_token(u64(next) + 1);
             HRESULT const sig = _queue->Signal(_submission_fence.Get(), u64(t));
+
+            // Under this lock and past ExecuteCommandLists, so a list that finds a resource frozen is recorded after
+            // this one is in the queue's order, and every write the freeze closes runs before it.
+            sg::impl::complete_freezes_at_submit(*cmd);
             // Record device loss here but don't throw inside the lock; the throw happens after it releases.
             if (FAILED(sig) && !note_device_removed_if_lost(sig, "queue Signal"))
                 CC_ASSERT(false, "ID3D12CommandQueue::Signal failed");

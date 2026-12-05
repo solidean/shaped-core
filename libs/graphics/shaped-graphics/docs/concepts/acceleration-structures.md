@@ -86,6 +86,13 @@ A persistent structure outlives the epoch that built it, and is rebuilt or refit
 It expires as its epoch ends, `tlas::scope()` says which it is, and a binding naming an expired TLAS asserts.
 dx12 and vulkan give a transient TLAS; metal and webgpu build a persistent one and say so.
 A BLAS is always persistent.
+
+**A transient TLAS may borrow its BLASes instead of holding them**: `build_transient_tlas` takes `tlas_instance_ref`s, whose `blas` is a plain pointer.
+Each BLAS must be alive through the call, and nothing after it needs the BLAS, for two reasons together:
+a BLAS's storage is released only once the epoch it was dropped in retires, and the transient TLAS is used in its epoch alone.
+That saves a reference taken and dropped per BLAS, which in a scene of thousands is what such a build spends most on after the instances themselves.
+A persistent TLAS can never borrow, since it outlives the epoch whose release keeps a borrowed BLAS alive.
+What keeps a BLAS past its epoch holds it anyway: the hit-record check's records, and metal and webgpu, whose TLAS is persistent.
 Build scratch is transient either way.
 
 Ordering is inferred, never hand-synchronized.
@@ -176,6 +183,7 @@ Preserve these; the rest is tuning:
    Widen only behind a capability query.
 2. **A referenced BLAS is fully built before its TLAS**, and a `tlas` instance holds a `blas_handle` so the
    BLAS outlives every TLAS using it.
+   Only a transient TLAS borrows instead, since the epoch's deferred release then outlives every use of it.
 3. **Scratch is transient** (single-epoch), never retained.
    What the built structure itself *is* belongs to the backend — a buffer on DXR, an object of its own on Metal.
    A transient TLAS lives in its epoch's transient storage, and expires with it.

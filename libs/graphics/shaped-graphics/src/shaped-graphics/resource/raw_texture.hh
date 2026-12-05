@@ -3,6 +3,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
 #include <clean-core/function/unique_function.hh>
+#include <shaped-graphics/barrier/freeze.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/pixel_format.hh>
 #include <shaped-graphics/types.hh>
@@ -183,6 +184,13 @@ public:
     /// The negation of is_expired(): the texture still names live storage.
     [[nodiscard]] bool is_valid() const { return !is_expired(); }
 
+    /// Whether a submitted command list froze this texture (`command_list::freeze`): nothing writes it again, and a list
+    /// reads it in its frozen layout without tracking it.
+    [[nodiscard]] bool is_frozen() const { return _freeze.is_frozen(); }
+
+    /// Where this texture stands on its way to being frozen, for the command lists that freeze and track it.
+    [[nodiscard]] impl::freeze_state const& freezing() const { return _freeze; }
+
     /// Expire the texture now, releasing its GPU storage — deferred until it is no longer in flight.
     /// Idempotent, and const because expiry is a lifetime operation, not a change to the texture's shape.
     void expire() const
@@ -236,4 +244,5 @@ private:
     mutable std::atomic<bool> _warned_async_fixup
         = {false};                                      // mutable: the warning is about the texture, not a change to it
     mutable std::atomic<u64> _warned_stream_wait = {0}; // highest stream value already warned about, or promoted
+    impl::freeze_state _freeze;
 };

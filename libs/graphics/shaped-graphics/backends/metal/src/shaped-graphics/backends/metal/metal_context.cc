@@ -317,6 +317,8 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
 {
     CC_ASSERT(cmd != nullptr, "cannot submit a null command list");
     sg::impl::end_array_declarations_at_submit(*cmd);
+    // This backend tracks a frozen resource as any other, so nothing orders by when its freeze completes.
+    sg::impl::complete_freezes_at_submit(*cmd);
     auto& list = static_cast<metal_command_list&>(*cmd);
     CC_ASSERT(list.created_in_epoch() == current_epoch(), "a command list must be submitted in the epoch it was opened "
                                                           "in");
