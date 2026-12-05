@@ -18,7 +18,7 @@ cc::result<std::unique_ptr<dx12_cpu_descriptor_heap>> dx12_cpu_descriptor_heap::
     D3D12_DESCRIPTOR_HEAP_DESC desc = {};
     desc.Type = heap_type;
     desc.NumDescriptors = UINT(descriptor_capacity);
-    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE; // CPU-only: RTV/DSV are never shader-visible
+    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE; // CPU-only: RTV/DSV are never shader-visible, a clear's UAV must not be
     if (HRESULT hr = ctx._device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&h->heap)); FAILED(hr))
         return dx12_error(hr, "CreateDescriptorHeap (RTV/DSV, non-shader-visible) failed");
 

@@ -751,6 +751,53 @@ void metal_command_list::copy_buffer_region(raw_buffer_handle src,
                                       NS::UInteger(dst_offset_in_bytes), NS::UInteger(size_in_bytes));
 }
 
+void metal_command_list::copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+{
+    auto const byte_value = value & 0xffu;
+    if (value != byte_value * 0x01010101u)
+    {
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
+        return;
+    }
+    CC_ASSERT(!dst->is_expired(), "fill target is a transient buffer used past its epoch");
+
+    suspend_render_encoder("a fill");
+    declare_buffer(dst, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    flush_barriers();
+
+    auto const& mtl_dst = static_cast<metal_buffer const&>(*dst);
+    compute_encoder()->fillBuffer(
+        mtl_dst.buffer(), NS::Range(NS::UInteger(offset_in_bytes), NS::UInteger(size_in_bytes)), uint8_t(byte_value));
+}
+
+void metal_command_list::debug_marker_begin(cc::string_view name, bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    auto const scope = autorelease_scope();
+    end_encoder();
+    _buffer->pushDebugGroup(ns_string(name));
+}
+
+void metal_command_list::debug_marker_end(bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    end_encoder();
+    _buffer->popDebugGroup();
+}
+
+void metal_command_list::debug_marker_insert(cc::string_view name, bool inside_rendering)
+{
+    // MTL4's command buffer has no signpost of its own, so a point is a group of nothing.
+    if (inside_rendering)
+        return;
+    auto const scope = autorelease_scope();
+    end_encoder();
+    _buffer->pushDebugGroup(ns_string(name));
+    _buffer->popDebugGroup();
+}
+
 void metal_command_list::copy_buffer_to_texture(raw_buffer_handle src,
                                                 isize src_offset_in_bytes,
                                                 isize src_row_pitch_in_bytes,

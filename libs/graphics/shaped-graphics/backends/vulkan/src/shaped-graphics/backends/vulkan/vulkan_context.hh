@@ -1154,6 +1154,19 @@ public:
         return _get_pipeline_executable_representations != nullptr;
     }
     PFN_vkCmdDrawMeshTasksIndirectEXT _cmd_draw_mesh_tasks_indirect = nullptr;
+
+    /// `VK_EXT_debug_utils`' naming and labeling, loaded wherever the loader has the extension; each is null otherwise.
+    struct debug_utils_functions
+    {
+        PFN_vkSetDebugUtilsObjectNameEXT set_object_name = nullptr;
+        PFN_vkCmdBeginDebugUtilsLabelEXT begin_label = nullptr;
+        PFN_vkCmdEndDebugUtilsLabelEXT end_label = nullptr;
+        PFN_vkCmdInsertDebugUtilsLabelEXT insert_label = nullptr;
+    };
+    debug_utils_functions _debug_utils;
+
+    /// Names the object `handle` of `type` for a capture tool and the validation layer; nothing without debug utils.
+    void set_debug_name(VkObjectType type, u64 handle, cc::string_view name) const;
     /// What a pipeline may require of its subgroups' size: all zero where `subgroupSizeControl` was not enabled.
     struct subgroup_size_control
     {

@@ -95,6 +95,19 @@ public:
     /// `layout` must be one a texture is read in: `general`, `shader_texture`, `shader_image`, `depth_readonly` or `copy_src`.
     void freeze(raw_texture_handle texture, texture_layout layout = texture_layout::shader_texture);
 
+    // GPU debug markers — named regions a capture tool (PIX, RenderDoc, Nsight, Xcode, a browser's) shows over the
+    // commands between them.
+    // They change nothing the GPU does, and a backend or a build without a marker API records none.
+
+    /// Opens a marker region named `name` that ends when the returned scope does: `auto m = cmd.debug_marker("shadows");`.
+    /// Regions nest, and one opened inside a rendering scope must end inside it, as one opened outside must end outside.
+    /// Every region must end before this list is submitted or dropped.
+    /// On webgpu and metal a region opened inside a rendering scope records nothing, since a pass is theirs to split.
+    [[nodiscard]] debug_marker_scope debug_marker(cc::string_view name);
+
+    /// Records a single named point, a region of no extent, under the same rules as debug_marker.
+    void insert_debug_marker(cc::string_view name);
+
 protected:
     command_list(sg::context& ctx, epoch created_in);
 
@@ -113,6 +126,7 @@ protected:
     friend class command_list_raster_scope;
     friend class command_list_raster_manual_scope;
     friend class rendering_scope;
+    friend class debug_marker_scope;
 
     /// Transition `range` of `texture` to `layout`, declared and flushed like any other access.
     /// `range` unset means the whole texture.
@@ -177,6 +191,23 @@ protected:
                                          raw_texture_handle dst,
                                          subresource_index const& dst_subresource,
                                          tg::pos3i dst_offset) = 0;
+
+    // The facade has checked the usage, the alignment and the bounds, and the range is not empty.
+    // This default uploads the words, which every backend can do; a backend with a native fill overrides it.
+    virtual void copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value);
+
+    // The facade has checked the usage, the format against the value's kind and the range, which is not empty.
+    // This default uploads the texels of each subresource; a backend with a native clear overrides it.
+    virtual void copy_clear_texture(raw_texture_handle const& texture,
+                                    subresource_range const& range,
+                                    impl::texture_clear_value const& value);
+
+    // GPU debug markers (reached through debug_marker and insert_debug_marker); the facade keeps them balanced.
+    // `inside_rendering` says whether a rendering scope is open.
+    // The defaults record nothing.
+    virtual void debug_marker_begin(cc::string_view name, bool inside_rendering);
+    virtual void debug_marker_end(bool inside_rendering);
+    virtual void debug_marker_insert(cc::string_view name, bool inside_rendering);
 
     virtual void compute_bind_pipeline(compute_pipeline const& pipeline) = 0;
     virtual void compute_bind_group(int group_index, binding_group const& group) = 0;
@@ -428,6 +459,10 @@ private:
     // Under context::hit_record_checks, asserts no tlas `groups` bind reaches a cluster pool rebuilt since it was built.
     void check_cluster_pools(cc::span<binding_group const* const> groups, cc::string_view what) const;
 
+    // One entry per open debug marker region, innermost last: whether it opened inside a rendering scope.
+    cc::vector<bool> _debug_markers;
+    void end_debug_marker();
+
     cc::string _rendering_target_set;                              // of the open rendering, or empty
     bool _raster_is_mesh_shaded = false;                           // of the bound raster pipeline
     cc::optional<impl::mesh_polyfill_state> _raster_mesh_polyfill; // of the bound raster pipeline, where it polyfills
@@ -476,4 +511,23 @@ private:
         bool past_table_end = false;
     };
     cc::vector<checked_trace> _checked_traces;
+};
+
+/// A GPU debug marker region, open from cmd.debug_marker until this ends.
+/// Pinned to its command list like a rendering scope, so it lives in the scope that opened it.
+class sg::debug_marker_scope
+{
+public:
+    ~debug_marker_scope() { _cmd.end_debug_marker(); }
+
+    debug_marker_scope(debug_marker_scope const&) = delete;
+    debug_marker_scope(debug_marker_scope&&) = delete;
+    debug_marker_scope& operator=(debug_marker_scope const&) = delete;
+    debug_marker_scope& operator=(debug_marker_scope&&) = delete;
+
+private:
+    friend class command_list;
+    explicit debug_marker_scope(class command_list& cmd) : _cmd(cmd) {}
+
+    class command_list& _cmd;
 };

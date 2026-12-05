@@ -58,6 +58,11 @@ void vulkan_texture::release_storage() const
     _ctx.schedule_deferred_deletion(cc::move(expiring));
 }
 
+void vulkan_texture::set_debug_name(cc::string_view name) const
+{
+    _ctx.set_debug_name(VK_OBJECT_TYPE_IMAGE, u64(_image), name);
+}
+
 void vulkan_texture::on_expired() const
 {
     release_storage();

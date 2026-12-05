@@ -162,6 +162,41 @@ void command_list::touch_for_freeze(raw_buffer_handle const&)
 {
 }
 
+debug_marker_scope command_list::debug_marker(cc::string_view name)
+{
+    auto const inside_rendering = _rendering_formats.has_value();
+    _debug_markers.push_back(inside_rendering);
+    debug_marker_begin(name, inside_rendering);
+    return debug_marker_scope(*this);
+}
+
+void command_list::insert_debug_marker(cc::string_view name)
+{
+    debug_marker_insert(name, _rendering_formats.has_value());
+}
+
+void command_list::end_debug_marker()
+{
+    CC_ASSERT(!_debug_markers.empty(), "a debug marker region ended that this list never opened");
+    auto const inside_rendering = _debug_markers.back();
+    CC_ASSERT(inside_rendering == _rendering_formats.has_value(), "a debug marker region must end on the side of a "
+                                                                  "rendering scope it opened on");
+    _debug_markers.remove_back();
+    debug_marker_end(inside_rendering);
+}
+
+void command_list::debug_marker_begin(cc::string_view, bool)
+{
+}
+
+void command_list::debug_marker_end(bool)
+{
+}
+
+void command_list::debug_marker_insert(cc::string_view, bool)
+{
+}
+
 command_list::command_list(sg::context& ctx, epoch created_in)
   : upload(*this),
     download(*this),
@@ -202,6 +237,7 @@ void sg::impl::end_array_declarations_at_submit(command_list& cmd)
 {
     // Silently, as a drop does: no op follows a submit on this list, so a value outliving it has nothing to leak into.
     cmd.end_array_declarations(false);
+    CC_ASSERT(cmd._debug_markers.empty(), "a debug marker region is still open at submit");
 }
 
 void sg::impl::complete_freezes_at_submit(command_list& cmd)

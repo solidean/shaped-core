@@ -574,6 +574,7 @@ Registered checks (`check --list` shows what each watches); the fixers run in th
 | `fixed-int-gen` | typed-geometry's generated `fixed_int` headers and golden tests are what `tools/gen-fixed-int.py` writes. | yes (regenerates them) |
 | `format`     | clang-format our C++ sources. Scoped to the branch by default; `--dirty-only`, `--commit` or `--all` to rescope. | yes (rewrites in place) |
 | `crossrefs`  | Validate doc↔code cross-references repo-wide (always full-repo).                 | no (report only) |
+| `migration-guides` | Every one of our symbols a [migration guide](cheat-sheets.md#migration-guides) maps to still exists in its library's sources. | no (report only) |
 | `abspaths`   | No compile definition or generated source of the default preset's build carries an absolute source or build path ([where a binary finds the source tree](#where-a-binary-finds-the-source-tree)). Known exceptions name their issue in [abspaths.py](../../tools/dev/lib/quality/abspaths.py). | no (report only) |
 | `sgl-prelude`| SGL's committed `prelude/builtins.sgl` and slib's `impl/pipeline_fields.hh` are what `sgl` generates. Builds the `sgl` tool. | yes (rewrites the files) |
 | `sgl-format`| Every tracked `.sgl` file is what `sgl format` writes; a block around a syntax error passes as written. Builds the `sgl` tool. | yes (formats the files) |

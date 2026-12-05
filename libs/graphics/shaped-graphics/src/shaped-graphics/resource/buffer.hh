@@ -67,6 +67,9 @@ public:
     [[nodiscard]] isize size_in_bytes() const { return _raw->size_in_bytes(); }
     [[nodiscard]] buffer_usages usage() const { return _raw->usage(); }
 
+    /// Names the buffer in debuggers and capture tools; see raw_buffer::set_debug_name.
+    void set_debug_name(cc::string_view name) const { _raw->set_debug_name(name); }
+
     /// Number of whole `T` elements the buffer holds (byte size / sizeof(T), truncating).
     [[nodiscard]] isize element_count() const { return _raw->size_in_bytes() / isize(sizeof(T)); }
 

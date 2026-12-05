@@ -1,4 +1,5 @@
 ---
+priority: next
 created: 2026-10-17
 parent: epic-sg-acceleration-structure-gaps
 refs:

@@ -897,6 +897,10 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     auto dsv_heap = dx12_cpu_descriptor_heap::create(*ctx, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, config.dsv_heap_capacity);
     CC_RETURN_IF_ERROR(dsv_heap);
     ctx->_dsv_heap = cc::move(dsv_heap.value());
+    auto uav_clear_heap
+        = dx12_cpu_descriptor_heap::create(*ctx, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, config.uav_clear_heap_capacity);
+    CC_RETURN_IF_ERROR(uav_clear_heap);
+    ctx->_uav_clear_heap = cc::move(uav_clear_heap.value());
 
     ctx->debug_windows().create();
     return context_handle(cc::move(ctx));

@@ -5,12 +5,15 @@
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
 #include <clean-core/common/profiling.hh>
+#include <clean-core/math/bit.hh>
 #include <clean-core/string/print.hh>
+#include <clean-core/string/string.hh>
 #include <shaped-graphics/backends/dx12/dx12_barrier.hh>
 #include <shaped-graphics/backends/dx12/dx12_binding_group.hh>
 #include <shaped-graphics/backends/dx12/dx12_binding_group_layout.hh>
 #include <shaped-graphics/backends/dx12/dx12_compute_pipeline.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/backends/dx12/dx12_format.hh>
 #include <shaped-graphics/backends/dx12/dx12_pipeline_layout.hh>
 #include <shaped-graphics/backends/dx12/dx12_raytracing_pipeline.hh>
 #include <shaped-graphics/backends/dx12/dx12_raytracing_shader_table.hh>
@@ -392,6 +395,7 @@ void dx12_command_list::compute_bind_pipeline(sg::compute_pipeline const& pipeli
     // heap and one SAMPLER heap (D3D12 allows at most one of each bound at a time).
     ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
     _list->SetDescriptorHeaps(2, heaps);
+    _descriptor_heaps_set = true;
     _list->SetComputeRootSignature(dp->layout->root_signature.Get());
     _list->SetPipelineState(dp->pipeline_state.Get());
     bind_sampler_tables(*dp->layout, false);
@@ -533,6 +537,7 @@ void dx12_command_list::raytracing_bind_pipeline(sg::raytracing_pipeline const& 
     // global root signature, then the state object (SetPipelineState1, not SetPipelineState).
     ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
     _list->SetDescriptorHeaps(2, heaps);
+    _descriptor_heaps_set = true;
     _list->SetComputeRootSignature(rp->layout->root_signature.Get());
     list4->SetPipelineState1(rp->state_object.Get());
     bind_sampler_tables(*rp->layout, false);
@@ -964,6 +969,126 @@ void dx12_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
     _list->CopyTextureRegion(&dst_loc, UINT(to.x), UINT(to.y), UINT(to.z), &src_loc, &box);
 }
 
+dx12_command_list::uav_clear_handles dx12_command_list::write_uav_clear_view(ID3D12Resource* resource,
+                                                                             D3D12_UNORDERED_ACCESS_VIEW_DESC const& desc)
+{
+    if (_uav_clear_slot == cpu_descriptor_slot::invalid)
+    {
+        _uav_clear_slot = _ctx._uav_clear_heap->allocate();
+        CC_ASSERT(_uav_clear_slot != cpu_descriptor_slot::invalid, "the UAV clear descriptor heap is exhausted");
+    }
+    auto const cpu = _ctx._uav_clear_heap->cpu_at(_uav_clear_slot);
+    auto const shader_visible = _ctx._descriptor_heap.allocate_transient(1);
+    _ctx._device->CreateUnorderedAccessView(resource, nullptr, &desc, cpu);
+    _ctx._device->CreateUnorderedAccessView(resource, nullptr, &desc,
+                                            _ctx._descriptor_heap.cpu_at(shader_visible.offset));
+    if (!_descriptor_heaps_set)
+    {
+        ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
+        _list->SetDescriptorHeaps(2, heaps);
+        _descriptor_heaps_set = true;
+    }
+    return {.gpu = _ctx._descriptor_heap.gpu_at(shader_visible.offset), .cpu = cpu};
+}
+
+void dx12_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                         isize offset_in_bytes,
+                                         isize size_in_bytes,
+                                         u32 value)
+{
+    auto const d = std::dynamic_pointer_cast<dx12_buffer const>(dst);
+    CC_ASSERT(d != nullptr, "buffer is not a dx12 buffer");
+    if (!d->usage().has(sg::buffer_usage::readwrite_buffer))
+    {
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
+        return;
+    }
+
+    // A typed R32_UINT view, whose clear writes the first value into every element.
+    auto desc = D3D12_UNORDERED_ACCESS_VIEW_DESC{};
+    desc.Format = DXGI_FORMAT_R32_UINT;
+    desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    desc.Buffer.FirstElement = UINT64(offset_in_bytes / 4);
+    desc.Buffer.NumElements = UINT(size_in_bytes / 4);
+
+    track_buffer_access(d, sg::pipeline_stage_flag::clear, sg::access_flag::shader_write);
+    flush_barriers();
+    auto const handles = write_uav_clear_view(d->_resource.Get(), desc);
+    UINT const values[4] = {value, value, value, value};
+    _list->ClearUnorderedAccessViewUint(handles.gpu, handles.cpu, d->_resource.Get(), values, 0, nullptr);
+}
+
+void dx12_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
+                                           sg::subresource_range const& range,
+                                           sg::impl::texture_clear_value const& value)
+{
+    auto const t = std::dynamic_pointer_cast<dx12_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a dx12 texture");
+    if (!t->usage().has(sg::texture_usage::image))
+    {
+        sg::command_list::copy_clear_texture(texture, range, value);
+        return;
+    }
+
+    track_texture_access(t, range, sg::pipeline_stage_flag::clear, sg::access_flag::shader_write,
+                         sg::texture_layout::shader_image);
+    flush_barriers();
+
+    auto const& description = t->description();
+    auto const first_layer = UINT(range.array_range.start);
+    auto const layers = UINT(range.array_range.end - range.array_range.start);
+    for (auto mip = range.mip_range.start; mip < range.mip_range.end; ++mip)
+    {
+        // One view over every layer of the range at this mip; a 3D view spans all of the mip's depth.
+        auto desc = D3D12_UNORDERED_ACCESS_VIEW_DESC{};
+        desc.Format = to_dxgi_format(description.format);
+        switch (description.dimension)
+        {
+        case sg::texture_dimension::d1:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1DARRAY;
+            desc.Texture1DArray = {.MipSlice = UINT(mip), .FirstArraySlice = first_layer, .ArraySize = layers};
+            break;
+        case sg::texture_dimension::d2:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+            desc.Texture2DArray
+                = {.MipSlice = UINT(mip), .FirstArraySlice = first_layer, .ArraySize = layers, .PlaneSlice = 0};
+            break;
+        case sg::texture_dimension::d3:
+            desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            desc.Texture3D = {.MipSlice = UINT(mip), .FirstWSlice = 0, .WSize = UINT(-1)};
+            break;
+        }
+
+        auto const handles = write_uav_clear_view(t->_resource.Get(), desc);
+        if (value.is_integer)
+            _list->ClearUnorderedAccessViewUint(handles.gpu, handles.cpu, t->_resource.Get(), value.words, 0, nullptr);
+        else
+        {
+            FLOAT const floats[4] = {cc::bit_cast<f32>(value.words[0]), cc::bit_cast<f32>(value.words[1]),
+                                     cc::bit_cast<f32>(value.words[2]), cc::bit_cast<f32>(value.words[3])};
+            _list->ClearUnorderedAccessViewFloat(handles.gpu, handles.cpu, t->_resource.Get(), floats, 0, nullptr);
+        }
+    }
+}
+
+void dx12_command_list::debug_marker_begin(cc::string_view name, bool)
+{
+    // PIX's metadata 1 is WINPIX_EVENT_ANSI_VERSION: the payload is the terminated name itself.
+    auto text = cc::string(name);
+    _list->BeginEvent(1, text.c_str_materialize(), UINT(text.size() + 1));
+}
+
+void dx12_command_list::debug_marker_end(bool)
+{
+    _list->EndEvent();
+}
+
+void dx12_command_list::debug_marker_insert(cc::string_view name, bool)
+{
+    auto text = cc::string(name);
+    _list->SetMarker(1, text.c_str_materialize(), UINT(text.size() + 1));
+}
+
 cc::result<std::unique_ptr<dx12_command_list>> dx12_context::create_dx12_command_list()
 {
     // Single DIRECT queue for now; the pool is per-queue-ready for the copy/compute/video queues to come.
@@ -1223,6 +1348,8 @@ dx12_command_list::~dx12_command_list()
         _ctx.free_dx12_render_target_view(slot);
     if (_dsv_slot != cpu_descriptor_slot::invalid)
         _ctx.free_dx12_depth_stencil_view(_dsv_slot);
+    if (_uav_clear_slot != cpu_descriptor_slot::invalid)
+        _ctx.free_dx12_uav_clear_view(_uav_clear_slot);
 
     if (_consumed)
         return; // submitted or dropped explicitly — nothing to reclaim

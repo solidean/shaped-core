@@ -537,4 +537,44 @@ void webgpu_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
     touch(src);
     touch(dst);
 }
+
+void webgpu_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                           isize offset_in_bytes,
+                                           isize size_in_bytes,
+                                           u32 value)
+{
+    if (value != 0)
+    {
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
+        return;
+    }
+    auto const& d = as_webgpu_buffer(dst);
+    end_open_pass("a fill");
+    wgpuCommandEncoderClearBuffer(encoder(), d.raw(), u64(offset_in_bytes), u64(size_in_bytes));
+    touch(dst);
+}
+
+void webgpu_command_list::debug_marker_begin(cc::string_view name, bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    end_open_pass("a debug marker");
+    wgpuCommandEncoderPushDebugGroup(encoder(), to_wgpu(name));
+}
+
+void webgpu_command_list::debug_marker_end(bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    end_open_pass("a debug marker");
+    wgpuCommandEncoderPopDebugGroup(encoder());
+}
+
+void webgpu_command_list::debug_marker_insert(cc::string_view name, bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    end_open_pass("a debug marker");
+    wgpuCommandEncoderInsertDebugMarker(encoder(), to_wgpu(name));
+}
 } // namespace sg::backend::webgpu

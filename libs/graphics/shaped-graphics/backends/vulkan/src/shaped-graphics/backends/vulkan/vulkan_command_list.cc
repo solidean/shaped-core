@@ -5,6 +5,7 @@
 #include <clean-core/common/log.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/string/print.hh>
+#include <clean-core/string/string.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_barrier.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_record.hh>
@@ -1058,6 +1059,76 @@ void vulkan_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
         .extent = {u32(region.size[0]), u32(region.size[1]), u32(region.size[2])},
     };
     vkCmdCopyImage(_buffer, s->_image, vk_layout_from(src_layout), d->_image, vk_layout_from(dst_layout), 1, &copy);
+}
+
+void vulkan_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                           isize offset_in_bytes,
+                                           isize size_in_bytes,
+                                           u32 value)
+{
+    auto const d = std::dynamic_pointer_cast<vulkan_buffer const>(dst);
+    CC_ASSERT(d != nullptr, "buffer is not a vulkan buffer");
+
+    track_buffer_access(*d, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    suspend_rendering("a fill");
+    flush_barriers();
+    vkCmdFillBuffer(_buffer, d->_buffer, VkDeviceSize(offset_in_bytes), VkDeviceSize(size_in_bytes), value);
+}
+
+void vulkan_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
+                                             sg::subresource_range const& range,
+                                             sg::impl::texture_clear_value const& value)
+{
+    auto const t = std::dynamic_pointer_cast<vulkan_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a vulkan texture");
+
+    auto const layout = track_texture_access(*t, range, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write,
+                                             sg::texture_layout::copy_dst);
+    suspend_rendering("a clear");
+    flush_barriers();
+
+    // The union's three arms share their bits, and the words are the float arm's bits where the format is not integer.
+    auto color = VkClearColorValue{};
+    for (auto c = 0; c < 4; ++c)
+        color.uint32[c] = value.words[c];
+    auto const vk_range = VkImageSubresourceRange{
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = u32(range.mip_range.start),
+        .levelCount = u32(range.mip_range.end - range.mip_range.start),
+        .baseArrayLayer = u32(range.array_range.start),
+        .layerCount = u32(range.array_range.end - range.array_range.start),
+    };
+    vkCmdClearColorImage(_buffer, t->_image, vk_layout_from(layout), &color, 1, &vk_range);
+}
+
+void vulkan_command_list::debug_marker_begin(cc::string_view name, bool)
+{
+    if (_ctx._debug_utils.begin_label == nullptr)
+        return;
+    auto text = cc::string(name);
+    auto const label = VkDebugUtilsLabelEXT{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+        .pLabelName = text.c_str_materialize(),
+    };
+    _ctx._debug_utils.begin_label(_buffer, &label);
+}
+
+void vulkan_command_list::debug_marker_end(bool)
+{
+    if (_ctx._debug_utils.end_label != nullptr)
+        _ctx._debug_utils.end_label(_buffer);
+}
+
+void vulkan_command_list::debug_marker_insert(cc::string_view name, bool)
+{
+    if (_ctx._debug_utils.insert_label == nullptr)
+        return;
+    auto text = cc::string(name);
+    auto const label = VkDebugUtilsLabelEXT{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+        .pLabelName = text.c_str_materialize(),
+    };
+    _ctx._debug_utils.insert_label(_buffer, &label);
 }
 
 // Now the device's own answer, since every build and dispatch seam is real.

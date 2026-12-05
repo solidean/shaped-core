@@ -76,6 +76,14 @@ public:
                              sg::subresource_range const& range) const override;
     void release_cached_views() const override;
 
+    /// The texture's WebGPU label; from the device thread, as every WebGPU call.
+    /// Its views keep the labels they were made with.
+    void set_debug_name(cc::string_view name) const override
+    {
+        if (auto* const texture = raw())
+            wgpuTextureSetLabel(texture, to_wgpu(name));
+    }
+
 protected:
     void on_expired() const override;
 

@@ -532,6 +532,10 @@ See [docs/guides/cheat-sheets.md](docs/guides/cheat-sheets.md) for the format an
 **When a sheet gains a capability that replaces something, also check the `.shaped-lint.yml` rules, hints and reasons that mention it.**
 A stale "no cc:: equivalent yet" reason sends the next author back to the old way.
 
+**Looking for an API you know from elsewhere? Grep the migration guides before concluding it is missing** — `libs/*/*/docs/migrate-from-*.md`.
+Each maps a familiar name onto ours, one line apiece: the stdlib onto clean-core, Catch2 and GoogleTest onto nexus, GLM onto typed-geometry, Vulkan and Direct3D 12 onto sg, HLSL and GLSL onto SGL.
+Many apparent gaps are a different name, or absent on purpose with the replacement named; [migration guides](docs/guides/cheat-sheets.md#migration-guides) is the format.
+
 ---
 
 ## Git workflow

@@ -352,6 +352,17 @@ protected:
                                 isize dst_offset_in_bytes,
                                 isize dst_row_pitch_in_bytes) override;
 
+    // vkCmdFillBuffer and vkCmdClearColorImage, both transfer writes.
+    void copy_fill_buffer(sg::raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+    void copy_clear_texture(sg::raw_texture_handle const& texture,
+                            sg::subresource_range const& range,
+                            sg::impl::texture_clear_value const& value) override;
+
+    // Debug utils labels, where the context loaded them.
+    void debug_marker_begin(cc::string_view name, bool inside_rendering) override;
+    void debug_marker_end(bool inside_rendering) override;
+    void debug_marker_insert(cc::string_view name, bool inside_rendering) override;
+
     // Compute recording (reached through cmd.compute). Bodies in vulkan_command_list.compute.cc.
     void compute_bind_pipeline(sg::compute_pipeline const& pipeline) override;
     void compute_bind_group(int group_index, sg::binding_group const& group) override;
