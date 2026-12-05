@@ -796,7 +796,15 @@ fun shade_stored(slot: uint, inst: scene.instance, n_obj: float3, reach: float, 
             st.flags = st.flags | path_flag_prev_nee_reachable
         else:
             st.flags = st.flags & ~path_flag_prev_nee_reachable
-        st.bounce = b + 1u
+        // A continuation that stays in the medium it walked, reflected inside its surface, carries the walk on: its hero and
+        // its densities. It is a step of the walk, not a bounce of the path: a pale medium's walk meets its surface again
+        // and again before it leaves, and spending the path's bounces on that darkened it. The walk's own roulette and cap
+        // bound it instead. One into another medium, or out, starts afresh.
+        let same_walk = any(md.sigma_t > float3(0.0)) and any(md.albedo > float3(0.0)) and p.medium_sigma_t == md.sigma_t and p.medium_albedo == md.albedo
+        if same_walk:
+            st.scatters += 1u
+        else:
+            st.bounce = b + 1u
         // The cone reached this hit, and leaves it as wide as the lobe the continuation was drawn from.
         st.cone_width += st.cone_spread * hit.t * length(ray_dir)
         st.cone_spread += bounce_spread(p.lobe, p.roughness)
@@ -807,9 +815,6 @@ fun shade_stored(slot: uint, inst: scene.instance, n_obj: float3, reach: float, 
         // The offset follows the direction rather than the normal: a refracted continuation leaves on the far side.
         let leaving = if dot(p.direction, p.normal) < 0.0 => -p.normal else p.normal
         traced.path_rays[s] = path_ray(pt.offset_hit(ray_origin + ray_dir * hit.t, leaving, p.rounding), p.direction)
-        // A continuation that stays in the medium it walked, reflected inside its surface, carries the walk on: its hero and
-        // its densities; one into another medium, or out, starts afresh.
-        let same_walk = any(md.sigma_t > float3(0.0)) and p.medium_sigma_t == md.sigma_t and p.medium_albedo == md.albedo
         traced.path_media[s] = path_medium(p.medium_sigma_t, p.medium_albedo, p.medium_g, p.channel, if same_walk => md.hero else 3u, if same_walk => md.ratio else float3(1.0))
 
         let spent = spent_bounces(st)

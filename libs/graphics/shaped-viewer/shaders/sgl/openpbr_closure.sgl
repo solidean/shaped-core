@@ -288,6 +288,37 @@ struct surface:
 /// The surface a material fragment starts from: OpenPBR's own defaults, so one that writes nothing is the specification's default surface.
 fun default_surface() -> surface => surface()
 
+/// The single-scattering albedo whose random walk returns `color` from a semi-infinite slab under diffuse light, the
+/// light entering and leaving through a smooth boundary of index `ior`, as the share of what entered that leaves again.
+///
+/// Van de Hulst's closed form gives the index-matched slab's reflectance from s = sqrt(1 - albedo):
+/// R1(s) = (1 - s)(1 - 0.139 s) / (1 + 1.17 s), exact to a few thousandths.
+/// A boundary keeps light in, which acts as a larger s: R(s) = R1(k s), k = 1 + (k0 - 1)(1 - s)^p, with
+/// k0 = 1 + 2.4 (n - 1) + (n - 1)^2 and p = 0.717 + 1.42 (n - 1), fitted to a Monte Carlo of the slab for n from 1 to 1.6
+/// (within 0.017 in what returns, far closer for pale media).
+/// R falls as s grows, so s is found by bisection, per channel.
+///
+/// It replaces Chiang's cubic fit, which assumes no boundary, so a refracting surface came back up to half as bright as
+/// asked, and which tops out at an albedo of 0.9989, so nothing paler than about 0.9 could be had at all.
+fun subsurface_albedo(color: float3, ior: float) -> float3:
+    let m = max(ior, 1.0) - 1.0
+    let k0 = 1.0 + 2.4 * m + m * m
+    let p = 0.717 + 1.42 * m
+    let target = min(color, float3(0.9999))
+    let mut lo = float3(0.0)
+    let mut hi = float3(1.0)
+    for i in 0 ..< 18:
+        let s = 0.5 * (lo + hi)
+        let k = float3(1.0) + (k0 - 1.0) * pow(float3(1.0) - s, float3(p))
+        let x = min(k * s, float3(1.0))
+        let r = (float3(1.0) - x) * (float3(1.0) - 0.139 * x) / (float3(1.0) + 1.17 * x)
+        // more light back than asked for: s must grow
+        let too_bright = r > target
+        lo = select(too_bright, s, lo)
+        hi = select(too_bright, hi, s)
+    let s = 0.5 * (lo + hi)
+    return saturate(float3(1.0) - s * s)
+
 /// The lobes `s` describes, with every quantity that does not depend on the incoming direction folded in.
 ///
 /// `exiting` is whether the path is LEAVING the surface's interior rather than entering it.
@@ -370,11 +401,10 @@ fun bsdf_prepare(s: surface, exiting: bool, channel: uint) -> bsdf:
     let mfp = max(saturate(s.subsurface_radius) * max(s.subsurface_radius_scale, 0.0), float3(1e-4))
     let sss_sigma_t = 1.0 / mfp
 
-    // Chiang's inversion: the single-scattering albedo whose random walk comes back out the color that was ASKED for.
+    // The single-scattering albedo whose random walk comes back out the color that was ASKED for, through this surface.
     // Without it `subsurface_color` would be the albedo of one scattering event.
     // A walk of dozens of them would return something far darker than the value the author typed.
-    let a = saturate(s.subsurface_color)
-    let sss_albedo = saturate(1.0 - exp(-5.09406 * a + 2.61188 * a * a - 4.31805 * a * a * a))
+    let sss_albedo = subsurface_albedo(saturate(s.subsurface_color), s.specular_ior)
     let sss_g = clamp(s.subsurface_scatter_anisotropy, -0.95, 0.95)
 
     let cior = max(1.0 + 1e-3, s.coat_ior)
