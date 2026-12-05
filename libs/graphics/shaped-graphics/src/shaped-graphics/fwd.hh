@@ -94,6 +94,7 @@ class command_list_query_scope;
 class command_list_raster_scope;
 class command_list_raster_manual_scope;
 class rendering_scope;
+class debug_marker_scope;          // a named GPU marker region, open while it lives (see command_list/command_list.hh)
 class command_list_slot_allocator; // per-recorder slot pool (see barrier/command_list_slot.hh)
 struct viewport;                   // value type — one viewport of a rendering_info
 struct rendering_info;             // value type — what opens a rendering scope
@@ -105,6 +106,9 @@ struct buffer_data_copy;
 struct buffer_texture_copy;
 struct texture_texture_copy;
 struct texture_buffer_copy;
+struct buffer_fill;
+struct texture_clear_float;
+struct texture_clear_uint;
 struct array_buffer_access;
 struct array_texture_access;
 class array_access_declaration; // a live array declaration, ended when it dies (see command_list/array_access_declaration.hh)

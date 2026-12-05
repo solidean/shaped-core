@@ -24,7 +24,7 @@ D3D12_FEATURE_DATA_D3D12_OPTIONS5 RaytracingTier -> ctx.supports(sg::feature::ra
 DXGI_ADAPTER_DESC1                        -> ctx.metrics.adapter()                   // sg::adapter_info; driver_version is opaque, compare only
 IDXGIAdapter3::QueryVideoMemoryInfo       -> ctx.metrics.query_gpu_memory()          // budget is this process's, not the board's
 ID3D12Device::GetDeviceRemovedReason      -> ctx.is_device_lost();  ctx.device_loss_reason()  // sticky; submits then throw sg::device_lost_exception
-ID3D12Device::SetName / SetPrivateData    -> none: sg has no debug names yet
+ID3D12Object::SetName / SetPrivateData    -> buf.set_debug_name(name)                // textures too; tex.set_debug_name(name)
 the native ID3D12Device / ID3D12CommandQueue -> dx12_context device() and queue()    // only on the concrete dx12 context
 ```
 
@@ -68,7 +68,8 @@ ID3D12Resource::GetGPUVirtualAddress      -> none: bind a view instead
 ID3D12Resource::Release                   -> drop the handle, or buf.expire()        // freed once the GPU is done; buf.add_finalizer(fn) runs after
 ID3D12GraphicsCommandList::CopyBufferRegion -> cmd.copy.buffer_bytes_region({.src, .dst, .size_in_bytes})  // cmd.copy.buffer_data_region<T> counts elements
 ID3D12GraphicsCommandList::CopyResource (buffer) -> cmd.copy.buffer_bytes_region with the whole size
-ClearUnorderedAccessViewUint / Float      -> none: upload zeros, or a compute dispatch
+ClearUnorderedAccessViewUint (a buffer)   -> cmd.copy.fill_buffer({.dst, .value})    // native with readwrite_buffer usage, uploaded otherwise
+ClearUnorderedAccessViewUint / Float      -> cmd.copy.clear_texture_uint({.texture, .value})  // clear_texture_float for float formats; native with texture_usage::image
 ```
 
 ## Textures and views
@@ -188,7 +189,8 @@ ExecuteIndirect with a count buffer       -> cmd.raster.draw_indexed_indirect_co
 ExecuteIndirect (D3D12_DRAW_ARGUMENTS)    -> none: no non-indexed indirect draw, draw indexed
 ExecuteIndirect (D3D12_DISPATCH_ARGUMENTS) -> cmd.compute.dispatch_groups_indirect(args, index)  // records are sg::dispatch_args
 ExecuteIndirect (D3D12_DISPATCH_MESH_ARGUMENTS) -> cmd.raster.draw_mesh_tasks_indirect(args, first, count)
-PIXBeginEvent / SetMarker                 -> none: no GPU markers yet; SC_SG_CAPTURE=pix captures an epoch
+PIXBeginEvent / BeginEvent / EndEvent     -> auto m = cmd.debug_marker(name)         // the event ends with `m`; PIX's ANSI form, no WinPixEventRuntime
+PIXSetMarker / SetMarker                  -> cmd.insert_debug_marker(name)
 ```
 
 ## Barriers
@@ -286,4 +288,3 @@ D3D12_QUERY_TYPE_OCCLUSION / PIPELINE_STATISTICS -> none: timestamps are the onl
   Async compute is a someday question, `question-sg-async-compute-queue`.
 - **Root descriptors and local root signatures**: every resource binds through a binding group of the pipeline layout.
 - **Typed buffer views, tiled resources, MSAA resolve and occlusion queries**: not built yet; a texture or structured buffer covers the first, and each of the others has an issue.
-- **Debug names and GPU markers**: not built yet; `SC_SG_CAPTURE` captures an epoch in PIX or RenderDoc without code.

@@ -5,6 +5,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh> // cc::optional (the try_as_* view factories)
 #include <clean-core/function/unique_function.hh>
+#include <clean-core/string/string_view.hh>
 #include <shaped-graphics/barrier/freeze.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/index_buffer_view.hh>
@@ -228,6 +229,12 @@ public:
     /// Do not assume which thread runs it.
     /// Const because registering a finalizer is a lifetime hook, not a change to the buffer's shape.
     void add_finalizer(cc::unique_function<void()> finalizer) const { _finalizers.push_back(cc::move(finalizer)); }
+
+    /// Names the buffer in debuggers and capture tools: PIX, RenderDoc, Nsight, Xcode, a browser's developer tools.
+    /// It changes nothing the GPU does, and a backend or a build without a naming API ignores it.
+    /// Must not run concurrently with another set_debug_name of this buffer; const because a name is not part of its shape.
+    /// An expired buffer ignores it, and a transient one's name may survive in a capture of whatever reuses its memory.
+    virtual void set_debug_name(cc::string_view name) const { (void)name; }
 
     /// The lifetime scope that created the buffer.
     /// Only a persistent one may be the target of ctx.upload, ctx.download or ctx.stream; a transient buffer transfers inline, through a command list.

@@ -439,6 +439,14 @@ cmd.copy.texture_to_texture({.src, .dst, .src_subresource={}, .dst_subresource={
                                                    //   region is the source's (none = whole src subresource), dst_offset where it lands; one texture only between two subresources
                                                    //   pitch a multiple of sg::buffer_texture_row_pitch_alignment (256), offset of buffer_texture_offset_alignment (512)
 sg::buffer_texture_row_pitch(format, width)        // isize — the smallest legal pitch for `width` texels; how a compute shader writing blocks lays out its buffer
+cmd.copy.fill_buffer({.dst, .value, .offset_in_bytes=0, .size_in_bytes={}}) // void — the u32 `value` into every word; offset/size multiples of 4, none = to the end; needs copy_dst
+                                                   //   native: vulkan; dx12 with readwrite_buffer; webgpu for 0; metal for four equal bytes — else uploaded (costs its size in staging)
+cmd.copy.clear_texture_float({.texture, .value=tg::vec4f, .range={}})  // void — every texel of the range (none = whole texture); float/unorm/snorm format supports_typed_uav allows; needs copy_dst
+cmd.copy.clear_texture_uint({.texture, .value=tg::vec<4, u32>, .range={}}) // void — the integer twin (_uint / _sint; sint takes the two's-complement bits)
+                                                   //   native: vulkan; dx12 with texture_usage::image — else uploaded; no multisampled texture, no subresource an open scope draws into
+auto m = cmd.debug_marker("shadows");              // sg::debug_marker_scope — a GPU marker region until `m` dies; nests; must close on the side of a rendering scope it opened on
+cmd.insert_debug_marker("here")                    // void — a single named point
+                                                   //   PIX events on dx12, debug-utils labels on vulkan, debug groups on webgpu/metal (none inside a rendering scope there)
 // cmd.upload/download = INLINE (recorded in this list); ctx.upload/download = ASYNC (copy queue, off the
 // frame path — for bulk streaming/readback). See docs/concepts/{upload,download}.async.md.
 // a download's bytes land only after BOTH the submitted list runs on the GPU and the readback actor copies them.
@@ -529,6 +537,7 @@ b.size_in_bytes()                  // isize   (inline, cheap — no virtual call
 b.usage()                          // sg::buffer_usages
 b.is_expired() / b.is_valid()      // bool    — storage reclaimed? transient auto-expires at advance_epoch
 b.expire()                         // void    — free storage now (deferred); explicit early-free for persistent
+b.set_debug_name("shadow atlas")   // void    — a name PIX / RenderDoc / Nsight / Xcode / a browser shows; no-op where none; buffer<T>, texture<T> and raw_texture too
 // shape metadata (_size_in_bytes/_usage) is protected in the base; backend buffers inherit it
 // view factories are BYTE-LEVEL only (no C++ element type); the buffer's usage must cover the access.
 // For the ergonomic, element-typed views (as_readonly_buffer(), as_constants_buffer(), …) wrap in buffer<T>.

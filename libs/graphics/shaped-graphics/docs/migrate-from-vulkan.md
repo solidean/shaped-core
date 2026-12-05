@@ -24,6 +24,9 @@ ppEnabledExtensionNames                     -> none: sg enables what it uses; vu
 vkGetDeviceQueue                            -> none: the context owns its queues; transfers run on a copy queue of their own
 vkDeviceWaitIdle                            -> co_await ctx.idle_completion()      // no blocking spelling; cc::async_blocking_get where a thread may block
 VK_ERROR_DEVICE_LOST                        -> sg::device_lost_exception           // sticky: ctx.is_device_lost(), ctx.take_pending_errors()
+vkSetDebugUtilsObjectNameEXT                -> buf.set_debug_name(name)            // textures too; a no-op where the loader lacks VK_EXT_debug_utils
+vkCmdBeginDebugUtilsLabelEXT / End          -> auto m = cmd.debug_marker(name)     // the label ends with `m`; regions nest
+vkCmdInsertDebugUtilsLabelEXT               -> cmd.insert_debug_marker(name)
 vkDestroyDevice  vkDestroyInstance          -> ctx.shutdown()                      // the context must outlive every list and resource it made
 ```
 
@@ -69,7 +72,7 @@ vkMapMemory + memcpy (later update)         -> ctx.upload.bytes_to_buffer(buf, p
 vkCmdUpdateBuffer                           -> cmd.upload.data_to_buffer(buf, span)   // cmd.upload.pod_to_buffer(buf, value) for one T
 vkMapMemory on a HOST_CACHED readback       -> cmd.download.data_from_buffer(buf)   // -> sg::data_future<T>; ctx.download is the async twin
 vkCmdCopyBuffer                             -> cmd.copy.buffer_bytes_region({.src, .dst, .size_in_bytes})
-vkCmdFillBuffer                             -> none: upload the bytes, or write them from a compute shader
+vkCmdFillBuffer                             -> cmd.copy.fill_buffer({.dst, .value})   // a u32 word; offset and size multiples of 4, no size = to the end
 VMA pool / sub-allocating a VkDeviceMemory  -> ctx.persistent.create_memory_heap(size)   // heap->acquire_allocation_for_buffer(size, usage, offset)
 vkGetBufferMemoryRequirements               -> heap->memory_requirements_for_buffer(size, usage)   // sg::memory_requirements
 per-frame linear allocator                  -> ctx.transient.create_buffer<T>(count, usage)   // expires with its epoch; use past it asserts
@@ -101,7 +104,7 @@ vkCmdCopyBufferToImage                      -> cmd.copy.buffer_to_texture({.src,
 vkCmdCopyImageToBuffer                      -> cmd.copy.texture_to_buffer({.src, .dst, .dst_row_pitch_in_bytes})
 vkCmdCopyImage                              -> cmd.copy.texture_to_texture({.src, .dst})   // one format both sides, no depth
 vkCmdBlitImage (mip generation)             -> none, on purpose: shaped-rendering's mipmap routines draw it
-vkCmdClearColorImage                        -> rtv.cleared(color)                  // a clear is a rendering scope's begin-op
+vkCmdClearColorImage                        -> cmd.copy.clear_texture_float({.texture, .value})   // clear_texture_uint for an integer format; rtv.cleared(color) at a scope's begin
 vkCmdResolveImage                           -> none: no MSAA resolve yet
 ```
 
