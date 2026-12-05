@@ -4,7 +4,7 @@ What you would write in HLSL, and what SGL has instead — one mapping per line,
 It exists for the search you were about to run: grep for the HLSL name you know, and the line it lands on names ours.
 A construct that looks missing is usually here under another name, or deliberately absent with its replacement named.
 Anything the compiler does not carry yet is the diagnostic `unsupported-yet`, never a guess, and a line that says so means it.
-The [specification](spec/_index.md) is the language, and [migrating-from-hlsl.md](migrating-from-hlsl.md) the narrative guide to porting a renderer; this file only maps.
+The [specification](spec/_index.md) is the language, and [porting-an-hlsl-renderer.md](porting-an-hlsl-renderer.md) the narrative guide to porting a renderer; this file only maps.
 `uv run dev.py run sgl -- emit <file> --entry <name> --target hlsl-dx12` shows the HLSL any SGL entry point becomes.
 Back to the [readme](../readme.md).
 

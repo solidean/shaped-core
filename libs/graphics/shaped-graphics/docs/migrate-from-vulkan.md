@@ -100,7 +100,7 @@ VkImageLayout                               -> none to manage: sg::texture_layou
 vkCmdCopyBufferToImage                      -> cmd.copy.buffer_to_texture({.src, .dst, .src_row_pitch_in_bytes})   // pitch: sg::buffer_texture_row_pitch_alignment
 vkCmdCopyImageToBuffer                      -> cmd.copy.texture_to_buffer({.src, .dst, .dst_row_pitch_in_bytes})
 vkCmdCopyImage                              -> cmd.copy.texture_to_texture({.src, .dst})   // one format both sides, no depth
-vkCmdBlitImage (mip generation)             -> none in sg: shaped-rendering's mipmap routines draw it
+vkCmdBlitImage (mip generation)             -> none, on purpose: shaped-rendering's mipmap routines draw it
 vkCmdClearColorImage                        -> rtv.cleared(color)                  // a clear is a rendering scope's begin-op
 vkCmdResolveImage                           -> none: no MSAA resolve yet
 ```
@@ -281,12 +281,17 @@ VK_QUERY_TYPE_OCCLUSION  PIPELINE_STATISTICS -> none
 ## Deliberately absent
 
 - **Barriers and image layouts**: sg infers access from each op and the bound pipeline's footprint; only bindless array elements are declared.
-- **Memory types, mapping and device addresses**: create through a scope and move bytes with `upload` / `download` / `stream`, which wait for the GPU for you.
+- **Memory types**: create through a scope; sg picks the heap.
+- **Mapped memory, on purpose**: PCIe traffic is one resource the whole machine shares, so every byte crosses it through sg's copy systems, `upload` / `download` / `stream`, which schedule it.
+  A persistent mapping is also a lifetime hazard: a pointer the GPU may still read, outliving every check sg makes; an escape hatch may come some day, a mapping API will not.
+- **Device addresses**: SGL has no pointers and webgpu no addresses, so a shader reaches memory through a bound view; an escape hatch may come some day.
+- **Image blit**: neither portable nor needed; shaped-rendering's routines generate mips and scale on every backend, webgpu included.
 - **Fences, semaphores and events**: epochs and submission tokens answer "is it done?", always as an awaitable, never a blocking wait.
 - **Command pools, secondary buffers and resets**: a list records once and is consumed; parallel recording is several lists.
 - **Queue selection**: one context owns its queues, and async transfers take the copy queue on their own.
 - **Descriptor pools and in-place updates**: a binding group is immutable, and a staging binding group snapshots a mutable table into one.
-- **Render pass and framebuffer objects, subpasses, store ops**: a rendering scope names its targets and how each begins.
+- **Render pass and framebuffer objects, subpasses**: a rendering scope names its targets and how each begins.
+- **Store ops**: not built yet (`feat-sg-store-ops`); every target is stored at the end of a pass.
 - **Shader modules and specialization constants**: shaped-shader-library compiles a package into the `compiled_shader` a pipeline takes.
 - **Non-indexed indirect draws**: `draw_indexed_indirect` over a repeating index buffer replaces them, and shades shared vertices once.
 - **Swapchain recreation**: `acquire_backbuffer` follows the window's size by itself.

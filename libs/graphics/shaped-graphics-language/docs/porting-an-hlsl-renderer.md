@@ -1,4 +1,4 @@
-# Migrating from HLSL
+# Porting an HLSL renderer to SGL
 
 For a team, or an agent, porting an HLSL codebase to SGL.
 It says what maps one to one, what SGL asks you to write differently and why, and the traps a port of a real renderer fell into.

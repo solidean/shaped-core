@@ -70,6 +70,9 @@ The guides so far:
 - [shaped-graphics from Vulkan](../../libs/graphics/shaped-graphics/docs/migrate-from-vulkan.md)
 - [shaped-graphics from Direct3D 12](../../libs/graphics/shaped-graphics/docs/migrate-from-d3d12.md)
 - [SGL from HLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-hlsl.md)
+- [SGL from GLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-glsl.md)
+- [nexus from Catch2 and GoogleTest](../../libs/base/nexus/docs/migrate-from-catch2-and-googletest.md)
+- [typed-geometry from GLM](../../libs/base/typed-geometry/docs/migrate-from-glm.md)
 
 ## Related
 

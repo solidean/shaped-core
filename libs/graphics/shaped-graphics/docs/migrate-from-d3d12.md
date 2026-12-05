@@ -278,8 +278,12 @@ D3D12_QUERY_TYPE_OCCLUSION / PIPELINE_STATISTICS -> none: timestamps are the onl
 - **Descriptor heaps and handles**: binding groups and staging groups are allocated from heaps sg owns and sizes through `dx12_config`.
 - **Command allocators and list reuse**: a list is created per use and recycled by the epoch it belongs to.
 - **Fences and events**: epochs are the fence values, and every wait is an awaitable completion rather than a blocking call.
-- **Mapped upload and readback heaps**: `cmd.upload` and `ctx.upload` stage bytes, and downloads come back as futures.
+- **Mapped memory, on purpose**: PCIe traffic is one resource the whole machine shares, so every byte crosses it through sg's copy systems, `upload` / `download` / `stream`, which schedule it.
+  A persistent mapping is also a lifetime hazard: a pointer the GPU may still read, outliving every check sg makes; an escape hatch may come some day, a mapping API will not.
+- **Device addresses**: SGL has no pointers and webgpu no addresses, so a shader reaches memory through a bound view; an escape hatch may come some day.
+- **Image blit**: neither portable nor needed; shaped-rendering's routines generate mips and scale on every backend, webgpu included.
 - **Explicit queues and async compute**: one direct queue plus a copy queue sg drives through `ctx.upload`, `ctx.download` and `ctx.stream`.
+  Async compute is a someday question, `question-sg-async-compute-queue`.
 - **Root descriptors and local root signatures**: every resource binds through a binding group of the pipeline layout.
-- **Typed buffer views, tiled resources, MSAA resolve and occlusion queries**: not built yet; a texture or structured buffer covers the first.
+- **Typed buffer views, tiled resources, MSAA resolve and occlusion queries**: not built yet; a texture or structured buffer covers the first, and each of the others has an issue.
 - **Debug names and GPU markers**: not built yet; `SC_SG_CAPTURE` captures an epoch in PIX or RenderDoc without code.
