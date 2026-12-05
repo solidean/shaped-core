@@ -558,6 +558,7 @@ namespace sr
 /// Every sample of the frame takes this one offset, in place of a random position inside its pixel: an upscaler
 /// reconstructs from where each frame's samples landed, so it has to know.
 /// (0, 0) whenever nothing upscales, so a caller may always trace with it; `available_guides` as for the extent.
+/// `dlss_rr` is the exception: it is jittered at the native extent too, which is what anti-aliases its frame there.
 /// `frame_index` counts the caller's frames and may wrap; the sequence repeats after a period set by the ratio.
 [[nodiscard]] tg::vec2f reconstruct_jitter(sg::context const& ctx,
                                            reconstruct_settings const& settings,

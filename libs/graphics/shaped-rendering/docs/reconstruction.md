@@ -60,6 +60,7 @@ The ratio itself comes from `reconstruct_settings::scale`.
 **Its jitter is the Halton sequence, and NGX's offset is the negation of sr's.**
 FSR and MetalFX each settled theirs by a comparison against a flipped run, and dlss-rr-jitter-test is that comparison for `dlss_rr`.
 On an RTX 5070 Ti (dx12, DLSS 310.9.1) the negated jitter scores 0.046, against 0.242 with sr's passed through.
+It is jittered at the native scale too, where it runs as DLAA would: unjittered, nothing would anti-alias its frame.
 
 **Its motion is negated too**, since NGX's vector points from this frame back to the last, as FSR's, MetalFX's and NRD's scales already say.
 dlss-rr-jitter-test pans the stripes 1.5 input pixels a frame: on a laptop RTX 5070 the negated motion scores 0.067, against 0.152 with sr's passed through.

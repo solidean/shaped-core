@@ -96,7 +96,8 @@ cc::shared_async<f32> run_panned(sg::context& ctx, f32 speed, bool vertical, f32
 }
 } // namespace
 
-ASYNC_INVOCABLE_TEST("sr - dlss_rr is handed the halton jitter wherever it upscales", (sg::context_handle const& ctx_h))
+ASYNC_INVOCABLE_TEST("sr - dlss_rr is handed the halton jitter wherever it runs, at the native scale too",
+                     (sg::context_handle const& ctx_h))
 {
     REQUIRE(ctx_h != nullptr);
     sg::context const& ctx = *ctx_h;
@@ -109,6 +110,13 @@ ASYNC_INVOCABLE_TEST("sr - dlss_rr is handed the halton jitter wherever it upsca
     auto const in = sr::reconstruct_input_extent(ctx, settings, out, sr_test::every_guide());
     REQUIRE(in != out);
     CHECK(sr::reconstruct_jitter(ctx, settings, out, 5, sr_test::every_guide()) == sr::impl::halton_jitter(5, in, out));
+
+    // at the native scale the jitter is all that anti-aliases its frame
+    auto const native
+        = sr::reconstruct_settings{.denoiser = sr::denoise_method::dlss_rr, .scale = sr::render_scale_preset::native};
+    REQUIRE(sr::reconstruct_input_extent(ctx, native, out, sr_test::every_guide()) == out);
+    CHECK(sr::reconstruct_jitter(ctx, native, out, 5, sr_test::every_guide()) == sr::impl::halton_jitter(5, out, out));
+    CHECK(sr::reconstruct_jitter(ctx, native, out, 5, sr_test::every_guide()) != tg::vec2f(0, 0));
     co_return;
 }
 
