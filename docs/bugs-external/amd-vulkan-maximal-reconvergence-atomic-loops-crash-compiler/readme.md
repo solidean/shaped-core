@@ -57,8 +57,9 @@ It exits 1 when a module as compiled crashes the driver, 0 when every module is 
 
 sg's known issue `amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler` names AMD hardware on Vulkan whose `driver_info` ends in `(LLPC)`.
 Both versions measured crash, so it names the compiler rather than one release, in [known_issues.cc](../../../libs/graphics/shaped-graphics/src/shaped-graphics/context/known_issues.cc).
-Both tests in [compute-sync-test.cc](../../../libs/graphics/shaped-graphics/tests/compute/compute-sync-test.cc) skip through it,
-and so does `sr - an index past an element of a binding array is measured against that element` in [debug-output-test.cc](../../../libs/graphics/shaped-rendering/tests/debug-output-test.cc), whose reporting guard appends to the debug window in such loops.
+Both tests in [compute-sync-test.cc](../../../libs/graphics/shaped-graphics/tests/compute/compute-sync-test.cc) skip through it.
+So does `sr - an index past an element of a binding array is measured against that element` in [debug-output-test.cc](../../../libs/graphics/shaped-rendering/tests/debug-output-test.cc),
+whose reporting guard appends to the debug window in such loops.
 Nothing changes SGL's output for that driver: a program that needs CHK-561's workaround there still meets the crash.
 
 ## What to re-check after a driver update

@@ -314,7 +314,8 @@ ASYNC_INVOCABLE_TEST("sr - an index past an element of a binding array is measur
     if (inner_compiler_for(ctx) == nullptr || !ctx.supports(sg::feature::binding_arrays))
         SKIP("this backend has no binding arrays, or sg binds no debug window on it yet");
     // the reporting guard's appends into the debug window are the atomic loops that crash the compiler
-    if (auto const* issue = sg::known_issue_affecting(ctx, "amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler"))
+    if (auto const* issue = sg::known_issue_affecting(ctx, "amd-vulkan-maximal-reconvergence-atomic-loops-crash-"
+                                                           "compiler"))
         nx::skip_known_issue(issue->id, issue->symptom);
 
     // thread 2 reads element 3 of a view of 2; thread 3 reads element 4 of a view of 8, which is fine
