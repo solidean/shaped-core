@@ -234,6 +234,52 @@ ASYNC_INVOCABLE_TEST("sr - a micromap baked for the host reads back each triangl
     }
 }
 
+ASYNC_INVOCABLE_TEST("sr - a micromap bake of more words than one dispatch dimension holds classifies every one of "
+                     "them",
+                     (sg::context_handle const& ctx),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx != nullptr);
+    (void)sr_test::shader_fixtures();
+    sr::micromap_bake_routine::prewarm(*ctx);
+    (void)co_await ctx->routines.idle_completion();
+
+    // half a 1024 x 1024 texture each, so level 10 and 65 536 words a triangle; 66 of them pass the 65 535 × 64 one dimension dispatches
+    auto const size = 1024;
+    auto const triangles = 66;
+    auto uvs = cc::vector<tg::vec2f>{tg::vec2f(0, 0), tg::vec2f(1, 0), tg::vec2f(1, 1)};
+    auto indices = cc::vector<u32>();
+    for (auto t = 0; t < triangles; ++t)
+        for (auto const k : {0u, 1u, 2u})
+            indices.push_back(k);
+    auto const level = sr::micromap_bake_routine::level_for(uvs[0], uvs[1], uvs[2], size, size, 10);
+    REQUIRE(level == 10);
+    auto const opacity
+        = ctx->persistent.create_texture_2d({.format = sg::pixel_format::rgba8_unorm,
+                                             .width = size,
+                                             .height = size,
+                                             .usage = sg::texture_usage::texture | sg::texture_usage::copy_dst});
+    auto cmd = ctx->create_command_list();
+    cmd->upload.bytes_to_texture(opacity.raw(), cc::vector<byte>::create_filled(isize(size) * size * 4, byte(255)));
+    auto bake = sr::micromap_bake_routine::execute_to_host(
+        *cmd, {.uvs = uvs, .indices = indices, .opacity = opacity, .max_level = 10});
+    REQUIRE(bake.has_value());
+    ctx->submit_command_list(cc::move(cmd));
+    ctx->advance_epoch();
+    auto const& states = bake.value().states;
+    REQUIRE(states.element_count() > 65535 * 64);
+    auto const readback = ctx->download.bytes_from_buffer(states.raw(), 0, states.element_count() * isize(sizeof(u32)));
+    auto const& bytes = co_await readback.bytes();
+    auto const words = cc::span<u32 const>(reinterpret_cast<u32 const*>(bytes.span().data()),
+                                           bytes.span().size() / isize(sizeof(u32)));
+    // all opaque, the last triangle's last word too, which a dispatch of one dimension would never have reached
+    auto const all_opaque = 0x55555555u;
+    auto wrong = isize(0);
+    for (auto const w : words)
+        wrong += w != all_opaque ? 1 : 0;
+    CHECK(wrong == 0);
+}
+
 TEST("sr - a triangle's micromap level gives it about one micro-triangle per texel it covers")
 {
     // half of a 64 x 64 texture is 2048 texels, which 4^6 = 4096 micro-triangles first reach
