@@ -41,6 +41,7 @@ class exposure_meter_routine;  // an image's mean log luminance, for an automati
 // Opacity micromaps baked from a texture (see micromap_bake_routine.hh).
 struct micromap_bake_input;  // UVs, indices and the opacity texture
 struct micromap_bake;        // what build_micromap and a blas_triangles take
+struct micromap_host_bake;   // its states for the host to read back
 class micromap_bake_routine; // the GPU bake
 
 // Reconstruction (see reconstruct.hh): one front routine over denoise and upscale members.

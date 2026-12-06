@@ -169,6 +169,71 @@ ASYNC_INVOCABLE_TEST("sr - a ray forcing a baked micromap to 2 states takes the 
     CHECK(columns_hit(accepted) == "11110000");
 }
 
+ASYNC_INVOCABLE_TEST("sr - a micromap baked for the host reads back each triangle's states, on a device with no "
+                     "micromaps too",
+                     (sg::context_handle const& ctx),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx != nullptr);
+    (void)sr_test::shader_fixtures();
+    sr::micromap_bake_routine::prewarm(*ctx);
+    (void)co_await ctx->routines.idle_completion();
+
+    // the quad of the tests above, its texture all opaque, all transparent, or opaque in its left half
+    tg::vec2f const uvs[] = {tg::vec2f(0, 0), tg::vec2f(1, 0), tg::vec2f(1, 1), tg::vec2f(0, 1)};
+    u32 const indices[] = {0, 1, 2, 0, 2, 3};
+    auto const level = sr::micromap_bake_routine::level_for(uvs[0], uvs[1], uvs[2], 8, 8, 6);
+    auto const count = u32(1) << u32(2 * level);
+    for (auto const pattern : {0, 1, 2})
+    {
+        auto const opacity
+            = ctx->persistent.create_texture_2d({.format = sg::pixel_format::rgba32_float,
+                                                 .width = 8,
+                                                 .height = 8,
+                                                 .usage = sg::texture_usage::texture | sg::texture_usage::copy_dst});
+        auto texels = cc::vector<tg::vec4f>();
+        for (auto y = 0; y < 8; ++y)
+            for (auto x = 0; x < 8; ++x)
+                texels.push_back(tg::vec4f(1, 1, 1, pattern == 0 ? 1.f : pattern == 1 ? 0.f : x < 4 ? 1.f : 0.f));
+        auto cmd = ctx->create_command_list();
+        cmd->upload.bytes_to_texture(opacity.raw(), sr_test::packed(sg::pixel_format::rgba32_float, texels));
+        auto bake = sr::micromap_bake_routine::execute_to_host(
+            *cmd, {.uvs = cc::span<tg::vec2f const>(uvs), .indices = indices, .opacity = opacity});
+        REQUIRE(bake.has_value());
+        ctx->submit_command_list(cc::move(cmd));
+        ctx->advance_epoch();
+        auto const& states = bake.value().states;
+        auto const readback
+            = ctx->download.bytes_from_buffer(states.raw(), 0, states.element_count() * isize(sizeof(u32)));
+        auto const& bytes = co_await readback.bytes();
+        auto const words = cc::span<u32 const>(reinterpret_cast<u32 const*>(bytes.span().data()),
+                                               bytes.span().size() / isize(sizeof(u32)));
+
+        // a descriptor a triangle, each its level and where its words start, one after the other
+        auto const& d = bake.value().descriptors;
+        REQUIRE(d.size() == 2);
+        CHECK(d[0].subdivision_level == level);
+        CHECK(d[0].states_offset_in_bytes == 0);
+        CHECK(d[1].states_offset_in_bytes == (count + 15) / 16 * 4);
+        int seen[4] = {};
+        for (auto const& t : d)
+            for (auto i = u32(0); i < count; ++i)
+                ++seen[(words[t.states_offset_in_bytes / 4 + i / 16] >> (2 * (i % 16))) & 3u];
+        auto const opaque = seen[int(sg::micromap_state::opaque)];
+        auto const transparent = seen[int(sg::micromap_state::transparent)];
+        if (pattern == 0)
+            CHECK(opaque == int(2 * count));
+        if (pattern == 1)
+            CHECK(transparent == int(2 * count));
+        if (pattern == 2)
+        {
+            CHECK(opaque > 0);
+            CHECK(transparent > 0);
+            CHECK(opaque + transparent < int(2 * count)); // the cells along the edge are unknown
+        }
+    }
+}
+
 TEST("sr - a triangle's micromap level gives it about one micro-triangle per texel it covers")
 {
     // half of a 64 x 64 texture is 2048 texels, which 4^6 = 4096 micro-triangles first reach

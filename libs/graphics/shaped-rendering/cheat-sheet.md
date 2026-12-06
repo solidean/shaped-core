@@ -523,6 +523,8 @@ sr::exposure_meter_routine::average_luminance(partials) // -> optional<f32>, 2^(
 // opacity micromaps baked from a texture — needs sg::feature::opacity_micromap (micromap_bake_routine.hh):
 sr::micromap_bake_routine::execute(cmd, {.uvs, .indices, .opacity, .channel = 3, .cutoff = 0.5f})  // -> optional<micromap_bake>; none while compiling
 cmd.raytracing.build_micromap(bake.triangles)    // then blas_triangles{.micromap = it, .micromap_indices = bake.indices}
+sr::micromap_bake_routine::execute_to_host(cmd, input)  // -> optional<micromap_host_bake>{descriptors, states}: for an offline baker,
+                                                    //    no micromap feature needed; ctx.download.bytes_from_buffer(states) reads it
 //   4-state, one map a triangle, ~1 micro-triangle a texel (max_level caps it); opaque/transparent only where every
 //   texel a bilinear lookup blends agrees with the cutoff, so a 4-state trace decides exactly as its any-hit would
 //   .address_u/.address_v and .filter as the trace's sampler has them (default repeat, linear); .scale/.bias map the channel first
