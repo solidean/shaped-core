@@ -306,6 +306,7 @@ Everything dev.py starts runs under a memory guard, so a runaway process or a pi
   An allocation past either fails in the process that asked, which then fails as it would on any out-of-memory.
 - **Below 5 GB of free RAM, dev.py ends itself and everything it started**, saying so, whoever took the memory: a run that would swap is worth less than one that stops.
 - Override each in GB through the environment, 0 turning it off: `SC_DEV_MEMORY_PROCESS_GB`, `SC_DEV_MEMORY_TOTAL_GB`, `SC_DEV_MEMORY_FREE_GB`.
+  CI sets the floor to 1 GB in every workflow: a runner has little RAM to spare, and nothing else on it to protect.
 - **`SC_DEV_MEMORY_WAIT=<minutes>` waits for memory instead of failing** when a run starts below the floor, for a machine another build is busy on.
   It starts once the floor is cleared by a margin, 1 GB or a tenth of the floor, and reports once a minute while it waits.
   Only the start waits: a run that drops below the floor once going still ends, since a half-done step cannot be paused safely.
