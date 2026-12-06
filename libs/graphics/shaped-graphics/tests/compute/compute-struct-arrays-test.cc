@@ -8,6 +8,7 @@
 #include <shaped-graphics/command_list/command_list.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/context/known_issues.hh>
 
 using namespace cc::primitive_defines;
 
@@ -16,7 +17,7 @@ namespace shaders = sg::test::sgl_shaders;
 // SGL's DXIL splits an array of structs a column per field and lane (EMIT-293), which the native-dxil sweep runs.
 // The values each entry point of struct_arrays.sgl writes, per its comments, with `params` [3, 2, 0].
 
-ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variable, in workgroup memory and in a table",
+ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variable and in workgroup memory",
                      (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);
@@ -25,7 +26,6 @@ ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variab
 
     auto const locals = co_await shaders::struct_arrays::split_locals.acquire_pipeline(*ctx);
     auto const shared = co_await shaders::struct_arrays::split_shared.acquire_pipeline(*ctx);
-    auto const table = co_await shaders::struct_arrays::split_table.acquire_pipeline(*ctx);
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::struct_arrays::columns>();
 
     auto params = cc::vector<i32>();
@@ -35,7 +35,6 @@ ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variab
     auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src;
     auto const local_results = ctx->persistent.create_buffer_from_data(cc::vector<f32>::create_defaulted(34), usage);
     auto const shared_results = ctx->persistent.create_buffer_from_data(cc::vector<f32>::create_defaulted(128), usage);
-    auto const table_results = ctx->persistent.create_buffer_from_data(cc::vector<f32>::create_defaulted(3), usage);
 
     auto cmd = ctx->create_command_list();
     auto const run = [&](auto const& pipeline, auto const& results, i32 threads)
@@ -51,10 +50,8 @@ ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variab
     };
     run(locals, local_results, 1);
     run(shared, shared_results, 64);
-    run(table, table_results, 1);
     auto const local_future = cmd->download.data_from_buffer(local_results);
     auto const shared_future = cmd->download.data_from_buffer(shared_results);
-    auto const table_future = cmd->download.data_from_buffer(table_results);
     ctx->submit_command_list(cc::move(cmd));
 
     auto const from_locals = co_await local_future.data();
@@ -80,8 +77,38 @@ ASYNC_INVOCABLE_TEST("sg - an SGL array of structs keeps each field, in a variab
         CHECK(from_shared[i * 2] == 60 + 2 * other).context(cc::format("invocation {}", i));
         CHECK(from_shared[i * 2 + 1] == 60 + other).context(cc::format("invocation {}", i));
     }
+}
 
-    auto const from_table = co_await table_future.data();
+ASYNC_INVOCABLE_TEST("sg - an SGL table of structs keeps each field at a run-time index", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "nvidia-vulkan-vec3-struct-array-composite-misplaced"))
+        nx::skip_known_issue(issue->id, issue->symptom);
+
+    auto const table = co_await shaders::struct_arrays::split_table.acquire_pipeline(*ctx);
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::struct_arrays::columns>();
+    auto params = cc::vector<i32>();
+    for (auto const v : {3, 2, 0})
+        params.push_back(v);
+    auto const param_buffer = ctx->persistent.create_buffer_from_data(params, sg::buffer_usage::readonly_buffer);
+    auto const results = ctx->persistent.create_buffer_from_data(
+        cc::vector<f32>::create_defaulted(3), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+
+    auto cmd = ctx->create_command_list();
+    auto const group = ctx->transient.create_binding_group(*cmd, layout,
+                                                           shaders::struct_arrays::columns{
+                                                               .params = param_buffer.as_readonly_buffer(),
+                                                               .results = results.as_readwrite_buffer(),
+                                                           });
+    cmd->compute.bind_pipeline(*table);
+    cmd->compute.bind_group(0, *group);
+    cmd->compute.dispatch_threads(1);
+    auto const future = cmd->download.data_from_buffer(results);
+    ctx->submit_command_list(cc::move(cmd));
+
+    auto const from_table = co_await future.data();
     REQUIRE(from_table.size() == 3);
     CHECK(from_table[0] == 57);
     CHECK(from_table[1] == 5);

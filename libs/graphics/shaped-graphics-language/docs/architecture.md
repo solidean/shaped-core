@@ -263,6 +263,15 @@ A ray-tracing stage's edge is `ir/lower_ray.cc`, and `dxil/impl/writer_ray.cc` i
 What has no lowering yet is one named gap, never a guess, and [epic-sgl-native-ir-targets](issues/epic-sgl-native-ir-targets.md) has the design and the numbers.
 A builtin reaches it by its record's name rather than by a spelling of its own: `lower_call.cc`'s table maps a name's stem to what it does, once per process.
 
+## Driver bugs
+
+**Pessimizing every program's code to work around one driver's bug is not acceptable.**
+A workaround is as narrow as the evidence: the shape that triggers it, on the devices that were measured to need it.
+The device half is a feature sg reports and a compile consults, as `nonuniform_atomic_workaround` is, so every other device keeps the code it had.
+A workaround may hold everywhere only where it is measured to cost nothing, as EMIT-295's flag does, and its rule says so.
+Before any workaround, the bug is reduced to a standalone repro under [docs/bugs-external](../../../../docs/bugs-external/_index.md), whose procedure this follows.
+Until a workaround that narrow lands, a test the bug trips over skips through sg's known issue, and the compiler's output stays as it was.
+
 ## The tool
 
 `sgl` is the toolchain's command line, a nexus binary under `tools/sgl/` whose jobs are `COMMAND`s.
