@@ -561,6 +561,10 @@ cc::result<cc::unit, error> apply_datagram_options(native_socket s, ip_family fa
         if (auto r = set_dont_fragment(s, family); r.has_error())
             return r;
 
+    if (options.broadcast && family == ip_family::v4)
+        if (auto r = set_int_option(s, SOL_SOCKET, SO_BROADCAST, 1, "setting SO_BROADCAST"); r.has_error())
+            return r;
+
     // Best effort: Windows ignores it without a QoS policy, and the network may rewrite it anyway.
     if (options.traffic_class != 0)
     {

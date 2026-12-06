@@ -92,7 +92,7 @@ void writer::ray_query_read(u32 index, instruction const& i)
     ll_value const args[] = {number, query};
     auto const value = call(code, scalar_type(i.type), args);
     if (what == ray_query_value::candidate_box_is_opaque)
-        return define_one(index, _m.binary(binary_op::bit_xor, value, _m.constant_bool(true)));
+        return define_one(index, negated_bool(value));
     define_one(index, value);
 }
 

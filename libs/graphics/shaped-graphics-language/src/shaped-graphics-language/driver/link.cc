@@ -6,6 +6,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/driver/prelude.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 
 using namespace sgl;
@@ -13,6 +14,7 @@ using namespace sgl;
 namespace
 {
 /// One file of the group with the options its entries are built with, checked once to number and once per target.
+/// The check that numbers is the link's alone: `link` drops it before it returns.
 /// Held by pointer, since each front end names the file by the `source_name` it owns.
 struct linked_file
 {
@@ -339,6 +341,8 @@ struct numberer
 
 cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const group = request.name;
     if (request.entries.empty())
         return cc::error(refusal(group, "link-empty", "the group lists no entry"));
@@ -684,6 +688,10 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
             }
             file->numberings.push_back(cc::move(numbering));
         }
+    // the check that numbered is read no more: the map and the hashes are taken, and `emit` writes from `written`; a
+    // checked file is tens of MB, and a group links every file it lists once per set of options
+    for (auto& file : s->files)
+        file->numbered = driver::impl::front_end();
     return link_result(cc::move(s));
 }
 

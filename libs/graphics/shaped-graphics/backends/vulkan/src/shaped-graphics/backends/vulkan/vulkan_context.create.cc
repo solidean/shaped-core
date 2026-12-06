@@ -133,17 +133,16 @@ bool find_graphics_queue_family(VkPhysicalDevice dev, u32& out_index)
 
 /// The family async transfers should run on, and how many queues it can give.
 ///
-/// Preference order: a transfer family with no graphics — a real DMA engine, which copies without competing with
-/// rendering — then any non-graphics family that can transfer, then the graphics family itself.
-///
-/// **Two queues, not one.** A wait stalls everything behind it in a queue's FIFO, so an upload deferred behind a
-/// graphics submission would hold up an unrelated download queued after it.
-/// Where the family cannot give two, both directions share one and that stall is the cost; where there is no
-/// transfer family at all, they share the graphics queue and async transfer is asynchronous only in the CPU sense.
+/// **Two queues come first**: a family that gives upload and download a queue each wins over one that cannot.
+/// Sharing one is not merely slower: a queue runs its submissions in order, so a download waiting on graphics work
+/// holds an upload queued behind it, and graphics work waiting on that upload closes a cycle no submission can break.
+/// Among families that give as many, a transfer family with no graphics or compute wins, a real DMA engine;
+/// then any non-graphics family that can transfer, then the graphics family itself.
+/// Where there is no transfer family at all, both share the graphics queue and async transfer is asynchronous only in the CPU sense.
 /// Reporting which case applies is what keeps a surprise-free timing story: see vulkan_context::has_dedicated_transfer_queue.
 ///
 /// **A family must copy any texel region**, a minImageTransferGranularity of 1×1×1, since an upload names arbitrary rows.
-/// AMD's DMA family reports 16×16×8; a copy below it is invalid usage, and an async texture upload hung behind one.
+/// AMD's DMA family has reported 16×16×8 on some drivers and a single queue on others.
 /// A graphics or compute family always reports 1×1×1, so excluding a coarser one still leaves a family to take.
 u32 find_transfer_queue_family(VkPhysicalDevice dev, u32 graphics_family, u32& out_queue_count)
 {
@@ -159,22 +158,32 @@ u32 find_transfer_queue_family(VkPhysicalDevice dev, u32 graphics_family, u32& o
         return (families[i].queueFlags & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != 0
             && g.width == 1 && g.height == 1 && g.depth == 1;
     };
+    // The graphics family keeps one queue for rendering, so async transfer only gets what is left over.
+    auto const transfer_queues = [&](uint32_t i)
+    {
+        auto const n = families[i].queueCount - (i == graphics_family ? 1u : 0u);
+        return n < 2 ? n : 2u;
+    };
+    auto const kind_rank = [&](uint32_t i)
+    {
+        if (i == graphics_family)
+            return 0;
+        return (families[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == 0 ? 2 : 1;
+    };
 
+    auto best = graphics_family;
     for (uint32_t i = 0; i < count; ++i)
-        if (can_transfer(i) && (families[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == 0)
-        {
-            out_queue_count = families[i].queueCount;
-            return i;
-        }
-    for (uint32_t i = 0; i < count; ++i)
-        if (i != graphics_family && can_transfer(i))
-        {
-            out_queue_count = families[i].queueCount;
-            return i;
-        }
+    {
+        if (i == graphics_family || !can_transfer(i))
+            continue;
+        auto const q = transfer_queues(i);
+        auto const best_q = transfer_queues(best);
+        if (q > best_q || (q == best_q && kind_rank(i) > kind_rank(best)))
+            best = i;
+    }
 
-    out_queue_count = families[graphics_family].queueCount;
-    return graphics_family;
+    out_queue_count = families[best].queueCount;
+    return best;
 }
 
 // Even `unsuitable` beats no device at all, so a lone less-ideal device is still picked.
@@ -732,13 +741,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .apiVersion = k_required_api_version, // the floor every feature below is core in; see k_required_api_version
     };
 
+    // Debug utils is enabled wherever the loader has it, validation or not: it is what names objects and labels
+    // command buffers for a capture tool, and it costs nothing a caller does not call.
+    bool const enable_debug_utils = debug_utils_extension_available();
+
     cc::vector<char const*> layers;
     cc::vector<char const*> extensions;
     if (enable_validation)
-    {
         layers.push_back(k_validation_layer);
+    if (enable_debug_utils)
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-    }
     if (enable_sync_validation)
         extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
 
@@ -1485,6 +1497,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     }
     if (mesh_shader_supported)
         ctx->_cmd_draw_mesh_tasks = PFN_vkCmdDrawMeshTasksEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksEXT"));
+    if (enable_debug_utils)
+        ctx->_debug_utils = {
+            .set_object_name = PFN_vkSetDebugUtilsObjectNameEXT(vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectN"
+                                                                                                "ameEXT")),
+            .begin_label = PFN_vkCmdBeginDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelE"
+                                                                                            "XT")),
+            .end_label = PFN_vkCmdEndDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT")),
+            .insert_label = PFN_vkCmdInsertDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdInsertDebugUtilsLab"
+                                                                                              "elEXT")),
+        };
     ctx->_cmd_draw_mesh_tasks_indirect
         = PFN_vkCmdDrawMeshTasksIndirectEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksIndirectEXT"));
     ctx->_mesh_shader = ctx->_cmd_draw_mesh_tasks != nullptr;

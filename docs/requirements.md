@@ -49,6 +49,11 @@ Configured per platform via presets.
 | Android  | NDK (r29)           | `android-ndk-arm64-*` presets; `uv run dev.py install android-sdk`, or `$ANDROID_NDK_ROOT`. |
 | WASM     | Emscripten (emsdk)  | `emscripten-*` presets (single-threaded). See below.        |
 
+**LLVM clang 21 is the floor**, as `clang-cl` and as `clang++`, and dev.py refuses to configure below it, naming the compiler and its version.
+Older ones lack C++23 the code uses, and the Visual Studio Build Tools' bundled clang-cl 19 crashes compiling typed-geometry.
+Inside the Visual Studio developer environment, dev.py keeps a `clang-cl` already on `PATH` ahead of the Build Tools' own.
+Apple clang and Emscripten's clang version themselves apart from LLVM and are not checked; `toolset.CLANG_FLOOR` holds the number.
+
 See [platforms.md](platforms.md) for the full tier matrix — which platforms are actively tested, which are supported, and which are planned.
 
 ### macOS: deployment target and SDK

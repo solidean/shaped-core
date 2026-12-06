@@ -1,3 +1,5 @@
+#include <clean-core/math/bit.hh>
+#include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/check/impl/expr_helpers.hh>
 
 using namespace sgl;
@@ -185,20 +187,46 @@ number_literal folded(cc::string_view op, number_literal const& a, number_litera
             return {};
         return {.is_number = true, .is_integer = true, .integer = result};
     }
-    auto const x = a.is_integer ? f64(a.integer) : a.real;
-    auto const y = b.is_integer ? f64(b.integer) : b.real;
-    auto result = 0.0;
-    if (op == "+")
-        result = x + y;
-    else if (op == "-")
-        result = x - y;
-    else if (op == "*")
-        result = x * y;
-    else if (op == "/" && y != 0.0)
-        result = x / y;
-    else
+    if (op != "+" && op != "-" && op != "*" && (op != "/" || (b.is_integer ? b.integer == 0 : b.real == 0.0)))
         return {};
-    return {.is_number = true, .real = result};
+    // each width's own IEEE operation, rounded once to it (EVAL-6, EVAL-96, EVAL-104), so the literal a float or a half
+    // ends up as is what its own operations give, and never a double rounded again (CHK-394)
+    auto const apply = [&](auto x, auto y)
+    {
+        return op == "+" ? x + y : op == "-" ? x - y : op == "*" ? x * y : x / y;
+    };
+    // CHK-253: an integer operand converts to the fold's type only where that type holds it exactly; where it does
+    // not, that type's fold is a NaN, which no type holds, so the literal ending up as it is `literal-not-representable`
+    auto const nan = cc::bit_cast<f64>(0x7ff8000000000000ull);
+    auto const as_double = [&](number_literal const& n)
+    {
+        if (!n.is_integer)
+            return n.real;
+        auto const d = f64(n.integer);
+        return d < 9223372036854775808.0 && i64(d) == n.integer ? d : nan;
+    };
+    auto const as_single = [&](number_literal const& n)
+    {
+        if (!n.is_integer)
+            return n.single;
+        return f64(f32(n.integer)) == as_double(n) ? f32(n.integer) : f32(nan);
+    };
+    auto const as_half = [&](number_literal const& n)
+    {
+        if (!n.is_integer)
+            return f64(builtins::impl::float_of_half_bits(n.half));
+        auto const d = as_double(n);
+        auto const h = builtins::impl::half_bits_of(d);
+        return (h & 0x7c00u) != 0x7c00u && f64(builtins::impl::float_of_half_bits(h)) == d ? d : nan;
+    };
+    return {
+        .is_number = true,
+        .real = apply(as_double(a), as_double(b)),
+        .single = apply(as_single(a), as_single(b)),
+        // a double holds a sum, a difference and a product of two halves exactly, and rounds their quotient once to
+        // 53 bits, from which rounding again to a half's 11 cannot differ
+        .half = builtins::impl::half_bits_of(apply(as_half(a), as_half(b))),
+    };
 }
 } // namespace
 
@@ -245,8 +273,9 @@ cc::optional<bool> checker::comparison_of(i32 file, ast::expr_id expr) const
             return x >= y;
         return cc::nullopt;
     }
-    auto const x = a.is_integer ? f64(a.integer) : a.real;
-    auto const y = b.is_integer ? f64(b.integer) : b.real;
+    // the operands are floats, their default type, so they compare as the floats they fold to
+    auto const x = a.is_integer ? f32(a.integer) : a.single;
+    auto const y = b.is_integer ? f32(b.integer) : b.single;
     if (op == "==")
         return x == y;
     if (op == "!=")
@@ -284,7 +313,7 @@ number_literal checker::number_of(i32 file, ast::expr_id expr) const
             if (op == "-" && operand.is_integer && operand.integer != i64(1ull << 63))
                 return {.is_number = true, .is_integer = true, .integer = -operand.integer};
             if (op == "-" && !operand.is_integer)
-                return {.is_number = true, .real = -operand.real};
+                return {.is_number = true, .real = -operand.real, .single = -operand.single, .half = operand.half ^ 0x8000u};
             if (op == "~" && operand.is_integer)
                 return {.is_number = true, .is_integer = true, .integer = ~operand.integer};
             return {};
@@ -318,7 +347,10 @@ number_literal checker::number_of(i32 file, ast::expr_id expr) const
         auto const value = parse_plain_float(text);
         if (!value.has_value())
             return {};
-        return {.is_number = true, .real = value.value()};
+        return {.is_number = true,
+                .real = value.value(),
+                .single = parse_plain_single(text).value(),
+                .half = parse_plain_half(text).value()};
     }
     // CHK-357: a suffix names the literal's type, so it converts to no other
     case number_class::suffixed:

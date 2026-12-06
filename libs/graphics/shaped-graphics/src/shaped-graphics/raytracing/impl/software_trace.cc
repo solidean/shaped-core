@@ -271,7 +271,8 @@ void invert_affine(float const (&m)[12], float (&out)[12])
     }
 }
 
-void append_instance_words(cc::vector<u32>& words, tlas_instance const& instance, u32 blas_unit, u32 index, bool tlas_moves)
+template <class Instance>
+void append_instance_words(cc::vector<u32>& words, Instance const& instance, u32 blas_unit, u32 index, bool tlas_moves)
 {
     float world_to_object[12];
     invert_affine(instance.transform, world_to_object);
@@ -295,6 +296,9 @@ void append_instance_words(cc::vector<u32>& words, tlas_instance const& instance
             words.push_back(float_bits(instance.transform_at_end.has_value() ? instance.transform_at_end.value()[k]
                                                                              : instance.transform[k]));
 }
+
+template void append_instance_words(cc::vector<u32>&, tlas_instance const&, u32, u32, bool);
+template void append_instance_words(cc::vector<u32>&, tlas_instance_ref const&, u32, u32, bool);
 
 isize acceleration_position(cc::span<binding const> bindings, u32 binding_index)
 {
@@ -593,18 +597,21 @@ software_region build_software_blas(software_acceleration_pool& pool, cc::span<b
     return written_region(pool, unit, units, words, box, false);
 }
 
-software_region build_software_tlas(software_acceleration_pool& pool, cc::span<tlas_instance const> instances)
+namespace
+{
+template <class Instance>
+software_region build_software_tlas_of(software_acceleration_pool& pool, cc::span<Instance const> instances)
 {
     auto kinds_present = u32(0);
     auto instances_move = false;
     auto reaches_motion = false;
     for (auto const& instance : instances)
     {
-        auto const& region = software_region_of(*instance.blas);
+        auto const& region = software_region_of(*blas_of(instance));
         CC_ASSERT(region.pool == &pool,
                   "build_tlas: accel_build_flag::software_trace needs every instance's blas built "
                   "with it too");
-        kinds_present |= instance.blas->geometry() == blas_geometry::aabbs ? 2u : 1u;
+        kinds_present |= blas_of(instance)->geometry() == blas_geometry::aabbs ? 2u : 1u;
         instances_move = instances_move || instance.transform_at_end.has_value();
         reaches_motion = reaches_motion || instance.transform_at_end.has_value() || region.is_moving;
     }
@@ -619,7 +626,7 @@ software_region build_software_tlas(software_acceleration_pool& pool, cc::span<t
     auto instance_words = cc::vector<u32>();
     instance_words.reserve(words_per_unit * stride * isize(instance_count));
     for (auto i = u32(0); i < instance_count; ++i)
-        append_instance_words(instance_words, instances[i], software_region_of(*instances[i].blas).unit, i,
+        append_instance_words(instance_words, instances[i], software_region_of(*blas_of(instances[i])).unit, i,
                               instances_move);
 
     auto words
@@ -631,7 +638,7 @@ software_region build_software_tlas(software_acceleration_pool& pool, cc::span<t
                                 [&](u32 j)
                                 {
                                     auto const& instance = instances[j];
-                                    auto const& region = software_region_of(*instance.blas);
+                                    auto const& region = software_region_of(*blas_of(instance));
                                     auto blas_box = bounds();
                                     for (auto i = 0; i < 3; ++i)
                                     {
@@ -645,5 +652,16 @@ software_region build_software_tlas(software_acceleration_pool& pool, cc::span<t
                                     return out;
                                 });
     return written_region(pool, unit, units, words, box, reaches_motion);
+}
+} // namespace
+
+software_region build_software_tlas(software_acceleration_pool& pool, cc::span<tlas_instance const> instances)
+{
+    return build_software_tlas_of(pool, instances);
+}
+
+software_region build_software_tlas(software_acceleration_pool& pool, cc::span<tlas_instance_ref const> instances)
+{
+    return build_software_tlas_of(pool, instances);
 }
 } // namespace sg::impl

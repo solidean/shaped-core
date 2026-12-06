@@ -66,6 +66,7 @@ SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] =
         ("tools/dev/monado-self-test.py", [], ("tools/monado.version",)),
         ("tools/dev/android-sdk-self-test.py", [], ("tools/android-sdk.version",)),
         ("tools/dev/msvc-env-self-test.py", [], ()),
+        ("tools/dev/toolset-self-test.py", [], ()),
     ]),
     "dev-selftest-submodules": ("submodule sync, tip and bump, against real repositories", [
         ("tools/dev/submodules-self-test.py", [], ()),
@@ -105,6 +106,9 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p.add_argument("--all-presets", action="store_true",
                    help="Also build and test the debug, release, single-threaded and sanitizer presets, "
                         "each under --smoke. Off by default: every extra preset is a whole build, and CI runs them.")
+    p.add_argument("--toolset", metavar="VERSION", default=None,
+                   help="Build every gate's presets with this compiler, as `build --toolset` does: a bare version or a "
+                        "compiler path, in a build directory of its own. For a machine whose default compiler cannot build.")
     return p
 
 
@@ -389,6 +393,12 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
         from .deps import run_licenses
 
         return run_licenses(ctx, check=True, verbose=verbose)
+
+    def check_migration_guides(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
+        # Not fixable: a missing symbol is renamed by hand, or the line becomes plain words.
+        from tools.dev.lib.quality import migration_guides
+
+        return migration_guides.gate(ctx.root, dev.ui.write_line)
 
     def check_review(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
         # The review tool's own suite: coverage math, change identity and the entry grammar.
@@ -774,6 +784,11 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
                   watches=("libs/base/clean-simd/**",)),
         standard["format"],
         standard["crossrefs"],
+        # A renamed symbol breaks a guide the change never touched, so it watches every library's sources.
+        dev.Check("migration-guides",
+                  "every one of our symbols a libs/*/*/docs/migrate-from-*.md guide maps to still exists",
+                  False, check_migration_guides,
+                  watches=("libs/**", "tools/dev/lib/quality/migration_guides.py")),
         dev.Check("deps-licenses", "verify docs/licenses/ matches the extern/ manifests, and each license is on the allowlist",
                   False, check_deps_licenses,
                   watches=("extern/**", "docs/licenses/**", "tools/dev/**")),
@@ -1012,6 +1027,8 @@ def _build_for_gates(ctx: Context, *, mirror: bool, verbose: bool):
 def run(args: argparse.Namespace, ctx: Context) -> None:
     # Every gate build and test run asks the environment, so that is where the flags go (Context.build_server).
     build_server.export(a.server_flag(args))
+    # Every gate resolves its presets through the context, so a pinned toolset set here reaches each of them.
+    ctx.toolset = args.toolset
     # A deliberate full run (--all) and a gate named on the command line bypass the memo's reads, unless --memo asks; both still record.
     memo = _memo(ctx, read=args.memo or not (args.all or bool(args.names)))
     try:

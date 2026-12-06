@@ -2,6 +2,7 @@
 
 #include <clean-core/common/flags.hh>
 #include <clean-core/common/time.hh>
+#include <clean-core/error/optional.hh>
 #include <clean-core/error/result.hh>
 #include <clean-core/record/stat.hh>
 #include <clean-core/string/string_view.hh>
@@ -162,6 +163,32 @@ private:
     stat_set _counted = all_stats;
 };
 
+/// The device-local bytes a context holds in committed resources and heaps, which `ctx.metrics.committed_memory()` reads.
+///
+/// A backend adds where it creates one and releases once it is released and no longer in flight; a placed resource is its heap's.
+/// Shared with every resource counted into it, so one released after its context is gone still releases into a live count.
+class sg::impl::committed_memory
+{
+public:
+    void add(i64 bytes) { _bytes.fetch_add(bytes, cc::memory_order_relaxed); }
+    void release(i64 bytes) { _bytes.fetch_sub(bytes, cc::memory_order_relaxed); }
+    [[nodiscard]] i64 bytes() const { return _bytes.load(cc::memory_order_relaxed); }
+
+private:
+    cc::atomic<i64> _bytes = 0;
+};
+
+namespace sg::impl
+{
+/// Counts `bytes` of `resource`, a committed buffer, texture or structure storage, into `memory` until its finalizers run.
+template <class Resource>
+void count_committed(std::shared_ptr<committed_memory> const& memory, Resource const& resource, i64 bytes)
+{
+    memory->add(bytes);
+    resource.add_finalizer([memory, bytes] { memory->release(bytes); });
+}
+} // namespace sg::impl
+
 /// Adds the time from construction to destruction to `gpu_wait_nanoseconds`.
 /// Placed around a call that blocks the CPU on the GPU — a fence wait, a semaphore wait — and nothing else.
 class sg::impl::gpu_wait_scope
@@ -209,6 +236,14 @@ public:
     /// Every stat's total so far.
     /// Current as of each call that caused it: a list's counts once its submit returns, a transfer's bytes once its enqueue does.
     [[nodiscard]] sg::stats stats() const;
+
+    /// The bytes of device-local memory the context holds in committed resources and heaps, a placed resource counted in its heap.
+    ///
+    /// Read with one atomic load, so it suits a call every frame; it moves as resources are created, and back once
+    /// one is released and no longer in flight.
+    /// What the API allocates itself is left out: the swapchain's images, host-visible upload and readback memory.
+    /// None where the backend does not count it; dx12 does.
+    [[nodiscard]] cc::optional<i64> committed_memory() const;
 
     /// Whether a rendering scope that a backend has to close and reopen mid-scope says so, as a warning.
     /// **On by default**: a split stores and reloads every target, which on a tiler is the most expensive thing a frame does by accident.

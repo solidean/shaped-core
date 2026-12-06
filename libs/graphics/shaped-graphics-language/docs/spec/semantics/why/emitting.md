@@ -8,6 +8,25 @@ Nothing here is normative.
 The emitters follow the [compilation model](../../incubator/compilation-model.md): SGL compiles to shader text, and the text's own compiler optimizes it.
 So an emitter is a printer with opinions about names and addresses, and it transforms nothing.
 
+## EMIT-302
+
+DXC's loop passes replace a loop that sums its counter by the closed form `n * (n - 1) / 2`, computed in an integer one bit wider than the sum: an `i33` for an `int`.
+DXIL has no such type, DXC 1.9.2602's validator lets it through, and WARP crashes compiling the module.
+[The bug's entry](../../../../../../../docs/bugs-external/dxc-loop-sum-closed-form-emits-i33/readme.md) reduces it to one HLSL loop.
+No DXC switch reaches the pass, so the text has to keep the shape from it.
+
+The closed form exists where the sum is a polynomial of degree two or more in the trip count, which is where the step itself changes from one iteration to the next.
+A `min` with the type's largest value is an identity that DXC writes as one `IMin` or `UMin` and does not fold away, and LLVM's analysis cannot see through it, so the loop stays a loop.
+That costs one integer `min` an iteration, so the rule is kept to the steps LLVM can follow.
+A constant step's closed form is a plain product, which fits.
+A step through a load, a bitwise operation or any call is opaque to the analysis, so it never has a closed form, and a `min` there would cost and buy nothing.
+
+"Changes" is read off the source rather than computed: a local any enclosing loop's body writes or declares.
+A step that only an outer loop changes counts, since the outer loop then sums the inner one's sums.
+
+It costs only entry points that take DXC's route: on a default dx12 context, those SGL has no DXIL of its own for yet.
+Only dx12's text reaches DXC's LLVM passes: vulkan's goes through its SPIR-V backend, and SGL's own DXIL never meets DXC.
+
 ## EMIT-299
 
 DXC compiles HLSL's signed arithmetic as C's, marks it `nsw`, and lets LLVM fold on it, which EVAL-150 now allows every target (Julius, 2026-12-01).
@@ -71,6 +90,23 @@ The text route says the same through `clip`, which DXC already writes flat, and 
 SPIR-V's demote is an instruction with no condition, and DXC's SPIR-V keeps a branch around it whichever way HLSL says it, so vulkan's routes stay as they were.
 An arm with another effect keeps its branch, and so does one with more work than the flattening runs on every path for values alone.
 That trade is already decided, and a discard is no reason to widen it.
+
+The flat form is not faster everywhere.
+Quest3D's nature gbuffer pixel stage, on the same RTX 5080 under D3D12, cuts with three discards.
+Its five material taps come before them, and the two dither taps of the screendoor clips after the first.
+Branched, it took 4.47 ms, and flat 5.26 ms, 18% more; the shadow pass, flat, was 10 to 15% faster than branched.
+The shadow pass does almost nothing after its discard, and the gbuffer stage samples after its first.
+The likely mechanism is that a branch around `discard(true)` lets the driver stop a lost pixel, where a flat discard keeps it running through what follows.
+That is unconfirmed: NVIDIA's compiled code was not read, and DXIL has no other discard to tell the two apart.
+So the rule writes a discard flat where nothing costly may follow it, and keeps its branch where something may.
+Costly is what has latency or loops: a texture's or a buffer's read, an atomic, a ray query, a loop.
+A target's own text is costly too, since nothing sees into it.
+The stores of the result are not, nor arithmetic, nor a read of a binding's plain member, which a GPU holds as constant data.
+It names no GPU, since only an operation's kind decides, and a measurement on other hardware moves the line rather than the shape.
+A discard inside a loop meets the loop again, which is work of its own.
+The judgement stands where the program is final, in DXIL's flattening.
+No IR pass after it moves an operation across a discard: `chain_sums` reorders sums within their block, `recompute_after_calls` copies only lasting values, and `remove_unused` only deletes.
+An author who knows better has no way to say so yet: that is [feat-sgl-explicit-discard-form](../../../issues/feat-sgl-explicit-discard-form.md).
 
 ## EMIT-295
 
@@ -616,7 +652,8 @@ Where a function has several written forms, the one kept is DXC's, so the text r
 `refract` keeps DXC's steps and its ordered compare, so a NaN `k` refracts to zero on every route.
 `normalize` is the exception: DXC multiplies by `rsqrt` of the dot.
 `rsqrt` is no correctly rounded operation, and DXIL's `Rsqrt` and SPIR-V's `InverseSqrt` each carry their own vendor's error.
-A division by a square root is two operations every route writes alike, so `v * (1 / length(v))` is written everywhere instead.
+A division by a square root is two operations every route writes alike, so at `.precise` and `.ieee` every route writes `v * (1 / length(v))` instead.
+Below them nothing is promised of the order, and each route keeps its own form: a target's own `normalize`, or DXIL's `rsqrt` of the dot.
 
 A transcendental is no basic operation: each vendor computes `exp2` or `sin` its own way within the precision its API states, and no flag makes two of them agree.
 
@@ -630,6 +667,83 @@ The chain has a value there, and the guard still reports the base all the same, 
 Drivers treat the transcendental form differently, too: NVIDIA folded SGL's DXIL `Exp(Log(x))` of `pow(x, 1.0)` to `x` (EMIT-281), so the same source computed differently by route.
 One rewrite of the core tree that every target prints makes every route compute the same operations, the interpreter included.
 256 bounds the chain at 14 multiplications; past it the two transcendental operations cost about as much, and a larger integer exponent is rare, so the rule promises nothing there.
+
+## EMIT-300
+
+Shaders write `pow(x, 0.5)`, `pow(x, -1.0)` and `pow(x, 1.5)` nearly as often as an integer power.
+A target's `pow` computes each with two transcendental operations, where a square root, a division and EMIT-294's chain do.
+A square root and a division are basic operations each API states within an ulp or two.
+So these forms are cheaper, and closer to the true power than `exp2(y * log2(x))`, whose error grows with the product it raises 2 to.
+`-n` takes the chain first and one division after it, rather than the chain of `1 / x`: the cost is the same, and only one operation rounds the reciprocal.
+The levels differ only where they differ for every operation.
+`.fast` and `.specials` already let a target divide through an approximate reciprocal, and `rsqrt` is one instruction where a square root and a division are two, so `-0.5` is `rsqrt` there.
+At `.precise` and `.ieee` every route must compute the same operations (EMIT-281), and `rsqrt` carries each vendor's own error, so `-0.5` is `1 / sqrt(x)` there, as `normalize` is.
+`-(n + 0.5)` follows the same split: below `.precise` it is `-n`'s reciprocal of the chain times `-0.5`'s `rsqrt`, and at `.precise` and `.ieee` one division of the chain times the root.
+At `.fast` a target flushes denormals, so a chain that falls below about `1.2e-38` is 0.
+Its reciprocal is then `+inf` where the true power, above about `8.5e37`, is finite; `.fast` gives up exactly such values.
+At `.ieee` the special values of `-n` come out as IEEE 754's `pow` gives them with nothing added: `1 / ±0` is `±inf`, and `1 / ±inf` is `±0`.
+The square root of `-0` is `-0`, and the chain of `-0` is `+0` for an even `n`, so the root alone and its product with such a chain are `-0` where IEEE's `pow(±0, n + 0.5)` is `+0`.
+`.ieee` adds 0 after the product rather than to the root, which makes it `+0` for every `n` and changes no other value (Julius, 2026-12-02).
+Below `.ieee` a zero's sign is a target's own.
+Where the forms differ from IEEE's `pow` otherwise, the base has no value by EVAL-87: `-inf`, and `-0` to a negative power.
+`0.25`, `0.75` and every other fraction stay as they were, a target's own `pow`.
+
+## EMIT-305
+
+A division costs a GPU more than a product: a reciprocal on its special-function unit, which runs at a fraction of the arithmetic rate, and a multiplication.
+A division that must be precise costs a longer sequence still.
+A division by a constant need not pay it, since its reciprocal can be computed when the shader compiles.
+A driver may fold it so, but nothing in DXIL or SPIR-V makes it, so SGL computes it.
+The volume clouds' pixel shader took 33 divisions on SGL's SPIR-V, and 16 once those by a constant were products (2026-12-03).
+Its DXIL had already made the product for a float alone, lane by lane at its writer, so the two routes differed.
+The rule now lives in the IR both routes share, for every float type, and is no longer the DXIL writer's.
+`.fast` may divide through a reciprocal (EVAL-6), and `.specials` is `.fast` that also gives NaNs and infinities, so both take every constant divisor (Julius, 2026-12-03).
+The reciprocal rounds once and the product once, so the result is within about two units in the last place of the quotient.
+That is inside the 2.5 units D3D and Vulkan state for a division at those levels.
+The product keeps what `.specials` keeps: the reciprocal of a finite, nonzero, normal divisor is finite, nonzero and of its sign.
+So an infinite or NaN operand and a zero's sign come out of the product as they come out of the division.
+A quotient at the edge of overflow may not: `x / c` that rounds to infinity may be the largest finite float as `x * (1 / c)`.
+That happens when the rounded reciprocal is below `1 / c`, and a division within 2.5 units may do so too.
+A double's reciprocal rounded again to a float or a half is the exact one rounded once, since a double's 53 bits are past twice either's and two more.
+A power of two's reciprocal is exact where it is normal, and a product by it rounds the same exact value the division rounds.
+So the two are one IEEE result, denormals, zeros' signs, infinities and NaNs included.
+EMIT-281's levels keep that result, so `.precise` and `.ieee` take the product of such a divisor too (Julius, 2026-12-03).
+Any other divisor's reciprocal rounds, which those levels do not allow.
+A divisor that is a denormal, or whose reciprocal is no normal number, keeps the division at every level.
+A level that flushes denormals would read a denormal divisor as zero, or make a denormal reciprocal zero and every product with it zero, where the quotient is a normal number.
+An infinite reciprocal would make a zero divided a NaN.
+A divisor that is not constant keeps the division.
+`x * (1 / y)` computes at run time what a driver's own fast division computes, a reciprocal and a product, so it saves nothing.
+It would also take from the driver the choice of a precise division where the level asks for one.
+DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
+
+## EMIT-306
+
+A loop counted in an integer and tested against a float is common in ported shaders: `while float(i) <= iterations`, `iterations` a float that inlines to 7.0.
+DXC's LLVM turns that test into an integer comparison, and SGL's routes wrote the conversion and a float comparison.
+So a driver sees a loop of an integer exit from one route and of a float exit from the other, and may treat the two apart.
+NVIDIA's dx12 driver did in the volume clouds' density loop, whose body divided by `iterations`.
+It rounded that division one way in DXC's loop and another in SGL's: 71 components apart at up to 41 units in the last place on the strict bake (2026-12-04).
+An integer exit is also one conversion less in each iteration, and a test a driver can count its loop by.
+Julius chose the rule for every level, since it is exact (2026-12-04).
+
+The proof needs two properties of the conversion, which every rounding IEEE 754 names has, to nearest or toward zero alike.
+It is exact on every integer of magnitude `2^p` and below, which a float of `p` significand bits holds.
+And it is monotone: `i <= j` gives `float(i) <= float(j)`, since rounding never swaps two values.
+A target that keeps a half's conversion at a float's precision (EVAL-96) keeps both properties.
+Take a finite `c` with `|c| < 2^p` and `k = floor(c)`: then `k` and `k + 1` lie within `2^p`, so both convert to themselves.
+Where `i <= k`, `float(i) <= float(k) = k <= c`.
+Where `i >= k + 1`, `float(i) >= float(k + 1) = k + 1 > c`.
+So `float(i) <= c` holds exactly where `i <= k`, for every integer `i`, whether `i` converts exactly or not.
+`<`, `>=` and `>` follow alike with the ceiling, and `==` is `<=` and `>=` together.
+The bound is tight: `2^24 + 1` lies halfway between two floats and rounds to `2^24` on the tie.
+So `float(2^24 + 1) <= 2^24` holds and `2^24 + 1 <= 2^24` does not.
+A check over every `int` against constants on both sides of the bound found that case and no other (2026-12-04).
+SGL converts an integer to the float of its own width alone, and each of those has integers past `2^p`: a short's past 2^11, an int's past 2^24, a long's past 2^53.
+So the bound applies to every conversion SGL has.
+A NaN or an infinity decides a comparison outright, which nothing here needs to fold.
+A denormal stays because a target that flushes reads it as a zero: `float(0) <= -1e-40` holds there and `0 <= -1` does not.
+Below `.ieee` either answer is the comparison's, and leaving it keeps the rule exact at every level without asking which.
 
 ## EMIT-282
 

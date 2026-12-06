@@ -173,6 +173,15 @@ private:
                                 isize dst_offset_in_bytes,
                                 isize dst_row_pitch_in_bytes) override;
 
+    // fillBuffer writes one byte, so a word of four equal bytes is native and any other takes sg::command_list's upload.
+    void copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+
+    // Debug groups on the command buffer, between encoders; inside a rendering scope they record nothing, since the
+    // scope's encoder may close and reopen under them.
+    void debug_marker_begin(cc::string_view name, bool inside_rendering) override;
+    void debug_marker_end(bool inside_rendering) override;
+    void debug_marker_insert(cc::string_view name, bool inside_rendering) override;
+
     void compute_bind_pipeline(compute_pipeline const& pipeline) override;
     void compute_bind_group(int group_index, binding_group const& group) override;
     void compute_dispatch(int x, int y, int z) override;

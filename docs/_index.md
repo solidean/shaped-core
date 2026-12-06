@@ -8,6 +8,7 @@ Library-local docs live next to their library, under `libs/<category>/<lib>/docs
 - [requirements.md](requirements.md) — the toolchain shaped-core assumes: compilers, CMake and Ninja, versions, and the rationale behind the minimums.
   `dev.py doctor` checks the core ones.
 - [platforms.md](platforms.md) — the platform support model: which platforms are Tier 1 (CI-tested), Tier 2 (supported) or Tier 3 (planned), which build types should work, and the `SC_THREADS` knob.
+- [glossary.md](glossary.md) — the words a fresh reader would not know, one line each: library short names, our own concepts, the workflow's vocabulary.
 - [libraries.md](libraries.md) — the catalog of shaped-core libraries: what each is, its namespace, and what it depends on.
 - [graphics.md](graphics.md) — the graphics family (`sg`, `sr`, `sv`, plus the shader-side utilities) and how it fits together.
 - [philosophy.md](philosophy.md) — the guiding stars behind the taste: who the libraries are for, how we pick tradeoffs, and why being opinionated is a feature.

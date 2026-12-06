@@ -23,6 +23,28 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
   `.specials` keeps NaNs, infinities and signed zeros, `.precise` keeps the order of evaluation as well, and `.ieee` keeps denormals too.
   At every level a builtin is as precise as its target states.
+  Folding constants is EVAL-153's.
+* **EVAL-153** A fold of a float operation whose operands are constants gives a value its float level lets a target give ([why](why/evaluation.md#eval-153)).
+  A form is a lower bound on precision: a fold may be more precise than a target, never less.
+  At `.ieee` a fold is each operation as one IEEE operation of its own type, a `half`'s, a `float`'s or a `double`'s, in the program's order.
+  Each is rounded to nearest, ties to even, its denormals kept, and fused into a multiply-add only where the program calls `fma`.
+  So the folded value is the one an IEEE execution computes, and `.ieee`'s bits are a reference.
+  At `.precise` a fold may compute so, or more precisely, the exact value included, and round once to nearest; `.specials` and `.fast` are as free, and may do what EVAL-6 licenses them besides.
+  So `.precise`'s bits are no reference: they may differ between a loop kept and the same loop unrolled (CHK-414), and between versions of SGL as folding improves.
+  An operation IEEE 754 fixes the result of folds alike at every level: `+`, `-`, `*`, `/`, a negation, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
+  The zero `min` and `max` give of two zeros of different sign, and `sign` of `-0.0`, SGL does not state, and targets differ there: such a call runs on the target.
+  One IEEE 754 has no operation for has no IEEE value: a target computes it only as precisely as it states, at every level.
+  That is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `exp2`, `log`, `log2`, `inverse_sqrt` and `pow` of its exponential form.
+  A fold of one of a `float` or a `half` may give any value within that precision, rounded to its type right after the call, at every level, `.ieee` included.
+  What uses its value folds as above, so at `.ieee` `exp2(24.0) + 1.0 + 1.0` is 2^24 as a float, each sum rounded.
+  SGL folds them through its soft maths: f64 within 2^-44 of the exact value, relative, rounded once, so within 0.5 + 2^-20 of the float's or the half's last place.
+  That is inside what each target states, D3D's 2^-21 relative and Vulkan's 3 ULP or more of `exp` and `log`, and 2^-11 absolute or more of `sin` and `cos`.
+  The soft maths is f64 arithmetic alone, so every host folds the same bits; no route promises a transcendental's last bit equal to another's, at any level.
+  The soft maths does not keep a zero's sign, so a call whose result's sign follows a `-0.0` runs on the target.
+  That is `sin`, `tan`, `asin`, `atan`, `sinh` and `tanh` of `-0.0`, `atan2` of a `y` of `-0.0` and `pow` of a base of `-0.0`; `cos(-0.0)` is 1 and folds.
+  A fold computes in IEEE 754's default environment, whatever rounding or flushing of denormals the host's thread set.
+  A fold makes and reads no NaN and no infinity: a named one stays the constant it is (CHK-563), and arithmetic that gives one from constants is CHK-312's error.
+  The check pass's literals (CHK-394) and F1 (LEGAL-58) fold the one tree every route is written from, so a constant they fold is one value on every route, the interpreter's included.
 * **EVAL-96** A `half` is a 16-bit IEEE number, and a `short` and a `ushort` are 16 bits, signed and not (CHK-381).
   An operation of them computes as its 32-bit family does and rounds its result once: a half to nearest, ties to even, and a `ushort` to its low 16 bits, so it wraps.
   A `short` sum, difference, product, negation, `abs` or left shift outside the shorts overflows as EVAL-150 says, and every other result of a `short` is a short.
@@ -66,6 +88,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
 * **EVAL-88** A transcendental builtin is computed to within a few units in the last place of a `float`, and no closer ([why](why/evaluation.md#eval-88)).
   `round` is ties to even, `floor`, `ceil`, `trunc` and `fract` are exact, and a derivative in a run of one lane is 0 (EVAL-144).
   `pow` of an exponent that is an integer from 0 to 256 is EMIT-294's chain of multiplications, each rounded as a target's is.
+  `pow` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-300's form at `.ieee`, its chain, root and division each rounded so.
   A rounding that lands on zero keeps the sign of its argument, so `round(-0.4)` is `-0.0`, as a GPU gives it.
   `step(edge, x)` is 1 where `x >= edge` and 0 elsewhere, as HLSL and WGSL define it, so a NaN on either side gives 0.
   A byte of `pack_unorm4x8` and `pack_snorm4x8` is `floor(v + 0.5)` of the scaled value, WGSL's formula, which HLSL's text writes too.

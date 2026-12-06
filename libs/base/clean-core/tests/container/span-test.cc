@@ -871,3 +871,17 @@ TEST("span - free as_bytes / as_mutable_bytes")
         CHECK(v[0] == -1); // all bits set
     }
 }
+
+TEST("span - contains")
+{
+    int data[] = {3, 1, 4};
+    auto const s = cc::span<int>{data, 3};
+    CHECK(s.contains(4));
+    CHECK(!s.contains(2));
+    CHECK(!cc::span<int>{}.contains(0));
+
+    auto const f = cc::fixed_span<int, 3>(data);
+    CHECK(f.contains(1));
+    CHECK(!f.contains(5));
+    CHECK(!(cc::fixed_span<int, 0>{}.contains(0)));
+}

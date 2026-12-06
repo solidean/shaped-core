@@ -8,6 +8,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/emit/impl/dialect.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/impl/polyfill.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 #include <shaped-graphics-language/test/run_tests.hh>
@@ -371,6 +372,9 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
         entry.float_guarantee = float_floor;
         entry.float_raised_by = check::symbol_id::none;
     }
+    // the floor raises every operation, those of a function stating a level below it too
+    if (u8(float_floor) > u8(entry.float_base))
+        entry.float_base = float_floor;
     // EMIT-185: vulkan keeps a level through execution modes the device must have
     if (target == emit::target::hlsl_vulkan && float_guarantee != check::float_level::fast)
         entry.features.set(check::feature::float_specials);
@@ -605,6 +609,8 @@ void sgl::driver::impl::add_source_facts(cc::result<emitted_source, cc::string>&
 
 cc::result<sgl::emitted_source, cc::string> sgl::compile_to_text(text_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     // CHK-426: an inlined body reads the target and the device as this compile's
     auto const front = driver::impl::run_front_end(request.source, request.source_name, request.library, request.options,
                                                    emit::compile_target_of(request.target, request.device_features));
@@ -731,6 +737,8 @@ void sgl::driver::impl::finish_warnings(cc::result<emitted_source, cc::string>& 
 
 cc::result<cc::vector<sgl::entry_text>, cc::string> sgl::compile_all_to_text(all_text_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     // EMIT-265: each fill on the targets that offer it, and one none of them offers is the request's error
     auto const offers = [](cc::span<check::fill const> offered, check::fill how)
     {

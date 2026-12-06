@@ -94,6 +94,7 @@ class command_list_query_scope;
 class command_list_raster_scope;
 class command_list_raster_manual_scope;
 class rendering_scope;
+class debug_marker_scope;          // a named GPU marker region, open while it lives (see command_list/command_list.hh)
 class command_list_slot_allocator; // per-recorder slot pool (see barrier/command_list_slot.hh)
 struct viewport;                   // value type — one viewport of a rendering_info
 struct rendering_info;             // value type — what opens a rendering scope
@@ -105,6 +106,9 @@ struct buffer_data_copy;
 struct buffer_texture_copy;
 struct texture_texture_copy;
 struct texture_buffer_copy;
+struct buffer_fill;
+struct texture_clear_float;
+struct texture_clear_uint;
 struct array_buffer_access;
 struct array_texture_access;
 class array_access_declaration; // a live array declaration, ended when it dies (see command_list/array_access_declaration.hh)
@@ -118,6 +122,7 @@ struct blas_pose;                   // value type — where a moving blas_triang
 struct blas_triangles;              // value type — one triangle geometry input to build_blas
 struct blas_aabbs;                  // value type — one procedural (AABB) geometry input to build_blas
 struct tlas_instance;               // value type — one instance input to build_tlas
+struct tlas_instance_ref;           // value type — one instance input to build_transient_tlas, its blas borrowed
 enum class accel_build_flag;        // one build-time trade-off; a set of them is accel_build_flags
 enum class instance_cull_mode : u8; // per-instance triangle cull selection
 enum class blas_geometry : u8;      // what a blas was built from: triangles or AABBs
@@ -262,6 +267,7 @@ class depth_stencil_view;
 
 // Window presentation (see present/swapchain.hh) — a chain of back buffers presented to an OS window.
 struct swapchain_description; // value type — input to create_swapchain
+struct present_statistics;    // value type — when the display showed what a swapchain presented
 class swapchain;
 enum class present_mode : u8; // frame pacing (vsync / immediate)
 
@@ -347,16 +353,18 @@ class slot_table;           // a bindless_array's key -> element-index map (bind
 class bindless_array_state; // what a bindless_array owns, shared so an element may outlive it
 class transfer_drain; // outstanding-job count a transfer system is drained against (transfer/impl/transfer_drain.hh)
 struct transfer_pin;  // the subresources a texture's transfers in flight hold in their layout (barrier/transfer_pin.hh)
+class freeze_state;   // where a resource stands on its way to being frozen (barrier/freeze.hh)
 void notify_transfer_drained(sg::context& ctx); // a drain reached zero; defined in context/context.cc
 struct stat_counts;                             // what one command list counted while recording (context/metrics.hh)
 class stat_totals;                              // a context's running stat totals
-class gpu_wait_scope;                           // times a CPU wait on the GPU into gpu_wait_nanoseconds
-struct slot_use;                                // how a pipeline's code touches one binding slot (barrier/footprint.hh)
-class pipeline_footprint;                       // a pipeline's footprint, resolved against its layout
-class debug_windows;                            // what shaders write print and assert records into
-struct view_access;                             // the access and stages a bound view is declared with at an op
-struct array_declarations;                      // what a dispatch's declarations say about one bound array
-struct array_plan;                              // how a dispatch tracks one bound array, given its declarations
+class committed_memory; // the device-local bytes a context holds in committed resources and heaps (context/metrics.hh)
+class gpu_wait_scope;   // times a CPU wait on the GPU into gpu_wait_nanoseconds
+struct slot_use;        // how a pipeline's code touches one binding slot (barrier/footprint.hh)
+class pipeline_footprint;  // a pipeline's footprint, resolved against its layout
+class debug_windows;       // what shaders write print and assert records into
+struct view_access;        // the access and stages a bound view is declared with at an op
+struct array_declarations; // what a dispatch's declarations say about one bound array
+struct array_plan;         // how a dispatch tracks one bound array, given its declarations
 struct array_declaration_link; // what a live array declaration and its list share (command_list/array_access_declaration.hh)
 using array_declaration_token = std::shared_ptr<array_declaration_link>;
 class array_declaration_book; // one bind point's live array declarations (barrier/array_declarations.hh)
@@ -368,6 +376,10 @@ struct array_site; // one array binding of one bound group, as an op meets it
 stat_counts const& recorded_stats(command_list const& cmd);
 // ends every array declaration made on `cmd` that is alive, silently, which every backend's submit calls; command_list/command_list.cc
 void end_array_declarations_at_submit(command_list& cmd);
+// marks every resource `cmd` froze as frozen; a backend's submit calls it once the list is in its queue's order, command_list/command_list.cc
+void complete_freezes_at_submit(command_list& cmd);
+// whether `cmd` froze anything, which a backend whose lists carry state between them answers with a barrier at its end
+[[nodiscard]] bool has_freezes(command_list const& cmd);
 void record_stats(sg::stats const& delta); // each non-zero counted stat as one CC_RECORD_ACCUM; context/metrics.cc
 } // namespace impl
 

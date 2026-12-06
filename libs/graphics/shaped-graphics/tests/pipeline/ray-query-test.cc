@@ -29,6 +29,16 @@ namespace
 {
 constexpr int grid = 8;
 
+/// How trace_grid's TLAS holds its BLAS.
+enum class tlas_build
+{
+    held,     ///< build_tlas, holding it
+    borrowed, ///< build_transient_tlas, borrowing it, built in the same list
+    /// build_transient_tlas, borrowing it, built and frozen in a list before, and the last handle to it dropped before the
+    /// list tracing it is submitted: what the epoch's deferred release must keep alive
+    borrowed_then_dropped,
+};
+
 struct expected_cell
 {
     bool is_hit = false;
@@ -69,7 +79,8 @@ expected_cell expected_at(int x, int y, bool is_cut)
 cc::shared_async<cc::unit> trace_grid(sg::context_handle ctx,
                                       sg::compute_pipeline_handle pipeline,
                                       bool is_cut,
-                                      bool is_moving = false)
+                                      bool is_moving = false,
+                                      tlas_build kind = tlas_build::held)
 {
     // a helper is an unhomed async: it moves to where the device lives before its first bound call
     if (auto* const home = ctx->device_home())
@@ -90,14 +101,35 @@ cc::shared_async<cc::unit> trace_grid(sg::context_handle ctx,
     auto triangles = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6, .is_opaque = false};
     if (is_moving)
         triangles.later_poses.push_back({.vertices = end_input.raw()});
-    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+    auto blas = sg::blas_handle();
+    if (kind == tlas_build::borrowed_then_dropped)
+    {
+        auto builder = ctx->create_command_list();
+        blas = builder->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+        ctx->submit_command_list(cc::move(builder));
+    }
+    else
+        blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
     sg::tlas_instance instances[] = {
         {.blas = blas, .instance_id = 10},
         {.blas = blas, .transform = {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 2}, .instance_id = 20},
     };
     if (is_moving)
         instances[1].transform_at_end = cc::fixed_array<float, 12>{1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 4};
-    auto const tlas = cmd->raytracing.build_tlas(instances);
+    auto tlas = sg::tlas_handle();
+    if (kind == tlas_build::held)
+        tlas = cmd->raytracing.build_tlas(instances);
+    else
+    {
+        sg::tlas_instance_ref const borrowed[] = {instances[0].borrowed(), instances[1].borrowed()};
+        tlas = cmd->raytracing.build_transient_tlas(borrowed);
+    }
+    if (kind == tlas_build::borrowed_then_dropped)
+    {
+        instances[0].blas = nullptr;
+        instances[1].blas = nullptr;
+        blas = nullptr;
+    }
 
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::raytracing::scene>();
     auto const group = ctx->transient.create_binding_group(*cmd, layout,
@@ -148,6 +180,20 @@ ASYNC_INVOCABLE_TEST("sg - an inline trace finds the nearest triangle, and the a
         SKIP("this device has no ray queries");
     auto const pipeline = co_await shaders::raytracing::trace_cells.acquire_pipeline(*ctx);
     co_await trace_grid(ctx, pipeline, true);
+}
+
+ASYNC_INVOCABLE_TEST("sg - a transient TLAS traces the BLASes it borrows, even one whose last handle is gone before it "
+                     "runs",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    auto const pipeline = co_await shaders::raytracing::trace_cells.acquire_pipeline(*ctx);
+    co_await trace_grid(ctx, pipeline, true, false, tlas_build::borrowed);
+    co_await trace_grid(ctx, pipeline, true, false, tlas_build::borrowed_then_dropped);
 }
 
 ASYNC_INVOCABLE_TEST("sg - a candidate loop commits what it accepts, and its hit is the nearest it committed",

@@ -25,6 +25,7 @@ struct slot
     bool read = false;
     bool written = false;
     bool listed = false;
+    bool gpu = false;
     counters bytes;
 };
 
@@ -37,7 +38,8 @@ auto g_hook = cc::atomic<cc::file_access::context_hook>(nullptr);
 counters* cc::file_access::impl::note_slow(access kind, cc::string_view path)
 {
     auto const context = cc::file_access::current_context();
-    auto key = cc::format("{}|{}", context, path);
+    // A GPU note's name never collides with a file's: the kind leads its key.
+    auto key = kind == access::gpu ? cc::format("{}|gpu|{}", context, path) : cc::format("{}|{}", context, path);
     return g_slots.lock(
         [&](cc::map<cc::string, cc::unique_ptr<slot>>& slots) -> counters*
         {
@@ -58,6 +60,9 @@ counters* cc::file_access::impl::note_slow(access kind, cc::string_view path)
                 break;
             case access::list:
                 s->listed = true;
+                break;
+            case access::gpu:
+                s->gpu = true;
                 break;
             }
             return &s->bytes;
@@ -100,6 +105,7 @@ cc::vector<cc::file_access::record> cc::file_access::snapshot()
                 r.read = s->read;
                 r.written = s->written;
                 r.listed = s->listed;
+                r.gpu = s->gpu;
                 r.bytes_read = s->bytes.bytes_read.load(cc::memory_order_relaxed);
                 r.bytes_written = s->bytes.bytes_written.load(cc::memory_order_relaxed);
             }

@@ -19,6 +19,11 @@ namespace
     return {.payload = key_event{.scancode = code, .is_down = is_down, .is_repeat = is_repeat}};
 }
 
+[[nodiscard]] input_event key_with(scancode code, key_modifiers modifiers, bool is_down)
+{
+    return {.payload = key_event{.scancode = code, .modifiers = modifiers, .is_down = is_down}};
+}
+
 [[nodiscard]] input_event pad_button(u32 pad, gamepad_button button, bool is_down)
 {
     return {.payload = gamepad_button_event{.gamepad = pad, .button = button, .is_down = is_down}};
@@ -63,6 +68,50 @@ TEST("sr - input_map: a key bound to a button is held from its press to its rele
 
     f.update();
     CHECK(!f.map.was_released(jump));
+}
+
+TEST("sr - input_map: a key with modifiers counts only while they are held, and shadows the plain key meanwhile")
+{
+    auto f = fixture();
+    auto const toggle = f.map.add_action("toggle", input_action_kind::button);
+    auto const accept = f.map.add_action("accept", input_action_kind::button);
+    f.map.bind(toggle, {.source = key_binding{scancode::enter, key_modifiers::alt}});
+    f.map.bind(accept, {.source = key_binding{scancode::enter}});
+
+    f.update(key(scancode::enter, true));
+    CHECK(!f.map.was_pressed(toggle));
+    CHECK(f.map.was_pressed(accept));
+    f.update(key(scancode::enter, false));
+    CHECK(!f.map.was_released(toggle)); // never pressed, so never released
+
+    // Either side's alt makes the modifier, and plain enter does not count beside the binding needing it.
+    f.update(key(scancode::right_alt, true));
+    f.update(key(scancode::enter, true));
+    CHECK(f.map.was_pressed(toggle));
+    CHECK(f.map.is_held(toggle));
+    CHECK(!f.map.was_pressed(accept));
+    CHECK(!f.map.is_held(accept));
+
+    // Letting go of the modifier first lets go of the binding, and the plain key counts again.
+    f.update(key(scancode::right_alt, false));
+    CHECK(!f.map.is_held(toggle));
+    CHECK(f.map.was_released(toggle));
+    CHECK(f.map.is_held(accept));
+    f.update(key(scancode::enter, false));
+
+    // A modifier no binding of the key needs shadows nothing.
+    f.update(key(scancode::left_shift, true));
+    f.update(key(scancode::enter, true));
+    CHECK(f.map.was_pressed(accept));
+    f.update(key(scancode::enter, false));
+    f.update(key(scancode::left_shift, false));
+
+    // A whole chord within one update still counts once.
+    input_event const tap[] = {key(scancode::left_alt, true), key(scancode::enter, true), key(scancode::enter, false),
+                               key(scancode::left_alt, false)};
+    f.update(tap);
+    CHECK(f.map.was_pressed(toggle));
+    CHECK(f.map.was_released(toggle));
 }
 
 TEST("sr - input_map: a tap within one update is a press and a release, though never held")
@@ -305,6 +354,12 @@ TEST("sr - input_map: a press is captured as the binding it makes, and nothing e
     CHECK(!captured(key(scancode::q, false)).has_value());
     CHECK(!captured(mouse_move(tg::vec2f(50, 0))).has_value());
 
+    // A key takes the modifiers held with it; a modifier key is bound alone.
+    auto const chord = captured(key_with(scancode::enter, key_modifiers::alt | key_modifiers::shift, true));
+    CHECK(chord.value().source.as<key_binding>().modifiers == (key_modifiers::alt | key_modifiers::shift));
+    CHECK(captured(key_with(scancode::left_alt, key_modifiers::alt, true)).value().source.as<key_binding>().modifiers
+          == key_modifiers::none);
+
     auto const wheel = captured({.payload = mouse_wheel_event{.delta = tg::vec2f(0, -2)}});
     REQUIRE(wheel.has_value());
     CHECK(wheel.value().source.as<mouse_wheel_binding>().direction == wheel_direction::down);
@@ -330,6 +385,8 @@ TEST("sr - input_map: every input's text names it back, and text of no input nam
     for (auto w = 0; w <= int(wheel_direction::right); ++w)
         sources.push_back({.source = mouse_wheel_binding{wheel_direction(w)}});
     sources.push_back({.source = mouse_motion_binding{}});
+    sources.push_back({.source = key_binding{scancode::enter, key_modifiers::alt}});
+    sources.push_back({.source = key_binding{scancode::kp_plus, key_modifiers(15)}});
     for (auto b = 0; b <= int(gamepad_button::dpad_right); ++b)
         sources.push_back({.source = gamepad_button_binding{gamepad_button(b)}});
     for (auto a = 0; a <= int(gamepad_axis::right_trigger); ++a)
@@ -346,9 +403,12 @@ TEST("sr - input_map: every input's text names it back, and text of no input nam
         CHECK(source_name_of(back.value()) == text);
     }
     CHECK(source_name_of({.source = key_binding{scancode::left_shift}}) == "key:left_shift");
+    CHECK(source_name_of({.source = key_binding{scancode::enter, key_modifiers::ctrl | key_modifiers::alt}})
+          == "key:ctrl+alt+enter");
     CHECK(source_name_of({.source = gamepad_axis_binding{gamepad_axis::left_y, false}}) == "axis:left_y-");
 
-    for (auto const text : {"", "key:", "key:unknown", "key:shift", "pad", "axis:left_y", "stick:middle", "motion:x"})
+    for (auto const text : {"", "key:", "key:unknown", "key:shift", "key:alt+", "key:+enter", "key:meta+enter", "pad",
+                            "axis:left_y", "stick:middle", "motion:x"})
         CHECK(!parse_binding_source(text).has_value()).dump("text", text);
 }
 

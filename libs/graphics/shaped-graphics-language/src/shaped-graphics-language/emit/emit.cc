@@ -278,6 +278,8 @@ namespace
         table.functions.push_back(cc::string(m.at(f).name));
         return i32(function_symbols.size() - 1);
     };
+    // the file declaring the entry point names its subprogram, where a statement of the prelude may stand first
+    table.entry_file = check::is_valid(e.function) ? m.at(e.function).file : -1;
     table.statements.reserve(e.stmts.size());
     for (auto const& s : e.stmts)
     {

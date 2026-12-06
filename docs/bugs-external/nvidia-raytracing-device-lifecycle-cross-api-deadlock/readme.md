@@ -1,7 +1,11 @@
 # NVIDIA: ray-tracing work deadlocks against ray-tracing Vulkan device lifecycle, across Vulkan and D3D12
 
-**Status:** open, not yet filed upstream; worked around in shaped-graphics.
+**Status:** fixed from the R615 driver branch on, as NVIDIA replied, and not reproduced on 621.47; still worked around in shaped-graphics for older drivers.
+**Filed:** NVIDIA bug 7188512, <https://developer.nvidia.com/bugs/7188512>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** on 2026-12-04 on an RTX 5080 with driver 621.47, after NVIDIA replied that it is fixed from R615 on.
+`run.py --repeat 5` ran every pair `ok` five times, the three that hung on 591.86 and 610.88 included.
 **Affects:** NVIDIA proprietary driver 591.86 on Windows 11, RTX 5070 Ti.
+Also driver 610.88 on a GeForce RTX 5080 (2026-12-02): both cross-API pairs hang on the first attempt, while `vk vs vk-pipeline` hung in one of five.
 **Found by:** `shaped-graphics-test` hanging past its 60 s timeout, once in a few runs, after its vulkan and dx12 entry drivers began overlapping.
 
 This is the cross-API form of [vulkan-concurrent-device-lifecycle-deadlock](../vulkan-concurrent-device-lifecycle-deadlock/readme.md).
@@ -114,6 +118,31 @@ The repro terminates itself once no round finishes for five seconds, since joini
 
 That is broader than the matrix strictly needs, since D3D12 device lifecycle alone never took part and neither did a plain Vulkan device.
 A process creates a handful of devices, so the exclusive side costs nothing measurable, and one rule for both backends is simpler to keep correct than a precise one.
+
+## Draft upstream report
+
+Posted as NVIDIA bug 7188512 on 2026-12-02, in a fuller form: the roles, the pair matrix on 610.88 and 591.86, and the stacks inline.
+It covers [vulkan-concurrent-device-lifecycle-deadlock](../vulkan-concurrent-device-lifecycle-deadlock/readme.md) too, the same trigger with both halves in Vulkan.
+This directory's `repro.cc` followed by email, with a batch file in place of `run.py`; its `vk vs vk-pipeline` pair is the Vulkan-only form.
+
+> **Summary:** Deadlock: creating or destroying a Vulkan device with the ray-tracing extensions enabled, concurrently with the first ray-tracing call on a fresh device in Vulkan or D3D12
+>
+> **Relevant area:** Vulkan driver and D3D12 driver, multithreading
+>
+> **System:** GeForce RTX 5070 Ti and GeForce RTX 4090, driver 591.86, Windows 11.
+>
+> **Description:** two threads, each looping; neither returns once one is inside the driver alongside the other.
+> Thread A creates and destroys a `VkInstance` and a `VkDevice` with `VK_KHR_ray_tracing_pipeline` and `VK_KHR_acceleration_structure` enabled.
+> Thread B makes the first ray-tracing call on a freshly created device of its own.
+> That is `vkCreateRayTracingPipelinesKHR` on a Vulkan device, or `GetRaytracingAccelerationStructurePrebuildInfo` on an `ID3D12Device5`.
+> Both threads end up waiting on locks in `nvcuda64.dll` (cross-API form) or on `nvoglv64.dll+0x4bf567` against the loader's lock (Vulkan form).
+> A Vulkan device without the ray-tracing extensions never hangs, nor does a compute pipeline in thread B, nor a D3D12 device that is not fresh.
+> No validation or debug layer is needed.
+> The same Vulkan binary against an AMD adapter in the same machine does not hang.
+> The calls share no externally synchronized object under the Vulkan spec's threading rules, and D3D12 device and resource creation is free-threaded.
+>
+> **Reproduction:** two standalone repros, `<vulkan/vulkan.h>`, D3D12 and the C++ standard library only; `uv run run.py` in each runs a matrix of thread pairs and exits 1 when one hangs.
+> The repros end themselves once no round finishes for five seconds.
 
 ## What to check when a new NVIDIA driver lands
 

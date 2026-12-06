@@ -15,7 +15,8 @@ namespace sg::backend::dx12
 {
 cc::result<dx12_memory_heap_handle> dx12_memory_heap::create(ID3D12Device* device,
                                                              isize size_in_bytes,
-                                                             sg::memory_heap_contents contents)
+                                                             sg::memory_heap_contents contents,
+                                                             std::shared_ptr<sg::impl::committed_memory> committed)
 {
     CC_ASSERT(size_in_bytes >= 0, "memory heap size must be non-negative");
 
@@ -43,8 +44,8 @@ cc::result<dx12_memory_heap_handle> dx12_memory_heap::create(ID3D12Device* devic
     }
 
     ComPtr<ID3D12Device> dev = device; // hold a ref so requirement queries work independent of the context
-    return dx12_memory_heap_handle(
-        std::make_shared<dx12_memory_heap>(cc::move(dev), cc::move(heap), size_in_bytes, contents));
+    return dx12_memory_heap_handle(std::make_shared<dx12_memory_heap>(cc::move(dev), cc::move(heap), size_in_bytes,
+                                                                      contents, cc::move(committed)));
 }
 
 sg::memory_requirements dx12_memory_heap::query_buffer_requirements(isize size_in_bytes, sg::buffer_usages usage) const
@@ -114,6 +115,6 @@ cc::result<dx12_memory_heap_handle> dx12_context::create_dx12_memory_heap(isize 
 {
     CC_RECORD_ACCUM("sg.heap.bytes_allocated", cc::rec::unit_bytes, size_in_bytes);
 
-    return dx12_memory_heap::create(_device.Get(), size_in_bytes, contents);
+    return dx12_memory_heap::create(_device.Get(), size_in_bytes, contents, _committed_memory);
 }
 } // namespace sg::backend::dx12

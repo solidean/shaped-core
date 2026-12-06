@@ -342,6 +342,7 @@ if(SC_BUILD_TESTS)
             tests/texture/texture-create-test.cc
             tests/texture/texture-feature-test.cc
             tests/command_list/command_list-test.cc
+            tests/command_list/debug-marker-test.cc
             tests/command_list/index_buffer_alignment-test.cc
             tests/command_list/parallel-rendering-test.cc
             tests/transfer/transfer-test.cc
@@ -353,9 +354,11 @@ if(SC_BUILD_TESTS)
             tests/transfer/overlapping-readback-test.cc
             tests/barrier/concurrent-layout-test.cc
             tests/barrier/cross-list-ordering-test.cc
+            tests/barrier/freeze-test.cc
             tests/transfer/stream-test.cc
             tests/copy/buffer-texture-copy-test.cc
             tests/copy/copy-test.cc
+            tests/copy/fill-clear-test.cc
             tests/copy/texture-texture-copy-test.cc
             tests/transient/transient-test.cc
             tests/binding/binding-group-array-test.cc

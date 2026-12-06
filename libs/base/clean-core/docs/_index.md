@@ -32,6 +32,7 @@ The [readme](../readme.md#file-organization) has the full per-folder table.
 
 ## Topics
 
+- [migrate-from-stdlib](migrate-from-stdlib.md) — each `std::` name you would grep for, and what clean-core has instead, one line apiece.
 - [containers](containers.md) — the contracts every container type shares: how to choose one, what `T` must be,
   what indexing checks, and when references and iterators die.
 - [strings](strings.md) — `cc::string` and `cc::string_view`: null-termination and C interop, when a pointer dies,

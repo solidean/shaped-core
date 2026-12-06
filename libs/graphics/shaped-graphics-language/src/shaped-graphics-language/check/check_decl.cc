@@ -1738,6 +1738,8 @@ void checker::compile_const(symbol_id id)
     {
         converted.integer = -converted.integer;
         converted.real = -converted.real;
+        converted.single = -converted.single;
+        converted.half ^= 0x8000u;
     }
     auto const is_int = written == prelude_type(builtins::k_int);
     auto const is_uint = written == prelude_type(builtins::k_uint);
@@ -1820,7 +1822,8 @@ void checker::compile_const(symbol_id id)
         if (is_float)
         {
             info.kind = constant_kind::real;
-            info.real = converted.is_integer ? f64(converted.integer) : converted.real;
+            // the float the literal rounds to once, as one written where the const is named is (CHK-253)
+            info.real = converted.is_integer ? f64(converted.integer) : f64(converted.single);
         }
         else
         {
@@ -1843,7 +1846,8 @@ void checker::compile_const(symbol_id id)
         else if (number == number_class::plain_float && parse_plain_float(text).has_value())
         {
             info.kind = constant_kind::real;
-            info.real = is_negated ? -parse_plain_float(text).value() : parse_plain_float(text).value();
+            auto const single = f64(parse_plain_single(text).value());
+            info.real = is_negated ? -single : single;
             info.type = type_of_builtin(builtins::k_float, file, where);
         }
         else if (auto const suffixed = number == number_class::suffixed ? split_suffix(text) : cc::nullopt;

@@ -1,0 +1,4 @@
+# The differential reference of integer_compares_half.sgl: what one machine computed, which every other is held to.
+# Rewritten by `SC_DIFFERENTIAL_REFRESH=1 uv run dev.py test "sg differential - every corpus entry point computes what its committed reference says"`; review the diff like code.
+# integer_compares_half written on dx12 (NVIDIA GeForce RTX 5080) dxc
+integer_compares_half output bytes 4096 fnv1a 0x9892d748a3bd4113

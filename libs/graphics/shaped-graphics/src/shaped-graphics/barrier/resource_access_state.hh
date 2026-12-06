@@ -178,11 +178,13 @@ struct sg::resource_access_state
                 access_flags const new_access = curr_read_access.without(barriered_read_access);
                 if (!new_stages.is_empty() || !new_access.is_empty())
                 {
+                    // A new access at a stage already barriered, or a new stage with an access already barriered, still needs both halves:
+                    // an empty side is SYNC_NONE or NO_ACCESS to D3D12, which forbids the very access the barrier is for.
                     b.needed = true;
                     b.src_stages = inflight_write_stages;
-                    b.dst_stages = new_stages;
+                    b.dst_stages = new_stages.is_empty() ? curr_read_stages : new_stages;
                     b.src_access = inflight_write_access;
-                    b.dst_access = new_access;
+                    b.dst_access = new_access.is_empty() ? curr_read_access : new_access;
                     b.src_layout = prev_layout;
                     b.dst_layout = curr_layout;
                 }

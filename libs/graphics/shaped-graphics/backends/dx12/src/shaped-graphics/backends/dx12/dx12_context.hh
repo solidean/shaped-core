@@ -17,6 +17,7 @@
 #include <shaped-graphics/backends/dx12/dx12_dred.hh> // note_device_removed_if_lost appends dred_report
 #include <shaped-graphics/backends/dx12/dx12_epoch.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
+#include <shaped-graphics/backends/dx12/dx12_placed_pool.hh>
 #include <shaped-graphics/backends/dx12/dx12_query.hh>
 #include <shaped-graphics/backends/dx12/dx12_sampler.hh>
 #include <shaped-graphics/backends/dx12/dx12_software_pool.hh>
@@ -189,6 +190,7 @@ struct sg::backend::dx12::dx12_config
     /// So these bound how many command lists that render can be open at once — 32 lists of eight targets at the default.
     int rtv_heap_capacity = 256;
     int dsv_heap_capacity = 256;
+    int uav_clear_heap_capacity = 256; ///< one slot per command list that fills or clears
 };
 
 /// DirectX 12 implementation of sg::context.
@@ -210,6 +212,7 @@ public:
         _download_async(*this),
         _query_system(*this)
     {
+        _counts_committed_memory = true;
     }
 
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.
@@ -466,6 +469,7 @@ public:
     [[nodiscard]] cc::result<dx12_descriptor_ref> create_dx12_depth_stencil_view(sg::depth_stencil_view const& view);
     void free_dx12_render_target_view(cpu_descriptor_slot slot) { _rtv_heap->free(slot); }
     void free_dx12_depth_stencil_view(cpu_descriptor_slot slot) { _dsv_heap->free(slot); }
+    void free_dx12_uav_clear_view(cpu_descriptor_slot slot) { _uav_clear_heap->free(slot); }
 
     /// Stages a refcount-zero GPU resource for deferred deletion, attributed to the epoch it dies in and freed once that epoch retires.
     /// Called from ~dx12_buffer; safe to call from any thread.
@@ -927,6 +931,23 @@ public:
     // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
     cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
 
+    // Placed transient resources whose epochs retired, for the next epoch's creates at the same place to take again.
+    // Shared, so a finalizer giving one back never outlives it.
+    std::shared_ptr<dx12_placed_pool> _placed_pool = std::make_shared<dx12_placed_pool>();
+
+    /// The finalizer of a placed transient resource: once the GPU is done with it, `resource` goes back to the pool as `k`.
+    [[nodiscard]] cc::unique_function<void()> give_back_to_pool(dx12_placed_pool::key const& k,
+                                                                ComPtr<ID3D12Resource> resource,
+                                                                sg::memory_heap_handle heap) const
+    {
+        return [pool = std::weak_ptr<dx12_placed_pool>(_placed_pool), k, resource = cc::move(resource),
+                heap = cc::move(heap)]() mutable
+        {
+            if (auto const p = pool.lock())
+                p->give(k, cc::move(resource), cc::move(heap));
+        };
+    }
+
     // Shader-visible CBV/SRV/UAV heap binding_groups allocate their descriptor tables from.
     // Initialized in create_dx12_context.
     dx12_descriptor_heap _descriptor_heap;
@@ -943,6 +964,9 @@ public:
     // Built by dx12_cpu_descriptor_heap::create in create_dx12_context.
     std::unique_ptr<dx12_cpu_descriptor_heap> _rtv_heap;
     std::unique_ptr<dx12_cpu_descriptor_heap> _dsv_heap;
+
+    // The non-shader-visible CBV/SRV/UAV heap a fill or a clear writes the CPU half of its UAV into, one slot per list.
+    std::unique_ptr<dx12_cpu_descriptor_heap> _uav_clear_heap;
 };
 
 namespace sg

@@ -1,6 +1,10 @@
 # NVIDIA: vkCreateDevice deadlocks against a pending wait-before-signal on another device
 
-**Status:** open, not yet filed upstream; worked around in shaped-core.
+**Status:** fixed in the R610 driver branch and later, as NVIDIA replied, and not reproduced on 621.47; still worked around in shaped-core for older drivers.
+**Filed:** NVIDIA bug 7188530, <https://developer.nvidia.com/bugs/7188530>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** on 2026-12-04 on an RTX 5080 with driver 621.47 (`0x9b4bc000`), `run.py --device 1 --repeat 5` reported every case `ok`, the hanging ones included.
+The host-signal case with `--delay 3000` was `ok` in 3 of 3 runs too.
+`--device 1` matters on a machine with an iGPU: device 0 there is the iGPU, and a run on it tests nothing about NVIDIA.
 **Affects:** NVIDIA proprietary Vulkan driver on Windows 11, RTX 5070 Ti (driver version word `0x93d58000`).
 **Found by:** `shaped-graphics-test --thorough` wedging about half its relwithdebinfo runs once the transfer fuzz ran in every backend's sweep.
 
@@ -119,6 +123,31 @@ The nearest material:
   Possibly the same lock; nothing there confirms it.
 - `vkDestroyDevice` lock-order deadlocks inside the Linux driver, 535.216.01 ([forum, 2025][forum-destroy]).
   The same family of device-lifecycle locks, with a different trigger.
+
+## Draft upstream report
+
+Posted as NVIDIA bug 7188530 on 2026-12-02, in a fuller form: the sequence, the case table, the stacks and the cross-API cases inline.
+The repro followed by email, with a batch file in place of `run.py` that runs the hanging case last.
+On driver 610.88 (RTX 5080) only the controls were re-run; the hanging case was not, since it ends only with a reboot.
+
+> **Summary:** Vulkan: vkCreateDevice deadlocks while another device has a queue submission waiting on an unsignaled timeline value; even vkSignalSemaphore then blocks forever
+>
+> **Relevant area:** Vulkan driver, timeline semaphores and device creation
+>
+> **System:** GeForce RTX 5070 Ti, Windows 11.
+>
+> **Description:** device A has a queue submission waiting on a timeline semaphore value that has not been signaled yet, which is valid wait-before-signal use.
+> While it is pending, another thread calls `vkCreateDevice` for device B.
+> `vkCreateDevice` never returns, and every way of releasing A's wait blocks too: a queue submit that signals the value, and a host `vkSignalSemaphore`.
+> `vkCreateDevice` sits in `NtGdiDdDDIWaitForIdle` inside `nvoglv64.dll`, and the submitting thread waits on an SRW lock at `nvoglv64.dll+0x4bf567`.
+> The process then cannot be terminated until reboot.
+> Device creation alone and the pending wait alone are each fine; together they hang every time.
+> A pending wait on a D3D12 queue does not block `vkCreateDevice`, nor does a pending Vulkan wait block `D3D12CreateDevice`.
+> This breaks the rule NVIDIA's own guidance gives for timeline semaphores: the signaler must not be delayed by the waiters.
+>
+> **Reproduction:** `repro.cc`, `<vulkan/vulkan.h>` and the C++ standard library only.
+> `uv run run.py --quick` runs the hanging host-signal case, and `uv run run.py` runs the controls and the cross-API cases first.
+> **Each hang leaves a process that cannot be killed until reboot.**
 
 ## What to check when a new NVIDIA driver lands
 

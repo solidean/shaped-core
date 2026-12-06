@@ -2,6 +2,7 @@
 
 Strongly-typed C++23 math & geometry, namespace `tg`, depending on clean-core.
 Headers are included by full path from `src/`: `#include <typed-geometry/<module>/<name>.hh>`.
+Coming from GLM? [docs/migrate-from-glm.md](docs/migrate-from-glm.md) maps its names onto tg, and its first lines are the surprises.
 
 > **Scope note:** one sheet still covers the whole surface that exists today — `scalar`, `linalg`, `transform` and the `geometry` primitives.
 > As the library grows this will likely split into per-module sheets, since the eventual API is far too large for one file.

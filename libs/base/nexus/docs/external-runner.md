@@ -18,6 +18,16 @@ Accesses no test can be blamed for â€” static setup, a thread no test started â€
 The run seed is there when the run was shuffled.
 The format is in [`runner_report.hh`](../src/nexus/tests/export/runner_report.hh); its `version` changes with anything a reader must know about.
 
+## Which tests used a GPU
+
+Per test, `gpu` lists the APIs it used a GPU through (`dx12`, `vulkan`, ...), absent for a test that used none; `unattributed` has one too.
+The top-level `gpu_noted` says the binary's nexus writes the field, so a runner can tell a test that used no GPU from a report too old to say;
+both were added within version 1.
+The notes come from `cc::file_access::note_gpu`, which shaped-graphics calls as a context is made and whenever a command list is created,
+so every test recording GPU work is named, also on a context another test made, and a device made in static setup is unattributed.
+A test that only creates resources and never records a command list is not named.
+A runner that keeps GPU work out of its background runs leaves those tests out, and the unattributed use counts for every test, as unattributed reads do.
+
 ## Which code each test ran, sampled
 
 Set `NX_EXTERNAL_RUNNER_SAMPLE_HZ` to a rate as well and the report says which code each test ran, as a sampling profiler saw it.

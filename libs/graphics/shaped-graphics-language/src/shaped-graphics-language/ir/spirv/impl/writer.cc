@@ -183,6 +183,22 @@ void writer::terminator(ir::block const& b, instruction const& i)
     }
 }
 
+/// WORKAROUND for an AMD vulkan driver defect, LLPC on driver 26.11.2 (RDNA 4) (EMIT-304):
+/// a hit an any-hit accepts is ignored where the any-hit never touches its payload and the payload is smaller than another of the pipeline.
+/// docs/bugs-external/amd-vulkan-any-hit-untouched-small-payload-ignores-hit has the reproduction; a load and a store back of it run right.
+void writer::touch_payload()
+{
+    for (auto i = isize(0); i < _p.globals.size(); ++i)
+    {
+        auto const& pointer = _p.at(_p.globals[i].type);
+        if (pointer.space != storage::ray_input)
+            continue;
+        auto const value = _bound++;
+        emit(_code, spv::Load, {id_of(pointer.element), value, _globals + u32(i)});
+        emit(_code, spv::Store, {_globals + u32(i), value});
+    }
+}
+
 void writer::write_function()
 {
     emit(_code, spv::Function, {id_of(_void), _body, 0u, _function_type});
@@ -209,6 +225,8 @@ void writer::write_function()
                     emit(_code, spv::Variable,
                          {pointer_to(spv::FunctionStorage, id_of(_p.instructions[i].type)), _instruction_ids[i],
                           spv::FunctionStorage});
+        if (k == 0 && _p.stage == check::stage::any_hit)
+            touch_payload();
         if (k == 0 && writes_debug_info())
             debug_function_head();
         // EMIT-267: a debug instruction may not stand among the phis that open a block, so what describes one waits

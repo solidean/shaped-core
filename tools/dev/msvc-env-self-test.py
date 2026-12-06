@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -288,6 +289,127 @@ def test_a_failing_vsdevcmd_is_not_retried(base: Path) -> None:
     with _vsdevcmd_answering(base, [None]) as envs:
         assert vs.load_developer_env(base / "VsDevCmd.bat", "-arch=x64", "x64") is None
     assert len(envs) == 1
+
+
+# ---------------------------------------------------------------------------
+# The cache across runs
+# ---------------------------------------------------------------------------
+
+def test_a_delta_replays_vsdevcmd_over_another_environment(base: Path) -> None:
+    parent = {"PATH": "a", "X": "1", "GONE": "z"}
+    captured = {"Path": "vs;a;tail", "X": "2", "NEW": "n", "__VSCMD_PREINIT_PATH": "a"}
+    delta = vs.environment_delta(parent, captured)
+    assert vs.apply_environment_delta(parent, delta) == captured, "the same environment comes back, in captured's case"
+    other = vs.apply_environment_delta({"PATH": "b", "X": "1"}, delta)
+    assert other["Path"] == "vs;b;tail", "a prepend wraps the current PATH, not the captured one"
+    assert other["__VSCMD_PREINIT_PATH"] == "b", other
+    assert "PATH" not in other and "GONE" not in other, other
+
+
+@contextlib.contextmanager
+def _capturing(base: Path) -> Iterator[list[int]]:
+    """A load_developer_env standing in for vsdevcmd: the current environment, an SDK and a cl.exe on PATH; counts its calls."""
+    _kits(base)
+    tools = base / "VC" / "Tools" / "MSVC" / "14.44.35207" / "bin"
+    tools.mkdir(parents=True)
+    for name in ("cl", "cl.exe"):
+        (tools / name).write_text("")
+        (tools / name).chmod(0o755)
+    calls = [0]
+
+    def load(vsdevcmd, args, arch):
+        calls[0] += 1
+        env = dict(os.environ) | _parse(_dump(base, sdk=True))
+        env["PATH"] = f"{tools}{os.pathsep}{os.environ.get('PATH', '')}"
+        return env
+
+    saved = vs.load_developer_env
+    vs.load_developer_env = load
+    try:
+        yield calls
+    finally:
+        vs.load_developer_env = saved
+
+
+def _vsdevcmd(base: Path) -> Path:
+    path = base / "Common7" / "Tools" / "VsDevCmd.bat"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("")
+    return path
+
+
+def test_a_second_run_is_answered_from_the_cache(base: Path) -> None:
+    cache, bat = base / "cache.json", _vsdevcmd(base)
+    with _capturing(base) as calls:
+        first = vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+        second = vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+        assert vs.cached_developer_env(bat, "-arch=arm64", "x64", cache) is not None
+    assert calls[0] == 2, "other arguments are an entry of their own"
+    assert first == second, "the cached environment is the captured one"
+
+
+def test_an_sdk_installed_since_the_capture_captures_again(base: Path) -> None:
+    cache, bat = base / "cache.json", _vsdevcmd(base)
+    with _capturing(base) as calls:
+        env = vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+        (Path(vs._env_get(env, "WindowsSdkDir")) / "Include" / "10.0.99999.0").mkdir(parents=True)
+        vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+    assert calls[0] == 2
+
+
+def test_a_changed_ambient_variable_captures_again_and_a_changed_path_does_not(base: Path) -> None:
+    cache, bat = base / "cache.json", _vsdevcmd(base)
+    saved = {k: os.environ.get(k) for k in ("PATH", "VCToolsInstallDir")}
+    try:
+        with _capturing(base) as calls:
+            os.environ.pop("VCToolsInstallDir", None)
+            vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+            os.environ["PATH"] = f"{base / 'elsewhere'}{os.pathsep}{saved['PATH'] or ''}"
+            env = vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+            assert calls[0] == 1 and str(base / "elsewhere") in vs._env_get(env, "PATH"), "the PATH of now, wrapped"
+            os.environ["VCToolsInstallDir"] = "C:\\somewhere"
+            vs.cached_developer_env(bat, "-arch=x64", "x64", cache)
+        assert calls[0] == 2, "a variable the delta sets outright was set before vsdevcmd ran"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _clang_cl_in(d: Path) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    for name in ("clang-cl", "clang-cl.exe"):
+        (d / name).write_text("")
+        (d / name).chmod(0o755)
+    return d
+
+
+def test_an_ambient_clang_cl_stays_ahead_of_the_build_tools_one(base: Path) -> None:
+    llvm = _clang_cl_in(base / "LLVM" / "bin")
+    vs_llvm = _clang_cl_in(base / "BuildTools" / "VC" / "Tools" / "Llvm" / "x64" / "bin")
+    msvc = str(base / "BuildTools" / "VC" / "Tools" / "MSVC" / "14.44.35207" / "bin")
+    parent = {"Path": os.pathsep.join([str(llvm), "tail"])}
+    env = {"Path": os.pathsep.join([str(vs_llvm), msvc, str(llvm), "tail"]), "X": "1"}
+    kept = vs.keep_ambient_clang_first(parent, env)
+    assert kept["Path"].split(os.pathsep) == [msvc, str(llvm), "tail", str(vs_llvm)], kept["Path"]
+    assert kept["X"] == "1" and env["Path"].startswith(str(vs_llvm)), "the rest is kept, and env itself is not changed"
+    assert shutil.which("clang-cl", path=kept["Path"]) is not None
+    assert Path(shutil.which("clang-cl", path=kept["Path"])).parent == llvm, "LLVM's clang-cl is the one found"
+
+    without = vs.keep_ambient_clang_first({"Path": "tail"}, env)
+    assert without == env, "with no clang-cl on the ambient PATH, the Build Tools' one stays where vsdevcmd put it"
+
+
+def test_an_unreadable_cache_is_captured_again(base: Path) -> None:
+    cache, bat = base / "cache.json", _vsdevcmd(base)
+    cache.write_text("{not json")
+    with _capturing(base) as calls:
+        assert vs.cached_developer_env(bat, "-arch=x64", "x64", cache) is not None
+        cache.write_text(json.dumps({"version": vs._CACHE_VERSION, "entries": {f"{bat}|-arch=x64|x64": {"delta": 3}}}))
+        assert vs.cached_developer_env(bat, "-arch=x64", "x64", cache) is not None
+    assert calls[0] == 2
 
 
 # ---------------------------------------------------------------------------

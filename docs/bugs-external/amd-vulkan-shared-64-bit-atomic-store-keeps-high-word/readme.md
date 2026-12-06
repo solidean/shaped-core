@@ -1,6 +1,8 @@
 # AMD vulkan: a 64-bit atomic store to workgroup memory leaves its high word, which an atomic `or` then reads
 
-**Status:** open, not yet filed upstream; worked around in SGL, which writes the store as an exchange (EMIT-258).
+**Status:** open, reported to AMD; worked around in SGL, which writes the store as an exchange (EMIT-258).
+**Filed:** with AMD on 2026-12-04 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc`, the five rows assembled from `shader.spvasm`, and a `cl` build script, with no Python; a reply comes by email, if any.
 **Affects:** AMD Radeon iGPU (RDNA 2), vulkan driver 2.0.353 (AMD proprietary shader compiler 2026.04.17), Windows 11.
 The Arc B580 beside it has no `shaderSharedInt64Atomics`, so it runs none of this.
 **Found by:** `sg vulkan - workgroup 64-bit atomics on a device that has them (CHK-510)`, once SGL's own SPIR-V became the default.
@@ -23,7 +25,8 @@ OpAtomicStore          OpAtomicOr of 0     Workgroup   wrong: high 0x2908ca9d, l
 OpAtomicExchange       OpAtomicOr of 0     Workgroup   right, the shape DXC writes
 ```
 
-The wrong row is wrong on every run, its low word right and its high word different each time.
+The wrong row's low word is always right and its high word different each time.
+On 2026-12-04, under Adrenalin 26.11.2 with vulkan still at 2.0.353, it was wrong in 12 of 25 runs, not on every run as it was when found.
 That reads as a store that zeroed the low word alone, leaving whatever the workgroup memory held above it, which the 64 adds then carried.
 An atomic load after the same store reads right, so the load sees a value the `or` does not.
 

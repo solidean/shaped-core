@@ -70,6 +70,13 @@ void expand_print(flat_builder& out,
 /// store one assignment per element under its test; `body` as it is where there is none.
 [[nodiscard]] stmt_list lower_selected_arrays(flat_builder& out, stmt_list const& body);
 
+/// Whether `s` is a float, a half or a double that is a NaN or an infinity, which no fold makes or reads.
+[[nodiscard]] bool is_non_finite(scalar const& s);
+
+/// Whether F1 (LEGAL-58) folds the float call `name` of these constant arguments: none is a NaN or an infinity, and the
+/// sign of a zero it gives is not the target's to decide; LEGAL-74 reads an exponent as constant by the same rule.
+[[nodiscard]] bool folds_float_call_of(cc::string_view name, bool is_stated_precision, cc::span<scalar const> arguments);
+
 /// LEGAL-74, right after G1: whether `e` holds a `pow` whose exponent is a constant integer 0 to 256 (EMIT-294).
 [[nodiscard]] bool has_constant_powers(checked_module const& m, flat_entry_point const& e);
 

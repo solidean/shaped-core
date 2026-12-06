@@ -5,6 +5,8 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh> // cc::optional (the try_as_* view factories)
 #include <clean-core/function/unique_function.hh>
+#include <clean-core/string/string_view.hh>
+#include <shaped-graphics/barrier/freeze.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/index_buffer_view.hh>
 #include <shaped-graphics/resource/vertex_buffer_view.hh>
@@ -228,6 +230,12 @@ public:
     /// Const because registering a finalizer is a lifetime hook, not a change to the buffer's shape.
     void add_finalizer(cc::unique_function<void()> finalizer) const { _finalizers.push_back(cc::move(finalizer)); }
 
+    /// Names the buffer in debuggers and capture tools: PIX, RenderDoc, Nsight, Xcode, a browser's developer tools.
+    /// It changes nothing the GPU does, and a backend or a build without a naming API ignores it.
+    /// Must not run concurrently with another set_debug_name of this buffer; const because a name is not part of its shape.
+    /// An expired buffer ignores it, and a transient one's name may survive in a capture of whatever reuses its memory.
+    virtual void set_debug_name(cc::string_view name) const { (void)name; }
+
     /// The lifetime scope that created the buffer.
     /// Only a persistent one may be the target of ctx.upload, ctx.download or ctx.stream; a transient buffer transfers inline, through a command list.
     [[nodiscard]] lifetime_scope scope() const { return _scope; }
@@ -241,6 +249,13 @@ public:
 
     /// The negation of is_expired(): the buffer still names live storage.
     [[nodiscard]] bool is_valid() const { return !is_expired(); }
+
+    /// Whether a submitted command list froze this buffer (`command_list::freeze`): nothing writes it again, and a list
+    /// reads it without tracking it.
+    [[nodiscard]] bool is_frozen() const { return _freeze.is_frozen(); }
+
+    /// Where this buffer stands on its way to being frozen, for the command lists that freeze and track it.
+    [[nodiscard]] impl::freeze_state const& freezing() const { return _freeze; }
 
     /// Expire the buffer now, releasing its GPU storage — deferred until it is no longer in flight.
     /// Idempotent, and const because expiry is a lifetime operation, not a change to the buffer's shape.
@@ -360,4 +375,5 @@ private:
     friend class sg::context_transient_scope;
     mutable lifetime_scope _scope = lifetime_scope::persistent; // mutable: handles are const, and the stamp lands on one
     mutable std::atomic<u64> _warned_stream_wait = {0}; // highest stream value already warned about, or promoted
+    impl::freeze_state _freeze;
 };

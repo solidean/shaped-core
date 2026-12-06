@@ -26,6 +26,7 @@ MTL::Stages stages_of(sg::pipeline_stage_flag stage)
         return MTL::StageDispatch;
 
     case sg::pipeline_stage_flag::copy:
+    case sg::pipeline_stage_flag::clear:
         return MTL::StageBlit;
 
     case sg::pipeline_stage_flag::raytracing:
@@ -59,6 +60,7 @@ MTL::Stages stages_of(sg::pipeline_stage_flags stages)
         sg::pipeline_stage_flag::depth_stencil_target,
         sg::pipeline_stage_flag::raytracing,
         sg::pipeline_stage_flag::accel_build,
+        sg::pipeline_stage_flag::clear,
     };
 
     MTL::Stages out = 0;

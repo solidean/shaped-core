@@ -1,7 +1,9 @@
 #include "dialect.hh"
+#include "discard_forms.hh"
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/string/format.hh>
+#include <clean-core/string/from_string.hh>
 #include <clean-core/string/to_string.hh>
 #include <shaped-graphics-language/check/source_lines.hh>
 #include <shaped-graphics-language/legalize/impl/walk.hh>
@@ -54,11 +56,20 @@ cc::string non_finite_text(f64 value, value_kind kind, builtins::language langua
     return {};
 }
 
-/// Shortest text that reads back as `value`, always with a decimal point: `1.0`, `0.45`, `1.0e+20`.
+/// Shortest text that reads back as `value`, always with a decimal point: `1.0`, `0.45`, `1.0e+20` (EMIT-49).
+/// A float's is the shortest that reads back as the float, also where a target reads it as a double first and rounds
+/// that, as HLSL's literal and WGSL's abstract float are; a double's or a half's reads back as the double.
 /// `value` must be finite.
-cc::string literal_text(f64 value)
+cc::string literal_text(f64 value, bool is_float)
 {
     auto text = cc::to_string(value);
+    if (is_float)
+    {
+        auto shortest = cc::to_string(f32(value));
+        auto const read = cc::from_string<f64>(shortest);
+        if (read.has_value() && f32(read.value()) == f32(value))
+            text = cc::move(shortest);
+    }
     if (text.contains('.'))
         return text;
     auto const exponent = text.find('e');
@@ -110,6 +121,12 @@ struct writer
     cc::string gathered_name;
     /// EMIT-272: the body read an acceleration member by its address, which the host then fills.
     bool reads_acceleration_by_address = false;
+    /// EMIT-302, a DXC workaround: the locals the bodies of the loops around the current statement write or declare,
+    /// and their indexes.
+    cc::vector<check::local_id> loop_varying;
+    /// EMIT-296: parallel to the entry point's statements, each `if` that only discards and stays a branch, where the
+    /// target writes a discard with its condition.
+    cc::vector<bool> kept_branched;
 
     /// EMIT-181: the files the line table reads, and the statement whose source line the next line writes.
     options const& sources;
@@ -1302,7 +1319,157 @@ struct writer
             }
         if (target.has_value())
             return write_memory(target.value(), component, value, p.e.at(a.value).type);
+        // EMIT-302: a workaround for a DXC bug, docs/bugs-external/dxc-loop-sum-closed-form-emits-i33
+        if (needs_dxc_closed_form_workaround(a))
+            value = dxc_closed_form_barrier(value, p.e.at(a.place).type);
         line(cc::format("{} = {};", expr(a.place).text, value));
+    }
+
+    /// The local a place is, or a member chain stands on; none for a buffer element.
+    [[nodiscard]] check::local_id root_local(flat_expr_id place) const
+    {
+        auto id = place;
+        for (auto depth = 0; check::impl::is_known(p.e, id) && depth <= check::impl::k_max_depth; ++depth)
+        {
+            auto const& x = p.e.at(id);
+            if (auto const* const r = x.node.try_as<flat_local_ref>())
+                return r->local;
+            auto const* const m = x.node.try_as<flat_member>();
+            if (m == nullptr)
+                break;
+            id = m->object;
+        }
+        return check::local_id::none;
+    }
+
+    /// EMIT-302: appends to `loop_varying` the locals `range` writes or declares, at any depth, and each `for`'s index.
+    void collect_loop_varying(ast::range_of<flat_stmt_id> range)
+    {
+        for (auto const id : p.e.at(range))
+        {
+            auto const& s = p.e.at(id);
+            if (auto const* const v = s.node.try_as<flat_var>())
+                loop_varying.push_back(v->local);
+            else if (auto const* const l = s.node.try_as<flat_let>())
+                loop_varying.push_back(l->local);
+            else if (auto const* const f = s.node.try_as<flat_for>())
+                loop_varying.push_back(f->index);
+            else if (auto const* const a = s.node.try_as<flat_assign>())
+                if (auto const root = root_local(a->place); check::is_valid(root))
+                    loop_varying.push_back(root);
+            check::impl::for_each_body_of(p.e, s, [&](ast::range_of<flat_stmt_id> b) { collect_loop_varying(b); });
+        }
+    }
+
+    /// Whether `id` reads a local some loop around the statement changes.
+    [[nodiscard]] bool reads_loop_varying(flat_expr_id id, int depth = 0) const
+    {
+        if (!check::impl::is_known(p.e, id) || depth > check::impl::k_max_depth)
+            return true;
+        auto const& x = p.e.at(id);
+        if (auto const* const r = x.node.try_as<flat_local_ref>())
+        {
+            for (auto const local : loop_varying)
+                if (local == r->local)
+                    return true;
+            return false;
+        }
+        auto result = false;
+        check::impl::for_each_operand(
+            p.e, x, [&](flat_expr_id operand) { result = result || reads_loop_varying(operand, depth + 1); });
+        return result;
+    }
+
+    /// The `@operator` a builtin call is, or empty.
+    [[nodiscard]] cc::string_view operator_of(flat_call const& c) const
+    {
+        auto const* const record = p.m.builtin_function(c.intrinsic);
+        if (record == nullptr)
+            return {};
+        auto const signature = cc::string_view(record->signature);
+        auto const at = signature.find("@operator(\"");
+        if (at < 0)
+            return {};
+        auto const rest = signature.subview(at + 11);
+        auto const end = rest.find('"');
+        return end < 0 ? cc::string_view() : rest.subview({.offset = 0, .size = end});
+    }
+
+    [[nodiscard]] bool is_scalar_integer(check::type_id type) const
+    {
+        using check::value_kind;
+        auto const* const record = p.m.builtin_type_of(type);
+        if (record == nullptr || record->leaf_count != 1)
+            return false;
+        auto const kind = record->leaf_kind;
+        return kind == value_kind::scalar_int || kind == value_kind::scalar_uint || kind == value_kind::scalar_short
+            || kind == value_kind::scalar_ushort || kind == value_kind::scalar_long || kind == value_kind::scalar_ulong;
+    }
+
+    /// EMIT-302: `id` is a scalar integer built of literals and locals by `+`, `-`, `*`, `<<` and `as` alone, which is
+    /// what LLVM's loop analysis can follow; a load, a call or any other operation stops it, and needs no workaround.
+    [[nodiscard]] bool is_polynomial(flat_expr_id id, int depth = 0) const
+    {
+        if (!check::impl::is_known(p.e, id) || depth > check::impl::k_max_depth)
+            return false;
+        auto const& x = p.e.at(id);
+        if (x.node.is<flat_int_literal>() || x.node.is<flat_wide_literal>() || x.node.is<flat_local_ref>())
+            return is_scalar_integer(x.type);
+        auto const* const c = x.node.try_as<flat_call>();
+        if (c == nullptr || c->text >= 0 || !is_scalar_integer(x.type))
+            return false;
+        auto const op = operator_of(*c);
+        if (op != "+" && op != "-" && op != "*" && op != "<<" && op != "as")
+            return false;
+        for (auto const argument : p.e.at(c->arguments))
+            if (!is_polynomial(argument, depth + 1))
+                return false;
+        return true;
+    }
+
+    /// EMIT-302, a workaround for a DXC bug (docs/bugs-external/dxc-loop-sum-closed-form-emits-i33):
+    /// `a` adds to or subtracts from a scalar integer local, inside a loop, a polynomial some loop changes.
+    /// DXC writes the sum such a loop leaves as a closed form in an integer one bit wider, which DXIL does not have.
+    [[nodiscard]] bool needs_dxc_closed_form_workaround(flat_assign const& a) const
+    {
+        if (p.which != emit::target::hlsl_dx12 || loop_varying.empty())
+            return false;
+        auto const* const place = p.e.at(a.place).node.try_as<flat_local_ref>();
+        if (place == nullptr || !is_scalar_integer(p.e.at(a.place).type))
+            return false;
+        auto const* const c = p.e.at(a.value).node.try_as<flat_call>();
+        if (c == nullptr)
+            return false;
+        auto const op = operator_of(*c);
+        if (op != "+" && op != "-")
+            return false;
+        auto const arguments = p.e.at(c->arguments);
+        if (arguments.size() != 2)
+            return false;
+        auto const is_place = [&](flat_expr_id id)
+        {
+            auto const* const r = p.e.at(id).node.try_as<flat_local_ref>();
+            return r != nullptr && r->local == place->local;
+        };
+        auto const step = is_place(arguments[0])              ? arguments[1]
+                        : op == "+" && is_place(arguments[1]) ? arguments[0]
+                                                              : flat_expr_id::none;
+        return check::impl::is_known(p.e, step) && is_polynomial(step) && reads_loop_varying(step);
+    }
+
+    /// EMIT-302, the DXC workaround: `value` through `min` with its type's largest value, which changes nothing, and
+    /// which LLVM can neither fold nor see through, so DXC keeps the loop.
+    [[nodiscard]] cc::string dxc_closed_form_barrier(cc::string_view value, check::type_id type) const
+    {
+        using check::value_kind;
+        auto const kind = p.m.builtin_type_of(type)->leaf_kind;
+        auto const largest = kind == value_kind::scalar_int    ? cc::string_view("2147483647")
+                           : kind == value_kind::scalar_uint   ? cc::string_view("4294967295u")
+                           : kind == value_kind::scalar_short  ? cc::string_view("32767")
+                           : kind == value_kind::scalar_ushort ? cc::string_view("65535")
+                           : kind == value_kind::scalar_long   ? cc::string_view("9223372036854775807LL")
+                                                               : cc::string_view("18446744073709551615ULL");
+        return cc::format("min({}, {}({}))", value, type_text(p, d, type), largest);
     }
 
     /// A body in a target's own text, written ahead of the statement that holds the call, each placeholder the argument
@@ -1565,8 +1732,10 @@ struct writer
                                   l.value, literal_type != nullptr ? literal_type->leaf_kind : value_kind::scalar_float,
                                   d.language())};
                 else
-                    result
-                        = narrow({.text = literal_text(l.value), .binds = l.value < 0 ? level::unary : level::primary});
+                    result = narrow(
+                        {.text = literal_text(
+                             l.value, literal_type != nullptr && literal_type->leaf_kind == value_kind::scalar_float),
+                         .binds = l.value < 0 ? level::unary : level::primary});
             },
             [&](flat_int_literal const& l)
             {
@@ -1716,17 +1885,22 @@ struct writer
             statement(p.e.at(id));
     }
 
-    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which a target may write as one statement.
-    [[nodiscard]] bool discards_alone(flat_if const& s) const
+    /// EMIT-296: an `if` with no `else` whose one statement is a `discard`, which the target writes as one statement
+    /// where nothing costly may follow it (`discards_kept_branched`).
+    [[nodiscard]] bool discards_flat(flat_stmt const& s) const
     {
-        auto const then_body = p.e.at(s.then_body);
-        return p.e.at(s.else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
+        auto const at = &s - p.e.stmts.data();
+        auto const* const i = s.node.try_as<flat_if>();
+        if (!d.has_conditional_discard() || i == nullptr || at < 0 || at >= kept_branched.size() || kept_branched[at])
+            return false;
+        auto const then_body = p.e.at(i->then_body);
+        return p.e.at(i->else_body).empty() && then_body.size() == 1 && p.e.at(then_body[0]).node.is<flat_discard>();
     }
 
     /// `is_chained` writes `else if` onto the `if` before it.
     void branch(flat_if const& s, bool is_chained)
     {
-        if (!is_chained && d.has_conditional_discard() && discards_alone(s))
+        if (!is_chained && current != nullptr && discards_flat(*current))
             return line(d.conditional_discard(wrapped(expr(s.condition), level::logical_or)));
         auto const head = condition_text(is_chained ? "else if" : "if", expr(s.condition).text);
         if (is_chained)
@@ -1741,8 +1915,7 @@ struct writer
         // `else if` reads better than an `if` nested in an `else`, as long as the condition writes no line of its own
         auto const* const nested = else_body.size() == 1 ? p.e.at(else_body[0]).node.try_as<flat_if>() : nullptr;
         // a discard alone is written whole in the `else`, where the target writes it as one statement (EMIT-296)
-        if (nested != nullptr && !writes_lines(nested->condition)
-            && !(d.has_conditional_discard() && discards_alone(*nested)))
+        if (nested != nullptr && !writes_lines(nested->condition) && !discards_flat(p.e.at(else_body[0])))
             return branch(*nested, true);
         reopen("else");
         body(s.else_body);
@@ -1773,6 +1946,32 @@ struct writer
         close();
         body(s.body);
         close();
+    }
+
+    void for_(flat_for const& f)
+    {
+        if (f.is_inclusive)
+            return inclusive_for(f);
+        auto const first = expr(f.first).text;
+        auto const end = wrapped(expr(f.end), level::additive);
+        auto head = cc::string();
+        d.write_for_head(head, type_text(p, d, p.e.at(f.index).type), p.locals[index_of(f.index)], first, end);
+        hint_rolled(f.label);
+        open(head);
+        body(f.body);
+        close();
+    }
+
+    /// EMIT-302: records what a loop's body changes, `index` included, and returns the size to restore after it.
+    [[nodiscard]] isize in_loop(ast::range_of<flat_stmt_id> range, check::local_id index)
+    {
+        auto const before = loop_varying.size();
+        if (p.which != emit::target::hlsl_dx12)
+            return before;
+        if (check::is_valid(index))
+            loop_varying.push_back(index);
+        collect_loop_varying(range);
+        return before;
     }
 
     /// EVAL-101: `for i in first ..= last` as a do-while, its test on the back edge, where a `continue` reaches it.
@@ -1990,24 +2189,24 @@ struct writer
             [&](flat_case const&) {},
             [&](flat_loop const& l)
             {
+                auto const varying = in_loop(l.body, check::local_id::none);
                 hint_rolled(l.label);
                 open(d.is_c_like() ? "while (true)" : "loop");
                 body(l.body);
                 close();
+                loop_varying.resize_down_to(varying);
             },
-            [&](flat_while const& w) { loop_while(w); },
+            [&](flat_while const& w)
+            {
+                auto const varying = in_loop(w.body, check::local_id::none);
+                loop_while(w);
+                loop_varying.resize_down_to(varying);
+            },
             [&](flat_for const& f)
             {
-                if (f.is_inclusive)
-                    return inclusive_for(f);
-                auto const first = expr(f.first).text;
-                auto const end = wrapped(expr(f.end), level::additive);
-                auto head = cc::string();
-                d.write_for_head(head, type_text(p, d, p.e.at(f.index).type), p.locals[index_of(f.index)], first, end);
-                hint_rolled(f.label);
-                open(head);
-                body(f.body);
-                close();
+                auto const varying = in_loop(f.body, f.index);
+                for_(f);
+                loop_varying.resize_down_to(varying);
             },
             [&](flat_continue const&) { line("continue;"); },                                                //
             [&](flat_discard const&) { line(d.discard_statement()); }, [&](flat_once const& o) { once(o); }, //
@@ -2293,6 +2492,8 @@ sgl::emit::impl::written_text sgl::emit::impl::write_text(plan& p, dialect const
         = writer{.p = p, .d = d, .sources = sources, .origins = {.m = p.m, .files = sources.files, .names = sources.names}};
     for (auto const& r : p.resources)
         w.is_device_coherent = w.is_device_coherent || r.is_coherent;
+    if (d.has_conditional_discard())
+        w.kept_branched = discards_kept_branched(p.m, p.e);
     if (d.fences_image_stores())
         for (auto const& x : p.e.exprs)
             if (auto const* const b = w.image_loaded_by(x))

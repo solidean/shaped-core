@@ -24,3 +24,10 @@ TEST("unique_array - values() on a temporary owns it")
     CHECK(a.values().assert_non_empty().max() == 3);
     CHECK(a.indices().contains(2));
 }
+
+TEST("unique_array - contains")
+{
+    auto const a = cc::unique_array<int>{3, 1, 4};
+    CHECK(a.contains(4));
+    CHECK(!a.contains(2));
+}

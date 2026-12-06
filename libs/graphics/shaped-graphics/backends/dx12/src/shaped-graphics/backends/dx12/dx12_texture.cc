@@ -136,6 +136,8 @@ cc::result<dx12_texture_handle> dx12_context::create_dx12_texture(sg::texture_de
     // A committed texture's tracker rests it there, and a recording list transitions out of it only when its first access needs another layout.
     // A placed one's tracker rests it in `undefined` instead, whatever D3D12 created it in: its first barrier then discards, which initializes it.
     ComPtr<ID3D12Resource> resource;
+    auto pooled = cc::optional<dx12_placed_pool::key>();
+    auto committed_bytes = i64(0);
     if (alloc.is_placed())
     {
         auto const dx_heap = std::dynamic_pointer_cast<dx12_memory_heap const>(alloc.heap);
@@ -143,13 +145,23 @@ cc::result<dx12_texture_handle> dx12_context::create_dx12_texture(sg::texture_de
         CC_ASSERT(dx_heap->contents() == sg::memory_heap_contents::textures, "a texture is placed in a textures heap");
         CC_ASSERT(alloc.offset >= 0 && alloc.offset + alloc.size_in_bytes <= dx_heap->size_in_bytes(),
                   "placement exceeds the heap");
-        if (HRESULT hr = _device->CreatePlacedResource(dx_heap->_heap.Get(), UINT64(alloc.offset), &rdesc,
-                                                       D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource));
-            FAILED(hr))
+        if (alloc.scope == sg::lifetime_scope::transient)
+        {
+            pooled = dx12_placed_pool::key{.heap = dx_heap->_heap.Get(), .offset = u64(alloc.offset), .desc = rdesc};
+            resource = _placed_pool->take(pooled.value());
+        }
+        if (resource != nullptr)
+            CC_RECORD_ACCUM("sg.transient.reused", cc::rec::unit_count, 1);
+        else if (HRESULT hr
+                 = _device->CreatePlacedResource(dx_heap->_heap.Get(), UINT64(alloc.offset), &rdesc,
+                                                 D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource));
+                 FAILED(hr))
             return dx12_error(hr, "ID3D12Device::CreatePlacedResource (texture) failed");
     }
     else
     {
+        // a committed texture owns its own allocation, which counts into ctx.metrics.committed_memory()
+        committed_bytes = i64(_device->GetResourceAllocationInfo(0, 1, &rdesc).SizeInBytes);
         D3D12_HEAP_PROPERTIES heap = {};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT; // GPU-resident; sg exposes no host-visible textures
         if (HRESULT hr = _device->CreateCommittedResource(
@@ -158,7 +170,12 @@ cc::result<dx12_texture_handle> dx12_context::create_dx12_texture(sg::texture_de
             return dx12_error(hr, "ID3D12Device::CreateCommittedResource (texture) failed");
     }
 
+    auto kept = pooled.has_value() ? resource : nullptr;
     auto texture = std::make_shared<dx12_texture>(*this, current_epoch(), desc, cc::move(resource), alloc.heap);
+    if (committed_bytes > 0)
+        sg::impl::count_committed(_committed_memory, *texture, committed_bytes);
+    if (pooled.has_value())
+        texture->add_finalizer(give_back_to_pool(pooled.value(), cc::move(kept), alloc.heap));
 
     // A transient texture is auto-expired when its epoch advances: register it so advance_epoch can flip
     // it (see dx12_epoch.cc). Weak, so holding the registration never keeps the texture alive.

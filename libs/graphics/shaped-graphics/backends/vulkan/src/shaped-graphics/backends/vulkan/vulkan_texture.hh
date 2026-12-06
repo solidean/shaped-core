@@ -63,6 +63,9 @@ public:
     /// Both expiry and destruction run it, and whichever comes first owns the release.
     void release_storage() const;
 
+    // Body in vulkan_texture.cc, where the context is complete.
+    void set_debug_name(cc::string_view name) const override;
+
 protected:
     // A transient texture expires when its epoch advances — dedicated storage today, but the contract is the same.
     void on_expired() const override;

@@ -158,6 +158,8 @@ private:
     // ---- writer.cc
     void terminator(ir::block const& b, instruction const& i);
     void write_function();
+    /// An any-hit's payload, loaded and stored back as its body begins (EMIT-304).
+    void touch_payload();
     /// A control stage's entry point: hands each control point on, then runs the body once per patch.
     void write_control_entry();
     [[nodiscard]] cc::vector<u32> assembled();

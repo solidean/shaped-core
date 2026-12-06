@@ -7,6 +7,7 @@ project(shaped-graphics-language LANGUAGES CXX)
 # The syntactic half, the AST pass, the check pass and the emitters need clean-core and nothing else.
 # It must stay that way: an editor integration links this to parse, and should not pull in a graphics API to do it.
 add_library(shaped-graphics-language
+    src/shaped-graphics-language/float_environment.cc
     src/shaped-graphics-language/fwd.cc
 
     src/shaped-graphics-language/source/diagnostic.cc
@@ -81,6 +82,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/spirv/impl/writer_operations.cc
     src/shaped-graphics-language/ir/spirv/impl/writer_variables.cc
     src/shaped-graphics-language/ir/dominance.cc
+    src/shaped-graphics-language/ir/integer_compare.cc
     src/shaped-graphics-language/ir/simplify.cc
     src/shaped-graphics-language/ir/ssa.cc
     src/shaped-graphics-language/ir/tables.cc
@@ -173,6 +175,7 @@ add_library(shaped-graphics-language
 
     src/shaped-graphics-language/emit/emit.cc
     src/shaped-graphics-language/emit/reserved_words.cc
+    src/shaped-graphics-language/emit/impl/discard_forms.cc
     src/shaped-graphics-language/emit/impl/hlsl.cc
     src/shaped-graphics-language/emit/impl/layout.cc
     src/shaped-graphics-language/emit/impl/memory_form.cc
@@ -295,6 +298,7 @@ target_sources(shaped-graphics-language
     TYPE HEADERS
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES
+    src/shaped-graphics-language/float_environment.hh
     src/shaped-graphics-language/fwd.hh
 
     src/shaped-graphics-language/source/diagnostic.hh
@@ -364,6 +368,7 @@ target_sources(shaped-graphics-language
     src/shaped-graphics-language/emit/emit.hh
     src/shaped-graphics-language/emit/reserved_words.hh
     src/shaped-graphics-language/emit/impl/dialect.hh
+    src/shaped-graphics-language/emit/impl/discard_forms.hh
     src/shaped-graphics-language/emit/impl/layout.hh
     src/shaped-graphics-language/emit/impl/memory_form.hh
     src/shaped-graphics-language/emit/impl/plan.hh
@@ -492,6 +497,7 @@ if(SC_BUILD_TESTS)
         tests/ast/statement-test.cc
 
         tests/builtins/registry-test.cc
+        tests/builtins/transcendental-accuracy-test.cc
 
         tests/check/check-test-support.hh
         tests/check/autodiff-fuzz-test.cc
@@ -551,6 +557,7 @@ if(SC_BUILD_TESTS)
         tests/legalize/short-long-division-guard-test.cc
         tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
+        tests/legalize/power-forms-test.cc
         tests/legalize/selected-array-test.cc
         tests/legalize/buffer-guard-test.cc
         tests/legalize/workgroup-guard-test.cc
@@ -588,9 +595,13 @@ if(SC_BUILD_TESTS)
         tests/emit/swizzle-emit-test.cc
         tests/emit/vector-emit-test.cc
         tests/emit/logical-emit-test.cc
+        tests/emit/loop-sum-emit-test.cc
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
+        tests/emit/reciprocal-emit-test.cc
+        tests/emit/float-scope-emit-test.cc
+        tests/emit/int-compare-emit-test.cc
         tests/emit/native-debug-support.hh
         tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc
@@ -598,6 +609,7 @@ if(SC_BUILD_TESTS)
         tests/ir/branch-ir-test.cc
         tests/ir/container-ir-test.cc
         tests/ir/debug-ir-test.cc
+        tests/ir/discard-form-ir-test.cc
         tests/ir/ir-test-support.hh
         tests/ir/optimize-ir-test.cc
         tests/ir/passes-ir-test.cc
@@ -625,6 +637,7 @@ if(SC_BUILD_TESTS)
         tests/driver/compile-profile-test.cc
         tests/driver/options-test.cc
         tests/driver/float-guarantee-test.cc
+        tests/driver/constant-folding-test.cc
         tests/driver/compile-target-test.cc
         tests/driver/target-text-test.cc
         tests/driver/target-type-test.cc

@@ -52,6 +52,28 @@ o.value_or(fallback);                     // value or fallback
   Search the `.shaped-lint.yml` files for the header or call it replaces, and update the entry's `reason`, or move it to the deny block once the call sites have moved.
   A stale allow reason is worse than none: it tells the next author, human or agent, to keep using what you just replaced.
 
+## Migration guides
+
+A migration guide maps what a reader already knows onto the library: `libs/<category>/<lib>/docs/migrate-from-<source>.md`.
+It exists for the grep an agent runs with the name it knows, `erase` or `vkCmdPipelineBarrier`: that grep must land on a line naming ours.
+An API that looks missing is often there under another name, or absent on purpose, and the guide says which.
+
+- **One mapping per line**, in a fenced block: `<familiar spelling>  -> <ours>  // note`, the familiar name spelled exactly as its users write it.
+- **No equivalent** is written as plain words on the right, `-> none: …`, naming what to do instead.
+- **A closing `Deliberately absent` list** gives the few omissions that need a sentence.
+- **The `migration-guides` gate** in `dev.py check` looks up every qualified name, `.member(` call and macro on the right in the library's sources, so a rename that strands a guide fails the check.
+- **The cheat sheet's header names its guides**, so a reader who starts there finds them too.
+
+The guides so far:
+
+- [clean-core from the standard library](../../libs/base/clean-core/docs/migrate-from-stdlib.md)
+- [shaped-graphics from Vulkan](../../libs/graphics/shaped-graphics/docs/migrate-from-vulkan.md)
+- [shaped-graphics from Direct3D 12](../../libs/graphics/shaped-graphics/docs/migrate-from-d3d12.md)
+- [SGL from HLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-hlsl.md)
+- [SGL from GLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-glsl.md)
+- [nexus from Catch2 and GoogleTest](../../libs/base/nexus/docs/migrate-from-catch2-and-googletest.md)
+- [typed-geometry from GLM](../../libs/base/typed-geometry/docs/migrate-from-glm.md)
+
 ## Related
 
 - [_index.md](_index.md) — the other guides.

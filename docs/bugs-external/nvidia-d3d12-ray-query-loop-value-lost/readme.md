@@ -1,6 +1,11 @@
 # NVIDIA D3D12: a value a raygen's candidate loop carries out reads 0 after a TraceRay
 
-**Status:** open, reproduced standalone, reported to NVIDIA; **worked around in SGL's emit** since 2dec0b48a (EMIT-295), measured on 2026-11-30.
+**Status:** fixed in the R620 driver branch, as NVIDIA announced, and not reproduced on 621.47; **worked around in SGL's emit** since 2dec0b48a (EMIT-295), measured on 2026-11-30.
+**Filed:** NVIDIA bug 6880091, <https://developer.nvidia.com/bugs/6880091>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** not reproduced on 2026-12-04 on an RTX 5080 with driver 621.47 (UMD 32.0.16.2147): every variant kept the nearest t.
+NVIDIA said in October 2026 that the fix ships with the R620 driver branch, and 621.47 is an R620 driver.
+That held with the Vulkan SDK's DXC 1.9.0.5512 and with DXC 1.10.2611 alike, so the fix is the driver's, as announced.
+EMIT-295 can be undone for R620 and later; older drivers still need it.
 On dx12 SGL states `skip_procedural` in TraceRayInline's run-time flags, never among a query's constant ones, and the driver keeps the value.
 That is a **workaround**, to be undone once a fixed driver is out.
 The two tests of branch `jn/sgl-dxil-peeled-proceed` (in review) skip on NVIDIA dx12 by a known issue; with the workaround on main that skip is no longer needed.

@@ -3,6 +3,7 @@
 #include <clean-core/record/log.hh>
 #include <shaped-graphics/command_list/command_list.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/resource/raw_buffer.hh>
 #include <shaped-graphics/resource/raw_texture.hh>
 
 namespace sg
@@ -11,6 +12,12 @@ command_list::~command_list()
 {
     // A drop, or the list consumed: a value destroyed later must find its token dead rather than this list.
     end_array_declarations(false);
+
+    // A submit completed and cleared these, so what is left was dropped, and its freezes never happened.
+    for (auto const& buffer : _frozen_buffers)
+        buffer->freezing().cancel();
+    for (auto const& texture : _frozen_textures)
+        texture->freezing().cancel();
 }
 
 void command_list::raster_set_viewports(cc::span<viewport const> viewports)
@@ -86,6 +93,110 @@ void command_list::prepare_for_async(raw_texture_handle texture,
     ensure_layout(cc::move(texture), context().async_ready_layout(direction), range);
 }
 
+void command_list::freeze(raw_buffer_handle buffer)
+{
+    CC_ASSERT(buffer != nullptr, "freeze: buffer is null");
+    CC_ASSERT(!buffer->is_expired(), "freeze: the buffer is expired");
+    auto const declared = buffer->freezing().declare(texture_layout::general);
+    CC_ASSERT(declared, "freeze: the buffer is frozen already");
+    if (!declared)
+        return;
+    touch_for_freeze(buffer);
+    _frozen_buffers.push_back(cc::move(buffer));
+}
+
+void command_list::freeze(raw_texture_handle texture, texture_layout layout)
+{
+    CC_ASSERT(texture != nullptr, "freeze: texture is null");
+    CC_ASSERT(!texture->is_expired(), "freeze: the texture is expired");
+
+    // The stages and accesses that read a texture in `layout`, which the transition orders the rest of this list after.
+    // Never the ray-tracing stage on a device without it, where naming it is invalid; a later list needs none of this.
+    auto const shaders = context().supports(feature::raytracing_pipeline)
+                           ? pipeline_stage_flag::vertex | pipeline_stage_flag::fragment | pipeline_stage_flag::compute
+                                 | pipeline_stage_flag::raytracing
+                           : pipeline_stage_flag::vertex | pipeline_stage_flag::fragment | pipeline_stage_flag::compute;
+    auto stages = pipeline_stage_flags();
+    auto access = access_flags();
+    switch (layout)
+    {
+    case texture_layout::general:
+        stages = shaders | pipeline_stage_flag::copy;
+        access = access_flag::shader_read | access_flag::copy_read;
+        break;
+    case texture_layout::shader_texture:
+        stages = shaders;
+        access = access_flag::shader_read;
+        break;
+    case texture_layout::shader_image:
+        stages = shaders;
+        access = access_flag::storage_read;
+        break;
+    case texture_layout::depth_readonly:
+        stages = shaders | pipeline_stage_flag::depth_stencil_target;
+        access = access_flag::depth_read | access_flag::shader_read;
+        break;
+    case texture_layout::copy_src:
+        stages = pipeline_stage_flag::copy;
+        access = access_flag::copy_read;
+        break;
+    default:
+        CC_ASSERTF(false, "freeze: a texture is not frozen in layout {}, which is not one it is read in", u32(layout));
+        return;
+    }
+
+    auto const declared = texture->freezing().declare(layout);
+    CC_ASSERT(declared, "freeze: the texture is frozen already");
+    if (!declared)
+        return;
+    freeze_texture_layout(texture, layout, stages, access);
+    _frozen_textures.push_back(cc::move(texture));
+}
+
+void command_list::freeze_texture_layout(raw_texture_handle texture, texture_layout layout, pipeline_stage_flags, access_flags)
+{
+    transition_texture_layout(cc::move(texture), layout, {});
+}
+
+void command_list::touch_for_freeze(raw_buffer_handle const&)
+{
+}
+
+debug_marker_scope command_list::debug_marker(cc::string_view name)
+{
+    auto const inside_rendering = _rendering_formats.has_value();
+    _debug_markers.push_back(inside_rendering);
+    debug_marker_begin(name, inside_rendering);
+    return debug_marker_scope(*this);
+}
+
+void command_list::insert_debug_marker(cc::string_view name)
+{
+    debug_marker_insert(name, _rendering_formats.has_value());
+}
+
+void command_list::end_debug_marker()
+{
+    CC_ASSERT(!_debug_markers.empty(), "a debug marker region ended that this list never opened");
+    auto const inside_rendering = _debug_markers.back();
+    CC_ASSERT(inside_rendering == _rendering_formats.has_value(), "a debug marker region must end on the side of a "
+                                                                  "rendering scope it opened on");
+    _debug_markers.remove_back();
+    debug_marker_end(inside_rendering);
+}
+
+void command_list::debug_marker_begin(cc::string_view, bool)
+{
+}
+
+void command_list::debug_marker_end(bool)
+{
+}
+
+void command_list::debug_marker_insert(cc::string_view, bool)
+{
+}
+
 command_list::command_list(sg::context& ctx, epoch created_in)
   : upload(*this),
     download(*this),
@@ -126,4 +237,20 @@ void sg::impl::end_array_declarations_at_submit(command_list& cmd)
 {
     // Silently, as a drop does: no op follows a submit on this list, so a value outliving it has nothing to leak into.
     cmd.end_array_declarations(false);
+    CC_ASSERT(cmd._debug_markers.empty(), "a debug marker region is still open at submit");
+}
+
+void sg::impl::complete_freezes_at_submit(command_list& cmd)
+{
+    for (auto const& buffer : cmd._frozen_buffers)
+        buffer->freezing().complete();
+    for (auto const& texture : cmd._frozen_textures)
+        texture->freezing().complete();
+    cmd._frozen_buffers.clear();
+    cmd._frozen_textures.clear();
+}
+
+bool sg::impl::has_freezes(command_list const& cmd)
+{
+    return !cmd._frozen_buffers.empty() || !cmd._frozen_textures.empty();
 }

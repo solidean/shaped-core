@@ -408,8 +408,8 @@ TEST("slib - a pixel stage's surface is DXIL's own operations, and a binding arr
     CHECK(!compiler.value().validate(e.value().dxil).has_value());
     auto const text = compiler.value().disassemble(e.value().dxil);
     REQUIRE(text.has_value());
-    // the discard its `if` alone guards takes the condition (EMIT-296)
-    CHECK(text.value().contains("@dx.op.discard(i32 82, i1 %")).dump("text", text.value());
+    // the discard its `if` alone guards keeps its branch, since a texture's load follows it (EMIT-296)
+    CHECK(text.value().contains("@dx.op.discard(i32 82, i1 true)")).dump("text", text.value());
     CHECK(text.value().contains("@dx.op.unary.f32(i32 83,"));
     // the second argument after the binding is the index, and the last says it differs between invocations
     CHECK(text.value().contains(", i1 true)  ; CreateHandleFromBinding"));
@@ -607,11 +607,12 @@ TEST("slib - SGL's DXIL marks each float call of a strict entry point `!dx.preci
     // DXC's one node, which `dx.nonuniform` names too
     CHECK(stated.contains("= !{i32 1}"));
 
-    // CHK-435: an entry point that inlines a strict function keeps that function's level, so its calls are marked too
+    // CHK-435: a strict function inlined into an entry point keeps its level, so its calls are marked; the entry
+    // point's own `sqrt(a)` beside it stands in no strict function, and SGL's DXIL keeps it fast (EMIT-185)
     auto const inlined = text_of("inlined");
     auto const reached = marks_of(inlined);
-    CHECK(reached.float_calls > 0);
-    CHECK(reached.marked == reached.float_calls).dump("text", inlined);
+    CHECK(reached.float_calls == loose.float_calls + 1).dump("text", inlined);
+    CHECK(reached.marked == loose.float_calls).dump("text", inlined);
     CHECK(reached.stray == 0);
 
     // and a request's floor marks them as if the entry point stated it
