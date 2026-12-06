@@ -193,6 +193,14 @@ private:
     u32 _primitive_indices = 0;
     u32 _primitive_lane = 0;
     u32 _globals = 0;
+    /// EMIT-307: a table stated without an initializer, and the constant of each of its rows, which the body stores first.
+    struct stored_rows
+    {
+        u32 global = 0;
+        u32 row_pointer = 0;
+        cc::vector<u32> rows;
+    };
+    cc::vector<stored_rows> _stored_rows;
     u32 _locals = 0;
     u32 _instructions = 0;
     /// Parallel to `_p.instructions`: each one's id, counted past the debug operations, which take none, so describing

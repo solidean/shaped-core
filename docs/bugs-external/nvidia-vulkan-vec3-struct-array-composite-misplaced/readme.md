@@ -1,6 +1,6 @@
 # NVIDIA vulkan: an array of struct { float3; float } written whole is laid out otherwise than a run-time index reads it
 
-**Status:** open, reproduced standalone on 2026-12-06, not yet filed; its one test skips through sg's known issue.
+**Status:** open, reproduced standalone on 2026-12-06, not yet filed; worked around in SGL's SPIR-V (EMIT-307).
 **Affects:** NVIDIA vulkan driver 621.47, RTX 5070 Ti, Windows 11; seen through shaped-graphics' tests on 617.14 too, on an RTX 5070 laptop GPU.
 The same tests passed on 610.88, on an RTX 5080.
 **Found by:** `sg vulkan native-spirv backend / ... / sg - an SGL table of structs keeps each field at a run-time index`, then an SGL array of structs read in a table.
@@ -57,12 +57,15 @@ REPRODUCED: a whole-array write of struct { float3; float } is misread at a run-
 
 ## What we do about it
 
-sg's known issue `nvidia-vulkan-vec3-struct-array-composite-misplaced` covers NVIDIA hardware on vulkan, through SGL's own SPIR-V, on releases after 610.88.
-The table test in [compute-struct-arrays-test.cc](../../../libs/graphics/shaped-graphics/tests/compute/compute-struct-arrays-test.cc) skips through it.
-SGL works around nothing yet, so a program's table of such structs reads wrong on these drivers.
+sg's vulkan backend reports `feature::float3_table_workaround` on NVIDIA hardware after release 610.88, and nowhere else.
+There SGL's SPIR-V writes a table of such rows as `rows.spvasm` does, a store per row, and keeps every other table's initializer: SGL's EMIT-307.
+The table test in [compute-struct-arrays-test.cc](../../../libs/graphics/shaped-graphics/tests/compute/compute-struct-arrays-test.cc) holds it on every backend.
+
+dx12 meets no such write: DXIL holds an array of structs as an array per field and lane, as DXC's scalar replacement and SGL's EMIT-293 both write it.
+The same table test passes on dx12 through DXC and through SGL's DXIL, on 621.47.
 
 ## After an NVIDIA update
 
 Run `uv run run.py`; exit 0 says the driver is fixed.
-Then `uv run dev.py test --known-issues "table of structs"` on the newest driver, and give the known issue an upper bound once it passes.
+Then give `float3_table_workaround` an upper release in sg's vulkan backend, so later drivers keep the initializer.
 Before filing, check that the installed driver is NVIDIA's newest release, and reproduce there.

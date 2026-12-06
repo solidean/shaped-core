@@ -1060,6 +1060,10 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.
   HLSL for vulkan writes a conversion to a half as `float16_t(f16tof32(f32tof16(x)))`, which DXC writes as a pack and an unpack, and leaves a conversion to a float as it is.
   An entry point at those levels that uses halves or doubles consults the feature, so a bake keeps one variant for the devices that have it.
+* **EMIT-307** SGL's own SPIR-V writes a table whose rows hold a three-lane member followed by a scalar one a row at a time, where the device's driver needs it ([why](why/emitting.md#emit-307)).
+  It is so where `has(.float3_table_workaround)` holds, which sg's vulkan backend grants on NVIDIA hardware after release 610.88.
+  There the table's `Private` variable takes no initializer, and the entry point stores each row through an access chain before its body.
+  Every other table, and every table elsewhere, keeps its initializer; an entry point whose SPIR-V holds such a table consults the feature.
 * **EMIT-186** HLSL writes `!=` of float or half lanes as `!(a == b)`, and a whole vector's as `any(!(a == b))`, which is true where either is a NaN.
   DXC lowers HLSL's own float `!=` to SPIR-V as `OpFOrdNotEqual`, false for a NaN, where DXIL's is unordered; the negated `==` is unordered on both.
   WGSL and MSL write `!=`, which is unordered in both.

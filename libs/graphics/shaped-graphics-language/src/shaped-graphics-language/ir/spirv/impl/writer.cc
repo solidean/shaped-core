@@ -225,6 +225,15 @@ void writer::write_function()
                     emit(_code, spv::Variable,
                          {pointer_to(spv::FunctionStorage, id_of(_p.instructions[i].type)), _instruction_ids[i],
                           spv::FunctionStorage});
+        // EMIT-307: each row of a table stated without an initializer, before anything reads it
+        if (k == 0)
+            for (auto const& stored : _stored_rows)
+                for (auto r = isize(0); r < stored.rows.size(); ++r)
+                {
+                    auto const row = _bound++;
+                    emit(_code, spv::AccessChain, {stored.row_pointer, row, stored.global, literal_id(u32(r))});
+                    emit(_code, spv::Store, {row, stored.rows[r]});
+                }
         if (k == 0 && _p.stage == check::stage::any_hit)
             touch_payload();
         if (k == 0 && writes_debug_info())

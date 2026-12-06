@@ -964,6 +964,9 @@ struct sgl::ir::program
     cc::vector<debug_variable> debug_variables;
     /// The compile asked for `full`: lowering describes each local the source wrote.
     bool describes_variables = false;
+    /// EMIT-307: SPIR-V writes a table that `holds_float3_before_scalar` a row at a time, where sg reports
+    /// `float3_table_workaround`; every other table keeps its initializer.
+    bool stores_table_rows = false;
     /// The payloads it is handed or traces with, each once; DXIL states them, as DXC does for its `[raypayload]`s.
     cc::vector<payload_annotation> payloads;
 
@@ -994,6 +997,8 @@ struct sgl::ir::program
     [[nodiscard]] u32 leaves_of(type_ref t) const;
     /// Whether `t` is made of bools, integers and floats alone, the parts a `debug_value` may state optimized out (EMIT-267).
     [[nodiscard]] bool is_plain_data(type_ref t) const;
+    /// Whether `t` holds a structure with a member of three lanes followed by a scalar one, at any depth (EMIT-307).
+    [[nodiscard]] bool holds_float3_before_scalar(type_ref t) const;
     /// The part a `debug_value` gives, a value's type or the type of the part it states optimized out; none for one
     /// optimized out whose part no type names (EMIT-267).
     [[nodiscard]] type_ref stated_type(instruction const& debug_value) const

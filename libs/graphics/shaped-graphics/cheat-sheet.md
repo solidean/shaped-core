@@ -137,6 +137,8 @@ ctx.supports(sg::feature::ray_query)               // bool — THE capability qu
                                                    //     element's length from another lane, so SGL asks it at uniform indices)
                                                    //   | float_round_trip_workaround (no capability: Mesa folds a float's round trip through a
                                                    //     narrower one, so SGL writes it where it cannot at .precise; EMIT-282)
+                                                   //   | float3_table_workaround (no capability: NVIDIA's vulkan after 610.88 misplaces a whole
+                                                   //     write of float3-then-scalar rows, so SGL's SPIR-V stores such a table a row at a time; EMIT-307)
                                                    //     SGL's @view_index; dx12's ViewInstancingTier, vulkan's multiview,
                                                    //     false on metal (amplification not wired yet) and webgpu)
                                                    //   | vertex_pipeline_stores (a vertex, geometry or tessellation stage writes
