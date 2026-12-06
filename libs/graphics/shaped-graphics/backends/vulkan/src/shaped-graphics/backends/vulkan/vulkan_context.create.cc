@@ -351,6 +351,10 @@ sg::adapter_info describe_adapter(VkPhysicalDevice device)
     info.device_id = u32(props.deviceID);
     info.driver_version = cc::format("{}", props.driverVersion);
     info.is_software = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    // NVIDIA packs its release into driverVersion as 10 bits of major and 8 of minor: 621.47 is 621 << 22 | 47 << 14.
+    if (info.vendor_id == 0x10de)
+        info.release
+            = sg::driver_release{.major = props.driverVersion >> 22, .minor = (props.driverVersion >> 14) & 0xFF};
 
     auto driver = VkPhysicalDeviceDriverProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     auto ids = VkPhysicalDeviceIDProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, .pNext = &driver};

@@ -186,9 +186,10 @@ ctx.set_hit_record_checks(bool)                    // dispatch_rays checks the h
 ctx.threading()                                    // sg::thread_model — which ops are concurrency-safe
 ctx.is_on_device_thread()                          // -> bool; may this thread make a bound call (always true under multi_threaded)
 ctx.device_home()                                  // cc::async_scheduler* — where sg's asyncs move before touching the device; main under main_thread
-ctx.metrics.adapter()                              // sg::adapter_info const& — { name, vendor_id, device_id, driver_version, driver_name, driver_info, luid, is_software }, fixed at creation
+ctx.metrics.adapter()                              // sg::adapter_info const& — { name, vendor_id, device_id, driver_version, driver_name, driver_info, release, luid, is_software }, fixed at creation
 ctx.metrics.adapter().driver_name                  // cc::string — vulkan's driverName ("radv", "NVIDIA"); empty on dx12, metal, webgpu
 ctx.metrics.adapter().driver_info                  // cc::string — vulkan's driverInfo ("Mesa 26.2.0-devel (git-…)"); free text, match a prefix, never parse
+ctx.metrics.adapter().release                      // optional<sg::driver_release> — { major, minor }, ordered: NVIDIA's 621.47 on dx12 and vulkan alike; absent elsewhere = unknown, never old
 ctx.metrics.adapter().luid                         // optional<u64> — the GPU's id across dx12, vulkan and XR runtimes; Windows only, never persist it
                                                    // driver_version is OPAQUE: compare for equality, never parse. Empty = unknown. Key any driver-produced blob on this
 ctx.metrics.adapter().dedicated_video_memory_bytes // optional<i64> — what the BOARD has; 0 is real on an integrated GPU

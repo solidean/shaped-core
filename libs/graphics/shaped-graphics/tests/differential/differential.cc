@@ -142,8 +142,33 @@ constexpr isize k_named_elements = 4;
 
 namespace
 {
+/// `major.minor` as a driver's release notes write it, 610.88; none for anything else.
+[[nodiscard]] cc::optional<sg::driver_release> release_of(cc::string_view text)
+{
+    auto release = sg::driver_release();
+    auto* part = &release.major;
+    auto digits = 0;
+    for (auto const c : text)
+    {
+        if (c == '.' && part == &release.major && digits > 0)
+        {
+            part = &release.minor;
+            digits = 0;
+            continue;
+        }
+        if (c < '0' || c > '9')
+            return cc::nullopt;
+        *part = *part * 10 + u32(c - '0');
+        ++digits;
+    }
+    if (part != &release.minor || digits == 0)
+        return cc::nullopt;
+    return release;
+}
+
 /// `nvidia vulkan bug-...`: a vendor by its PCI id, a backend, and the issue that explains the divergence.
 /// The vendor may name its drivers, `amd/mesa` for Mesa's or `amd/own` for AMD's own, which tell RADV from AMD's.
+/// It may end in the newest release known to diverge, `nvidia<=610.88`, where sg reads releases: NVIDIA's so far.
 [[nodiscard]] cc::optional<sg_diff::known_divergence> known_divergence_of(cc::string_view text)
 {
     auto words = cc::vector<cc::string_view>();
@@ -162,6 +187,16 @@ namespace
     if (words.size() == 4)
         result.scope = cc::string(words[3]);
     auto vendor = words[0];
+    for (auto i = isize(0); i + 1 < vendor.size(); ++i)
+    {
+        if (vendor[i] != '<' || vendor[i + 1] != '=')
+            continue;
+        result.through = release_of(vendor.subview(i + 2));
+        if (!result.through.has_value())
+            return cc::nullopt;
+        vendor = vendor.subview({.offset = 0, .size = i});
+        break;
+    }
     if (vendor.ends_with("/mesa"))
     {
         result.driver = sg_diff::known_divergence::drivers::mesa;
@@ -181,6 +216,8 @@ namespace
     else if (vendor == "nvidia")
         result.vendor_id = 0x10DE;
     else
+        return cc::nullopt;
+    if (result.through.has_value() && vendor != "nvidia")
         return cc::nullopt;
 
     if (words[1] == "dx12")
@@ -205,7 +242,9 @@ sg_diff::known_divergence const* sg_diff::workload::known_on(sg::context const& 
     {
         auto const drives
             = k.driver == known_divergence::drivers::any || (k.driver == known_divergence::drivers::mesa) == is_mesa;
-        if (k.vendor_id == adapter.vendor_id && drives && k.backend == ctx.backend() && k.scope == scope)
+        auto const released
+            = !k.through.has_value() || (adapter.release.has_value() && adapter.release.value() <= k.through.value());
+        if (k.vendor_id == adapter.vendor_id && drives && released && k.backend == ctx.backend() && k.scope == scope)
             return &k;
     }
     return nullptr;
@@ -346,7 +385,7 @@ sg_diff::corpus sg_diff::read_corpus()
                 else
                     problem = cc::format("'{}' is no known divergence; one is `known <vendor> <backend> <issue>`, the "
                                          "vendor amd, apple, intel or nvidia, with `/mesa` or `/own` for those drivers "
-                                         "alone, the backend "
+                                         "alone and `<=610.88` for nvidia's releases up to one, the backend "
                                          "dx12, vulkan, metal or "
                                          "webgpu, and a trailing `precise` or `across` for the strict-floor twin or "
                                          "the GPU-to-GPU tests alone",

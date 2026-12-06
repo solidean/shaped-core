@@ -272,6 +272,12 @@ sg::adapter_info describe_adapter(IDXGIAdapter1* adapter)
     if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
         info.driver_version = cc::format("{}.{}.{}.{}", u16(umd.HighPart >> 16), u16(umd.HighPart & 0xFFFF),
                                          u16(umd.LowPart >> 16), u16(umd.LowPart & 0xFFFF));
+    // NVIDIA's release is the user-mode version's last five digits: 32.0.16.2147 is 621.47.
+    if (umd.QuadPart != 0 && info.vendor_id == 0x10de && !info.is_software)
+    {
+        auto const digits = u32(u16(umd.LowPart >> 16) % 10) * 10000 + u32(u16(umd.LowPart & 0xFFFF));
+        info.release = sg::driver_release{.major = digits / 100, .minor = digits % 100};
+    }
     if (info.is_software)
         if (auto warp = loaded_warp_identity(); !warp.empty())
             info.driver_version = cc::move(warp);
