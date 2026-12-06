@@ -4,7 +4,7 @@ refs:
   - file: libs/graphics/shaped-graphics/tests/compute/compute-struct-arrays-test.cc
   - test: "sg - an SGL array of structs keeps each field, in a variable, in workgroup memory and in a table"
 closed: 2026-12-06
-resolution: fixed
+resolution: duplicate
 ---
 
 # An SGL array of structs read from a table comes back zero on Vulkan's native SPIR-V
