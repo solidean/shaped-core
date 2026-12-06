@@ -8,7 +8,6 @@
 #include <shaped-graphics/command_list/command_list.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
-#include <shaped-graphics/context/known_issues.hh>
 
 using namespace cc::primitive_defines;
 
@@ -84,8 +83,6 @@ ASYNC_INVOCABLE_TEST("sg - an SGL table of structs keeps each field at a run-tim
     REQUIRE(ctx != nullptr);
     if (!sg_test::shaders_reach(*ctx))
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
-    if (auto const* issue = sg::known_issue_affecting(*ctx, "nvidia-vulkan-vec3-struct-array-composite-misplaced"))
-        nx::skip_known_issue(issue->id, issue->symptom);
 
     auto const table = co_await shaders::struct_arrays::split_table.acquire_pipeline(*ctx);
     auto const layout = ctx->cached.acquire_binding_group_layout<shaders::struct_arrays::columns>();

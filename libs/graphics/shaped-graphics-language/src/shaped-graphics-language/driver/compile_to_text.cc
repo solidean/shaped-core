@@ -572,6 +572,9 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
     if (u8(float_guarantee) >= u8(check::float_level::precise)
         && (entry.features.has(check::feature::shader_f16) || entry.features.has(check::feature::shader_f64)))
         consulted.set(check::feature::float_round_trip_workaround);
+    // EMIT-307: an entry point whose SPIR-V holds a table of rows with a float3 before a scalar consults how to write it
+    if (emitted.holds_float3_table)
+        consulted.set(check::feature::float3_table_workaround);
     for (auto i = isize(0); i < check::k_feature_count; ++i)
         if (auto const f = check::feature(i); consulted.has(f))
         {

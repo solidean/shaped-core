@@ -87,18 +87,6 @@ constexpr sg::known_issue registry[] = {
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},
-    {.id = "nvidia-vulkan-vec3-struct-array-composite-misplaced",
-     .symptom = "NVIDIA's vulkan driver after 610.88 lays out an array of struct { float3; float } written whole "
-                "otherwise than a run-time index reads it, so SGL's own SPIR-V of a table reads other fields; "
-                "seen on 617.14 and 621.47",
-     .affects =
-         [](sg::context const& ctx)
-     {
-         auto const& release = ctx.metrics.adapter().release;
-         return ctx.backend() == sg::backend_kind::vulkan && ctx.prefers_native_spirv()
-             && is_hardware(ctx, vendor_nvidia) && release.has_value()
-             && release.value() > sg::driver_release{.major = 610, .minor = 88};
-     }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "
                 "stale values",

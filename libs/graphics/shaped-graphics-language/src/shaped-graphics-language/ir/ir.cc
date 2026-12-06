@@ -302,6 +302,32 @@ bool sgl::ir::program::is_plain_data(type_ref t) const
     }
 }
 
+bool sgl::ir::program::holds_float3_before_scalar(type_ref t) const
+{
+    auto const& info = at(t);
+    switch (info.kind)
+    {
+    case type_kind::array:
+    case type_kind::runtime_array:
+        return holds_float3_before_scalar(info.element);
+    case type_kind::structure:
+        for (auto i = u32(0); i < info.member_count; ++i)
+        {
+            auto const& member = at(members[info.first_member + i].type);
+            if (holds_float3_before_scalar(members[info.first_member + i].type))
+                return true;
+            if (member.kind != type_kind::vector || member.count != 3 || i + 1 == info.member_count)
+                continue;
+            auto const next = at(members[info.first_member + i + 1].type).kind;
+            if (next == type_kind::bool_ || next == type_kind::int_ || next == type_kind::float_)
+                return true;
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
 sgl::ir::operand sgl::ir::operand_role(op code, isize at)
 {
     switch (code)
