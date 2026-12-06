@@ -6,8 +6,6 @@ refs:
   - file: libs/graphics/shaped-viewer/tests/backend-agreement-test.cc
   - file: libs/graphics/shaped-viewer/tests/content-agreement-test.cc
   - test: shaped-viewer-test
-claimed-by: Philip Trettner
-claimed-at: 2026-12-06T09:11Z
 ---
 
 # shaped-viewer's GPU tests take minutes: a device per test, a full sync and three readbacks every frame, no narrowing
