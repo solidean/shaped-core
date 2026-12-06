@@ -240,14 +240,18 @@ cc::optional<micromap_bake_routine::recorded> micromap_bake_routine::record(sg::
                                                               });
         cmd.compute.bind_pipeline(**self->_classify->try_value());
         cmd.compute.bind_group(0, *group);
+        // in rows of at most the groups one dimension holds, so a bake of any size dispatches on every backend
+        auto const words = i32(word_maps.size());
+        auto const row = cc::min(words, i32(sg::max_dispatch_groups_per_dimension) * 64);
         cmd.compute.set_inline_constants(
-            file::classify_constants{.word_count = i32(word_maps.size()),
+            file::classify_constants{.word_count = words,
                                      .cutoff = input.cutoff,
                                      .levels = levels,
                                      .address_u = i32(input.address_u),
                                      .address_v = i32(input.address_v),
-                                     .is_nearest = input.filter == sg::sampler_filter::nearest ? 1 : 0});
-        cmd.compute.dispatch_threads(i32(word_maps.size()), 1, 1);
+                                     .is_nearest = input.filter == sg::sampler_filter::nearest ? 1 : 0,
+                                     .row = row});
+        cmd.compute.dispatch_threads(row, (words + row - 1) / row, 1);
     }
 
     out.descriptors = cc::move(descriptors);
