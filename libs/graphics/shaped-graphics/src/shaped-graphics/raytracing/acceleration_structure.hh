@@ -190,7 +190,7 @@ struct sg::tlas_instance
 /// The fields past `blas` are tlas_instance's, with its constraints.
 struct sg::tlas_instance_ref
 {
-    blas const* blas = nullptr;
+    sg::blas const* blas = nullptr;
     float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     cc::optional<cc::fixed_array<float, 12>> transform_at_end = {};
     u32 instance_id = 0;

@@ -42,10 +42,11 @@ struct stream_poll;                   // value type — a source poll's status a
 class stream_source;                  // the lazy chunk sequence feeding a streaming upload
 
 class context;
-struct adapter_info;               // which GPU a context runs on (see context/adapter_info.hh)
-struct known_issue;                // a driver bug docs/bugs-external reproduces (see context/known_issues.hh)
-struct cold_caches;                // which persistent caches a process runs cold (see context/cold_caches.hh)
-enum class feature;                // a capability a context has or has not (see context/capabilities.hh)
+struct adapter_info;   // which GPU a context runs on (see context/adapter_info.hh)
+struct driver_release; // value type — a vendor's ordered driver release, NVIDIA's 621.47 (see context/adapter_info.hh)
+struct known_issue;    // a driver bug docs/bugs-external reproduces (see context/known_issues.hh)
+struct cold_caches;    // which persistent caches a process runs cold (see context/cold_caches.hh)
+enum class feature;    // a capability a context has or has not (see context/capabilities.hh)
 enum class feature_implementation; // whether a context has a feature natively, emulated or not at all (see context/capabilities.hh)
 enum class execution_model;   // whether a caller may block on this context at all (see context/capabilities.hh)
 enum class device_error_kind; // what kind of deferred error a backend reported (see context/device_error.hh)

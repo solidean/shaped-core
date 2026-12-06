@@ -1,7 +1,9 @@
 #include <babel-data/shader/dxil_container.hh>
 #include <babel-data/shader/llvm37.hh>
 #include <babel-data/shader/llvm_bitstream.hh>
+#include <clean-core/container/fixed_array.hh>
 #include <clean-core/math/bit.hh>
+#include <clean-core/string/format.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
 #include <shaped-graphics-language/ir/dxil/impl/llvm.hh>
@@ -82,6 +84,78 @@ TEST("sgl ir tables - a let whose value an invocation computes is no table")
                                           "    io.target[id.x] = read[id.y % 2] + weight(id.y)\n"));
     CHECK(variables_of(words, k_private) == 1);
     CHECK(variables_of(words, k_function) == 1);
+}
+
+namespace
+{
+struct float3_table_compile
+{
+    cc::vector<u32> words;
+    bool consults = false;
+};
+
+[[nodiscard]] float3_table_compile spirv_for(cc::string_view source, sgl::check::feature_set device)
+{
+    auto const e = sgl::compile_to_text({.source = source,
+                                         .entry_point = "cs",
+                                         .target = sgl::emit::target::hlsl_vulkan,
+                                         .device_features = device,
+                                         .native = sgl::emit::native_route::require});
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto consults = false;
+    for (auto const& axis : e.value().axes)
+        consults = consults || axis.f == sgl::check::feature::float3_table_workaround;
+    return {.words = e.value().spirv, .consults = consults};
+}
+
+/// The module's Private variables with an initializer, and those without.
+[[nodiscard]] cc::fixed_array<isize, 2> private_variables(cc::span<u32 const> words)
+{
+    auto counts = cc::fixed_array<isize, 2>{0, 0};
+    for (auto at = isize(5); at < words.size();)
+    {
+        auto const length = isize(words[at] >> 16);
+        if ((words[at] & 0xffffu) == k_op_variable && length > 3 && words[at + 3] == k_private)
+            ++counts[length > 4 ? 0 : 1];
+        at += length > 0 ? length : 1;
+    }
+    return counts;
+}
+
+[[nodiscard]] cc::string table_of(cc::string_view row_type, cc::string_view rows)
+{
+    return cc::format("struct row:\n{}\n"
+                      "binding io:\n"
+                      "    target: mut buffer[float]\n"
+                      "\n"
+                      "@compute(64) fun cs(@thread_id id: int3){{io}}:\n"
+                      "    @indexed(.memory) let table = [{}]\n"
+                      "    io.target[id.x] = table[id.x % 3].b\n",
+                      row_type, rows);
+}
+} // namespace
+
+TEST("sgl ir tables - under float3_table_workaround a table of a float3 before a scalar is written a row at a time "
+     "(EMIT-307)")
+{
+    auto const affected
+        = table_of("    a: float3\n    b: float\n", "row(a = float3(1.0), b = 9.0), row(a = float3(2.0), b = 19.0), "
+                                                    "row(a = float3(3.0), b = 29.0)");
+    auto const around = spirv_for(affected, sgl::check::feature_set(sgl::check::feature::float3_table_workaround));
+    CHECK(private_variables(around.words)[0] == 0);
+    CHECK(private_variables(around.words)[1] == 1);
+    CHECK(around.consults);
+    // without the feature the same table keeps its initializer, and the compile still consulted it
+    auto const plain = spirv_for(affected, {});
+    CHECK(private_variables(plain.words)[0] == 1);
+    CHECK(private_variables(plain.words)[1] == 0);
+    CHECK(plain.consults);
+    // a float4 before the scalar is no such row: its table keeps its initializer, and nothing consulted the feature
+    auto const other = table_of("    a: float4\n    b: float\n", "row(a = float4(1.0), b = 9.0), row(a = float4(2.0), "
+                                                                 "b = 19.0), row(a = float4(3.0), b = 29.0)");
+    auto const unaffected = spirv_for(other, sgl::check::feature_set(sgl::check::feature::float3_table_workaround));
+    CHECK(private_variables(unaffected.words)[0] == 1);
+    CHECK(!unaffected.consults);
 }
 
 TEST("sgl dxil - at .fast a product of constants that cancel is the value it scaled, and is kept without the flags")

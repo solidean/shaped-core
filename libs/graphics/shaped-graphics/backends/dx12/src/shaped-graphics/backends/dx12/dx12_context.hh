@@ -373,6 +373,7 @@ public:
             return !_withhold_binding_arrays && !metrics.adapter().is_software
                 && (metrics.adapter().vendor_id == 0x8086 || metrics.adapter().vendor_id == 0x1002);
         case sg::feature::nonuniform_length_workaround:
+        case sg::feature::float3_table_workaround:
             // a vulkan driver's alone
             return false;
         case sg::feature::float_round_trip_workaround:

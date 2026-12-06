@@ -588,6 +588,18 @@ void writer::write_globals()
         {
             auto const leaves = cc::span<u32 const>(_p.initializers.data() + g.initializer_first, g.initializer_count);
             auto at = isize(0);
+            auto const& table = _p.at(_p.at(g.type).element);
+            // EMIT-307: NVIDIA's vulkan driver places a whole-array write of such rows otherwise than an index reads them
+            if (_p.stores_table_rows && table.kind == type_kind::array && _p.holds_float3_before_scalar(table.element))
+            {
+                auto stored = stored_rows{.global = id, .row_pointer = pointer_to(spv::Private, id_of(table.element))};
+                for (auto k = u32(0); k < table.count; ++k)
+                    stored.rows.push_back(table_constant(table.element, leaves, at));
+                _stored_rows.push_back(cc::move(stored));
+                emit(_declarations, spv::Variable, {id_of(g.type), id, spv::Private});
+                name(id, _p.name_at(g.name_first, g.name_size));
+                continue;
+            }
             auto const value = table_constant(_p.at(g.type).element, leaves, at);
             emit(_declarations, spv::Variable, {id_of(g.type), id, spv::Private, value});
             name(id, _p.name_at(g.name_first, g.name_size));

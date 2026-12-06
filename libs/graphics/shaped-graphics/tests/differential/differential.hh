@@ -10,6 +10,7 @@
 #include <shaped-graphics-language/interpret/interpret.hh>
 #include <shaped-graphics/binding/compiled_shader.hh>
 #include <shaped-graphics/binding/shader_stage.hh>
+#include <shaped-graphics/context/adapter_info.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/types.hh>
 #include <shaped-shader-library/fwd.hh>
@@ -100,6 +101,10 @@ struct sg_diff::known_divergence
 
     u32 vendor_id = 0;
     drivers driver = drivers::any;
+    /// The newest release known to diverge, `nvidia<=610.88`'s: a line with one matches only drivers up to it,
+    /// and logs there whether they diverge or not, since the same release may compute it right on another GPU.
+    /// Without one, a line matches every release and fails where it agrees, so a fixed driver gets its bound.
+    cc::optional<sg::driver_release> through;
     sg::backend_kind backend = sg::backend_kind::dx12;
     cc::string issue;
     /// Which tests it holds for: empty for every test at the file's own level, `precise` for the strict-floor twin

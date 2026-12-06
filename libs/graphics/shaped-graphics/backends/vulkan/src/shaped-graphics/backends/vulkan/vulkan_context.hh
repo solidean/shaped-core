@@ -523,6 +523,13 @@ public:
         case sg::feature::float_round_trip_workaround:
             // NIR's algebraic pass folds an inexact f2f of an f2f, so every Mesa driver does
             return cc::string_view(metrics.adapter().driver_info).starts_with("Mesa");
+        case sg::feature::float3_table_workaround:
+        {
+            // docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced: seen on 617.14 and 621.47, not 610.88
+            auto const& adapter = metrics.adapter();
+            return !adapter.is_software && adapter.vendor_id == 0x10de && adapter.release.has_value()
+                && adapter.release.value() > sg::driver_release{.major = 610, .minor = 88};
+        }
         }
         return false;
     }
