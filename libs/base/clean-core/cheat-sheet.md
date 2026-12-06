@@ -20,7 +20,11 @@ Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/ch
 **Recording domain:** `cc`, shadowed by `cc.record` inside `cc::rec` so the recorder's own bookkeeping gates separately from the library's.
 Every `CC_LOG_*` and `CC_RECORD_*` site is attributed to one of the two; see [logging](docs/logging.md).
 
-## Primitives & types
+## Types & Vocabulary
+
+The small types every signature in the repo speaks.
+
+### Primitives & types
 
 ```cpp
 #include <clean-core/fwd.hh>           // forward decls + primitive type aliases
@@ -36,7 +40,7 @@ isize                                 // SIGNED size/index type (= i64), NOT siz
 namespace my_lib { using namespace cc::primitive_defines; }   // nexus does this -> nx::i32, nx::isize, ...
 ```
 
-## Assertions
+### Assertions
 
 ```cpp
 #include <clean-core/common/assert.hh>   // leanest; string-literal message (no <format>/<string>)
@@ -62,7 +66,137 @@ cc::impl::scoped_fallback_assertion_handler f(fn); // process-wide, consulted wh
 // The fallback is a plain function pointer and fires on threads nobody scoped — worker threads — so it must not throw.
 ```
 
-## Containers — owning (value semantics, deep copy)
+### Optional & result (fallibility)
+
+```cpp
+#include <clean-core/error/optional.hh>   // cc::optional<T> — value | cc::nullopt (no operator* / ->)
+cc::optional<int> o = 42;  o = cc::nullopt;
+o.has_value();  o.value();                // value() ASSERTS when empty (no exception)
+o.value_or(fallback);                     // value or fallback
+o.emplace_value(args...);                 // construct in place -> T&
+o.map([](int x){ return x + 1; });        // -> optional<U>  (void f -> optional<unit>)
+cc::optional<T>::create_emplaced(args...);// for immovable T
+o == other;  o == value;                  // equality (no relational ops)
+
+#include <clean-core/error/result.hh>     // cc::result<T, E = cc::any_error> — value | error sum type
+cc::result<int> f() { return 42; }        // success: implicit from a T
+cc::result<int> g() { return cc::error("boom"); }      // error: ALWAYS via cc::error(...)
+r.has_value();  r.has_error();
+r.value();  r.error();                    // both ASSERT on the wrong state
+r.value_or(fb);  r.error_or(fb);  r.value_assert("msg");
+r.or_throw();                             // -> T&& or throws cc::result_exception
+r.with_context("while parsing");          // chain context (E = any_error); also with_context_lazy
+CC_RETURN_IF_ERROR(expr);                 // early-return the error from the current function
+// cc::any_error: with_context(msg), site(), to_string(), has_stacktrace() — move-only, type-erased.
+//   message() is the text alone, for a library's user; to_string() adds site, context and trace, for its developer.
+//   clone() is the one way to copy one; text of any kind is kept verbatim, any other type through its debug string.
+
+#include <clean-core/error/exception.hh>  // the blessed route to <exception> / <stdexcept>; declares nothing itself
+// Return a result; where something is genuinely exceptional (a lost device, or_throw), throw through this header.
+#include <clean-core/error/exception_base.hh> // cc::exception: non-std base carrying message(); needs no std header
+// Derive a library's exception from it, or an async frame's error and nexus's report see no message (sg::exception does).
+```
+
+### Callables
+
+```cpp
+#include <clean-core/function/function_ref.hh>   // cc::function_ref<R(Args...)> — NON-owning, trivially copyable
+void process(cc::function_ref<int(int)> f);      // a function / fn-ptr is held by value; any other callable by reference, must outlive the ref
+f(42);  f.is_valid();  bool(f);
+
+#include <clean-core/function/unique_function.hh> // cc::unique_function<R(Args...)> — owning, MOVE-ONLY
+cc::unique_function<void()> uf = [x = make_thing()]{ use(x); };   // captures move-only / pinned state
+auto uf2 = cc::unique_function<void()>::create_from(alloc, args...);  // in-place with explicit node_allocator
+uf();  uf.is_valid();                     // backed by cc::node_allocation (very cheap)
+```
+
+### Flags
+
+One macro at global scope, taking the enum's namespace separately — it emits the `cc::custom::enum_traits` specialization,
+which is only legal outside the namespace, and reopens the namespace itself for the `|` `&` `^` that ADL can only find inside it.
+
+Two macros, one per encoding, because the choice is not detectable from the enum: nothing about `e = 4` says whether it means bit 4 or bit 2.
+
+```cpp
+#include <clean-core/common/flags.hh>
+
+// a PLAIN enum — each value gets a bit of its own, `e` taking bit `e`
+namespace app { enum class shape { visible, selected, locked }; }
+CC_FLAG_ENUM_INDEXED(app, shape, u32);             // namespace, enum, flag storage
+
+// values that ALREADY ARE bit patterns, so one value may name several bits
+namespace app { enum class usage : u32 { vertex = 1u << 0, index = 1u << 1, both = 0b11 }; }
+CC_FLAG_ENUM_BITMASK(app, usage, u32);
+
+cc::flags<app::shape> f = app::shape::visible;     // a single flag converts implicitly
+f = app::shape::visible | app::shape::locked;      // cc::flags<app::shape>
+f.bits;                                            // the raw storage; public, so cc::flags works as a template parameter
+
+f.has(app::shape::locked);                         // bool; under bit_mask, a subset test for a value naming several bits
+f.has_any(other);  f.has_all(other);               // bool; `other` may be a single flag
+f.is_empty();  f.set_bit_count();                  // bool / i32 (popcount of bits, NOT of enumerators)
+f.without(other);                                  // cc::flags; there is no operator~
+
+f.set(v);  f.set(v, on);  f.remove(v);  f.toggle(v);  f.clear();
+f |= other;  f &= other;  f ^= other;              // also | & ^, ==, and cc::make_hash
+cc::flags<app::shape>::create_from_bits(0b101);
+cc::flag_enum<app::shape>;                         // concept: did this enum opt in?
+cc::flags<app::shape>::encoding;                   // cc::flag_encoding::bit_index or ::bit_mask
+```
+
+The storage is stated, never inferred — `CC_FLAG_ENUM_BITMASK(app, usage, u8)` packs into one byte whatever the enum's own underlying type is.
+It also bounds the values: a bit_mask pattern that does not fit asserts, as does a bit_index at or beyond the storage's bit count.
+
+### Utility & bit
+
+```cpp
+#include <clean-core/common/utility.hh>
+cc::move(v);  cc::forward<T>(v);  cc::exchange(obj, new);  cc::swap(a, b);
+cc::min(a, b);  cc::max(a, b);  cc::clamp(v, lo, hi);  cc::min({a, b, c});
+cc::is_power_of_two(x);  cc::align_up(v, align);  cc::align_down(v, align);  cc::is_aligned(v, align);
+cc::int_div_round_up(n, d);  cc::wrapped_increment(pos, max);
+cc::invoke(f, args...);                   // calls callables AND member pointers uniformly
+cc::offset_size{.offset=o, .size=n};  cc::start_end{.start=a, .end=b};   // named-range args (span/string subview/replace); both compare field-wise (==)
+cc::memcpy(dst, src, n);  cc::memmove(dst, src, n);  cc::memset(dst, v, n);  cc::memcmp(a, b, n);  // <cstring>'s, blessed here
+// NOT strlen / strcmp: cc::string_view(cstr) walks it once and knows .size(), and two views compare with ==.
+CC_DEFER { cleanup(); };                  // run at scope exit — CAPTURES BY REFERENCE
+cc::overloaded{ [](int){}, [](float){} }; // combine callables into one overload set (for visit)
+
+#include <clean-core/math/bit.hh>
+cc::has_single_bit(x);  cc::bit_ceil(x);  cc::bit_floor(x);  cc::bit_width(x);
+cc::bit_rotate_left(x, n);  cc::bit_rotate_right(x, n);  cc::popcount(x);
+cc::count_leading_zeroes(x);  cc::count_trailing_zeroes(x);  // + _ones variants
+
+#include <clean-core/math/float.hh>
+cc::is_finite(x);  cc::is_nan(x);  cc::is_inf(x);   // f32 / f64, constexpr, read from the bits — so no <cmath> and no fast-math surprise
+
+#include <clean-core/common/endian.hh>            // durable formats: the byte order is the FORMAT's, never the host's
+cc::load_bytes_le<u32>(bytes, offset=0);          // -> u32; byte-wise, so buffer alignment never enters into it
+cc::load_bytes_be<f64>(bytes, offset=0);          // floats go through their bit pattern; NaN payloads and -0.0 survive
+cc::store_bytes_le<u64>(bytes, offset, v);  cc::store_bytes_be<i16>(bytes, offset, v);
+// T is an integer or float of 1/2/4/8 bytes. `bool` is REJECTED: it has no unique object representation,
+// so a stored byte other than 0 or 1 would load as a bool that is neither true nor false — store a u8 you validate.
+// offset + sizeof(T) must be in range: a CC_ASSERT, so bounds-check untrusted input BEFORE loading.
+
+#include <clean-core/math/wide_arith.hh>          // portable extended-precision int primitives (constexpr)
+cc::umul128(a, b);  cc::imul128(a, b);            // 64x64 -> {lo, hi} (u128 / i128); never overflows
+cc::add_with_carry(a, b, carry_in=0);            // -> {value, carry}; sub_with_borrow -> {value, borrow}
+cc::udiv128(n, d);                               // u128 / u64 -> {quotient, remainder}; n.hi < d is the precondition
+
+#include <clean-core/math/random.hh>
+cc::random rng(seed);                     // deterministic PCG32; MOVE-ONLY (use .clone() to duplicate a stream)
+rng.next_u32();  rng.next_u64();          // raw uniform bits
+rng.uniform(a, b);                        // integer in [a,b] (unbiased) OR float/double in [a,b)
+rng.uniform_bool();                       // fair coin
+rng.uniform_in(range);  rng.shuffle(range); // pick element / in-place permute (indexable range)
+rng.clone();                              // independent generator at the same stream position
+```
+
+## Data Structures
+
+Owning containers, the views over them, and text.
+
+### Containers — owning (value semantics, deep copy)
 
 ```cpp
 #include <clean-core/container/vector.hh>   // cc::vector<T> — growable, owns cc::allocation<T>
@@ -185,7 +319,7 @@ c.component_count();                               // -> isize; == ds.partition_
 ds.reserve(n);  ds.clear();  ds.reset_to_singletons(n);
 ```
 
-## Associative
+### Associative
 
 ```cpp
 #include <clean-core/container/map.hh>            // cc::map<K,V> — separate-chaining hash map
@@ -220,27 +354,7 @@ s.size();  s.empty();  s.clear();  s.reserve(n);  s.bucket_count();
 for (T const& x : s) { ... }                       // elements are immutable; order arbitrary
 ```
 
-## Caching & byte serialization
-
-```cpp
-#include <clean-core/container/byte_stream_builder.hh>   // cc::byte_stream_builder — build a blob to hash
-cc::byte_stream_builder b;                        // backed by cc::vector<byte>; clear() reuses the allocation
-b.add(span<byte const>);  b.add_pod(v);           // raw bytes / one trivially-copyable value
-b.add_pod_span(range);  b.add_pod_span_sized(r);  // elems' bytes  /  u64 count prefix + elems
-b.add_string(sv);  b.add_optional(opt);  b.add_bool(x); // length-prefixed / presence byte + value / one byte
-b.written_bytes();                                // -> span<byte const>; feed to cc::hash128::create(...)
-cc::byte_stream_builder::thread_local_scratch();  // per-thread instance, cleared on fetch (don't nest)
-
-#include <clean-core/container/key_value_cache.hh>   // cc::key_value_cache<K,V> — thread-safe tiered get-or-create
-cc::key_value_cache<cc::hash128, V> cache;        // serialized under cc::mutex; K hashed via cc::make_hash_finalized
-cache.add_default_in_memory_provider(max=4096);   // or add_provider(shared_ptr<key_value_provider<K,V>>) (front=fastest)
-V v = cache.acquire(key, [&]{ return make(); });  // first tier to hit backfills faster tiers; full miss runs factory
-cache.apply_bookkeeping();                        // e.g. in-memory eviction (clear past max_entries)
-// tiers: cc::key_value_provider<K,V> (try_get/set/apply_bookkeeping) — extension seam for disk/network caches.
-// TODO(clean-core): std::unordered_map inside; cc::map has landed, the migration has not.
-```
-
-## Views — non-owning (must not outlive their data)
+### Views — non-owning (must not outlive their data)
 
 ```cpp
 #include <clean-core/container/span.hh>
@@ -266,7 +380,7 @@ ss.try_as_span();                         // -> cc::optional<span<T>> (nullopt i
 ss.reversed();                            // negated-stride view
 ```
 
-## Pinned data — shareable owning view (span + shared owner)
+### Pinned data — shareable owning view (span + shared owner)
 
 ```cpp
 #include <clean-core/container/pinned_data.hh>
@@ -283,7 +397,7 @@ cc::as_pinned_data(pinned_data<T>);               // identity: an already-pinned
 cc::make_pinned_data(container_or_shared_ptr);    // pinned_data/shared_ptr -> wrap; owning rvalue -> move; borrow/lvalue -> copy
 ```
 
-## Strings (UTF-8)
+### Strings (UTF-8)
 
 The contracts behind these — null-termination, invalidation, SSO transitions, hashing — live in [strings](docs/strings.md).
 Formatting has [its own page](docs/formatting.md).
@@ -394,212 +508,35 @@ cc::eprint("oops: {}", err);  cc::eprintln();    // stderr variants
 // println(sv) writes text and newline separately, so concurrent printers can interleave; the format overloads are one write.
 ```
 
-## Optional & result (fallibility)
+### Strings — encoding conversion
 
 ```cpp
-#include <clean-core/error/optional.hh>   // cc::optional<T> — value | cc::nullopt (no operator* / ->)
-cc::optional<int> o = 42;  o = cc::nullopt;
-o.has_value();  o.value();                // value() ASSERTS when empty (no exception)
-o.value_or(fallback);                     // value or fallback
-o.emplace_value(args...);                 // construct in place -> T&
-o.map([](int x){ return x + 1; });        // -> optional<U>  (void f -> optional<unit>)
-cc::optional<T>::create_emplaced(args...);// for immovable T
-o == other;  o == value;                  // equality (no relational ops)
-
-#include <clean-core/error/result.hh>     // cc::result<T, E = cc::any_error> — value | error sum type
-cc::result<int> f() { return 42; }        // success: implicit from a T
-cc::result<int> g() { return cc::error("boom"); }      // error: ALWAYS via cc::error(...)
-r.has_value();  r.has_error();
-r.value();  r.error();                    // both ASSERT on the wrong state
-r.value_or(fb);  r.error_or(fb);  r.value_assert("msg");
-r.or_throw();                             // -> T&& or throws cc::result_exception
-r.with_context("while parsing");          // chain context (E = any_error); also with_context_lazy
-CC_RETURN_IF_ERROR(expr);                 // early-return the error from the current function
-// cc::any_error: with_context(msg), site(), to_string(), has_stacktrace() — move-only, type-erased.
-//   message() is the text alone, for a library's user; to_string() adds site, context and trace, for its developer.
-//   clone() is the one way to copy one; text of any kind is kept verbatim, any other type through its debug string.
-
-#include <clean-core/error/exception.hh>  // the blessed route to <exception> / <stdexcept>; declares nothing itself
-// Return a result; where something is genuinely exceptional (a lost device, or_throw), throw through this header.
-#include <clean-core/error/exception_base.hh> // cc::exception: non-std base carrying message(); needs no std header
-// Derive a library's exception from it, or an async frame's error and nexus's report see no message (sg::exception does).
+#include <clean-core/string/conversion.hh>
+cc::vector<char16_t> u16 = cc::utf8_to_utf16(sv); // BMP -> 1 unit, astral -> surrogate pair; bad -> U+FFFD
+                                                  // NOT NUL-terminated (push_back(u'\0') if you need it)
+cc::vector<char32_t> cps = cc::utf8_to_utf32(sv); // one code point per element; bad -> U+FFFD, as above
+                                                  // a cut-short sequence is one U+FFFD; the byte that cut it decodes on its own
+cc::string u8 = cc::utf16_to_utf8(u16);           // pair -> astral code point; an unpaired surrogate -> U+FFFD
+                                                  // takes a span, since a wide OS string is rarely NUL-terminated
 ```
 
-## Callables
+## Algorithms & Ranges
+
+Ordering, hashing, sorting and lazy sequences.
+
+### Comparators
 
 ```cpp
-#include <clean-core/function/function_ref.hh>   // cc::function_ref<R(Args...)> — NON-owning, trivially copyable
-void process(cc::function_ref<int(int)> f);      // a function / fn-ptr is held by value; any other callable by reference, must outlive the ref
-f(42);  f.is_valid();  bool(f);
-
-#include <clean-core/function/unique_function.hh> // cc::unique_function<R(Args...)> — owning, MOVE-ONLY
-cc::unique_function<void()> uf = [x = make_thing()]{ use(x); };   // captures move-only / pinned state
-auto uf2 = cc::unique_function<void()>::create_from(alloc, args...);  // in-place with explicit node_allocator
-uf();  uf.is_valid();                     // backed by cc::node_allocation (very cheap)
+#include <clean-core/common/compare.hh>    // what the ordering algorithms take as `compare`
+cc::default_less{}   cc::default_greater{} // a < b / b < a; transparent, only operator< required
+cc::compare_by(p1, p2, ...);               // lexicographic: order by p1, break ties with p2, and so on
+cc::descending(p);                         // reverses just that one projection inside a compare_by
+// each projection goes through cc::invoke, so &type::member works; each is re-evaluated per comparison.
+// A comparator must be a STRICT WEAK ORDERING — the sorts assert on one that is not.
+cc::sort(entries, cc::compare_by(&entry::group, cc::descending(&entry::score), &entry::name));
 ```
 
-## Memory (lower-level)
-
-```cpp
-#include <clean-core/memory/allocation.hh>        // cc::allocation<T> — move-only owning block + live range
-auto al = cc::allocation<int>::create_defaulted(n, res);  // create_empty/_filled/_uninitialized/_copy_of
-al.obj_span();  al.resource();  al.is_valid();  al.alloc_size_bytes();
-cc::memory_resource;  cc::default_memory_resource;        // pluggable allocator interface (default backed by mimalloc)
-cc::set_default_memory_resource(&res);  // replace the default, once, early; earlier blocks keep their resource, which `res` must route
-cc::set_allocation_failure_handler(fn);  // void fn(isize min, isize max, isize align): a failed allocate_bytes calls it, every build; it may throw
-cc::system_memory_resource;                               // malloc/free opt-out; pass &it as `res` to bypass mimalloc
-cc::trim_thread_memory();                                 // freed memory back to the OS: this thread's pages, every pending purge
-cc::query_default_memory_usage();                         // {live_bytes, committed_bytes}: mimalloc's own counts, free on the hot path; -1 without it
-cc::publish_thread_memory_usage();                        // this thread's counts into that query; a thread sleeping on async work does it itself
-// CC_HAS_MIMALLOC is 0 under SC_MIMALLOC=OFF (the sanitize presets), and the default IS the system resource there.
-// Only mimalloc resizes in place; the system resource always returns -1, so never assume the default can.
-
-#include <clean-core/memory/node_allocation.hh>   // cc::node_allocation<T> — move-only single-object slab handle
-auto na = cc::node_allocation<T>::create_from(cc::default_node_allocator(), args...);
-*na;  na->member;  na.is_valid();
-cc::default_node_allocator();                             // node_allocator& — this thread's default; inline TLS load,
-                                                          // resolved once per thread (never null)
-cc::set_default_node_allocator(&a);                       // repoint this thread's default; nullptr resets (re-resolves)
-cc::get_default_node_allocator();                         // node_allocator* — raw slot, null if not resolved yet
-cc::scoped_default_node_allocator g(&a);                  // scoped override; restores the previous slot (nests)
-// GOTCHA: an allocator must outlive every node allocated from it — frees are pointer-derived and never consult an
-// allocator, so nothing detects a violation. Deregister before it dies (~node_allocator asserts it isn't installed).
-
-#include <clean-core/memory/unique_ptr.hh>        // cc::unique_ptr<T> — move-only single-object owner (wraps node_allocation)
-auto p = cc::make_unique<T>(args...);              // *p; p->member; p.get(); p.is_valid(); if (p) ...
-p = nullptr;                                       // destroys + clears (no reset()); ==/!= vs ptr/nullptr; hidden-friend hash
-
-#include <clean-core/memory/shared_ptr.hh>         // cc::shared_ptr<T, Traits=default_shared_traits<T>> — 8 B, intrusive
-// PROVISIONAL: shaped by cc::async's needs, its only user; the Traits protocol is expected to be simplified (docs/systems/shared-ptr.md)
-auto s = cc::make_shared<T>(args...);              // only way to construct (strong=1); *s; s->m; s.get(); default: [T|control]
-cc::weak_ptr<T> w = s;  w.lock();                   // weak (if Traits::supports_weak); lock() -> shared_ptr or empty
-// custom Traits (all static, on T*) for intrusive counts: node_size/node_align + init_control/inc_strong/
-// release_strong->{destroy,free}/destroy_object/free_storage (+weak: inc_weak/release_weak->bool/try_lock_strong).
-// release_strong {true,false} => destroy_object THEN release_weak (order is fixed); {true,true} => both, skip
-// release_weak. Base-keyed Traits serves derived T via upcast (cc::async keys one on async_node_base);
-// from_alive(T*) MINTS a handle from a pointer known alive (strong > 0).
-T* raw = s.release();  auto back = cc::shared_ptr<T>::adopt(raw);   // MOVE a count out of / into a handle: count-neutral
-// release/adopt (twin of weak_ptr's) park a strong count in hand-rolled storage (tagged word, lock-free array of
-// raw ptrs) with no inc/dec pair. Whoever holds the raw pointer owes the release, or it leaks.
-cc::fused_refcount                                 // strong hi / weak lo in one atomic<u64>; both stock Traits use it
-// sole-owner (1,1) teardown = one acquire load, ZERO locked RMWs; leaves the counts untouched (nothing may read them)
-
-#include <clean-core/memory/range_allocator.hh>   // cc::range_allocator — first-fit offset ranges out of a growable span
-auto r = cc::range_allocator(capacity);            // offsets only: what lives there, and when a freed range is safe to reuse, is yours
-r.allocate(n);  r.free(offset, n);  r.grow(c);     // allocate -> optional<isize>, none when no free range fits; free coalesces
-r.capacity();  r.used();  r.largest_free();        // linear in the free ranges, which stay sorted and merged
-```
-
-## Utility & bit
-
-```cpp
-#include <clean-core/common/utility.hh>
-cc::move(v);  cc::forward<T>(v);  cc::exchange(obj, new);  cc::swap(a, b);
-cc::min(a, b);  cc::max(a, b);  cc::clamp(v, lo, hi);  cc::min({a, b, c});
-cc::is_power_of_two(x);  cc::align_up(v, align);  cc::align_down(v, align);  cc::is_aligned(v, align);
-cc::int_div_round_up(n, d);  cc::wrapped_increment(pos, max);
-cc::invoke(f, args...);                   // calls callables AND member pointers uniformly
-cc::offset_size{.offset=o, .size=n};  cc::start_end{.start=a, .end=b};   // named-range args (span/string subview/replace); both compare field-wise (==)
-cc::memcpy(dst, src, n);  cc::memmove(dst, src, n);  cc::memset(dst, v, n);  cc::memcmp(a, b, n);  // <cstring>'s, blessed here
-// NOT strlen / strcmp: cc::string_view(cstr) walks it once and knows .size(), and two views compare with ==.
-CC_DEFER { cleanup(); };                  // run at scope exit — CAPTURES BY REFERENCE
-cc::overloaded{ [](int){}, [](float){} }; // combine callables into one overload set (for visit)
-
-#include <clean-core/math/bit.hh>
-cc::has_single_bit(x);  cc::bit_ceil(x);  cc::bit_floor(x);  cc::bit_width(x);
-cc::bit_rotate_left(x, n);  cc::bit_rotate_right(x, n);  cc::popcount(x);
-cc::count_leading_zeroes(x);  cc::count_trailing_zeroes(x);  // + _ones variants
-
-#include <clean-core/math/float.hh>
-cc::is_finite(x);  cc::is_nan(x);  cc::is_inf(x);   // f32 / f64, constexpr, read from the bits — so no <cmath> and no fast-math surprise
-
-#include <clean-core/common/endian.hh>            // durable formats: the byte order is the FORMAT's, never the host's
-cc::load_bytes_le<u32>(bytes, offset=0);          // -> u32; byte-wise, so buffer alignment never enters into it
-cc::load_bytes_be<f64>(bytes, offset=0);          // floats go through their bit pattern; NaN payloads and -0.0 survive
-cc::store_bytes_le<u64>(bytes, offset, v);  cc::store_bytes_be<i16>(bytes, offset, v);
-// T is an integer or float of 1/2/4/8 bytes. `bool` is REJECTED: it has no unique object representation,
-// so a stored byte other than 0 or 1 would load as a bool that is neither true nor false — store a u8 you validate.
-// offset + sizeof(T) must be in range: a CC_ASSERT, so bounds-check untrusted input BEFORE loading.
-
-#include <clean-core/math/wide_arith.hh>          // portable extended-precision int primitives (constexpr)
-cc::umul128(a, b);  cc::imul128(a, b);            // 64x64 -> {lo, hi} (u128 / i128); never overflows
-cc::add_with_carry(a, b, carry_in=0);            // -> {value, carry}; sub_with_borrow -> {value, borrow}
-cc::udiv128(n, d);                               // u128 / u64 -> {quotient, remainder}; n.hi < d is the precondition
-
-#include <clean-core/math/random.hh>
-cc::random rng(seed);                     // deterministic PCG32; MOVE-ONLY (use .clone() to duplicate a stream)
-rng.next_u32();  rng.next_u64();          // raw uniform bits
-rng.uniform(a, b);                        // integer in [a,b] (unbiased) OR float/double in [a,b)
-rng.uniform_bool();                       // fair coin
-rng.uniform_in(range);  rng.shuffle(range); // pick element / in-place permute (indexable range)
-rng.clone();                              // independent generator at the same stream position
-```
-
-## Timing
-
-The seam that replaces `<chrono>` — which only `time.cc` and `thread.cc` may include, being the most expensive header MSVC ships.
-Seconds as a `double` is the vocabulary; there are no `time_point` / `duration` types.
-
-```cpp
-#include <clean-core/common/time.hh>
-cc::current_time_steady_secs();            // -> double; MONOTONIC, arbitrary zero => only a DIFFERENCE means anything
-                                           //    the one to measure "how long did this take" with
-cc::current_time_wall_secs();              // -> double; seconds since the Unix epoch, comparable across processes/runs
-                                           //    the one to PERSIST (an expiry, a timestamp) — and it can step either way,
-                                           //    so a difference of two readings is not a duration
-cc::local_calendar_time(wall_secs);        // -> calendar_time{year, month, day, hour, minute, second, millisecond}
-                                           //    LOCAL, resolved per call so a process outliving a DST change is right
-                                           //    output-only: no arithmetic on one, and no way back to epoch seconds
-cc::has_cycle_counter();                   // -> constexpr bool; true on x86 and ARM64, false on WASM
-cc::current_cycles();                      // -> u64; TSC on x86, CNTVCT_EL0 on ARM64, 0 on WASM; inline, for an inner loop
-// A tick is MUCH coarser on ARM64 — a fixed timer in the tens of MHz, ~42 ns on Apple silicon, not the core's clock.
-// Fine for a profiling scope, useless for a handful of instructions: loop rather than trust one pair of readings.
-// current_cycles_and_core's core id is x86-only; ARM64 always says core 0, which is not "the same core".
-                                           //    constant-rate, so it tracks wall time rather than work done, and nothing
-                                           //    here converts it to seconds (the rate needs calibration you do yourself)
-
-#include <clean-core/thread/thread.hh>
-cc::this_thread_sleep_secs(secs);          // at least `secs`, typically a scheduler tick longer (~15.6 ms on Windows by default)
-```
-
-## Flags
-
-One macro at global scope, taking the enum's namespace separately — it emits the `cc::custom::enum_traits` specialization,
-which is only legal outside the namespace, and reopens the namespace itself for the `|` `&` `^` that ADL can only find inside it.
-
-Two macros, one per encoding, because the choice is not detectable from the enum: nothing about `e = 4` says whether it means bit 4 or bit 2.
-
-```cpp
-#include <clean-core/common/flags.hh>
-
-// a PLAIN enum — each value gets a bit of its own, `e` taking bit `e`
-namespace app { enum class shape { visible, selected, locked }; }
-CC_FLAG_ENUM_INDEXED(app, shape, u32);             // namespace, enum, flag storage
-
-// values that ALREADY ARE bit patterns, so one value may name several bits
-namespace app { enum class usage : u32 { vertex = 1u << 0, index = 1u << 1, both = 0b11 }; }
-CC_FLAG_ENUM_BITMASK(app, usage, u32);
-
-cc::flags<app::shape> f = app::shape::visible;     // a single flag converts implicitly
-f = app::shape::visible | app::shape::locked;      // cc::flags<app::shape>
-f.bits;                                            // the raw storage; public, so cc::flags works as a template parameter
-
-f.has(app::shape::locked);                         // bool; under bit_mask, a subset test for a value naming several bits
-f.has_any(other);  f.has_all(other);               // bool; `other` may be a single flag
-f.is_empty();  f.set_bit_count();                  // bool / i32 (popcount of bits, NOT of enumerators)
-f.without(other);                                  // cc::flags; there is no operator~
-
-f.set(v);  f.set(v, on);  f.remove(v);  f.toggle(v);  f.clear();
-f |= other;  f &= other;  f ^= other;              // also | & ^, ==, and cc::make_hash
-cc::flags<app::shape>::create_from_bits(0b101);
-cc::flag_enum<app::shape>;                         // concept: did this enum opt in?
-cc::flags<app::shape>::encoding;                   // cc::flag_encoding::bit_index or ::bit_mask
-```
-
-The storage is stated, never inferred — `CC_FLAG_ENUM_BITMASK(app, usage, u8)` packs into one byte whatever the enum's own underlying type is.
-It also bounds the values: a bit_mask pattern that does not fit asserts, as does a bit_index at or beyond the storage's bit count.
-
-## Hashing
+### Hashing
 
 ```cpp
 #include <clean-core/common/hash.hh>
@@ -621,76 +558,7 @@ cc::make_hash_range(r);  cc::make_hash_range_unordered(r); // structural fold ov
 `common/hash.hh` is the protocol — how a *type* participates in hashing, which is why the containers depend on it.
 The digest algorithms below live in `bytes/` instead, alongside the other algorithms over byte ranges.
 
-## Bytes
-
-```cpp
-#include <clean-core/bytes/hash128.hh>
-cc::hash128{.low=lo, .high=hi};            // 128-bit value, two u64 limbs; ==, <=> (lex by low,high)
-cc::hash128::create(bytes, seed);          // XXH3 128-bit of a span<byte const> + u64 seed (content-addr IDs)
-hash(h128);                                // hidden-friend customization point -> low limb (u64)
-
-#include <clean-core/bytes/hash256.hh>
-cc::hash256{.l0=..,.l1=..,.l2=..,.l3=..};  // 256-bit value, four u64 limbs; ==, <=> (lex by l0..l3, NOT byte order)
-cc::hash256::create(bytes);                // = cc::blake3::create; BLAKE3-256 of a span<byte const>
-h256.to_bytes(out32);  cc::hash256::from_bytes(in32);  // the durable 32-byte form: l0 first, each limb little-endian
-hash(h256);                                // hidden-friend customization point -> l0 (u64)
-
-#include <clean-core/bytes/blake3.hh>     // the CRYPTOGRAPHIC hash — for content addressing, not for maps
-cc::blake3::create(bytes);                 // -> hash256, one-shot
-cc::blake3 h;  h.update(bytes);  h.finalize();  h.reset();  // streaming: hash a sequence without concatenating it
-// finalize() is const and repeatable; update() may continue after it
-// ~8-20x slower than XXH3 depending on input size (tests/benchmarks/hash-benchmark.cc measures both)
-
-#include <clean-core/bytes/compression.hh>  // zstd + lz4 + deflate; the algorithm is a VALUE a format writes down
-cc::compress(bytes);                       // -> vector<byte>; zstd, default level, framed. NO failure channel: preconditions assert
-cc::compress(bytes, {.algorithm = cc::compression_algorithm::lz4, .level = -4});
-cc::compress_into(bytes, out, cfg);        // -> result<isize> written; out >= compress_bound(size, cfg)
-cc::compress_bound(size, cfg);             // -> isize worst case; a buffer this large always suffices
-cc::decompress(blob);                      // -> result<vector<byte>>; sniffs the frame magic
-cc::decompress(blob, {.algorithm = a, .max_output_size = n});  // untrusted input MUST cap; default is no limit
-cc::decompress_into(blob, out, cfg);       // -> result<isize>; the only form that reads an lz4 `raw` blob
-cc::detect_algorithm(blob);                // -> optional<algorithm>; nullopt on raw and on garbage
-cc::decompressed_size(blob);               // -> optional<isize> the frame declares, without decompressing
-// gzip declares its size in the TRAILER, so decompressed_size wants the WHOLE blob and a streaming reader gets no hint
-// a .gz is a SEQUENCE of members: `cat a.gz b.gz` decodes to both, and its declared size then covers only the last
-cc::compressor c(cfg);  c.compress(bytes); // reuse tier for MANY SMALL blobs; not thread-safe, one per thread
-cc::decompressor d(cfg);  d.decompress(blob);
-// level is the ALGORITHM'S own scale, never normalized; 0 = its default. zstd 1..22 (default 3), negatives are fast modes
-// deflate levels are 1..9 (default 6); zlib's own level 0 ("store") is not reachable, 0 being the default here
-// framing: frame (magic + size + checksum, sniffable) | raw (stripped; format must record algorithm, and size for lz4)
-//          | zlib (DEFLATE ONLY: the RFC 1950 wrapper; PNG IDAT, `Content-Encoding: deflate`. NOT sniffable)
-// deflate framing: frame = gzip (1f 8b, the only sniffable one) | zlib = RFC 1950 | raw = bare deflate stream
-// deflate is the INTEROP codec — zstd 3 beats deflate 6 on ratio AND both speeds. Never pick it to store our own bytes
-// a deflate dictionary needs `zlib` or `raw` framing; gzip has nowhere to record which dictionary applies
-// under ~a few hundred bytes NOTHING compresses without a dictionary — see docs/systems/compression.md
-
-#include <clean-core/bytes/compression_dictionary.hh>  // shared context that makes small blobs compress at all
-cc::compression_dictionary::from_bytes(algo, raw);     // adopt content; lz4 and deflate have no other form
-cc::compression_dictionary::train(algo, samples, n);   // -> result<dict>; zstd only, ~100 samples minimum
-dict.algorithm();  dict.id();  dict.bytes();           // id() is what a format records; 0 when there is none
-// a const dictionary is shareable across threads, unlike the compressors themselves
-// deflate's id() is the Adler-32 a zlib header stores as DICTID, so it is non-zero unlike lz4's
-
-#include <clean-core/bytes/compression_stream.hh>  // compression as a stream filter; not `raw` framing
-cc::decompressing_read_stream_adapter::create(inner, {.algorithm = a});  // -> result<adapter>; not seekable
-cc::compressing_write_stream_adapter::create(inner, cfg);
-w.finish();                                // -> result<i64>; MUST be called or the frame is unreadable
-// the adapters honour algorithm (required when reading), framing and max_output_size; a dictionary is NOT carried
-```
-
-## Comparators
-
-```cpp
-#include <clean-core/common/compare.hh>    // what the ordering algorithms take as `compare`
-cc::default_less{}   cc::default_greater{} // a < b / b < a; transparent, only operator< required
-cc::compare_by(p1, p2, ...);               // lexicographic: order by p1, break ties with p2, and so on
-cc::descending(p);                         // reverses just that one projection inside a compare_by
-// each projection goes through cc::invoke, so &type::member works; each is re-evaluated per comparison.
-// A comparator must be a STRICT WEAK ORDERING — the sorts assert on one that is not.
-cc::sort(entries, cc::compare_by(&entry::group, cc::descending(&entry::score), &entry::name));
-```
-
-## Sorting & selection (see [sorting](docs/sorting.md))
+### Sorting & selection (see [sorting](docs/sorting.md))
 
 pdqsort driven purely by index get + index swap — nothing is ever parked in a temporary, which is what lets one call permute several ranges at once.
 Takes any **indexed range** (`size()` + `operator[]`): vector, array, span, strided_span, fixed_array, or your own.
@@ -784,7 +652,7 @@ cc::dedup_sorted_ex(start, size, range, cmp);   // -> isize surviving count; com
 cc::sort_ex(start, size, range, cmp, should_sort); // should_sort(start, size) -> bool prunes subranges (=> sort_at)
 ```
 
-## Sequence (lazy ranges — see [sequence](docs/sequence.md), examples `clean-core/sequence-*`)
+### Sequence (lazy ranges — see [sequence](docs/sequence.md), examples `clean-core/sequence-*`)
 
 ```cpp
 // entry points: every container. values() references an lvalue and OWNS a temporary (never store a sequence)
@@ -850,7 +718,198 @@ for (auto& x : v.values()) ...    // a pointer loop, same as `for (auto& x : v)`
 // range-for over a filter is external iteration and does not vectorize: a hot loop wants .filter(p).each(f)
 ```
 
-## Threading
+## Memory & Bytes
+
+Allocation, raw bytes, and moving them in and out.
+
+### Memory (lower-level)
+
+```cpp
+#include <clean-core/memory/allocation.hh>        // cc::allocation<T> — move-only owning block + live range
+auto al = cc::allocation<int>::create_defaulted(n, res);  // create_empty/_filled/_uninitialized/_copy_of
+al.obj_span();  al.resource();  al.is_valid();  al.alloc_size_bytes();
+cc::memory_resource;  cc::default_memory_resource;        // pluggable allocator interface (default backed by mimalloc)
+cc::set_default_memory_resource(&res);  // replace the default, once, early; earlier blocks keep their resource, which `res` must route
+cc::set_allocation_failure_handler(fn);  // void fn(isize min, isize max, isize align): a failed allocate_bytes calls it, every build; it may throw
+cc::system_memory_resource;                               // malloc/free opt-out; pass &it as `res` to bypass mimalloc
+cc::trim_thread_memory();                                 // freed memory back to the OS: this thread's pages, every pending purge
+cc::query_default_memory_usage();                         // {live_bytes, committed_bytes}: mimalloc's own counts, free on the hot path; -1 without it
+cc::publish_thread_memory_usage();                        // this thread's counts into that query; a thread sleeping on async work does it itself
+// CC_HAS_MIMALLOC is 0 under SC_MIMALLOC=OFF (the sanitize presets), and the default IS the system resource there.
+// Only mimalloc resizes in place; the system resource always returns -1, so never assume the default can.
+
+#include <clean-core/memory/node_allocation.hh>   // cc::node_allocation<T> — move-only single-object slab handle
+auto na = cc::node_allocation<T>::create_from(cc::default_node_allocator(), args...);
+*na;  na->member;  na.is_valid();
+cc::default_node_allocator();                             // node_allocator& — this thread's default; inline TLS load,
+                                                          // resolved once per thread (never null)
+cc::set_default_node_allocator(&a);                       // repoint this thread's default; nullptr resets (re-resolves)
+cc::get_default_node_allocator();                         // node_allocator* — raw slot, null if not resolved yet
+cc::scoped_default_node_allocator g(&a);                  // scoped override; restores the previous slot (nests)
+// GOTCHA: an allocator must outlive every node allocated from it — frees are pointer-derived and never consult an
+// allocator, so nothing detects a violation. Deregister before it dies (~node_allocator asserts it isn't installed).
+
+#include <clean-core/memory/unique_ptr.hh>        // cc::unique_ptr<T> — move-only single-object owner (wraps node_allocation)
+auto p = cc::make_unique<T>(args...);              // *p; p->member; p.get(); p.is_valid(); if (p) ...
+p = nullptr;                                       // destroys + clears (no reset()); ==/!= vs ptr/nullptr; hidden-friend hash
+
+#include <clean-core/memory/shared_ptr.hh>         // cc::shared_ptr<T, Traits=default_shared_traits<T>> — 8 B, intrusive
+// PROVISIONAL: shaped by cc::async's needs, its only user; the Traits protocol is expected to be simplified (docs/systems/shared-ptr.md)
+auto s = cc::make_shared<T>(args...);              // only way to construct (strong=1); *s; s->m; s.get(); default: [T|control]
+cc::weak_ptr<T> w = s;  w.lock();                   // weak (if Traits::supports_weak); lock() -> shared_ptr or empty
+// custom Traits (all static, on T*) for intrusive counts: node_size/node_align + init_control/inc_strong/
+// release_strong->{destroy,free}/destroy_object/free_storage (+weak: inc_weak/release_weak->bool/try_lock_strong).
+// release_strong {true,false} => destroy_object THEN release_weak (order is fixed); {true,true} => both, skip
+// release_weak. Base-keyed Traits serves derived T via upcast (cc::async keys one on async_node_base);
+// from_alive(T*) MINTS a handle from a pointer known alive (strong > 0).
+T* raw = s.release();  auto back = cc::shared_ptr<T>::adopt(raw);   // MOVE a count out of / into a handle: count-neutral
+// release/adopt (twin of weak_ptr's) park a strong count in hand-rolled storage (tagged word, lock-free array of
+// raw ptrs) with no inc/dec pair. Whoever holds the raw pointer owes the release, or it leaks.
+cc::fused_refcount                                 // strong hi / weak lo in one atomic<u64>; both stock Traits use it
+// sole-owner (1,1) teardown = one acquire load, ZERO locked RMWs; leaves the counts untouched (nothing may read them)
+
+#include <clean-core/memory/range_allocator.hh>   // cc::range_allocator — first-fit offset ranges out of a growable span
+auto r = cc::range_allocator(capacity);            // offsets only: what lives there, and when a freed range is safe to reuse, is yours
+r.allocate(n);  r.free(offset, n);  r.grow(c);     // allocate -> optional<isize>, none when no free range fits; free coalesces
+r.capacity();  r.used();  r.largest_free();        // linear in the free ranges, which stay sorted and merged
+```
+
+### Bytes
+
+```cpp
+#include <clean-core/bytes/hash128.hh>
+cc::hash128{.low=lo, .high=hi};            // 128-bit value, two u64 limbs; ==, <=> (lex by low,high)
+cc::hash128::create(bytes, seed);          // XXH3 128-bit of a span<byte const> + u64 seed (content-addr IDs)
+hash(h128);                                // hidden-friend customization point -> low limb (u64)
+
+#include <clean-core/bytes/hash256.hh>
+cc::hash256{.l0=..,.l1=..,.l2=..,.l3=..};  // 256-bit value, four u64 limbs; ==, <=> (lex by l0..l3, NOT byte order)
+cc::hash256::create(bytes);                // = cc::blake3::create; BLAKE3-256 of a span<byte const>
+h256.to_bytes(out32);  cc::hash256::from_bytes(in32);  // the durable 32-byte form: l0 first, each limb little-endian
+hash(h256);                                // hidden-friend customization point -> l0 (u64)
+
+#include <clean-core/bytes/blake3.hh>     // the CRYPTOGRAPHIC hash — for content addressing, not for maps
+cc::blake3::create(bytes);                 // -> hash256, one-shot
+cc::blake3 h;  h.update(bytes);  h.finalize();  h.reset();  // streaming: hash a sequence without concatenating it
+// finalize() is const and repeatable; update() may continue after it
+// ~8-20x slower than XXH3 depending on input size (tests/benchmarks/hash-benchmark.cc measures both)
+
+#include <clean-core/bytes/compression.hh>  // zstd + lz4 + deflate; the algorithm is a VALUE a format writes down
+cc::compress(bytes);                       // -> vector<byte>; zstd, default level, framed. NO failure channel: preconditions assert
+cc::compress(bytes, {.algorithm = cc::compression_algorithm::lz4, .level = -4});
+cc::compress_into(bytes, out, cfg);        // -> result<isize> written; out >= compress_bound(size, cfg)
+cc::compress_bound(size, cfg);             // -> isize worst case; a buffer this large always suffices
+cc::decompress(blob);                      // -> result<vector<byte>>; sniffs the frame magic
+cc::decompress(blob, {.algorithm = a, .max_output_size = n});  // untrusted input MUST cap; default is no limit
+cc::decompress_into(blob, out, cfg);       // -> result<isize>; the only form that reads an lz4 `raw` blob
+cc::detect_algorithm(blob);                // -> optional<algorithm>; nullopt on raw and on garbage
+cc::decompressed_size(blob);               // -> optional<isize> the frame declares, without decompressing
+// gzip declares its size in the TRAILER, so decompressed_size wants the WHOLE blob and a streaming reader gets no hint
+// a .gz is a SEQUENCE of members: `cat a.gz b.gz` decodes to both, and its declared size then covers only the last
+cc::compressor c(cfg);  c.compress(bytes); // reuse tier for MANY SMALL blobs; not thread-safe, one per thread
+cc::decompressor d(cfg);  d.decompress(blob);
+// level is the ALGORITHM'S own scale, never normalized; 0 = its default. zstd 1..22 (default 3), negatives are fast modes
+// deflate levels are 1..9 (default 6); zlib's own level 0 ("store") is not reachable, 0 being the default here
+// framing: frame (magic + size + checksum, sniffable) | raw (stripped; format must record algorithm, and size for lz4)
+//          | zlib (DEFLATE ONLY: the RFC 1950 wrapper; PNG IDAT, `Content-Encoding: deflate`. NOT sniffable)
+// deflate framing: frame = gzip (1f 8b, the only sniffable one) | zlib = RFC 1950 | raw = bare deflate stream
+// deflate is the INTEROP codec — zstd 3 beats deflate 6 on ratio AND both speeds. Never pick it to store our own bytes
+// a deflate dictionary needs `zlib` or `raw` framing; gzip has nowhere to record which dictionary applies
+// under ~a few hundred bytes NOTHING compresses without a dictionary — see docs/systems/compression.md
+
+#include <clean-core/bytes/compression_dictionary.hh>  // shared context that makes small blobs compress at all
+cc::compression_dictionary::from_bytes(algo, raw);     // adopt content; lz4 and deflate have no other form
+cc::compression_dictionary::train(algo, samples, n);   // -> result<dict>; zstd only, ~100 samples minimum
+dict.algorithm();  dict.id();  dict.bytes();           // id() is what a format records; 0 when there is none
+// a const dictionary is shareable across threads, unlike the compressors themselves
+// deflate's id() is the Adler-32 a zlib header stores as DICTID, so it is non-zero unlike lz4's
+
+#include <clean-core/bytes/compression_stream.hh>  // compression as a stream filter; not `raw` framing
+cc::decompressing_read_stream_adapter::create(inner, {.algorithm = a});  // -> result<adapter>; not seekable
+cc::compressing_write_stream_adapter::create(inner, cfg);
+w.finish();                                // -> result<i64>; MUST be called or the frame is unreadable
+// the adapters honour algorithm (required when reading), framing and max_output_size; a dictionary is NOT carried
+```
+
+### Caching & byte serialization
+
+```cpp
+#include <clean-core/container/byte_stream_builder.hh>   // cc::byte_stream_builder — build a blob to hash
+cc::byte_stream_builder b;                        // backed by cc::vector<byte>; clear() reuses the allocation
+b.add(span<byte const>);  b.add_pod(v);           // raw bytes / one trivially-copyable value
+b.add_pod_span(range);  b.add_pod_span_sized(r);  // elems' bytes  /  u64 count prefix + elems
+b.add_string(sv);  b.add_optional(opt);  b.add_bool(x); // length-prefixed / presence byte + value / one byte
+b.written_bytes();                                // -> span<byte const>; feed to cc::hash128::create(...)
+cc::byte_stream_builder::thread_local_scratch();  // per-thread instance, cleared on fetch (don't nest)
+
+#include <clean-core/container/key_value_cache.hh>   // cc::key_value_cache<K,V> — thread-safe tiered get-or-create
+cc::key_value_cache<cc::hash128, V> cache;        // serialized under cc::mutex; K hashed via cc::make_hash_finalized
+cache.add_default_in_memory_provider(max=4096);   // or add_provider(shared_ptr<key_value_provider<K,V>>) (front=fastest)
+V v = cache.acquire(key, [&]{ return make(); });  // first tier to hit backfills faster tiers; full miss runs factory
+cache.apply_bookkeeping();                        // e.g. in-memory eviction (clear past max_entries)
+// tiers: cc::key_value_provider<K,V> (try_get/set/apply_bookkeeping) — extension seam for disk/network caches.
+// TODO(clean-core): std::unordered_map inside; cc::map has landed, the migration has not.
+```
+
+### Streams (byte I/O)
+
+```cpp
+#include <clean-core/streams/stream.hh>       // non-owning, MOVE-ONLY byte stream views over an adapter
+cc::read_stream  cc::write_stream  cc::read_write_stream          // + cc::seekable_read_stream, seekable_write_stream, ...
+// seekable_* promise FAST seeks (O(1)/O(log n)); a linear-seek source must present as non-seekable instead.
+s.flush();                                // -> result<i64> plain flush: refill (read) / drain (write); pos, or -1 if none
+s.is_valid();                             // false after a move consumed it
+// read (read capability):
+s.ready_bytes();                          // -> span<byte const> buffered & ready right now: [curr, end)
+s.consume(n);                             // consume n ready bytes
+s.at_end();                               // -> result<bool>; dry check on seekable, else refills once
+s.read(dst);                              // -> result<isize> up to dst.size(); 0 only at end-of-data
+s.read_exact(dst);  s.read_pod<T>();     // -> result<unit> / result<T>; error if the stream ends early
+s.read_all();                             // -> result<vector<byte>> whole remaining stream; one precise alloc when the size is known
+s.read_line(str);  s.read_line(str, max);// -> result<bool> one line into str (terminator stripped); optional max bytes, else unbounded
+// write (write capability):
+s.writable_bytes();                           // -> span<byte> free space to write into: [curr, end)
+s.produce(n);                              // mark n bytes (written into writable_bytes()) as produced
+s.write(src);  s.write_pod(v);            // -> result<unit>; a bounded sink that is full => error
+// seekable only:
+s.seek_to(abs);  s.skip(delta);  s.seek_from_end(off);   // -> result<i64> new position
+s.position();  s.size();  s.remaining_bytes();  // -> result<i64>; dry queries — do NOT disturb the buffer
+cc::move(s).try_as_seekable();            // -> optional<seekable_*>; consumes s on success, else s stays valid
+cc::read_stream r = cc::move(seekable);   // narrow to any weaker stream; RVALUE ONLY, and it consumes the source
+
+#include <clean-core/streams/span_stream.hh> // in-memory adapters (seekable, unbuffered — whole span is the window)
+cc::span_read_stream_adapter(bytes);  cc::span_write_stream_adapter(buf);  cc::span_read_write_stream_adapter(buf);
+// construct explicitly; converts IMPLICITLY to the matching stream (or a legal narrowing). Must outlive the stream.
+
+#include <clean-core/streams/growing_stream.hh> // owning, GROWING in-memory sinks (seekable; unbounded)
+cc::vector_write_stream_adapter(initial = {});  cc::string_write_stream_adapter(initial = {});
+adapter.take();                           // -> the cc::vector<byte> / cc::string; flush the stream FIRST
+// The window IS the container's spare capacity, so a flush copies nothing and take() hands back the bytes in place.
+// Neither movable nor copyable: the adapter is the stream's context.
+
+#include <clean-core/streams/file_stream.hh> // buffered file adapters (seekable; 4 KiB inline buffer)
+cc::file_read_stream_adapter::open(path);        // -> result<...>  existing file, read
+cc::file_write_stream_adapter::create(path);     // -> result<...>  create / truncate, write from 0
+cc::file_write_stream_adapter::open(path);       // -> result<...>  keep contents, overwrite in place from 0
+cc::file_write_stream_adapter::append(path);     // -> result<...>  window starts at EOF; writing grows the file
+cc::file_read_write_stream_adapter::open(path);  // -> result<...>  existing file, read + overwrite + grow-while-writing
+adapter.stream();                         // -> the natural seekable_* stream (or implicit conversion, incl. non-seekable)
+s.flush();                                // BEFORE the stream or adapter dies: NOTHING flushes on destruction,
+                                          // and an unflushed file ends short, on a buffer boundary
+// Growth: create/open/append differentiate write intent; a read_write stream grows too (write past EOF,
+// including a fresh seek-to-end + write) — it tracks the read boundary and write capacity as separate ends.
+
+#include <clean-core/streams/stream_flush.hh> // authoring: write your own adapter (socket, compressor, ...)
+cc::seek_dir  cc::stream_flush_fn             // the public flush contract; see docs/writing-a-stream.md
+// seek_dir::remaining_size_hint is NOT a seek: bytes still to come, or -1. read_all() sizes its alloc from it,
+//   and answering it never implies seekability — that is what try_as_seekable's dry_relative probe is for.
+```
+
+## Execution & Time
+
+Threads, cooperative pumping, async dataflow and clocks.
+
+### Threading
 
 ```cpp
 #include <clean-core/thread/atomic.hh>     // MANDATORY seam: never name std::atomic directly (see docs/blessed-stdlib-headers.md)
@@ -915,7 +974,7 @@ b->process_messages_if_unthreaded_for_ms(4.0); // loop until idle or 4ms; safe t
 // the two above are the primitive; you rarely call them - cc::thread_pump_all() is what drives every actor at once
 ```
 
-## Cooperative pumping (thread/thread_pump.hh)
+### Cooperative pumping (thread/thread_pump.hh)
 
 ```cpp
 // A semantic thread with no OS thread registers a pump; every blocking wait sweeps the registry instead of sleeping.
@@ -936,7 +995,7 @@ cc::pump_main_thread(4.0);                // the event loop's call (thread_bound
 //   Sweep from inside a pump instead (this one is skipped, the others run). Blocking on a GPU fence / OS handle is fine.
 ```
 
-## Async / dataflow (incubator — see docs/systems/async.md)
+### Async / dataflow (incubator — see docs/systems/async.md)
 
 ```cpp
 #include <clean-core/thread/async.hh>     // cc::async<T, E = async_error> — eventual result<T, E>; dataflow model
@@ -1121,7 +1180,38 @@ co_return cc::error("boom");          // non-unit T only (return_void and return
 // conversion across a heterogeneous-E graph (the make_async_* sugar assumes a single E; raw frames bridge by hand).
 ```
 
-## Recording — logging / profiling / stats, one stream (see [systems/recording](docs/systems/recording.md))
+### Timing
+
+The seam that replaces `<chrono>` — which only `time.cc` and `thread.cc` may include, being the most expensive header MSVC ships.
+Seconds as a `double` is the vocabulary; there are no `time_point` / `duration` types.
+
+```cpp
+#include <clean-core/common/time.hh>
+cc::current_time_steady_secs();            // -> double; MONOTONIC, arbitrary zero => only a DIFFERENCE means anything
+                                           //    the one to measure "how long did this take" with
+cc::current_time_wall_secs();              // -> double; seconds since the Unix epoch, comparable across processes/runs
+                                           //    the one to PERSIST (an expiry, a timestamp) — and it can step either way,
+                                           //    so a difference of two readings is not a duration
+cc::local_calendar_time(wall_secs);        // -> calendar_time{year, month, day, hour, minute, second, millisecond}
+                                           //    LOCAL, resolved per call so a process outliving a DST change is right
+                                           //    output-only: no arithmetic on one, and no way back to epoch seconds
+cc::has_cycle_counter();                   // -> constexpr bool; true on x86 and ARM64, false on WASM
+cc::current_cycles();                      // -> u64; TSC on x86, CNTVCT_EL0 on ARM64, 0 on WASM; inline, for an inner loop
+// A tick is MUCH coarser on ARM64 — a fixed timer in the tens of MHz, ~42 ns on Apple silicon, not the core's clock.
+// Fine for a profiling scope, useless for a handful of instructions: loop rather than trust one pair of readings.
+// current_cycles_and_core's core id is x86-only; ARM64 always says core 0, which is not "the same core".
+                                           //    constant-rate, so it tracks wall time rather than work done, and nothing
+                                           //    here converts it to seconds (the rate needs calibration you do yourself)
+
+#include <clean-core/thread/thread.hh>
+cc::this_thread_sleep_secs(secs);          // at least `secs`, typically a scheduler tick longer (~15.6 ms on Windows by default)
+```
+
+## Observability & Platform
+
+The recording stream, and what the machine and process are.
+
+### Recording — logging / profiling / stats, one stream (see [systems/recording](docs/systems/recording.md))
 
 Every observability API in the repo writes into the same per-thread byte stream and differs only in its descriptor.
 A site is a `static constexpr cc::rec::desc` plus a write, so a disabled one costs a load and an AND.
@@ -1434,19 +1524,7 @@ cc::rec::try_read_thread_scopes([](cc::rec::thread_scope_view const& t) {}); // 
 cc::rec::report_thread_scopes("why");                         // the stderr rendering; the crash report prints it too
 ```
 
-## Strings — encoding conversion
-
-```cpp
-#include <clean-core/string/conversion.hh>
-cc::vector<char16_t> u16 = cc::utf8_to_utf16(sv); // BMP -> 1 unit, astral -> surrogate pair; bad -> U+FFFD
-                                                  // NOT NUL-terminated (push_back(u'\0') if you need it)
-cc::vector<char32_t> cps = cc::utf8_to_utf32(sv); // one code point per element; bad -> U+FFFD, as above
-                                                  // a cut-short sequence is one U+FFFD; the byte that cut it decodes on its own
-cc::string u8 = cc::utf16_to_utf8(u16);           // pair -> astral code point; an unpaired surrogate -> U+FFFD
-                                                  // takes a span, since a wide OS string is rarely NUL-terminated
-```
-
-## Platform
+### Platform
 
 ```cpp
 #include <clean-core/platform/win32_sanitized.hh> // safe to include ANYWHERE; on Windows pulls in
@@ -1516,7 +1594,7 @@ cc::set_crash_report_files({.directory = d, .name = "app"}); // every report ALS
 cc::last_crash_report_path();                       // -> string_view: the last one's path without extension, or empty
 ```
 
-### System info & resource metrics (see [systems/system-info](docs/systems/system-info.md))
+#### System info & resource metrics (see [systems/system-info](docs/systems/system-info.md))
 
 Three concepts, kept apart: a **description** cannot change, a **snapshot** is true now, a **sampler** is a rate.
 A load of 1 is the whole machine, never one core.
@@ -1579,7 +1657,7 @@ cc::take_resource_snapshot();                       // every LEVEL at one instan
 cc::query_system_identifier(cc::identity_field::hostname);  // ALL personal data; flags argument has no default
 ```
 
-### Terminal color
+#### Terminal color
 
 ```cpp
 #include <clean-core/platform/console.hh>
@@ -1604,60 +1682,6 @@ ccc::red(sv)                                        // cc::string — one shorth
 
 The flag is process-global: a test that flips it must put it back.
 A renderer that must be testable takes its own `bool color` and uses `colorize`, rather than reading the global.
-
-## Streams (byte I/O)
-
-```cpp
-#include <clean-core/streams/stream.hh>       // non-owning, MOVE-ONLY byte stream views over an adapter
-cc::read_stream  cc::write_stream  cc::read_write_stream          // + cc::seekable_read_stream, seekable_write_stream, ...
-// seekable_* promise FAST seeks (O(1)/O(log n)); a linear-seek source must present as non-seekable instead.
-s.flush();                                // -> result<i64> plain flush: refill (read) / drain (write); pos, or -1 if none
-s.is_valid();                             // false after a move consumed it
-// read (read capability):
-s.ready_bytes();                          // -> span<byte const> buffered & ready right now: [curr, end)
-s.consume(n);                             // consume n ready bytes
-s.at_end();                               // -> result<bool>; dry check on seekable, else refills once
-s.read(dst);                              // -> result<isize> up to dst.size(); 0 only at end-of-data
-s.read_exact(dst);  s.read_pod<T>();     // -> result<unit> / result<T>; error if the stream ends early
-s.read_all();                             // -> result<vector<byte>> whole remaining stream; one precise alloc when the size is known
-s.read_line(str);  s.read_line(str, max);// -> result<bool> one line into str (terminator stripped); optional max bytes, else unbounded
-// write (write capability):
-s.writable_bytes();                           // -> span<byte> free space to write into: [curr, end)
-s.produce(n);                              // mark n bytes (written into writable_bytes()) as produced
-s.write(src);  s.write_pod(v);            // -> result<unit>; a bounded sink that is full => error
-// seekable only:
-s.seek_to(abs);  s.skip(delta);  s.seek_from_end(off);   // -> result<i64> new position
-s.position();  s.size();  s.remaining_bytes();  // -> result<i64>; dry queries — do NOT disturb the buffer
-cc::move(s).try_as_seekable();            // -> optional<seekable_*>; consumes s on success, else s stays valid
-cc::read_stream r = cc::move(seekable);   // narrow to any weaker stream; RVALUE ONLY, and it consumes the source
-
-#include <clean-core/streams/span_stream.hh> // in-memory adapters (seekable, unbuffered — whole span is the window)
-cc::span_read_stream_adapter(bytes);  cc::span_write_stream_adapter(buf);  cc::span_read_write_stream_adapter(buf);
-// construct explicitly; converts IMPLICITLY to the matching stream (or a legal narrowing). Must outlive the stream.
-
-#include <clean-core/streams/growing_stream.hh> // owning, GROWING in-memory sinks (seekable; unbounded)
-cc::vector_write_stream_adapter(initial = {});  cc::string_write_stream_adapter(initial = {});
-adapter.take();                           // -> the cc::vector<byte> / cc::string; flush the stream FIRST
-// The window IS the container's spare capacity, so a flush copies nothing and take() hands back the bytes in place.
-// Neither movable nor copyable: the adapter is the stream's context.
-
-#include <clean-core/streams/file_stream.hh> // buffered file adapters (seekable; 4 KiB inline buffer)
-cc::file_read_stream_adapter::open(path);        // -> result<...>  existing file, read
-cc::file_write_stream_adapter::create(path);     // -> result<...>  create / truncate, write from 0
-cc::file_write_stream_adapter::open(path);       // -> result<...>  keep contents, overwrite in place from 0
-cc::file_write_stream_adapter::append(path);     // -> result<...>  window starts at EOF; writing grows the file
-cc::file_read_write_stream_adapter::open(path);  // -> result<...>  existing file, read + overwrite + grow-while-writing
-adapter.stream();                         // -> the natural seekable_* stream (or implicit conversion, incl. non-seekable)
-s.flush();                                // BEFORE the stream or adapter dies: NOTHING flushes on destruction,
-                                          // and an unflushed file ends short, on a buffer boundary
-// Growth: create/open/append differentiate write intent; a read_write stream grows too (write past EOF,
-// including a fresh seek-to-end + write) — it tracks the read boundary and write capacity as separate ends.
-
-#include <clean-core/streams/stream_flush.hh> // authoring: write your own adapter (socket, compressor, ...)
-cc::seek_dir  cc::stream_flush_fn             // the public flush contract; see docs/writing-a-stream.md
-// seek_dir::remaining_size_hint is NOT a seek: bytes still to come, or -1. read_all() sizes its alloc from it,
-//   and answering it never implies seekability — that is what try_as_seekable's dry_relative probe is for.
-```
 
 ## Gotchas
 

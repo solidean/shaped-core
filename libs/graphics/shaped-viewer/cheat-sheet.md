@@ -22,7 +22,11 @@ The authoring surface sits at the root; everything else is one folder down — `
 **Recording domain:** `sv`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Per-frame description — what to render
+## Describing a Frame
+
+What to render, how a view is laid out, and what persists per view.
+
+### Per-frame description — what to render
 
 ```cpp
 sv::viewer_definition            // { vector<view_data> views; layout_tree nodes; view_index root_view; f32 display_scale; u32 sample_target; def[i] -> view_data& } — a whole frame, as two flat pools
@@ -117,7 +121,7 @@ bg.combined_with(other) / bg.scaled(factor)    // -> background — SH is linear
 sv::background_gpu::from(bg)     // -> background_gpu { vec4f sh[16]; } — GPU lane layout (each coeff widened to a vec4); the miss reads it as `traced.background`
 ```
 
-## Layout — the tree a view is filled with
+### Layout — the tree a view is filled with
 
 ```cpp
 sv::layout_tree                  // { vector<layout_node> nodes; } — one flat pool per frame; every layout layer names a root in it
@@ -154,84 +158,44 @@ sv::has_visible_border(style) / has_visible_background(style)   // whether eithe
 The **default auto-grid** keeps cells near square: 1 fills, 2 side-by-side, 3 in a row, 4 as a 2x2, 5 as 3x2 (landscape).
 The solvers are pure and unit-tested without a device ([tests/layout-test.cc](tests/layout-test.cc)).
 
-## Render plan — a frame flattened into recording order
+### Persistent per-view state
 
-`build_render_plan` is a **pure function** holding no GPU resources, so every invariant below is testable headless ([tests/render-plan-test.cc](tests/render-plan-test.cc)).
-
-```cpp
-sv::build_render_plan(def, output_size, frame_index, history) -> render_plan
-sv::render_plan                  // { vector<plan_target> targets; vector<plan_trace> traces; vector<layout_draw> draws;
-                                 //   vector<hit_region> hit_regions; vector<plan_diagnostic> diagnostics; vector<view_id> reachable; }
-plan.draws_of(target)            // -> span<layout_draw const>; that target's whole pass, in draw order
-plan.validate()                  // -> bool; every draw's source target index is BELOW the target it writes
-sv::plan_target                  // { view_id id; view_index view; vec2i resolution; pixel_format; bool is_output; bool refresh; } — dependency order, output last
-sv::plan_trace                   // { view_id id; view_index view; u8 layer; vec2i resolution; } — one per scene_3d layer
-sv::layout_draw                  // { draw_kind kind; aabb2i dst_rect; vec4f color; draw_source primary, secondary; sampler_mode; layer_blend; float opacity; post_process; layout_node_id node; }
-sv::draw_kind                    // background | border | view | wipe
-                                 //   background and border are both flat-color fills through one pipeline; the plan keeps them apart so it reads as a description
-sv::draw_source                  // { draw_source_kind kind; u32 index; aabb2f uv; } — target | trace; uv is where fit + zoom already resolved to
-sv::hit_region                   // { view_index view; view_id id; layout_node_id node; aabb2i window_rect; vec2f scale, offset; u32 parent; u32 order; }
-                                 //   `parent` is an index into hit_regions, NOT a node — one region per reference, so two can share a node
-sv::pick_hit_region(regions, pt) // -> u32 into hit_regions; painter's order via the parent links, sv::invalid_hit_region when nothing is hit
-sv::view_history                 // { map<view_id, view_history_entry> entries; } — what the renderer already holds, so refresh is decided purely
-sv::max_layout_depth / sv::max_plan_targets   // guards; exceeding them reports a diagnostic rather than asserting
-```
-
-Three properties worth knowing:
-
-- **Traces hoist above every pass.** No trace reads a target in the same frame, so a three-level nest still costs exactly one dispatch to raster alternation, whatever the depth.
-- **A shared view renders once.** Two leaves naming the same view get one target, sized by the *largest* rect that asks for it — not the first, which would make the image depend on sibling order.
-- **A cycle degrades.** It reports a `plan_diagnostic` and drops that one leaf; every sibling still renders.
-  A view tree is frequently data, so it must not assert.
-
-## Material data on the GPU — attributes, and the block a permutation reads
+Everything a view keeps across frames hangs off its `view_id`, in **one** store the frame owns — camera, controller, placement, zoom, composite target and accumulators together.
 
 ```cpp
-m.attributes.acquire(mesh_attribute)   // -> attribute_id; uploads the bytes into a persistent buffer, keyed on attribute.hash
-m.attributes.get(id)                   // -> attribute_record {buffer<byte> data; attribute_format format; attribute_frequency frequency; element_count; optional<value_summary> summary;}
+sv::view_store                       // owned by sv::viewer, or by whoever drives view_renderer directly; NOT thread-safe
+store.begin_frame(u64(ctx.current_epoch()))   // reclaim against the just-finished frame, then advance
+store.get_or_create(id) / get / get_ptr       // get asserts the id exists; get_ptr is null when absent; both mark it used
+store.peek(id) / peek_ptr(id)                 // the same pair without touching, so a hit-test cannot keep a view alive
+store.set_payload_bytes(id, n)                // what the byte budget counts; view_renderer::resolve stamps it
+store.accumulated_frames(id) -> u32           // one named slot's frame counter, defaulting to accumulation(0) — the layer, not the view
+store.history_of(id) -> {seed_key, loading_frames}  // the key its random sequence is drawn from, equal on any machine for one image, and frames traced while loading
+                                              //   read it once after a render: logging every frame changes the timing a flake hangs on
+store.min_accumulated_samples(id) -> u32      // the fewest samples per pixel across every traced layer; sv::impl::min_accumulated_samples is the rule
+store.is_accumulation_converged(id, samples = {}) -> bool  // every traced layer holds `samples`, or stopped at sv::accumulation_sample_cap
+store.pixels_short_of_target(id) -> u32       // pixels of the traced layers still below their trace's target, as last read back
+store.restart_accumulation(id)               // every traced layer starts over — for a change the trace hash cannot see
+sv::impl::view_state                 // the record: display_name, controller, camera, placement, zoom, composite, temporal, last_refresh_frame
+sv::impl::temporal_slot              // { texture_2d texture; u64 reset_hash; u32 accum_frame; u32 samples; ... }
+sv::impl::restart_accumulation(slot) // frames, samples and the sample floors still in flight, all back to nothing
+st.temporal                          // cc::map<u64, temporal_slot> — KEYED by temporal_input::id, not indexed by layer
 
-m.acquire_instance(resolved, layout)   // -> instance_id, content-keyed on resolved.parameter_key; layout from generate_material_shader over `resolved`
-m.get_instance(id)                     // -> instance_record {i32 size_bytes; vector<instance_slot> slots; buffer<byte> parameters; vector<byte> uploaded; u64 built_in, resident_in;}
-m.contains_instance(id) / m.instance_count()
-sv::instance_slot                      // { material_slot_kind kind; i32 offset, size_bytes; vector<byte> constant; attribute_id attribute; u32 element_stride; texture_id texture; }
-m.build_instance_parameters(record)    // -> vector<byte> for THIS epoch; acquires every descriptor and texture index it writes
-
-m.create_mesh(sv::mesh)                // -> resident_mesh const&, INTO the mesh's own cache; a repeat placement is a pointer compare, and it refreshes is_ready()
-                                       //   geometry, every geometric attribute and every texture acquired, keyed by their hashes; no BLAS until a trace asks
-                                       //   `bounds` comes from the mesh when it declared one (every glTF does), else from a scan of the positions
-                                       //   a per_instance attribute uploads nothing — it is a constant, and its bytes ride along on the binding
-m.acquire_scene_item(sv::resident_mesh)  // -> scene_item; the material resolved against the mesh, its permutation compiled, its block resolved
-                                       //   material_id::invalid falls back to sv::default_material, so a mesh always draws
-m.acquire_scene_item(sv::mesh)         // -> the same, from CPU bytes: create_mesh followed by the resolution above
-                                       //   cached on the mesh: placing it again reuses the item until its content, a resident id or the material changes
-m.describe_instance(cmd, mesh_id, instance_id)  // -> shaders::tracer::instance_record, the per-item record a hit reads by its instance id
-                                       //   builds the block once per epoch, uploads it on cmd only if it changed, and mints all four indices
-m.attributes_resident(instance_id)              // -> bool; until true the item shades through the fallback, binding no still-streaming attribute
-sv::shaders::tracer::instance_record   // { param_buffer, param_offset, vertices, indices, base_vertex, first_index, link_mask, opacity…, placement } — generated from scene.instance, 116 bytes
+sv::impl::keyed_cache<Key, Record>   // what it is built on — lru_pool's counterpart for NAMED state
+c.begin_frame(tick, on_release)      // on_release frees the payload AND clears it; the cache never overwrites the record
+sv::impl::keyed_cache_limits         // { i64 max_idle_frames_payload, max_idle_frames_entry; isize max_payload_bytes, max_entries; }
 ```
 
-A block holds, at the offsets `material_parameter_layout` names: a constant inline, an `sv::attribute_desc`
-(`{bindless index, 0, element stride}`) per mesh-sourced attribute, and a bindless index per sampled texture.
+Two thresholds, because a view's textures are megabytes and go after ~60 idle frames, while the identity behind them costs a few dozen bytes and survives ~240.
+That only works because the release hook clears the textures alone — a demotion that reset the record would take the camera with it.
 
-Gotchas:
+`sg::render_routine::evict` no longer reaches an accumulated image, since none live on a routine.
+What restarts a view after a shader reload is the reload generation `view_renderer` folds into its trace hash.
 
-- **The bindless tables are module `tracer`'s binding `bindless`**, so their sizes are changed there and nowhere else.
-  A sampled texture is acquired into `textures_2d`; geometry, attributes and parameter blocks into `buffers`.
-- **Every index in a block is THIS EPOCH's**, never a pinned one — which is why a block is rebuilt per frame rather than cached across frames.
-  Within an epoch it is built once, so a texture landing mid-epoch shows from the next one.
-  That is what makes the access declaration correct by construction: nothing a hit reads reached the GPU without an acquire.
-- **`describe_instance` must be called on the list that traces with it, and before `freeze()`** — it is where those indices are minted.
-- **The block's bytes are the epoch's; its buffer is not.** The record owns a persistent buffer and re-uploads only when the bytes actually differ.
-  A fresh transient buffer per frame would mint a new descriptor every frame, leaving the staging group permanently dirty.
-  Every trace then re-mints the whole 8752-descriptor table, which exhausts the heap in seconds.
-- **The layout and shader key must come from ONE `generate_material_shader`** over that same resolved material, or the block is filled at offsets the shader does not read.
-- **A sampled texture must already be resident** — a `texture_id` on a mesh is one the caller acquired.
-- **The block is zero-filled first**, so alignment padding is stable and one material does not upload as two different blobs.
-- **`vertices` and `indices` name the central pools, and `base_vertex` / `first_index` the mesh's range of them.**
-  The indices are relative to `base_vertex`, so `material.triangle_corners` hands back the numbering per-vertex attributes use, and `material.position_of` adds the base.
-- **The instance, light, camera and frame records are generated from module `tracer`**, so there is no C++ copy to keep in lockstep; fill them field by field, since they have no defaults.
+## Materials
 
-## Materials — a type, an instance, and the frequency chain
+Material types and instances, their data, and the shaders generated for them.
+
+### Materials — a type, an instance, and the frequency chain
 
 `material/material_library.hh` is the front door; it pulls in `material.hh` and `material_type.hh`.
 
@@ -368,7 +332,54 @@ auto const plaster = lib.register_type(sv::material_type::create({.name = "plast
   It separates "something supplied this" from "the declaration's default came through", which a fragment cannot tell and the tangent frame depends on:
   an unsupplied frame must fall back to the geometric one rather than trust the identity rotation, which points at object-space +z.
 
-## Material shaders — one permutation, generated
+### Material data on the GPU — attributes, and the block a permutation reads
+
+```cpp
+m.attributes.acquire(mesh_attribute)   // -> attribute_id; uploads the bytes into a persistent buffer, keyed on attribute.hash
+m.attributes.get(id)                   // -> attribute_record {buffer<byte> data; attribute_format format; attribute_frequency frequency; element_count; optional<value_summary> summary;}
+
+m.acquire_instance(resolved, layout)   // -> instance_id, content-keyed on resolved.parameter_key; layout from generate_material_shader over `resolved`
+m.get_instance(id)                     // -> instance_record {i32 size_bytes; vector<instance_slot> slots; buffer<byte> parameters; vector<byte> uploaded; u64 built_in, resident_in;}
+m.contains_instance(id) / m.instance_count()
+sv::instance_slot                      // { material_slot_kind kind; i32 offset, size_bytes; vector<byte> constant; attribute_id attribute; u32 element_stride; texture_id texture; }
+m.build_instance_parameters(record)    // -> vector<byte> for THIS epoch; acquires every descriptor and texture index it writes
+
+m.create_mesh(sv::mesh)                // -> resident_mesh const&, INTO the mesh's own cache; a repeat placement is a pointer compare, and it refreshes is_ready()
+                                       //   geometry, every geometric attribute and every texture acquired, keyed by their hashes; no BLAS until a trace asks
+                                       //   `bounds` comes from the mesh when it declared one (every glTF does), else from a scan of the positions
+                                       //   a per_instance attribute uploads nothing — it is a constant, and its bytes ride along on the binding
+m.acquire_scene_item(sv::resident_mesh)  // -> scene_item; the material resolved against the mesh, its permutation compiled, its block resolved
+                                       //   material_id::invalid falls back to sv::default_material, so a mesh always draws
+m.acquire_scene_item(sv::mesh)         // -> the same, from CPU bytes: create_mesh followed by the resolution above
+                                       //   cached on the mesh: placing it again reuses the item until its content, a resident id or the material changes
+m.describe_instance(cmd, mesh_id, instance_id)  // -> shaders::tracer::instance_record, the per-item record a hit reads by its instance id
+                                       //   builds the block once per epoch, uploads it on cmd only if it changed, and mints all four indices
+m.attributes_resident(instance_id)              // -> bool; until true the item shades through the fallback, binding no still-streaming attribute
+sv::shaders::tracer::instance_record   // { param_buffer, param_offset, vertices, indices, base_vertex, first_index, link_mask, opacity…, placement } — generated from scene.instance, 116 bytes
+```
+
+A block holds, at the offsets `material_parameter_layout` names: a constant inline, an `sv::attribute_desc`
+(`{bindless index, 0, element stride}`) per mesh-sourced attribute, and a bindless index per sampled texture.
+
+Gotchas:
+
+- **The bindless tables are module `tracer`'s binding `bindless`**, so their sizes are changed there and nowhere else.
+  A sampled texture is acquired into `textures_2d`; geometry, attributes and parameter blocks into `buffers`.
+- **Every index in a block is THIS EPOCH's**, never a pinned one — which is why a block is rebuilt per frame rather than cached across frames.
+  Within an epoch it is built once, so a texture landing mid-epoch shows from the next one.
+  That is what makes the access declaration correct by construction: nothing a hit reads reached the GPU without an acquire.
+- **`describe_instance` must be called on the list that traces with it, and before `freeze()`** — it is where those indices are minted.
+- **The block's bytes are the epoch's; its buffer is not.** The record owns a persistent buffer and re-uploads only when the bytes actually differ.
+  A fresh transient buffer per frame would mint a new descriptor every frame, leaving the staging group permanently dirty.
+  Every trace then re-mints the whole 8752-descriptor table, which exhausts the heap in seconds.
+- **The layout and shader key must come from ONE `generate_material_shader`** over that same resolved material, or the block is filled at offsets the shader does not read.
+- **A sampled texture must already be resident** — a `texture_id` on a mesh is one the caller acquired.
+- **The block is zero-filled first**, so alignment padding is stable and one material does not upload as two different blobs.
+- **`vertices` and `indices` name the central pools, and `base_vertex` / `first_index` the mesh's range of them.**
+  The indices are relative to `base_vertex`, so `material.triangle_corners` hands back the numbering per-vertex attributes use, and `material.position_of` adds the base.
+- **The instance, light, camera and frame records are generated from module `tracer`**, so there is no C++ copy to keep in lockstep; fill them field by field, since they have no defaults.
+
+### Material shaders — one permutation, generated
 
 `material/shader_generator.hh`; modules `material`, `openpbr` and `tracer` (shaders/sgl) are the hand-authored half it is written against.
 
@@ -438,7 +449,11 @@ Gotchas:
   An image that averages many jittered samples is filtered by them already.
   The cone starts a pixel's angle wide (`frame_constants::pixel_spread`) and widens at each bounce by the lobe it left along; emission and opacity stay at level 0.
 
-## Mesh authoring — geometry + what a material reads
+## Content
+
+Meshes, quadrics, drawings and loaded assets, and the managers that hold them.
+
+### Mesh authoring — geometry + what a material reads
 
 A mesh exists in two forms, and both are first-class.
 `sv::mesh` is what a caller holds — pinned payloads plus whatever resources they have been given, and `is_ready` says whether those arrived.
@@ -508,7 +523,7 @@ Nothing renders either form directly: the renderer consumes `sv::scene_item` (id
 `sv::resolve_material` runs against the GPU form, since that is the one whose attributes and textures are already named by id.
 The seeds behind every content key live in `impl/content_hash.hh`, so a geometry and the payload it is uploaded as agree on one key instead of caching the same bytes twice.
 
-## Quadric authoring — analytic spheres and tubes
+### Quadric authoring — analytic spheres and tubes
 
 ```cpp
 #include <shaped-viewer/scene/quadric_set.hh>
@@ -567,7 +582,7 @@ s.add_arrow(tg::segment3f(a, b), steel);            //   sized to its own length
 s.add_arrow(tg::segment3f(a, b), 0.01f, steel);     //   ...or to a fixed shaft, so only LENGTH varies across arrows
 ```
 
-### tg objects by their parts (`scene/tg_objects.hh`)
+#### tg objects by their parts (`scene/tg_objects.hh`)
 
 Any tg object takes part by what it has — `vertices()`, `edges()`, `faces()`; a triangle or quad is its own face; any scalar, `aabb3i` included.
 
@@ -624,7 +639,8 @@ See [docs/quadrics.md](docs/quadrics.md) for the design.
 `examples/quadric-arrows.cc` is the arrow API, and the difference the sizing overload makes across a row of them.
 `examples/mesh-structure.cc` is it in practice; `examples/mesh-structure-dense.cc` is the same code at 40,962 primitives in one batch.
 
-## Drawings — 2D vector content, built once and instanced ([docs/canvas.md](docs/canvas.md))
+### Drawings — 2D vector content, built once and instanced ([docs/canvas.md](docs/canvas.md))
+
 ```cpp
 #include <shaped-viewer/drawing/drawing.hh>     // + drawing/instance.hh
 auto d = sv::drawing();                          // ordered filled layers, its own units, y DOWN, no device
@@ -655,7 +671,7 @@ sv::default_font();                              // the OS's UI font, loaded onc
 // glyphs reach the GPU as glyph_set(font, g): 64 consecutive glyph ids per set, compiled on first use
 ```
 
-## Asset loading — a file into `sv::mesh`
+### Asset loading — a file into `sv::mesh`
 
 babel reads the formats; sv turns a parsed document into things a view can draw.
 The loader holds **no device and opens no file**, which is what buys loading on a worker, loading before a viewer exists, and testing the importer with nothing attached.
@@ -749,55 +765,7 @@ Gotchas:
   A normal with no tangent gets an arbitrary perpendicular one, which is fine for everything but anisotropy and normal mapping.
   The exception is an FBX mesh under a normal-mapped material, which gets uv-aligned tangents generated.
 
-## Camera control — orbit and first-person
-
-```cpp
-sv::orbit_state                  // { pos3d target; f64 distance; angle_d azimuth, elevation, vertical_fov; }
-o.to_camera()                    // -> camera (camera::orbiting plus the fov); orbit_state::from_camera(cam, distance) is the lossy inverse
-sv::orbit_camera_controller      // { orbit_state orbit; camera_controller_config config; }
-c.handle(sr::input_event) -> bool  // apply one event ALREADY routed to this view; true if the camera actually moved
-c.focus_on(pos3d) -> bool        // start a glide to orbit this point at config.focus_approach (0.7) of its depth, view direction kept; false behind the eye
-c.update(dt) -> bool             // advance that glide (config.focus_seconds, ease-out); true while moving. A pan cancels it; cancel_focus() too
-c.is_focusing()                  // whether update would still move the camera
-c.camera() / c.is_dragging()     // the resulting camera / whether a drag is in progress
-sv::primary_hit_position(record, pixel, resolution, depth, near) // -> optional<pos3d>: a texel of the trace's primary depth back to world; none = escaped
-sv::camera_controller_config     // { f64 orbit_degrees_per_logical_pixel, pan_units_per_logical_pixel, zoom_per_wheel_tick, min_distance, max_distance; angle_d max_elevation; }
-```
-
-Left drag orbits, middle drag pans the target (scaled by distance, so one drag covers the same screen fraction at every zoom), the wheel scales the distance geometrically.
-**A double-click orbits the surface under the cursor**: `sv::viewer` reads one texel of the trace's primary depth back and calls `focus_on`.
-The glide starts a frame or two after the click, and a click on the background moves nothing.
-It is **event-driven** — every input carries the motion it caused, and a view that gets no input produces none.
-The glide is its one motion over time, so a caller running its own pump calls `update(dt)` every frame; `sv::viewer` does that for you.
-`sv::viewer` drives one per view for you; a caller running its own event pump (see `viewer-window-manual-test.cc`) just feeds it `wsys->events()`.
-
-```cpp
-sv::camera_style                 // { orbit, fly } — which built-in controller a view's camera is driven by
-```
-
-A view picks one with `view.camera_style(...)`, re-asserted every frame.
-`sv::viewer` routes that view's events to the chosen controller and calls the fly one's `update(dt)` itself, so neither needs a hand-rolled event pump.
-It also calls `release_input()` while the window is unfocused, so a key released out of sight cannot keep the camera flying.
-
-```cpp
-sv::fps_state                    // { pos3d position; angle_d yaw, pitch, vertical_fov; } — yaw around +y, 0 looks along +z
-s.forward() / s.to_camera()      // -> vec3d view direction / -> camera; fps_state::from_camera(cam) is the exact inverse (roll dropped)
-sv::fps_camera_controller        // { fps_state pose; fps_camera_controller_config config; }
-c.handle(sr::input_event) -> bool  // apply one event ALREADY routed to this view; true only for a look — a key just arms update()
-c.update(dt) -> bool             // integrate the held keys over dt seconds; true if the camera moved. Call EVERY frame, event or not
-c.camera() / c.is_looking() / c.is_moving()
-c.release_input()                // drop every held key + the look — for a view that lost focus and will never see the key-up
-sv::fps_camera_controller_config // { f64 look_degrees_per_logical_pixel, move_units_per_second, fast_multiplier, slow_multiplier, speed_per_wheel_tick,
-                                 //   min/max_move_units_per_second; angle_d max_pitch; bool look_requires_button; }
-```
-
-Right-drag looks, W/A/S/D move along the view, E/Q rise and fall along world +y, shift accelerates, ctrl slows, and the wheel retunes `move_units_per_second` instead of moving.
-Free-flying — no gravity or collision, and forward follows the pitch, so W into a raised view climbs.
-Unlike the orbit controller it **integrates over time**, hence the two halves: `handle` for events, `update(dt)` once per frame for the motion they imply.
-Set `look_requires_button = false` once the caller has captured the cursor (`sr::window::set_relative_mouse_mode`), so every motion turns the view.
-Reachable through `view.camera_style(sv::camera_style::fly)` — a caller does not have to own the loop to use it.
-
-## Resources by id — the managers
+### Resources by id — the managers
 
 ```cpp
 sv::gpu_resource_manager::create(ctx, cfg)  // named ctor; cfg = { manager_config meshes, quadrics, textures, attributes; texture_policy; work_budget }
@@ -836,7 +804,7 @@ It is content-addressed: records go in under the caller-supplied `cc::hash128`, 
 The mesh and texture managers never hash anything themselves, so hash load stays where the caller schedules it and never lands inside a per-frame acquire.
 The drawing manager does: `acquire(set)` hashes the set, and `scene_ref::add_annotation` builds and hashes its box every frame.
 
-### Bindless tables — declared by module `tracer`, owned by the manager
+#### Bindless tables — declared by module `tracer`, owned by the manager
 
 ```cpp
 sv::bindless_table          // enum class : u8 — textures_1d / _1d_array / _2d / _2d_array / cube / cube_array / _3d / buffers (+ count_)
@@ -898,7 +866,11 @@ See the header's TODO block for what that leaves open.
 An index that must outlive its epoch is *pinned*, and the type system enforces it: a `bindless_index` cannot be stored where a persistent one belongs.
 **sv pins nothing.** Every index a hit reads is acquired for the epoch that records with it, which is what makes `bound.declare_raytracing_access` complete by construction rather than by remembering.
 
-## Rendering — the view_renderer + routines
+## Rendering
+
+The view renderer, its plan, and driving it by hand.
+
+### Rendering — the view_renderer + routines
 
 ```cpp
 // Both the FRAME's job — once, before the first view resolves its ids or reaches for its accumulator.
@@ -1025,40 +997,100 @@ Hashing what is uploaded rather than what the view holds is what keeps it from d
 The camera is in it deliberately: every sample the target holds was drawn through one eye, which is what makes the mean the image this frame is asking for.
 `view::position` is deliberately outside it: it only decides where `viewer_renderer` blits, so relayout must not discard a converged image.
 
-## Persistent per-view state
+### Render plan — a frame flattened into recording order
 
-Everything a view keeps across frames hangs off its `view_id`, in **one** store the frame owns — camera, controller, placement, zoom, composite target and accumulators together.
+`build_render_plan` is a **pure function** holding no GPU resources, so every invariant below is testable headless ([tests/render-plan-test.cc](tests/render-plan-test.cc)).
 
 ```cpp
-sv::view_store                       // owned by sv::viewer, or by whoever drives view_renderer directly; NOT thread-safe
-store.begin_frame(u64(ctx.current_epoch()))   // reclaim against the just-finished frame, then advance
-store.get_or_create(id) / get / get_ptr       // get asserts the id exists; get_ptr is null when absent; both mark it used
-store.peek(id) / peek_ptr(id)                 // the same pair without touching, so a hit-test cannot keep a view alive
-store.set_payload_bytes(id, n)                // what the byte budget counts; view_renderer::resolve stamps it
-store.accumulated_frames(id) -> u32           // one named slot's frame counter, defaulting to accumulation(0) — the layer, not the view
-store.history_of(id) -> {seed_key, loading_frames}  // the key its random sequence is drawn from, equal on any machine for one image, and frames traced while loading
-                                              //   read it once after a render: logging every frame changes the timing a flake hangs on
-store.min_accumulated_samples(id) -> u32      // the fewest samples per pixel across every traced layer; sv::impl::min_accumulated_samples is the rule
-store.is_accumulation_converged(id, samples = {}) -> bool  // every traced layer holds `samples`, or stopped at sv::accumulation_sample_cap
-store.pixels_short_of_target(id) -> u32       // pixels of the traced layers still below their trace's target, as last read back
-store.restart_accumulation(id)               // every traced layer starts over — for a change the trace hash cannot see
-sv::impl::view_state                 // the record: display_name, controller, camera, placement, zoom, composite, temporal, last_refresh_frame
-sv::impl::temporal_slot              // { texture_2d texture; u64 reset_hash; u32 accum_frame; u32 samples; ... }
-sv::impl::restart_accumulation(slot) // frames, samples and the sample floors still in flight, all back to nothing
-st.temporal                          // cc::map<u64, temporal_slot> — KEYED by temporal_input::id, not indexed by layer
-
-sv::impl::keyed_cache<Key, Record>   // what it is built on — lru_pool's counterpart for NAMED state
-c.begin_frame(tick, on_release)      // on_release frees the payload AND clears it; the cache never overwrites the record
-sv::impl::keyed_cache_limits         // { i64 max_idle_frames_payload, max_idle_frames_entry; isize max_payload_bytes, max_entries; }
+sv::build_render_plan(def, output_size, frame_index, history) -> render_plan
+sv::render_plan                  // { vector<plan_target> targets; vector<plan_trace> traces; vector<layout_draw> draws;
+                                 //   vector<hit_region> hit_regions; vector<plan_diagnostic> diagnostics; vector<view_id> reachable; }
+plan.draws_of(target)            // -> span<layout_draw const>; that target's whole pass, in draw order
+plan.validate()                  // -> bool; every draw's source target index is BELOW the target it writes
+sv::plan_target                  // { view_id id; view_index view; vec2i resolution; pixel_format; bool is_output; bool refresh; } — dependency order, output last
+sv::plan_trace                   // { view_id id; view_index view; u8 layer; vec2i resolution; } — one per scene_3d layer
+sv::layout_draw                  // { draw_kind kind; aabb2i dst_rect; vec4f color; draw_source primary, secondary; sampler_mode; layer_blend; float opacity; post_process; layout_node_id node; }
+sv::draw_kind                    // background | border | view | wipe
+                                 //   background and border are both flat-color fills through one pipeline; the plan keeps them apart so it reads as a description
+sv::draw_source                  // { draw_source_kind kind; u32 index; aabb2f uv; } — target | trace; uv is where fit + zoom already resolved to
+sv::hit_region                   // { view_index view; view_id id; layout_node_id node; aabb2i window_rect; vec2f scale, offset; u32 parent; u32 order; }
+                                 //   `parent` is an index into hit_regions, NOT a node — one region per reference, so two can share a node
+sv::pick_hit_region(regions, pt) // -> u32 into hit_regions; painter's order via the parent links, sv::invalid_hit_region when nothing is hit
+sv::view_history                 // { map<view_id, view_history_entry> entries; } — what the renderer already holds, so refresh is decided purely
+sv::max_layout_depth / sv::max_plan_targets   // guards; exceeding them reports a diagnostic rather than asserting
 ```
 
-Two thresholds, because a view's textures are megabytes and go after ~60 idle frames, while the identity behind them costs a few dozen bytes and survives ~240.
-That only works because the release hook clears the textures alone — a demotion that reset the record would take the camera with it.
+Three properties worth knowing:
 
-`sg::render_routine::evict` no longer reaches an accumulated image, since none live on a routine.
-What restarts a view after a shader reload is the reload generation `view_renderer` folds into its trace hash.
+- **Traces hoist above every pass.** No trace reads a target in the same frame, so a three-level nest still costs exactly one dispatch to raster alternation, whatever the depth.
+- **A shared view renders once.** Two leaves naming the same view get one target, sized by the *largest* rect that asks for it — not the first, which would make the image depend on sibling order.
+- **A cycle degrades.** It reports a `plan_diagnostic` and drops that one leaf; every sibling still renders.
+  A view tree is frequently data, so it must not assert.
 
-## Viewer + authoring API
+### Driving the renderer by hand
+
+`sv::interactive` does all of this for you; this is the path for embedding sv in a loop you already own.
+
+```cpp
+// setup (once): build the scene through the managers
+auto resources = sv::gpu_resource_manager::create(ctx, {.meshes = {.budget = {.max_bytes = 256 << 20}}});
+auto const item = resources.acquire_scene_item(mesh);   // geometry, the material resolved, its permutation generated
+
+// per frame: describe -> flatten -> record -> present, in one command list
+auto def = sv::viewer_definition{};
+
+auto v = sv::view_data{};
+v.id = sv::view_id::from_string("main");
+sv::ensure_scene_3d(v).items.push_back(item);
+def.views.push_back(cc::move(v));
+
+// a root view whose one layer is a layout naming that view — what sv::viewer synthesizes per frame
+auto const root_node = def.nodes.add_container(sv::invalid_node);
+auto leaf = sv::layout_leaf{};
+leaf.views.push_back(0);
+def.nodes.add_leaf(root_node, cc::move(leaf));
+
+auto root = sv::view_data{};
+root.id = sv::view_id::from_string("root");
+root.layers.push_back({.kind = sv::layer_kind::layout, .blend = sv::layer_blend::replace, .root_node = root_node});
+def.root_view = sv::view_index(def.views.size());
+def.views.push_back(cc::move(root));
+
+auto const plan = sv::build_render_plan(def, {w, h}, frame_index, history);
+
+auto rt = sc->acquire_backbuffer();
+auto cmd = ctx.create_command_list();
+resources.advance_to(ctx.current_epoch());                 // both once per frame, before anything reaches for a texture
+store.begin_frame(u64(ctx.current_epoch()));
+sv::viewer_renderer::execute(*cmd, def, plan, resources, store, rt.cleared(clear_color));
+ctx.submit_command_list_and_present(*sc, cc::move(cmd));
+
+// a GUI over the frame is a SECOND pass — every trace must precede any pass, so the frame's cannot be shared
+auto const frame = sr::imgui_routine::prepare(*cmd, ImGui::GetDrawData()); // before the scope: imgui's copies
+auto scope = cmd->raster.render_to({.color_targets = {rt.preserved()}});   // preserved() keeps the frame underneath
+sr::imgui_routine::execute(scope, frame);
+```
+
+### Rendering internals
+
+```cpp
+sv::view_renderer::resolve(cmd, plan, store) -> plan_resources    // allocates/resizes every texture the plan names, and TOUCHES EVERY REACHABLE VIEW
+                                                           //   even a throttled one, or the idle reclaim frees a texture its parent is about to sample
+                                                           //   plan.temporals is what it allocates from; a trace's output is looked up by temporal id
+sv::plan_temporal                // { view_id id; u64 temporal_id; vec2i resolution; pixel_format format; u64 reset_hash; } — a temporal_input, sized
+sv::view_renderer::trace(cmd, def, plan, i, res, resources, store)  // one dispatch, with no rendering scope open
+sv::plan_resources               // { vector<texture_2d> targets, traces; } — .textures() -> plan_textures spans; the output's slot is empty (it is the caller's)
+sv::viewer_renderer::execute(cmd, def, plan, resources, store, output)   // traces first, then one layout_routine pass per refreshing target
+sv::layout_routine::execute(scope, window_id, draws, textures)    // borders + placed views + wipes; the ONLY thing that writes a target
+```
+
+`sr::blit_routine` is no longer used by sv: the layout routine owns compositing end to end, so blending, fitting and sampling live in one place.
+
+## The Viewer
+
+The ready-made viewer, its camera control and input.
+
+### Viewer + authoring API
 
 `sv::interactive` opens a viewer and hands back its frame loop, which **owns** it — so nothing needs a variable for the viewer and nothing needs tearing down.
 No context is threaded through: one is acquired through the provider `sv::set_acquire_context` installs, or from a built-in default.
@@ -1182,7 +1214,7 @@ the **whole** string is hashed, so `angle##0` and `angle##1` are two views, whil
 A view's camera, its zoom and its accumulated image are keyed by its `view_id`, so they survive the frame that authored them.
 The id stack is deliberately **not** seeded by layout nesting: moving a view between containers must not change its id and throw away what it kept.
 
-### Input
+#### Input
 
 The viewer routes mouse input to the leaf under the cursor, picked in **painter's order** through the plan's `hit_region` parent links.
 So a nested view wins over the wrapper containing it, and a shallow overlay still wins over a deep view it covers.
@@ -1218,7 +1250,7 @@ for (auto f : sv::interactive("simple"))
     f.add_scene().add_mesh(mesh);
 ```
 
-### Dear ImGui over the window
+#### Dear ImGui over the window
 
 `f.imgui()` opens imgui for the frame, and the body calls `ImGui::` (and `ImPlot::`, after its own `CreateContext`) directly.
 The first call brings the context up; from then on every frame feeds it input and draws the UI over the whole window, after the views.
@@ -1238,64 +1270,53 @@ for (auto f : sv::interactive("tool"))
 }
 ```
 
-## Driving the renderer by hand
-
-`sv::interactive` does all of this for you; this is the path for embedding sv in a loop you already own.
+### Camera control — orbit and first-person
 
 ```cpp
-// setup (once): build the scene through the managers
-auto resources = sv::gpu_resource_manager::create(ctx, {.meshes = {.budget = {.max_bytes = 256 << 20}}});
-auto const item = resources.acquire_scene_item(mesh);   // geometry, the material resolved, its permutation generated
-
-// per frame: describe -> flatten -> record -> present, in one command list
-auto def = sv::viewer_definition{};
-
-auto v = sv::view_data{};
-v.id = sv::view_id::from_string("main");
-sv::ensure_scene_3d(v).items.push_back(item);
-def.views.push_back(cc::move(v));
-
-// a root view whose one layer is a layout naming that view — what sv::viewer synthesizes per frame
-auto const root_node = def.nodes.add_container(sv::invalid_node);
-auto leaf = sv::layout_leaf{};
-leaf.views.push_back(0);
-def.nodes.add_leaf(root_node, cc::move(leaf));
-
-auto root = sv::view_data{};
-root.id = sv::view_id::from_string("root");
-root.layers.push_back({.kind = sv::layer_kind::layout, .blend = sv::layer_blend::replace, .root_node = root_node});
-def.root_view = sv::view_index(def.views.size());
-def.views.push_back(cc::move(root));
-
-auto const plan = sv::build_render_plan(def, {w, h}, frame_index, history);
-
-auto rt = sc->acquire_backbuffer();
-auto cmd = ctx.create_command_list();
-resources.advance_to(ctx.current_epoch());                 // both once per frame, before anything reaches for a texture
-store.begin_frame(u64(ctx.current_epoch()));
-sv::viewer_renderer::execute(*cmd, def, plan, resources, store, rt.cleared(clear_color));
-ctx.submit_command_list_and_present(*sc, cc::move(cmd));
-
-// a GUI over the frame is a SECOND pass — every trace must precede any pass, so the frame's cannot be shared
-auto const frame = sr::imgui_routine::prepare(*cmd, ImGui::GetDrawData()); // before the scope: imgui's copies
-auto scope = cmd->raster.render_to({.color_targets = {rt.preserved()}});   // preserved() keeps the frame underneath
-sr::imgui_routine::execute(scope, frame);
+sv::orbit_state                  // { pos3d target; f64 distance; angle_d azimuth, elevation, vertical_fov; }
+o.to_camera()                    // -> camera (camera::orbiting plus the fov); orbit_state::from_camera(cam, distance) is the lossy inverse
+sv::orbit_camera_controller      // { orbit_state orbit; camera_controller_config config; }
+c.handle(sr::input_event) -> bool  // apply one event ALREADY routed to this view; true if the camera actually moved
+c.focus_on(pos3d) -> bool        // start a glide to orbit this point at config.focus_approach (0.7) of its depth, view direction kept; false behind the eye
+c.update(dt) -> bool             // advance that glide (config.focus_seconds, ease-out); true while moving. A pan cancels it; cancel_focus() too
+c.is_focusing()                  // whether update would still move the camera
+c.camera() / c.is_dragging()     // the resulting camera / whether a drag is in progress
+sv::primary_hit_position(record, pixel, resolution, depth, near) // -> optional<pos3d>: a texel of the trace's primary depth back to world; none = escaped
+sv::camera_controller_config     // { f64 orbit_degrees_per_logical_pixel, pan_units_per_logical_pixel, zoom_per_wheel_tick, min_distance, max_distance; angle_d max_elevation; }
 ```
 
-## Rendering internals
+Left drag orbits, middle drag pans the target (scaled by distance, so one drag covers the same screen fraction at every zoom), the wheel scales the distance geometrically.
+**A double-click orbits the surface under the cursor**: `sv::viewer` reads one texel of the trace's primary depth back and calls `focus_on`.
+The glide starts a frame or two after the click, and a click on the background moves nothing.
+It is **event-driven** — every input carries the motion it caused, and a view that gets no input produces none.
+The glide is its one motion over time, so a caller running its own pump calls `update(dt)` every frame; `sv::viewer` does that for you.
+`sv::viewer` drives one per view for you; a caller running its own event pump (see `viewer-window-manual-test.cc`) just feeds it `wsys->events()`.
 
 ```cpp
-sv::view_renderer::resolve(cmd, plan, store) -> plan_resources    // allocates/resizes every texture the plan names, and TOUCHES EVERY REACHABLE VIEW
-                                                           //   even a throttled one, or the idle reclaim frees a texture its parent is about to sample
-                                                           //   plan.temporals is what it allocates from; a trace's output is looked up by temporal id
-sv::plan_temporal                // { view_id id; u64 temporal_id; vec2i resolution; pixel_format format; u64 reset_hash; } — a temporal_input, sized
-sv::view_renderer::trace(cmd, def, plan, i, res, resources, store)  // one dispatch, with no rendering scope open
-sv::plan_resources               // { vector<texture_2d> targets, traces; } — .textures() -> plan_textures spans; the output's slot is empty (it is the caller's)
-sv::viewer_renderer::execute(cmd, def, plan, resources, store, output)   // traces first, then one layout_routine pass per refreshing target
-sv::layout_routine::execute(scope, window_id, draws, textures)    // borders + placed views + wipes; the ONLY thing that writes a target
+sv::camera_style                 // { orbit, fly } — which built-in controller a view's camera is driven by
 ```
 
-`sr::blit_routine` is no longer used by sv: the layout routine owns compositing end to end, so blending, fitting and sampling live in one place.
+A view picks one with `view.camera_style(...)`, re-asserted every frame.
+`sv::viewer` routes that view's events to the chosen controller and calls the fly one's `update(dt)` itself, so neither needs a hand-rolled event pump.
+It also calls `release_input()` while the window is unfocused, so a key released out of sight cannot keep the camera flying.
+
+```cpp
+sv::fps_state                    // { pos3d position; angle_d yaw, pitch, vertical_fov; } — yaw around +y, 0 looks along +z
+s.forward() / s.to_camera()      // -> vec3d view direction / -> camera; fps_state::from_camera(cam) is the exact inverse (roll dropped)
+sv::fps_camera_controller        // { fps_state pose; fps_camera_controller_config config; }
+c.handle(sr::input_event) -> bool  // apply one event ALREADY routed to this view; true only for a look — a key just arms update()
+c.update(dt) -> bool             // integrate the held keys over dt seconds; true if the camera moved. Call EVERY frame, event or not
+c.camera() / c.is_looking() / c.is_moving()
+c.release_input()                // drop every held key + the look — for a view that lost focus and will never see the key-up
+sv::fps_camera_controller_config // { f64 look_degrees_per_logical_pixel, move_units_per_second, fast_multiplier, slow_multiplier, speed_per_wheel_tick,
+                                 //   min/max_move_units_per_second; angle_d max_pitch; bool look_requires_button; }
+```
+
+Right-drag looks, W/A/S/D move along the view, E/Q rise and fall along world +y, shift accelerates, ctrl slows, and the wheel retunes `move_units_per_second` instead of moving.
+Free-flying — no gravity or collision, and forward follows the pitch, so W into a raised view climbs.
+Unlike the orbit controller it **integrates over time**, hence the two halves: `handle` for events, `update(dt)` once per frame for the motion they imply.
+Set `look_requires_button = false` once the caller has captured the cursor (`sr::window::set_relative_mouse_mode`), so every motion turns the view.
+Reachable through `view.camera_style(sv::camera_style::fly)` — a caller does not have to own the loop to use it.
 
 ## Gotchas
 

@@ -15,7 +15,11 @@ Namespace `babel`; headers included by full path from `src/`.
 **Recording domain:** `babel` — each format shadows it: `babel.json`, `babel.markdown`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## base64 (`babel::base64`)
+## Data Formats
+
+Text and data encodings, read and written without externals.
+
+### base64 (`babel::base64`)
 
 Tolerant on input, canonical on output.
 No streaming interface — data URIs and embedded blobs are already in memory.
@@ -32,7 +36,7 @@ babel::base64::decode("Zm9vYmFy").value();  // "foobar"
 babel::base64::decode("-_-_").value();      // URL-safe alphabet decodes too
 ```
 
-## JSON (`babel::json`)
+### JSON (`babel::json`)
 
 ```cpp
 #include <babel-data/data/json.hh>
@@ -106,7 +110,7 @@ rep.is_clean();                             // non_finite + large_integers + und
 - `dev.py example babel-data/json-write` runs one example.
   The others are `json-read`, `json-imperative`, `json-write-stream`, `json-write-numbers`, `json-newline-delimited` and `json-round-trip`.
 
-## Markdown (`babel::markdown`)
+### Markdown (`babel::markdown`)
 
 Block level only — the same flat `document` / `ref` shape as JSON.
 Inline spans (emphasis, links, code spans) are **not** parsed.
@@ -139,7 +143,11 @@ isize n = r.size();               // child block count
 babel::markdown::ref c = r[0];    // i-th child block; invalid ref if out of range
 ```
 
-## SPIR-V (`babel::spirv`)
+## Shader Binaries
+
+Compiled shaders, read as stored.
+
+### SPIR-V (`babel::spirv`)
 
 ```cpp
 #include <babel-data/shader/spirv.hh>
@@ -157,7 +165,7 @@ babel::spirv::info_of(opcode);                         // -> opcode_info const* 
 Nothing is decoded beyond the shape every instruction shares; what an operand means is `shan`'s or the caller's.
 The opcode table is generated from the SPIR-V headers: `uv run libs/data/babel-data/tools/gen-spirv-opcodes.py --write`.
 
-## DXIL and LLVM bitcode (`babel::dxil`, `babel::llvm`, `babel::llvm37`)
+### DXIL and LLVM bitcode (`babel::dxil`, `babel::llvm`, `babel::llvm37`)
 
 ```cpp
 #include <babel-data/shader/dxil_container.hh>
