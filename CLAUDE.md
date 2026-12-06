@@ -158,6 +158,7 @@ One-liner per library:
   Depends on shaped-graphics, plus shaped-graphics-language privately.
   The compiler edges are optional: shaped-shader-compiler-dxc where DXC exists, shaped-shader-compiler-msl on Apple — **sg does not depend on it**.
 * **`libs/graphics/shaped-rendering`** — concrete render routines on top of sg's routine framework (mipmap gen, tonemapping, texture compression, …).
+  `sr::flip_routine` is FLIP, the perceptual difference of two displayed images, held in tests to NVIDIA's reference.
   Namespace `sr`.
   Depends on shaped-graphics + shaped-shader-library (routines acquire their shaders through it), plus the vendored `imgui` bundle (Dear ImGui + ImPlot + ImGuizmo).
   Also on babel-serializer, since Slug reads fonts through `babel::font`.
