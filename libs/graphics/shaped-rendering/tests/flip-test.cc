@@ -101,8 +101,10 @@ cc::shared_async<compared> flip_of(sg::context& ctx, sg::texture_2d reference, s
     auto const error = cmd->download.bytes_from_texture(result.value().error.raw());
     ctx.submit_command_list(cc::move(cmd));
     ctx.advance_epoch();
-    auto const& row_sums = co_await sums.data();
-    auto const& bytes = co_await error.bytes();
+    auto const landing_sums = sums.data();
+    auto const& row_sums = co_await landing_sums;
+    auto const landing_error = error.bytes();
+    auto const& bytes = co_await landing_error;
     auto out
         = compared{.mean = sr::flip_routine::mean(cc::span<f32 const>(row_sums.data(), row_sums.size()), width * height)};
     auto const* const floats = reinterpret_cast<f32 const*>(bytes.span().data());
