@@ -3,6 +3,8 @@ created: 2026-12-03
 refs:
   - file: libs/graphics/shaped-graphics/tests/differential/corpus/half_math.sgl:7
   - issue: bug-sg-diff-half-math-unrounded-on-nvidia-vulkan
+closed: 2026-12-06
+resolution: fixed
 ---
 
 # Retire half_math.sgl's known nvidia vulkan lines: driver 621.47 rounds the half round trip
