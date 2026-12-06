@@ -390,12 +390,85 @@ fun wavefront_extend(index: uint){traced, bindless, wavefront_step}:
     let pr = ray(origin = pos3(r.origin.x, r.origin.y, r.origin.z), direction = vec3(r.direction.x, r.direction.y, r.direction.z), t_min = 0.0, t_max = 1e4)
     let h = traced.world.trace(pr, any_hit = c => (if guide => guide_cutout(candidate_opacity(c)) else cutout(c, cutouts, candidate_opacity(c))), intersection = intersect_quadric, procedural_any_hit = c => hit_decision.accept)
 
+    let mut hit = hit_record(0u, 0u, hit_none, -1.0, float2(0.0), float3(0.0))
     if h.kind == hit_kind.triangle:
-        traced.hits[s] = hit_record(h.instance_id as uint, h.primitive_index as uint, hit_triangle, h.t, float2(h.barycentrics.y, h.barycentrics.z), float3(0.0))
+        hit = hit_record(h.instance_id as uint, h.primitive_index as uint, hit_triangle, h.t, float2(h.barycentrics.y, h.barycentrics.z), float3(0.0))
     else if h.kind == hit_kind.procedural:
-        traced.hits[s] = hit_record(h.instance_id as uint, h.primitive_index as uint, hit_procedural, h.t, float2(0.0), h.procedural().attributes.normal)
-    else:
-        traced.hits[s] = hit_record(0u, 0u, hit_none, -1.0, float2(0.0), float3(0.0))
+        hit = hit_record(h.instance_id as uint, h.primitive_index as uint, hit_procedural, h.t, float2(0.0), h.procedural().attributes.normal)
+    traced.hits[s] = hit
+
+    // The camera ray and a guide ray describe the pixel with their own segment, which settle reads.
+    if guide or (st.flags & path_flag_primary) != 0u => return
+    walk_inline(s, st, r, hit)
+
+/// The most scattering events `walk_inline` takes a path through in one round; its walk goes on in the next rounds.
+const walk_steps_per_round = 32
+
+/// Walks the path at `s` through a scattering interior for as long as its steps end at particles, tracing each step here.
+/// A round otherwise takes one step a path, and the hundreds of steps of a subsurface walk keep the round's other paths waiting.
+/// Each step draws exactly what `segment_settle` would draw for it, from the same stream, and keeps only a scatter the walk
+/// survives: the step that reaches the surface, escapes or ends the path is left to settle, which draws the same numbers again.
+/// So the image is the one the round-by-round walk makes; only the hit distances the denoiser's guides sum skip the inner steps.
+fun walk_inline(s: int, st: path_state, r: path_ray, first: hit_record){traced, bindless}:
+    let mut md = traced.path_media[s]
+    if not (any(md.sigma_t > float3(0.0)) and any(md.albedo > float3(0.0))) => return
+    let mut cur = st
+    let mut origin = r.origin
+    let mut dir = r.direction
+    let mut hit = first
+    let mut taken = false
+    for k in 0 ..< walk_steps_per_round:
+        let hit_t = if hit.kind == hit_none => -1.0 else hit.t
+        let mut rng = cur.rng
+        let mut hero = md.hero
+        if hero >= 3u:
+            let u_channel = pt.rand(mut rng)
+            hero = if md.channel < 3u => md.channel else min((u_channel * 3.0) as uint, 2u)
+        let sigma_pick = max(lane_of(md.sigma_t, hero), 1e-6)
+        let u_distance = pt.rand(mut rng)
+        let t = -log(max(1.0 - u_distance, 1e-9)) / sigma_pick
+        if hit_t < 0.0 or t >= hit_t => break
+        let transmittance = exp(-md.sigma_t * t)
+        let pdf3 = md.sigma_t * transmittance
+        let hero_pdf = lane_of(pdf3, hero)
+        if hero_pdf <= 1e-12 => break
+        let ratio = md.ratio * pdf3 / max(hero_pdf, 1e-30)
+        let mean_before = (md.ratio.x + md.ratio.y + md.ratio.z) / 3.0
+        let mean_after = (ratio.x + ratio.y + ratio.z) / 3.0
+        let renormal = mean_before / max(mean_after, 1e-30)
+        let mut throughput = cur.throughput * (transmittance * md.sigma_t * md.albedo) / hero_pdf * renormal
+        let u_phase_1 = pt.rand(mut rng)
+        let u_phase_2 = pt.rand(mut rng)
+        let scattered = pt.sample_hg(dir, md.g, u_phase_1, u_phase_2)
+        let mut next = cur
+        next.prev_pdf = pt.hg_phase(dot(dir, scattered), md.g)
+        next.cone_width += next.cone_spread * t
+        next.cone_spread += 1.0
+        next.flags = (next.flags & ~path_flag_prev_nee_reachable) & ~path_flag_primary
+        next.scatters += 1u
+        let mut continues = pt.is_finite(throughput)
+        if continues and (next.scatters as int) > pt.roulette_after:
+            let q = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 1.0)
+            let u_roulette = pt.rand(mut rng)
+            if u_roulette >= q:
+                continues = false
+            else:
+                throughput /= q
+        if (next.scatters as int) > pt.scatter_cap => continues = false
+        if not continues => break
+        next.throughput = throughput
+        next.rng = rng
+        cur = next
+        origin = origin + dir * t
+        dir = scattered
+        md = path_medium(md.sigma_t, md.albedo, md.g, md.channel, hero, ratio)
+        hit = trace_hit(origin, dir, cutout_seed(rng, cutout_ray_surface), ray_mask_all)
+        taken = true
+    if not taken => return
+    traced.path_states[s] = cur
+    traced.path_rays[s] = path_ray(origin, dir)
+    traced.path_media[s] = md
+    traced.hits[s] = hit
 
 // ---- segment: what the hit's material does not decide ---------------------------------------------------------------
 
