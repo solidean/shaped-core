@@ -1034,8 +1034,11 @@ sg::micromap_special_index  // fully_transparent -1 | fully_opaque -2 | fully_un
 // recording (on a command_list, via the cmd.raytracing scope). Sizes+allocates the persistent result from a
 // prebuild query, records the build with transient scratch, returns a persistent handle. Throws sg::allocation_exception.
 cmd.raytracing.is_supported()                    // bool — ray_query OR raytracing_pipeline, i.e. structures build here; gate on the feature you trace with
-cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1)  // -> blas_handle
-cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1)  // -> blas_handle  (triangles OR aabbs)
+cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle
+cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle  (triangles OR aabbs)
+// storage: dedicated by default; placed in a memory_heap as a buffer of accel_structure_storage is, sized by
+ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace)  // -> blas_build_sizes{storage_in_bytes, build_scratch_in_bytes, update_scratch_in_bytes}; any thread
+// a placement is the caller's until the blas is released: blas->add_finalizer(f) runs f once it is free to place again (webgpu ignores placements)
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)

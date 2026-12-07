@@ -95,6 +95,23 @@ A persistent TLAS can never borrow, since it outlives the epoch whose release ke
 What keeps a BLAS past its epoch holds it anyway: the hit-record check's records, and metal and webgpu, whose TLAS is persistent.
 Build scratch is transient either way.
 
+### A BLAS's storage, dedicated or placed
+
+**By default a BLAS's storage is an allocation of its own**, a committed resource on dx12, which the driver allocates and zeroes for each structure.
+That costs the CPU about 0.3 ms to make and 0.15 ms to free on a laptop RTX 5070, far more than recording the build of a small mesh,
+so a caller building many structures, such as a streamed world's meshes, places them instead, as it places buffers:
+
+1. `ctx.blas_build_sizes_for(geometries, flags)` reports the storage the build needs, from the same geometry the build is given; it records nothing and may be asked from any thread.
+2. The caller's own allocator places that many bytes in a [`memory_heap`](memory.md#backing-dedicated-vs-placed),
+   sized by `memory_requirements_for_buffer(size, buffer_usage::accel_structure_storage)`.
+3. `build_blas(geometries, flags, stride, storage)` builds into that placement, which a placed buffer of the same heap costs a few microseconds to make.
+
+**A placement is the caller's until the BLAS is released**, which `blas::add_finalizer` reports:
+it runs once the structure is released and no list in flight reads it, and a range freed then is safe to place again.
+On dx12 and vulkan the structure is a buffer placed there; on metal it is an acceleration structure of the placement heap's own, which is how Metal suballocates one,
+and the heap's acceleration-structure requirement answers for `accel_structure_storage`.
+webgpu keeps every structure in its own pool, as it keeps every buffer, so it ignores the placement and reports what its pool holds for the structure.
+
 Ordering is inferred, never hand-synchronized.
 A build declares [`accel_write`](../../src/shaped-graphics/barrier/resource_access.hh) on the `accel_build` stage over the structure it produces, and `accel_read` over each referenced BLAS.
 A later trace declares `accel_read` on the `raytracing` stage, and the [barriers](barriers.md) system turns those into the right GPU barriers.
@@ -186,6 +203,7 @@ Preserve these; the rest is tuning:
    Only a transient TLAS borrows instead, since the epoch's deferred release then outlives every use of it.
 3. **Scratch is transient** (single-epoch), never retained.
    What the built structure itself *is* belongs to the backend — a buffer on DXR, an object of its own on Metal.
+   A BLAS's storage is dedicated, or placed where the caller says, and its finalizers run once that storage is free on every backend.
    A transient TLAS lives in its epoch's transient storage, and expires with it.
 4. **Build/refit/trace ordering is inferred** from `accel_build`/`accel_write`/`accel_read` + the
    `raytracing` stage — resources are never hand-synchronized.

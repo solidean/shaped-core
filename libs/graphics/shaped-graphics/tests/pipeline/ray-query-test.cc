@@ -12,6 +12,7 @@
 #include <shaped-graphics/command_list/raytracing.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/memory/memory_heap.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 
 using namespace cc::primitive_defines;
@@ -76,11 +77,13 @@ expected_cell expected_at(int x, int y, bool is_cut)
 
 /// Builds the scene, runs `pipeline` over the grid and checks every cell.
 /// `is_moving` lifts the square's vertices by 2 at time 1 and instance 1 by 2 more, for a pipeline tracing at time 0.5.
+/// `is_placed` builds the BLAS into storage placed in a heap of the test's, past the heap's start, so the offset counts.
 cc::shared_async<cc::unit> trace_grid(sg::context_handle ctx,
                                       sg::compute_pipeline_handle pipeline,
                                       bool is_cut,
                                       bool is_moving = false,
-                                      tlas_build kind = tlas_build::held)
+                                      tlas_build kind = tlas_build::held,
+                                      bool is_placed = false)
 {
     // a helper is an unhomed async: it moves to where the device lives before its first bound call
     if (auto* const home = ctx->device_home())
@@ -101,6 +104,16 @@ cc::shared_async<cc::unit> trace_grid(sg::context_handle ctx,
     auto triangles = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6, .is_opaque = false};
     if (is_moving)
         triangles.later_poses.push_back({.vertices = end_input.raw()});
+    auto storage = sg::allocation_info();
+    if (is_placed)
+    {
+        auto const sizes = ctx->blas_build_sizes_for(cc::span<sg::blas_triangles const>(&triangles, 1));
+        auto const heap = ctx->persistent.create_memory_heap(isize(4) << 20, sg::memory_heap_contents::buffers);
+        auto const needs
+            = heap->memory_requirements_for_buffer(sizes.storage_in_bytes, sg::buffer_usage::accel_structure_storage);
+        storage = heap->acquire_allocation_for_buffer(sizes.storage_in_bytes, sg::buffer_usage::accel_structure_storage,
+                                                      needs.alignment_in_bytes);
+    }
     auto blas = sg::blas_handle();
     if (kind == tlas_build::borrowed_then_dropped)
     {
@@ -109,7 +122,8 @@ cc::shared_async<cc::unit> trace_grid(sg::context_handle ctx,
         ctx->submit_command_list(cc::move(builder));
     }
     else
-        blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+        blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1),
+                                          sg::accel_build_flag::fast_trace, 1, storage);
     sg::tlas_instance instances[] = {
         {.blas = blas, .instance_id = 10},
         {.blas = blas, .transform = {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 2}, .instance_id = 20},
@@ -194,6 +208,19 @@ ASYNC_INVOCABLE_TEST("sg - a transient TLAS traces the BLASes it borrows, even o
     auto const pipeline = co_await shaders::raytracing::trace_cells.acquire_pipeline(*ctx);
     co_await trace_grid(ctx, pipeline, true, false, tlas_build::borrowed);
     co_await trace_grid(ctx, pipeline, true, false, tlas_build::borrowed_then_dropped);
+}
+
+ASYNC_INVOCABLE_TEST("sg - an inline trace meets a BLAS built into storage the caller placed in a heap",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    auto const pipeline = co_await shaders::raytracing::trace_cells.acquire_pipeline(*ctx);
+    co_await trace_grid(ctx, pipeline, true, false, tlas_build::held, true);
+    co_await trace_grid(ctx, pipeline, true, false, tlas_build::borrowed, true);
 }
 
 ASYNC_INVOCABLE_TEST("sg - a candidate loop commits what it accepts, and its hit is the nearest it committed",

@@ -32,6 +32,7 @@
 #include <shaped-graphics/context/upload.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/present/swapchain.hh>
+#include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/resource/texture_region.hh>
 #include <shaped-graphics/routine/routine_registry.hh>
 #include <shaped-graphics/transfer/stream.hh>
@@ -83,6 +84,15 @@ public:
 
     /// The pool a build with `accel_build_flag::software_trace` writes into, where this backend keeps one: dx12 and vulkan.
     [[nodiscard]] virtual impl::software_acceleration_pool* software_pool() { return nullptr; }
+
+    /// What building `geometries` into a BLAS with `flags` takes, which storage the caller places for that build must hold at least:
+    /// the flow is these sizes, then a placement in a memory_heap, then cmd.raytracing.build_blas with it.
+    /// It reads the geometries' counts, formats, poses and micromaps, never their bytes, and may be asked from any thread.
+    /// Requires ray tracing, as the build does; `geometries` must be what the build is given.
+    [[nodiscard]] blas_build_sizes blas_build_sizes_for(cc::span<blas_triangles const> geometries,
+                                                        accel_build_flags flags = accel_build_flag::fast_trace) const;
+    [[nodiscard]] blas_build_sizes blas_build_sizes_for(cc::span<blas_aabbs const> geometries,
+                                                        accel_build_flags flags = accel_build_flag::fast_trace) const;
 
     /// What `shader` needs that this context lacks, which is what building a pipeline from it would be refused for.
     /// Empty for a shader whose `required_features` is unknown: nothing about it can be named.
@@ -557,6 +567,12 @@ protected:
 
     /// The backend's half of advance_epoch; the public one then counts the epoch and records the stats it closed.
     virtual void do_advance_epoch() = 0;
+
+    /// The backend's half of blas_build_sizes_for, which every backend with ray tracing answers; the public one checks the inputs.
+    [[nodiscard]] virtual blas_build_sizes query_blas_build_sizes(cc::span<blas_triangles const> geometries,
+                                                                  accel_build_flags flags) const;
+    [[nodiscard]] virtual blas_build_sizes query_blas_build_sizes(cc::span<blas_aabbs const> geometries,
+                                                                  accel_build_flags flags) const;
 
     /// Decodes the records still in flight and releases the windows.
     /// A backend calls it in its shutdown once the final epoch has retired, while its download path still runs.

@@ -122,6 +122,7 @@ class tlas;                         // top-level acceleration structure (see ray
 struct blas_pose;                   // value type — where a moving blas_triangles's vertices stand at a later time
 struct blas_triangles;              // value type — one triangle geometry input to build_blas
 struct blas_aabbs;                  // value type — one procedural (AABB) geometry input to build_blas
+struct blas_build_sizes;            // value type — what one BLAS build takes, context::blas_build_sizes_for
 struct tlas_instance;               // value type — one instance input to build_tlas
 struct tlas_instance_ref;           // value type — one instance input to build_transient_tlas, its blas borrowed
 enum class accel_build_flag;        // one build-time trade-off; a set of them is accel_build_flags

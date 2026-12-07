@@ -246,7 +246,8 @@ public:
         cc::span<u32 const> primitive_counts,
         cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges,
         sg::accel_build_flags flags,
-        sg::lifetime_scope result_scope = sg::lifetime_scope::persistent);
+        sg::lifetime_scope result_scope = sg::lifetime_scope::persistent,
+        sg::allocation_info const& storage = {});
 
     // Flushes what the build declared, then records it.
     void record_acceleration_structure_build(built_acceleration_structure const& built);
@@ -419,11 +420,13 @@ protected:
     [[nodiscard]] bool raytracing_is_supported() const override;
     [[nodiscard]] sg::blas_handle raytracing_build_blas_triangles(cc::span<sg::blas_triangles const> geometries,
                                                                   sg::accel_build_flags flags,
-                                                                  int hit_record_stride) override;
+                                                                  int hit_record_stride,
+                                                                  sg::allocation_info const& storage) override;
     [[nodiscard]] sg::micromap_handle raytracing_build_micromap(sg::micromap_triangles const& triangles) override;
     [[nodiscard]] sg::blas_handle raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags,
-                                                              int hit_record_stride) override;
+                                                              int hit_record_stride,
+                                                              sg::allocation_info const& storage) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;

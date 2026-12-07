@@ -45,6 +45,155 @@ namespace
     (void)what;
     return b;
 }
+
+/// A BLAS's DXR geometry: its descs, the buffers its build reads, and the micromaps it reads as acceleration structures.
+/// The OMM descs a geometry points at live beside them, reserved up front so no pointer into them moves.
+struct blas_geometry
+{
+    cc::vector<D3D12_RAYTRACING_GEOMETRY_DESC> descs;
+    cc::vector<dx12_buffer_handle> inputs;
+    cc::vector<dx12_buffer_handle> micromaps;
+#if SG_HAS_AGILITY
+    cc::vector<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> omm_triangles;
+    cc::vector<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> omm_linkages;
+#endif
+};
+
+/// `geometries` as DXR descs into `out`, which the build and the size query share: the sizes are the build's because the descs are.
+void describe_triangles(cc::span<sg::blas_triangles const> geometries, blas_geometry& out)
+{
+    out.descs.reserve(geometries.size());
+#if SG_HAS_AGILITY
+    out.omm_triangles.reserve(geometries.size());
+    out.omm_linkages.reserve(geometries.size());
+#endif
+
+    for (auto const& g : geometries)
+    {
+        CC_ASSERT(g.vertex_count > 0, "triangle geometry needs a positive vertex_count");
+        CC_ASSERT(g.vertex_stride_in_bytes > 0, "triangle geometry needs a positive vertex_stride_in_bytes");
+        auto const verts = require_build_input(g.vertices, "vertices");
+        out.inputs.push_back(verts);
+
+        D3D12_RAYTRACING_GEOMETRY_DESC d = {};
+        d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        d.Flags = g.is_opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+        d.Triangles.VertexBuffer.StartAddress = verts->gpu_virtual_address() + UINT64(g.vertex_offset_in_bytes);
+        d.Triangles.VertexBuffer.StrideInBytes = UINT64(g.vertex_stride_in_bytes);
+        d.Triangles.VertexCount = UINT(g.vertex_count);
+        d.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+
+        if (g.indices != nullptr)
+        {
+            CC_ASSERT(g.index_count > 0 && g.index_count % 3 == 0, "indexed triangles need index_count > 0 and a "
+                                                                   "multiple of 3");
+            auto const idx = require_build_input(g.indices, "indices");
+            out.inputs.push_back(idx);
+            d.Triangles.IndexBuffer = idx->gpu_virtual_address() + UINT64(g.index_offset_in_bytes);
+            d.Triangles.IndexCount = UINT(g.index_count);
+            d.Triangles.IndexFormat
+                = g.index_type == sg::index_format::uint16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+        }
+        else
+        {
+            CC_ASSERT(g.vertex_count % 3 == 0, "non-indexed triangles need vertex_count to be a multiple of 3");
+        }
+
+        if (g.transform != nullptr)
+        {
+            auto const tf = require_build_input(g.transform, "transform");
+            out.inputs.push_back(tf);
+            d.Triangles.Transform3x4 = tf->gpu_virtual_address() + UINT64(g.transform_offset_in_bytes);
+        }
+
+        if (g.micromap != nullptr)
+        {
+#if SG_HAS_AGILITY
+            auto const* const mm = dynamic_cast<dx12_micromap const*>(g.micromap.get());
+            CC_ASSERT(mm != nullptr, "blas_triangles.micromap is not a dx12 micromap");
+            auto const indices = require_build_input(g.micromap_indices, "micromap indices");
+            out.inputs.push_back(indices);
+            auto const wide = g.micromap_index_type == sg::index_format::uint32;
+            out.omm_triangles.push_back(d.Triangles);
+            out.omm_linkages.push_back({
+                .OpacityMicromapIndexBuffer
+                = {.StartAddress = indices->gpu_virtual_address() + UINT64(g.micromap_indices_offset_in_bytes),
+                   .StrideInBytes = UINT64(wide ? 4 : 2)},
+                .OpacityMicromapIndexFormat = wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT,
+                .OpacityMicromapBaseLocation = 0,
+                .OpacityMicromapArray = mm->_dx12_storage->gpu_virtual_address(),
+            });
+            out.micromaps.push_back(mm->_dx12_storage);
+            d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES;
+            d.OmmTriangles = {.pTriangles = &out.omm_triangles.back(), .pOmmLinkage = &out.omm_linkages.back()};
+#else
+            CC_UNREACHABLE("micromaps are DXR 1.2's, which only the Agility SDK carries, and this build has none");
+#endif
+        }
+
+        out.descs.push_back(d);
+    }
+}
+
+/// `geometries` as DXR descs into `out`, as describe_triangles does.
+void describe_aabbs(cc::span<sg::blas_aabbs const> geometries, blas_geometry& out)
+{
+    out.descs.reserve(geometries.size());
+    for (auto const& g : geometries)
+    {
+        CC_ASSERT(g.aabb_count > 0, "procedural geometry needs a positive aabb_count");
+        CC_ASSERT(g.aabb_stride_in_bytes > 0 && g.aabb_stride_in_bytes % 8 == 0, "aabb_stride_in_bytes must be "
+                                                                                 "positive and a multiple of 8");
+        auto const aabbs = require_build_input(g.aabbs, "aabbs");
+        out.inputs.push_back(aabbs);
+
+        D3D12_RAYTRACING_GEOMETRY_DESC d = {};
+        d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS;
+        d.Flags = g.is_opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+        d.AABBs.AABBCount = UINT64(g.aabb_count);
+        d.AABBs.AABBs.StartAddress = aabbs->gpu_virtual_address() + UINT64(g.aabb_offset_in_bytes);
+        d.AABBs.AABBs.StrideInBytes = UINT64(g.aabb_stride_in_bytes);
+        out.descs.push_back(d);
+    }
+}
+
+[[nodiscard]] D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blas_inputs_of(
+    cc::span<D3D12_RAYTRACING_GEOMETRY_DESC const> descs,
+    sg::accel_build_flags flags)
+{
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+    inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    inputs.Flags = to_dxr_build_flags(flags);
+    inputs.NumDescs = UINT(descs.size());
+    inputs.pGeometryDescs = descs.data();
+    return inputs;
+}
+
+[[nodiscard]] D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild_of(
+    ID3D12Device* device,
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS const& inputs)
+{
+    // Query the DXR interface outside the assert: its out-param is a side effect an asserts-off build would compile out.
+    ComPtr<ID3D12Device5> device5;
+    [[maybe_unused]] HRESULT const device5_hr = device->QueryInterface(IID_PPV_ARGS(&device5));
+    CC_ASSERT(SUCCEEDED(device5_hr) && device5, "ID3D12Device5 unavailable (SDK/driver too old for DXR)");
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild = {};
+    {
+        // A ray-tracing driver call; see shaped-graphics/context/impl/device_lifecycle.hh.
+        sg::impl::raytracing_driver_hold const driver_guard;
+        device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
+    }
+    CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size BLAS result");
+    return prebuild;
+}
+
+[[nodiscard]] sg::blas_build_sizes sizes_of(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO const& prebuild)
+{
+    return {.storage_in_bytes = isize(prebuild.ResultDataMaxSizeInBytes),
+            .build_scratch_in_bytes = isize(prebuild.ScratchDataSizeInBytes),
+            .update_scratch_in_bytes = isize(prebuild.UpdateScratchDataSizeInBytes)};
+}
 } // namespace
 
 bool dx12_command_list::raytracing_is_supported() const
@@ -55,39 +204,25 @@ bool dx12_command_list::raytracing_is_supported() const
 sg::blas_handle dx12_command_list::build_blas_common(cc::span<D3D12_RAYTRACING_GEOMETRY_DESC const> geometry_descs,
                                                      cc::span<dx12_buffer_handle const> input_buffers,
                                                      sg::accel_build_flags flags,
-                                                     int geometry_count)
+                                                     int geometry_count,
+                                                     sg::allocation_info const& storage)
 {
     CC_ASSERT(_ctx.supports_raytracing(), "ray tracing is not supported on this device (check "
                                           "cmd.raytracing.is_supported())");
     CC_ASSERT(!geometry_descs.empty(), "build_blas needs at least one geometry");
 
-    // Query the DXR interfaces off the base device / list.
-    // Do the QueryInterface OUTSIDE the assert — its out-param is a real side effect that would be compiled out with CC_ASSERT in asserts-off builds.
-    ComPtr<ID3D12Device5> device5;
-    [[maybe_unused]] HRESULT const device5_hr = _ctx._device.As(&device5);
-    CC_ASSERT(SUCCEEDED(device5_hr) && device5, "ID3D12Device5 unavailable (SDK/driver too old for DXR)");
     ComPtr<ID3D12GraphicsCommandList4> list4;
     [[maybe_unused]] HRESULT const list4_hr = _list.As(&list4);
     CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
 
-    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
-    inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-    inputs.Flags = to_dxr_build_flags(flags);
-    inputs.NumDescs = UINT(geometry_descs.size());
-    inputs.pGeometryDescs = geometry_descs.data();
+    auto const inputs = blas_inputs_of(geometry_descs, flags);
+    auto const prebuild = prebuild_of(_ctx._device.Get(), inputs);
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= isize(prebuild.ResultDataMaxSizeInBytes),
+              "build_blas: the storage placed for it holds less than blas_build_sizes_for reports");
 
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild = {};
-    {
-        // A ray-tracing driver call; see shaped-graphics/context/impl/device_lifecycle.hh.
-        sg::impl::raytracing_driver_hold const driver_guard;
-        device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
-    }
-    CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size BLAS result");
-
-    // Persistent result (across-epoch) + transient scratch (recycled once its epoch retires).
+    // Persistent result (across-epoch), where `storage` places it + transient scratch (recycled once its epoch retires).
     auto const result_raw = _ctx.persistent.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
-                                                              sg::buffer_usage::accel_structure_storage);
+                                                              sg::buffer_usage::accel_structure_storage, storage);
     auto const scratch_raw
         = _ctx.transient.create_raw_buffer(isize(prebuild.ScratchDataSizeInBytes), sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<dx12_buffer const>(result_raw);
@@ -126,87 +261,15 @@ sg::blas_handle dx12_command_list::build_blas_common(cc::span<D3D12_RAYTRACING_G
 
 sg::blas_handle dx12_command_list::raytracing_build_blas_triangles(cc::span<sg::blas_triangles const> geometries,
                                                                    sg::accel_build_flags flags,
-                                                                   int /*hit_record_stride*/)
+                                                                   int /*hit_record_stride*/,
+                                                                   sg::allocation_info const& storage)
 {
-    cc::vector<D3D12_RAYTRACING_GEOMETRY_DESC> descs;
-    descs.reserve(geometries.size());
-    cc::vector<dx12_buffer_handle> inputs;
-#if SG_HAS_AGILITY
-    // pointed at by the OMM descs, so neither may move until the build is recorded
-    cc::vector<D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC> omm_triangles;
-    cc::vector<D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC> omm_linkages;
-    omm_triangles.reserve(geometries.size());
-    omm_linkages.reserve(geometries.size());
-#endif
-
-    for (auto const& g : geometries)
-    {
-        CC_ASSERT(g.vertex_count > 0, "triangle geometry needs a positive vertex_count");
-        CC_ASSERT(g.vertex_stride_in_bytes > 0, "triangle geometry needs a positive vertex_stride_in_bytes");
-        auto const verts = require_build_input(g.vertices, "vertices");
-        inputs.push_back(verts);
-
-        D3D12_RAYTRACING_GEOMETRY_DESC d = {};
-        d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-        d.Flags = g.is_opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
-        d.Triangles.VertexBuffer.StartAddress = verts->gpu_virtual_address() + UINT64(g.vertex_offset_in_bytes);
-        d.Triangles.VertexBuffer.StrideInBytes = UINT64(g.vertex_stride_in_bytes);
-        d.Triangles.VertexCount = UINT(g.vertex_count);
-        d.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-
-        if (g.indices != nullptr)
-        {
-            CC_ASSERT(g.index_count > 0 && g.index_count % 3 == 0, "indexed triangles need index_count > 0 and a "
-                                                                   "multiple of 3");
-            auto const idx = require_build_input(g.indices, "indices");
-            inputs.push_back(idx);
-            d.Triangles.IndexBuffer = idx->gpu_virtual_address() + UINT64(g.index_offset_in_bytes);
-            d.Triangles.IndexCount = UINT(g.index_count);
-            d.Triangles.IndexFormat
-                = g.index_type == sg::index_format::uint16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
-        }
-        else
-        {
-            CC_ASSERT(g.vertex_count % 3 == 0, "non-indexed triangles need vertex_count to be a multiple of 3");
-        }
-
-        if (g.transform != nullptr)
-        {
-            auto const tf = require_build_input(g.transform, "transform");
-            inputs.push_back(tf);
-            d.Triangles.Transform3x4 = tf->gpu_virtual_address() + UINT64(g.transform_offset_in_bytes);
-        }
-
-        if (g.micromap != nullptr)
-        {
-#if SG_HAS_AGILITY
-            auto const* const mm = dynamic_cast<dx12_micromap const*>(g.micromap.get());
-            CC_ASSERT(mm != nullptr, "blas_triangles.micromap is not a dx12 micromap");
-            auto const indices = require_build_input(g.micromap_indices, "micromap indices");
-            inputs.push_back(indices);
-            auto const wide = g.micromap_index_type == sg::index_format::uint32;
-            omm_triangles.push_back(d.Triangles);
-            omm_linkages.push_back({
-                .OpacityMicromapIndexBuffer
-                = {.StartAddress = indices->gpu_virtual_address() + UINT64(g.micromap_indices_offset_in_bytes),
-                   .StrideInBytes = UINT64(wide ? 4 : 2)},
-                .OpacityMicromapIndexFormat = wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT,
-                .OpacityMicromapBaseLocation = 0,
-                .OpacityMicromapArray = mm->_dx12_storage->gpu_virtual_address(),
-            });
-            // the micromap is an input of the build like the geometry, which reads it as an acceleration structure
-            track_buffer_access(mm->_dx12_storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
-            d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES;
-            d.OmmTriangles = {.pTriangles = &omm_triangles.back(), .pOmmLinkage = &omm_linkages.back()};
-#else
-            CC_UNREACHABLE("micromaps are DXR 1.2's, which only the Agility SDK carries, and this build has none");
-#endif
-        }
-
-        descs.push_back(d);
-    }
-
-    return build_blas_common(descs, inputs, flags, int(geometries.size()));
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    // a micromap is an input of the build like the geometry, which reads it as an acceleration structure
+    for (auto const& micromap : geometry.micromaps)
+        track_buffer_access(micromap, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    return build_blas_common(geometry.descs, geometry.inputs, flags, int(geometries.size()), storage);
 }
 
 sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles)
@@ -292,31 +355,28 @@ sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_tr
 
 sg::blas_handle dx12_command_list::raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                                sg::accel_build_flags flags,
-                                                               int /*hit_record_stride*/)
+                                                               int /*hit_record_stride*/,
+                                                               sg::allocation_info const& storage)
 {
-    cc::vector<D3D12_RAYTRACING_GEOMETRY_DESC> descs;
-    descs.reserve(geometries.size());
-    cc::vector<dx12_buffer_handle> inputs;
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    return build_blas_common(geometry.descs, geometry.inputs, flags, int(geometries.size()), storage);
+}
 
-    for (auto const& g : geometries)
-    {
-        CC_ASSERT(g.aabb_count > 0, "procedural geometry needs a positive aabb_count");
-        CC_ASSERT(g.aabb_stride_in_bytes > 0 && g.aabb_stride_in_bytes % 8 == 0, "aabb_stride_in_bytes must be "
-                                                                                 "positive and a multiple of 8");
-        auto const aabbs = require_build_input(g.aabbs, "aabbs");
-        inputs.push_back(aabbs);
+sg::blas_build_sizes dx12_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                          sg::accel_build_flags flags) const
+{
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    return sizes_of(prebuild_of(_device.Get(), blas_inputs_of(geometry.descs, flags)));
+}
 
-        D3D12_RAYTRACING_GEOMETRY_DESC d = {};
-        d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS;
-        d.Flags = g.is_opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
-        d.AABBs.AABBCount = UINT64(g.aabb_count);
-        d.AABBs.AABBs.StartAddress = aabbs->gpu_virtual_address() + UINT64(g.aabb_offset_in_bytes);
-        d.AABBs.AABBs.StrideInBytes = UINT64(g.aabb_stride_in_bytes);
-
-        descs.push_back(d);
-    }
-
-    return build_blas_common(descs, inputs, flags, int(geometries.size()));
+sg::blas_build_sizes dx12_context::query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                          sg::accel_build_flags flags) const
+{
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    return sizes_of(prebuild_of(_device.Get(), blas_inputs_of(geometry.descs, flags)));
 }
 
 sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,

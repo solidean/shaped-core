@@ -59,10 +59,136 @@ namespace
               "acceleration-structure build input buffer must have buffer_usage::accel_structure_build_input");
     return b;
 }
+
+/// A BLAS's Vulkan geometry: its descs, primitive counts and ranges, the buffers its build reads, and the micromaps it reads.
+/// A geometry's micromap rides its triangles' pNext, so the links and their usage counts are reserved up front and never move.
+struct blas_geometry
+{
+    cc::vector<VkAccelerationStructureGeometryKHR> descs;
+    cc::vector<u32> primitive_counts;
+    cc::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    cc::vector<vulkan_buffer_handle> inputs;
+    cc::vector<vulkan_buffer_handle> micromap_storage;
+    cc::vector<VkAccelerationStructureTrianglesOpacityMicromapEXT> micromap_links;
+    cc::vector<cc::vector<VkMicromapUsageEXT>> micromap_link_usage;
+};
+
+/// `geometries` as Vulkan descs into `out`, which the build and the size query share: the sizes are the build's because the descs are.
+void describe_triangles(cc::span<sg::blas_triangles const> geometries, blas_geometry& out)
+{
+    out.micromap_links.reserve(geometries.size());
+    out.micromap_link_usage.reserve(geometries.size());
+    for (auto const& g : geometries)
+    {
+        CC_ASSERT(g.vertex_count > 0, "triangle geometry needs a positive vertex_count");
+        CC_ASSERT(g.vertex_stride_in_bytes > 0, "triangle geometry needs a positive vertex_stride_in_bytes");
+        auto const verts = require_build_input(g.vertices);
+        out.inputs.push_back(verts);
+
+        auto triangles = VkAccelerationStructureGeometryTrianglesDataKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+            .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+            .vertexData = {.deviceAddress = verts->_device_address + VkDeviceAddress(g.vertex_offset_in_bytes)},
+            .vertexStride = VkDeviceSize(g.vertex_stride_in_bytes),
+            // maxVertex is the highest index the build may read, so it is one less than the count.
+            .maxVertex = u32(g.vertex_count - 1),
+            .indexType = VK_INDEX_TYPE_NONE_KHR,
+        };
+
+        u32 primitives = 0;
+        if (g.indices != nullptr)
+        {
+            CC_ASSERT(g.index_count > 0 && g.index_count % 3 == 0, "indexed triangles need index_count > 0 and a "
+                                                                   "multiple of 3");
+            auto const idx = require_build_input(g.indices);
+            out.inputs.push_back(idx);
+            triangles.indexType = g.index_type == sg::index_format::uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+            triangles.indexData.deviceAddress = idx->_device_address + VkDeviceAddress(g.index_offset_in_bytes);
+            primitives = u32(g.index_count / 3);
+        }
+        else
+        {
+            CC_ASSERT(g.vertex_count % 3 == 0, "non-indexed triangles need vertex_count to be a multiple of 3");
+            primitives = u32(g.vertex_count / 3);
+        }
+
+        if (g.transform != nullptr)
+        {
+            auto const tf = require_build_input(g.transform);
+            out.inputs.push_back(tf);
+            triangles.transformData.deviceAddress = tf->_device_address + VkDeviceAddress(g.transform_offset_in_bytes);
+        }
+
+        if (g.micromap != nullptr)
+        {
+            auto const* const mm = dynamic_cast<vulkan_micromap const*>(g.micromap.get());
+            CC_ASSERT(mm != nullptr, "blas_triangles.micromap is not a vulkan micromap");
+            auto const indices = require_build_input(g.micromap_indices);
+            out.inputs.push_back(indices);
+            out.micromap_storage.push_back(mm->_vulkan_storage);
+
+            auto usage = cc::vector<VkMicromapUsageEXT>();
+            auto const counts = g.micromap_usage_counts.empty()
+                                  ? g.micromap->usage()
+                                  : cc::span<sg::micromap_usage const>(g.micromap_usage_counts);
+            for (auto const& u : counts)
+                usage.push_back({.count = u.count, .subdivisionLevel = u.subdivision_level, .format = u32(u.format)});
+            out.micromap_link_usage.push_back(cc::move(usage));
+
+            auto const wide = g.micromap_index_type == sg::index_format::uint32;
+            out.micromap_links.push_back(VkAccelerationStructureTrianglesOpacityMicromapEXT{
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT,
+                .indexType = wide ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16,
+                .indexBuffer
+                = {.deviceAddress = indices->_device_address + VkDeviceAddress(g.micromap_indices_offset_in_bytes)},
+                .indexStride = VkDeviceSize(wide ? 4 : 2),
+                .usageCountsCount = u32(out.micromap_link_usage.back().size()),
+                .pUsageCounts = out.micromap_link_usage.back().data(),
+                .micromap = mm->_micromap,
+            });
+            triangles.pNext = &out.micromap_links.back();
+        }
+
+        out.descs.push_back(VkAccelerationStructureGeometryKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+            .geometry = {.triangles = triangles},
+            .flags = g.is_opaque ? VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR) : VkGeometryFlagsKHR(0),
+        });
+        out.primitive_counts.push_back(primitives);
+        out.ranges.push_back({.primitiveCount = primitives});
+    }
+}
+
+/// `geometries` as Vulkan descs into `out`, as describe_triangles does.
+void describe_aabbs(cc::span<sg::blas_aabbs const> geometries, blas_geometry& out)
+{
+    for (auto const& g : geometries)
+    {
+        CC_ASSERT(g.aabb_count > 0, "procedural geometry needs a positive aabb_count");
+        CC_ASSERT(g.aabb_stride_in_bytes > 0 && g.aabb_stride_in_bytes % 8 == 0, "aabb_stride_in_bytes must be "
+                                                                                 "positive and a multiple of 8");
+        auto const aabbs = require_build_input(g.aabbs);
+        out.inputs.push_back(aabbs);
+
+        out.descs.push_back(VkAccelerationStructureGeometryKHR{
+            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+            .geometryType = VK_GEOMETRY_TYPE_AABBS_KHR,
+            .geometry
+            = {.aabbs = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR,
+                         .data = {.deviceAddress = aabbs->_device_address + VkDeviceAddress(g.aabb_offset_in_bytes)},
+                         .stride = VkDeviceSize(g.aabb_stride_in_bytes)}},
+            .flags = g.is_opaque ? VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR) : VkGeometryFlagsKHR(0),
+        });
+        out.primitive_counts.push_back(u32(g.aabb_count));
+        out.ranges.push_back({.primitiveCount = u32(g.aabb_count)});
+    }
+}
 } // namespace
 
 vulkan_blas::~vulkan_blas()
 {
+    hand_finalizers_to_storage();
     if (_accel == VK_NULL_HANDLE)
         return;
 
@@ -108,7 +234,8 @@ vulkan_command_list::built_acceleration_structure vulkan_command_list::build_acc
     cc::span<u32 const> primitive_counts,
     cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges,
     sg::accel_build_flags flags,
-    sg::lifetime_scope result_scope)
+    sg::lifetime_scope result_scope,
+    sg::allocation_info const& storage)
 {
     auto const& rt = _ctx._raytracing_functions;
 
@@ -136,12 +263,17 @@ vulkan_command_list::built_acceleration_structure vulkan_command_list::build_acc
     // slow path.
     auto const scratch_alignment
         = isize(_ctx.acceleration_structure_properties().minAccelerationStructureScratchOffsetAlignment);
-    // A transient result, which a TLAS rebuilt every frame asks for, lives in this epoch's transient storage.
+    // A transient result, which a TLAS rebuilt every frame asks for, lives in this epoch's transient storage;
+    // a persistent one where `storage` places it.
+    CC_ASSERT(storage.is_dedicated() || result_scope == sg::lifetime_scope::persistent,
+              "only a persistent structure takes storage of the caller's");
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= isize(sizes.accelerationStructureSize),
+              "build_blas: the storage placed for it holds less than blas_build_sizes_for reports");
     auto const result_raw = result_scope == sg::lifetime_scope::transient
                               ? _ctx.transient.create_raw_buffer(isize(sizes.accelerationStructureSize),
                                                                  sg::buffer_usage::accel_structure_storage)
                               : _ctx.persistent.create_raw_buffer(isize(sizes.accelerationStructureSize),
-                                                                  sg::buffer_usage::accel_structure_storage);
+                                                                  sg::buffer_usage::accel_structure_storage, storage);
     auto const scratch_raw = _ctx.transient.create_raw_buffer(isize(sizes.buildScratchSize) + scratch_alignment,
                                                               sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<vulkan_buffer const>(result_raw);
@@ -194,111 +326,22 @@ vulkan_command_list::built_acceleration_structure vulkan_command_list::build_acc
 
 sg::blas_handle vulkan_command_list::raytracing_build_blas_triangles(cc::span<sg::blas_triangles const> geometries,
                                                                      sg::accel_build_flags flags,
-                                                                     int /*hit_record_stride*/)
+                                                                     int /*hit_record_stride*/,
+                                                                     sg::allocation_info const& storage)
 {
     CC_ASSERT(_ctx.is_raytracing_supported(), "ray tracing is not supported on this device (check "
                                               "cmd.raytracing.is_supported())");
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
-    cc::vector<VkAccelerationStructureGeometryKHR> descs;
-    cc::vector<u32> primitive_counts;
-    cc::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
-    cc::vector<vulkan_buffer_handle> inputs;
-    cc::vector<vulkan_buffer_handle> micromap_storage;
-
-    // A geometry's micromap rides its triangles' pNext, so each link and its usage counts stay put until the build is recorded.
-    cc::vector<VkAccelerationStructureTrianglesOpacityMicromapEXT> micromap_links;
-    cc::vector<cc::vector<VkMicromapUsageEXT>> micromap_link_usage;
-    micromap_links.reserve(geometries.size());
-    micromap_link_usage.reserve(geometries.size());
-
-    for (auto const& g : geometries)
-    {
-        CC_ASSERT(g.vertex_count > 0, "triangle geometry needs a positive vertex_count");
-        CC_ASSERT(g.vertex_stride_in_bytes > 0, "triangle geometry needs a positive vertex_stride_in_bytes");
-        auto const verts = require_build_input(g.vertices);
-        inputs.push_back(verts);
-
-        auto triangles = VkAccelerationStructureGeometryTrianglesDataKHR{
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
-            .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
-            .vertexData = {.deviceAddress = verts->_device_address + VkDeviceAddress(g.vertex_offset_in_bytes)},
-            .vertexStride = VkDeviceSize(g.vertex_stride_in_bytes),
-            // maxVertex is the highest index the build may read, so it is one less than the count.
-            .maxVertex = u32(g.vertex_count - 1),
-            .indexType = VK_INDEX_TYPE_NONE_KHR,
-        };
-
-        u32 primitives = 0;
-        if (g.indices != nullptr)
-        {
-            CC_ASSERT(g.index_count > 0 && g.index_count % 3 == 0, "indexed triangles need index_count > 0 and a "
-                                                                   "multiple of 3");
-            auto const idx = require_build_input(g.indices);
-            inputs.push_back(idx);
-            triangles.indexType = g.index_type == sg::index_format::uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-            triangles.indexData.deviceAddress = idx->_device_address + VkDeviceAddress(g.index_offset_in_bytes);
-            primitives = u32(g.index_count / 3);
-        }
-        else
-        {
-            CC_ASSERT(g.vertex_count % 3 == 0, "non-indexed triangles need vertex_count to be a multiple of 3");
-            primitives = u32(g.vertex_count / 3);
-        }
-
-        if (g.transform != nullptr)
-        {
-            auto const tf = require_build_input(g.transform);
-            inputs.push_back(tf);
-            triangles.transformData.deviceAddress = tf->_device_address + VkDeviceAddress(g.transform_offset_in_bytes);
-        }
-
-        if (g.micromap != nullptr)
-        {
-            auto const* const mm = dynamic_cast<vulkan_micromap const*>(g.micromap.get());
-            CC_ASSERT(mm != nullptr, "blas_triangles.micromap is not a vulkan micromap");
-            auto const indices = require_build_input(g.micromap_indices);
-            inputs.push_back(indices);
-            micromap_storage.push_back(mm->_vulkan_storage);
-
-            auto usage = cc::vector<VkMicromapUsageEXT>();
-            auto const counts = g.micromap_usage_counts.empty()
-                                  ? g.micromap->usage()
-                                  : cc::span<sg::micromap_usage const>(g.micromap_usage_counts);
-            for (auto const& u : counts)
-                usage.push_back({.count = u.count, .subdivisionLevel = u.subdivision_level, .format = u32(u.format)});
-            micromap_link_usage.push_back(cc::move(usage));
-
-            auto const wide = g.micromap_index_type == sg::index_format::uint32;
-            micromap_links.push_back(VkAccelerationStructureTrianglesOpacityMicromapEXT{
-                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT,
-                .indexType = wide ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16,
-                .indexBuffer
-                = {.deviceAddress = indices->_device_address + VkDeviceAddress(g.micromap_indices_offset_in_bytes)},
-                .indexStride = VkDeviceSize(wide ? 4 : 2),
-                .usageCountsCount = u32(micromap_link_usage.back().size()),
-                .pUsageCounts = micromap_link_usage.back().data(),
-                .micromap = mm->_micromap,
-            });
-            triangles.pNext = &micromap_links.back();
-        }
-
-        descs.push_back(VkAccelerationStructureGeometryKHR{
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-            .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
-            .geometry = {.triangles = triangles},
-            .flags = g.is_opaque ? VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR) : VkGeometryFlagsKHR(0),
-        });
-        primitive_counts.push_back(primitives);
-        ranges.push_back({.primitiveCount = primitives});
-    }
-
-    auto built = build_acceleration_structure(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, descs, primitive_counts,
-                                              ranges, flags);
-    for (auto const& in : inputs)
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    auto built = build_acceleration_structure(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometry.descs,
+                                              geometry.primitive_counts, geometry.ranges, flags,
+                                              sg::lifetime_scope::persistent, storage);
+    for (auto const& in : geometry.inputs)
         track_buffer_access(*in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
-    for (auto const& storage : micromap_storage)
-        track_buffer_access(*storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    for (auto const& micromap : geometry.micromap_storage)
+        track_buffer_access(*micromap, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
     record_acceleration_structure_build(built);
 
     // A structure nothing may refit is written by this build alone; see dx12_command_list::build_blas_common.
@@ -416,41 +459,19 @@ sg::micromap_handle vulkan_command_list::raytracing_build_micromap(sg::micromap_
 
 sg::blas_handle vulkan_command_list::raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                                  sg::accel_build_flags flags,
-                                                                 int /*hit_record_stride*/)
+                                                                 int /*hit_record_stride*/,
+                                                                 sg::allocation_info const& storage)
 {
     CC_ASSERT(_ctx.is_raytracing_supported(), "ray tracing is not supported on this device (check "
                                               "cmd.raytracing.is_supported())");
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
-    cc::vector<VkAccelerationStructureGeometryKHR> descs;
-    cc::vector<u32> primitive_counts;
-    cc::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
-    cc::vector<vulkan_buffer_handle> inputs;
-
-    for (auto const& g : geometries)
-    {
-        CC_ASSERT(g.aabb_count > 0, "procedural geometry needs a positive aabb_count");
-        CC_ASSERT(g.aabb_stride_in_bytes > 0 && g.aabb_stride_in_bytes % 8 == 0, "aabb_stride_in_bytes must be "
-                                                                                 "positive and a multiple of 8");
-        auto const aabbs = require_build_input(g.aabbs);
-        inputs.push_back(aabbs);
-
-        descs.push_back(VkAccelerationStructureGeometryKHR{
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-            .geometryType = VK_GEOMETRY_TYPE_AABBS_KHR,
-            .geometry
-            = {.aabbs = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR,
-                         .data = {.deviceAddress = aabbs->_device_address + VkDeviceAddress(g.aabb_offset_in_bytes)},
-                         .stride = VkDeviceSize(g.aabb_stride_in_bytes)}},
-            .flags = g.is_opaque ? VkGeometryFlagsKHR(VK_GEOMETRY_OPAQUE_BIT_KHR) : VkGeometryFlagsKHR(0),
-        });
-        primitive_counts.push_back(u32(g.aabb_count));
-        ranges.push_back({.primitiveCount = u32(g.aabb_count)});
-    }
-
-    auto built = build_acceleration_structure(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, descs, primitive_counts,
-                                              ranges, flags);
-    for (auto const& in : inputs)
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    auto built = build_acceleration_structure(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometry.descs,
+                                              geometry.primitive_counts, geometry.ranges, flags,
+                                              sg::lifetime_scope::persistent, storage);
+    for (auto const& in : geometry.inputs)
         track_buffer_access(*in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
     record_acceleration_structure_build(built);
 
@@ -461,6 +482,46 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
     return std::make_shared<vulkan_blas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
                                          built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes, flags,
                                          int(geometries.size()));
+}
+
+sg::blas_build_sizes vulkan_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                            sg::accel_build_flags flags) const
+{
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    return blas_sizes_of(geometry.descs, geometry.primitive_counts, flags);
+}
+
+sg::blas_build_sizes vulkan_context::query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                            sg::accel_build_flags flags) const
+{
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    return blas_sizes_of(geometry.descs, geometry.primitive_counts, flags);
+}
+
+sg::blas_build_sizes vulkan_context::blas_sizes_of(cc::span<VkAccelerationStructureGeometryKHR const> geometries,
+                                                   cc::span<u32 const> primitive_counts,
+                                                   sg::accel_build_flags flags) const
+{
+    CC_ASSERT(is_raytracing_supported(), "ray tracing is not supported on this device");
+    auto const info = VkAccelerationStructureBuildGeometryInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+        .flags = to_vk_build_flags(flags),
+        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+        .geometryCount = u32(geometries.size()),
+        .pGeometries = geometries.data(),
+    };
+    auto sizes = VkAccelerationStructureBuildSizesInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR,
+    };
+    _raytracing_functions.get_build_sizes(_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info,
+                                          primitive_counts.data(), &sizes);
+    CC_ASSERT(sizes.accelerationStructureSize > 0, "the build-size query reported a zero-size result");
+    return {.storage_in_bytes = isize(sizes.accelerationStructureSize),
+            .build_scratch_in_bytes = isize(sizes.buildScratchSize),
+            .update_scratch_in_bytes = isize(sizes.updateScratchSize)};
 }
 
 sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,

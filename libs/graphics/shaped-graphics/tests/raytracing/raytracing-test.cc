@@ -1,5 +1,7 @@
 #include <clean-core/container/span.hh>
+#include <clean-core/memory/shared_ptr.hh>
 #include <clean-core/thread/async_coroutine.hh>
+#include <clean-core/thread/atomic.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics/binding/binding_group.hh>
@@ -7,10 +9,13 @@
 #include <shaped-graphics/command_list/command_list.hh>
 #include <shaped-graphics/command_list/raytracing.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/memory/memory_heap.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/raytracing/raytracing_shader_table.hh>
 #include <shaped-graphics/resource/raw_buffer.hh>
 #include <shaped-graphics/types.hh>
+
+using namespace cc::primitive_defines;
 
 // Backend-agnostic ray-tracing acceleration-structure builds over the public sg API, run against every available backend.
 // These pin the build contract: a BLAS or TLAS builds without device loss, the returned handles are valid and persistent across epochs, and the input validation asserts fire.
@@ -190,6 +195,75 @@ ASYNC_INVOCABLE_TEST("sg - builds a procedural (aabb) blas", (sg::context_handle
     CHECK(!blas->is_expired());
 
     // The build input was filled through ctx.upload, whose copy must not outlive the test.
+    co_await ctx->idle_completion();
+}
+
+ASYNC_INVOCABLE_TEST("sg - a BLAS built into storage placed in a heap holds what blas_build_sizes_for reports, and its "
+                     "placement is free again once its finalizer ran",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!raytracing_supported(ctx))
+        SKIP("ray tracing not supported on this backend/device");
+
+    auto const verts = make_triangle_vertices(ctx);
+    auto const tri = sg::blas_triangles{.vertices = verts, .vertex_count = 3};
+    float const aabb[6] = {0, 0, 0, 1, 1, 1};
+    auto const box = sg::blas_aabbs{
+        .aabbs = ctx->persistent.create_buffer_from_data(aabb, sg::buffer_usage::accel_structure_build_input).raw(),
+        .aabb_count = 1};
+    auto const triangle_sizes = ctx->blas_build_sizes_for(cc::span<sg::blas_triangles const>(&tri, 1));
+    auto const box_sizes = ctx->blas_build_sizes_for(cc::span<sg::blas_aabbs const>(&box, 1));
+    CHECK(triangle_sizes.storage_in_bytes > 0);
+    CHECK(box_sizes.storage_in_bytes > 0);
+
+    // both in one heap, each at an offset of its own past the heap's start
+    auto const usage = sg::buffer_usage::accel_structure_storage;
+    auto const heap = ctx->persistent.create_memory_heap(isize(4) << 20, sg::memory_heap_contents::buffers);
+    auto const triangle_needs = heap->memory_requirements_for_buffer(triangle_sizes.storage_in_bytes, usage);
+    auto const box_needs = heap->memory_requirements_for_buffer(box_sizes.storage_in_bytes, usage);
+    auto const triangle_at = triangle_needs.alignment_in_bytes;
+    auto const box_at = (triangle_at + triangle_needs.size_in_bytes + box_needs.alignment_in_bytes - 1)
+                      / box_needs.alignment_in_bytes * box_needs.alignment_in_bytes;
+    auto const triangle_storage
+        = heap->acquire_allocation_for_buffer(triangle_sizes.storage_in_bytes, usage, triangle_at);
+    auto const box_storage = heap->acquire_allocation_for_buffer(box_sizes.storage_in_bytes, usage, box_at);
+
+    auto cmd = ctx->create_command_list();
+    auto blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&tri, 1),
+                                           sg::accel_build_flag::fast_trace, 1, triangle_storage);
+    auto const box_blas = cmd->raytracing.build_blas(cc::span<sg::blas_aabbs const>(&box, 1),
+                                                     sg::accel_build_flag::fast_trace, 1, box_storage);
+    REQUIRE(blas != nullptr);
+    REQUIRE(box_blas != nullptr);
+    {
+        // the TLAS holds the structures it was built over, so it goes before the BLAS can
+        sg::tlas_instance const instances[] = {{.blas = blas}, {.blas = box_blas, .instance_id = 1}};
+        auto const tlas = cmd->raytracing.build_tlas(instances);
+        REQUIRE(tlas != nullptr);
+        ctx->submit_command_list(cc::move(cmd));
+    }
+    CHECK(blas->size_in_bytes() <= triangle_sizes.storage_in_bytes);
+    CHECK(box_blas->size_in_bytes() <= box_sizes.storage_in_bytes);
+    if (ctx->backend() == sg::backend_kind::dx12 || ctx->backend() == sg::backend_kind::vulkan)
+        CHECK(blas->size_in_bytes() == triangle_sizes.storage_in_bytes);
+
+    // released, it reports so once no frame in flight reads it; its range is then the caller's to place again
+    auto freed = cc::make_shared<cc::atomic<bool>>(false);
+    blas->add_finalizer([freed] { freed->store(true); });
+    blas = nullptr;
+    for (auto epoch = 0; epoch < 4 && !freed->load(); ++epoch)
+    {
+        ctx->advance_epoch();
+        co_await ctx->idle_completion();
+    }
+    CHECK(freed->load());
+
+    auto again = ctx->create_command_list();
+    auto const rebuilt = again->raytracing.build_blas(cc::span<sg::blas_triangles const>(&tri, 1),
+                                                      sg::accel_build_flag::fast_trace, 1, triangle_storage);
+    CHECK(rebuilt != nullptr);
+    ctx->submit_command_list(cc::move(again));
     co_await ctx->idle_completion();
 }
 

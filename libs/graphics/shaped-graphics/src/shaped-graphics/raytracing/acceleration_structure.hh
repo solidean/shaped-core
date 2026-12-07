@@ -122,6 +122,16 @@ struct sg::blas_aabbs
     cc::span<byte const> cpu_aabbs = {};
 };
 
+/// What one BLAS build takes, from context::blas_build_sizes_for: the bytes its structure occupies, which storage the caller places for it
+/// (cmd.raytracing.build_blas's `storage`) must hold at least, and the scratch the build and a later refit allocate transient themselves.
+struct sg::blas_build_sizes
+{
+    /// What a placement for it is sized by, as a buffer of buffer_usage::accel_structure_storage: memory_heap::memory_requirements_for_buffer.
+    isize storage_in_bytes = 0;
+    isize build_scratch_in_bytes = 0;
+    isize update_scratch_in_bytes = 0;
+};
+
 /// Winding-based triangle cull selection for a TLAS instance.
 /// `none` disables triangle culling, while `back` and `front` differ by winding — `front` flips it.
 /// The final cull also depends on the ray flags at trace time.
