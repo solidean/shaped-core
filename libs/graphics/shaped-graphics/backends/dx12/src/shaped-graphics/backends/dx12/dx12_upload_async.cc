@@ -199,7 +199,7 @@ private:
         }
         active_upload a;
         a.family = family;
-        a.sequence = _next_sequence++;
+        a.sequence = job.sequence;
         a.admitted_at = admitted_at;
         a.dropped = true;
         a.job = cc::move(job);
@@ -269,7 +269,7 @@ private:
                     a.packer = std::make_unique<dx12_buffer_upload>(a.resource, job.dst_offset, job.src.span());
                 a.keepalive = cc::move(strong);
             }
-            a.sequence = _next_sequence++;
+            a.sequence = job.sequence;
             a.admitted_at = admitted_at;
             a.source = cc::move(job.source);
             if (a.source)
@@ -855,7 +855,6 @@ private:
     cc::vector<dx12_async_upload_job> _pending;           // received since the last cycle, resolved in admit_pending
     cc::vector<active_upload> _active;                    // resolved and mid-pack, until the last chunk is recorded
     cc::vector<sg::impl::transfer_candidate> _candidates; // rebuilt per pick; a member only to reuse its storage
-    u64 _next_sequence = 0;
     cc::vector<pending_settle> _pending_settles;
 
     /// Drain tokens waiting on a completion value, so an upload counts as outstanding until its copy has run.
@@ -977,6 +976,12 @@ void dx12_upload_async_system::upload_buffer(sg::raw_buffer_handle buffer, cc::p
     // command list reading the buffer after this call already sees a value to wait on.
     // Per-destination is what keeps the value meaningful once jobs finish out of order — see dx12_completion_group.hh.
     CC_ASSERT(dst->_upload_group != nullptr, "an async upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_async_upload_value, value);
 
@@ -990,7 +995,8 @@ void dx12_upload_async_system::upload_buffer(sg::raw_buffer_handle buffer, cc::p
     job.src = cc::move(data);
     job.completion = dx12_group_value{dst->_upload_group, value};
     // Reverse sync: defer this copy behind the last direct-queue list that used the buffer, so it never overwrites bytes an earlier-submitted list still reads.
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.drain = _drain.start();
     job.ambient = {job.completion.group, job.completion.value};
@@ -1025,6 +1031,12 @@ void dx12_upload_async_system::upload_texture(sg::raw_texture_handle texture,
 
     // Reserve on the TEXTURE's own timeline and stamp before enqueuing — see upload_buffer.
     CC_ASSERT(dst->_upload_group != nullptr, "an async upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_async_upload_value, value);
 
@@ -1036,7 +1048,8 @@ void dx12_upload_async_system::upload_texture(sg::raw_texture_handle texture,
     job.src = cc::move(data);
     job.completion = dx12_group_value{dst->_upload_group, value};
     // Reverse sync: defer the copy behind the last direct-queue list that used this texture.
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.drain = _drain.start();
     job.ambient = {job.completion.group, job.completion.value};
@@ -1107,6 +1120,12 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_buffer(sg::raw_
     // A region scope promises the caller keeps every list off the streamed range, so the rest of the buffer stays
     // free: it stamps the lifetime slot instead, which deferred deletion alone reads.
     CC_ASSERT(dst->_upload_group != nullptr, "a stream upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(scope == sg::stream_scope::region ? dst->_pending_region_stream_copy_value : dst->_pending_stream_copy_value,
               value);
@@ -1119,7 +1138,8 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_buffer(sg::raw_
     job.storage = typed->_resource;
     job.dst_offset = offset;
     job.completion = dx12_group_value{dst->_upload_group, value};
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.stream = control;
     job.source = cc::move(source);
@@ -1156,6 +1176,12 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_texture(sg::raw
     dx12_texture_footprint const fp = compute_texture_footprint(dst->description(), subresource, region);
 
     CC_ASSERT(dst->_upload_group != nullptr, "a stream upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_stream_copy_value, value);
 
@@ -1168,7 +1194,8 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_texture(sg::raw
     job.footprint = fp;
     job.is_texture = true;
     job.completion = dx12_group_value{dst->_upload_group, value};
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.stream = control;
     job.source = cc::move(source);

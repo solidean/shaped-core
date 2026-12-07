@@ -70,6 +70,11 @@ The hoisted wait would then sit ahead of the very copy whose signal it needs, cl
 A job's own completion is safe beside its own wait: the token was read before the value was reserved, so nothing that token names can depend on that value.
 Each window's reverse wait then points only at prior, already-submitted windows or at already-complete tokens.
 
+**A third keeps it acyclic across windows: a job's wait token, its sequence and its completion value are taken in that order, as one step against every other upload.**
+The scheduler takes async jobs in sequence order, so a job whose token names a list comes after every job that list waits on, whichever thread enqueued them.
+Sequenced in the order jobs reached the actor instead, a job enqueued from another thread could overtake one a list already waits on,
+its window's wait then sitting on the copy queue ahead of the very copy the list needs: each queue waiting on the other, a GPU stuck for good.
+
 The second rule is what makes the pair hold **independent of the order jobs are packed in**.
 While staging was strictly submission-ordered the first rule alone covered both directions, because the job that finishes was necessarily staged first.
 Out-of-order selection removed that guarantee, and needed the rule made explicit rather than inherited from the order.

@@ -50,6 +50,9 @@ struct sg::backend::dx12::dx12_async_upload_job
     dx12_group_value completion;      // this upload's completion value, on the destination's upload timeline
     sg::submission_token wait_token
         = sg::submission_token::invalid; // defer the copy until this direct-queue token completes
+    /// Its place in the order the scheduler takes jobs in, taken with its value and after its wait token, as one step
+    /// against every other upload: a job whose token names a list then comes after every job that list waits on.
+    u64 sequence = 0;
     // Reverse cross-queue sync vs a pending readback of the same resource, async or streaming.
     // The copy waits on the download completion fence for this value, so it never overwrites bytes a read still owes.
     dx12_group_value download_wait_value;
@@ -236,6 +239,10 @@ public:
     // Handed to every stream source, and detached before the actor dies.
     // Public alongside the other actor-facing members: the actor installs it on each source it admits.
     std::shared_ptr<dx12_upload_waker> _waker;
+
+    /// The next job's sequence, taken with its wait token and its value under `_reservation_order`; see dx12_async_upload_job::sequence.
+    u64 _next_sequence = 0;
+    cc::mutex<int> _reservation_order;
 
 private:
     cc::unique_ptr<cc::threaded_actor<dx12_async_upload_job, dx12_transfer_wake>> _actor;
