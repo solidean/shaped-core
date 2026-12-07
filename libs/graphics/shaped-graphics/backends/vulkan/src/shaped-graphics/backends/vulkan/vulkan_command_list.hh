@@ -422,7 +422,8 @@ protected:
                                                                   sg::accel_build_flags flags,
                                                                   int hit_record_stride,
                                                                   sg::allocation_info const& storage) override;
-    [[nodiscard]] sg::micromap_handle raytracing_build_micromap(sg::micromap_triangles const& triangles) override;
+    [[nodiscard]] sg::micromap_handle raytracing_build_micromap(sg::micromap_triangles const& triangles,
+                                                                sg::allocation_info const& storage) override;
     [[nodiscard]] sg::blas_handle raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride,

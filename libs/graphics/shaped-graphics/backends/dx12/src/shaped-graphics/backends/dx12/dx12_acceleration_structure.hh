@@ -67,11 +67,23 @@ public:
     {
     }
 
+    ~dx12_micromap() override { hand_finalizers_to_storage(); }
+
     dx12_buffer_handle _dx12_storage;
 
 private:
+    /// As dx12_blas's: the micromap is its storage, which runs them once released and no longer in flight.
+    void hand_finalizers_to_storage() const
+    {
+        if (_dx12_storage)
+            for (auto& f : _finalizers)
+                _dx12_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_dx12_storage)
             _dx12_storage->expire();
     }

@@ -93,6 +93,8 @@ public:
                                                         accel_build_flags flags = accel_build_flag::fast_trace) const;
     [[nodiscard]] blas_build_sizes blas_build_sizes_for(cc::span<blas_aabbs const> geometries,
                                                         accel_build_flags flags = accel_build_flag::fast_trace) const;
+    /// What building `triangles` into an opacity micromap takes, as blas_build_sizes_for does for a BLAS; requires sg::feature::opacity_micromap.
+    [[nodiscard]] micromap_build_sizes micromap_build_sizes_for(micromap_triangles const& triangles) const;
 
     /// What `shader` needs that this context lacks, which is what building a pipeline from it would be refused for.
     /// Empty for a shader whose `required_features` is unknown: nothing about it can be named.
@@ -573,6 +575,8 @@ protected:
                                                                   accel_build_flags flags) const;
     [[nodiscard]] virtual blas_build_sizes query_blas_build_sizes(cc::span<blas_aabbs const> geometries,
                                                                   accel_build_flags flags) const;
+    /// The backend's half of micromap_build_sizes_for, which every backend with opacity micromaps answers.
+    [[nodiscard]] virtual micromap_build_sizes query_micromap_build_sizes(micromap_triangles const& triangles) const;
 
     /// Decodes the records still in flight and releases the windows.
     /// A backend calls it in its shutdown once the final epoch has retired, while its download path still runs.

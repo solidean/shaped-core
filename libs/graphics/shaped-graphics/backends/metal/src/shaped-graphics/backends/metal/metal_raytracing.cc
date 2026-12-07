@@ -348,7 +348,8 @@ sg::blas_handle metal_command_list::raytracing_build_blas_triangles(cc::span<bla
     return result;
 }
 
-sg::micromap_handle metal_command_list::raytracing_build_micromap(micromap_triangles const& /*triangles*/)
+sg::micromap_handle metal_command_list::raytracing_build_micromap(micromap_triangles const& /*triangles*/,
+                                                                  allocation_info const& /*storage*/)
 {
     CC_UNREACHABLE("metal has no opacity micromaps, and reports no sg::feature::opacity_micromap");
 }

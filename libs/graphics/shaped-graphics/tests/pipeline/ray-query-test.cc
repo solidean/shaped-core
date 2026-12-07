@@ -408,11 +408,13 @@ namespace
 {
 /// Traces the square with `map_indices` naming each triangle's map, and checks that only triangle `standing` is hit.
 /// `geometry_usage` is how many maps of each level the triangles name, where that differs from the micromap's own.
+/// `is_placed` builds the micromap and the BLAS into storage placed in one heap of the test's, each at an offset of its own.
 cc::shared_async<cc::unit> trace_micromapped(sg::context_handle ctx,
                                              sg::compute_pipeline_handle pipeline,
                                              cc::vector<i32> map_indices,
                                              cc::vector<sg::micromap_usage> geometry_usage,
-                                             int standing)
+                                             int standing,
+                                             bool is_placed = false)
 {
     if (auto* const home = ctx->device_home())
         co_await cc::async_resume_on(*home);
@@ -439,19 +441,39 @@ cc::shared_async<cc::unit> trace_micromapped(sg::context_handle ctx,
     auto const ids = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4i>::create_defaulted(grid * grid), usage);
 
     auto cmd = ctx->create_command_list();
-    auto const micromap = cmd->raytracing.build_micromap({
+    auto const micromap_input = sg::micromap_triangles{
         .states = states_buffer.raw(),
         .descriptors = descriptor_buffer.raw(),
         .usage = {{.count = 1, .subdivision_level = 1, .format = sg::micromap_format::four_state},
                   {.count = 1, .subdivision_level = 0, .format = sg::micromap_format::four_state}},
-    });
+    };
+    auto const storage_usage = sg::buffer_usage::accel_structure_storage;
+    auto const heap = is_placed ? ctx->persistent.create_memory_heap(isize(4) << 20, sg::memory_heap_contents::buffers)
+                                : sg::memory_heap_handle();
+    // each placement one alignment past the end of the one before, the first past the heap's start
+    auto next = isize(0);
+    auto const placed = [&](isize bytes)
+    {
+        if (!is_placed)
+            return sg::allocation_info();
+        auto const needs = heap->memory_requirements_for_buffer(bytes, storage_usage);
+        auto const at = (next / needs.alignment_in_bytes + 1) * needs.alignment_in_bytes;
+        next = at + needs.size_in_bytes;
+        return heap->acquire_allocation_for_buffer(bytes, storage_usage, at);
+    };
+    auto const micromap_storage
+        = is_placed ? placed(ctx->micromap_build_sizes_for(micromap_input).storage_in_bytes) : sg::allocation_info();
+    auto const micromap = cmd->raytracing.build_micromap(micromap_input, micromap_storage);
     auto const triangles = sg::blas_triangles{.vertices = input.raw(),
                                               .vertex_count = 6,
                                               .is_opaque = false,
                                               .micromap = micromap,
                                               .micromap_indices = index_buffer.raw(),
                                               .micromap_usage_counts = cc::move(geometry_usage)};
-    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+    auto const geometry = cc::span<sg::blas_triangles const>(&triangles, 1);
+    auto const blas_storage
+        = is_placed ? placed(ctx->blas_build_sizes_for(geometry).storage_in_bytes) : sg::allocation_info();
+    auto const blas = cmd->raytracing.build_blas(geometry, sg::accel_build_flag::fast_trace, 1, blas_storage);
     sg::tlas_instance const instances[] = {
         {.blas = blas, .instance_id = 10},
         {.blas = blas, .transform = {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 2}, .instance_id = 20},
@@ -512,6 +534,19 @@ ASYNC_INVOCABLE_TEST("sg - an opacity micromap's special index misses a whole tr
     auto const pipeline = co_await shaders::raytracing::trace_cells_accepting.acquire_pipeline(*ctx);
     co_await trace_micromapped(ctx, pipeline, {i32(sg::micromap_special_index::fully_transparent), 0},
                                {{.count = 1, .subdivision_level = 1, .format = sg::micromap_format::four_state}}, 1);
+}
+
+ASYNC_INVOCABLE_TEST("sg - an opacity micromap and its BLAS built into storage the caller placed decide as built "
+                     "dedicated",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::opacity_micromap))
+        SKIP("this device has no opacity micromaps");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_rejecting.acquire_pipeline(*ctx);
+    co_await trace_micromapped(ctx, pipeline, {0, 1}, {}, 0, true);
 }
 
 // raytracing.sgl's sphere traces: a procedural BLAS of two boxes, each holding the unit sphere at its centre.

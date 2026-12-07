@@ -184,6 +184,48 @@ void describe_aabbs(cc::span<sg::blas_aabbs const> geometries, blas_geometry& ou
         out.ranges.push_back({.primitiveCount = u32(g.aabb_count)});
     }
 }
+
+/// A micromap's Vulkan build info, which the build and the size query share: the info points at the usage counts,
+/// so it is filled in place and never moved; and the buffers the build reads.
+struct micromap_geometry
+{
+    cc::vector<VkMicromapUsageEXT> usage;
+    VkMicromapBuildInfoEXT info = {};
+    vulkan_buffer_handle states;
+    vulkan_buffer_handle descriptors;
+};
+
+void describe_micromap(VkPhysicalDeviceOpacityMicromapPropertiesEXT const& props,
+                       sg::micromap_triangles const& triangles,
+                       micromap_geometry& out)
+{
+    for (auto const& u : triangles.usage)
+    {
+        auto const max_level = u.format == sg::micromap_format::four_state ? props.maxOpacity4StateSubdivisionLevel
+                                                                           : props.maxOpacity2StateSubdivisionLevel;
+        CC_ASSERTF(u.subdivision_level <= max_level, "micromap subdivision level {} exceeds the device's limit of {}",
+                   u.subdivision_level, max_level);
+        out.usage.push_back({.count = u.count, .subdivisionLevel = u.subdivision_level, .format = u32(u.format)});
+    }
+    out.states = require_build_input(triangles.states);
+    out.descriptors = require_build_input(triangles.descriptors);
+    auto const states_address = out.states->_device_address + VkDeviceAddress(triangles.states_offset_in_bytes);
+    auto const descriptors_address
+        = out.descriptors->_device_address + VkDeviceAddress(triangles.descriptors_offset_in_bytes);
+    CC_ASSERT(states_address % 256 == 0, "micromap states must start 256-byte aligned");
+    CC_ASSERT(descriptors_address % 256 == 0, "micromap descriptors must start 256-byte aligned");
+    out.info = VkMicromapBuildInfoEXT{
+        .sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT,
+        .type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT,
+        .flags = VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT,
+        .mode = VK_BUILD_MICROMAP_MODE_BUILD_EXT,
+        .usageCountsCount = u32(out.usage.size()),
+        .pUsageCounts = out.usage.data(),
+        .data = {.deviceAddress = states_address},
+        .triangleArray = {.deviceAddress = descriptors_address},
+        .triangleArrayStride = VkDeviceSize(sizeof(sg::micromap_descriptor)),
+    };
+}
 } // namespace
 
 vulkan_blas::~vulkan_blas()
@@ -202,6 +244,7 @@ vulkan_blas::~vulkan_blas()
 
 vulkan_micromap::~vulkan_micromap()
 {
+    hand_finalizers_to_storage();
     if (_micromap == VK_NULL_HANDLE)
         return;
 
@@ -353,50 +396,28 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_triangles(cc::span<sg
                                          int(geometries.size()));
 }
 
-sg::micromap_handle vulkan_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles)
+sg::micromap_handle vulkan_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles,
+                                                                   sg::allocation_info const& storage)
 {
     CC_ASSERT(_ctx.is_opacity_micromap_supported(), "opacity micromaps are not supported on this device");
     auto const& rt = _ctx._raytracing_functions;
-    auto const& props = _ctx.opacity_micromap_properties();
 
-    auto usage = cc::vector<VkMicromapUsageEXT>();
-    for (auto const& u : triangles.usage)
-    {
-        auto const max_level = u.format == sg::micromap_format::four_state ? props.maxOpacity4StateSubdivisionLevel
-                                                                           : props.maxOpacity2StateSubdivisionLevel;
-        CC_ASSERTF(u.subdivision_level <= max_level, "micromap subdivision level {} exceeds the device's limit of {}",
-                   u.subdivision_level, max_level);
-        usage.push_back({.count = u.count, .subdivisionLevel = u.subdivision_level, .format = u32(u.format)});
-    }
-
-    auto const states = require_build_input(triangles.states);
-    auto const descriptors = require_build_input(triangles.descriptors);
-    auto const states_address = states->_device_address + VkDeviceAddress(triangles.states_offset_in_bytes);
-    auto const descriptors_address
-        = descriptors->_device_address + VkDeviceAddress(triangles.descriptors_offset_in_bytes);
-    CC_ASSERT(states_address % 256 == 0, "micromap states must start 256-byte aligned");
-    CC_ASSERT(descriptors_address % 256 == 0, "micromap descriptors must start 256-byte aligned");
-
-    auto info = VkMicromapBuildInfoEXT{
-        .sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT,
-        .type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT,
-        .flags = VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT,
-        .mode = VK_BUILD_MICROMAP_MODE_BUILD_EXT,
-        .usageCountsCount = u32(usage.size()),
-        .pUsageCounts = usage.data(),
-        .data = {.deviceAddress = states_address},
-        .triangleArray = {.deviceAddress = descriptors_address},
-        .triangleArrayStride = VkDeviceSize(sizeof(sg::micromap_descriptor)),
-    };
+    auto geometry = micromap_geometry();
+    describe_micromap(_ctx.opacity_micromap_properties(), triangles, geometry);
+    auto& info = geometry.info;
+    auto const& states = geometry.states;
+    auto const& descriptors = geometry.descriptors;
     auto sizes = VkMicromapBuildSizesInfoEXT{.sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT};
     rt.get_micromap_build_sizes(_ctx._device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &sizes);
     CC_ASSERT(sizes.micromapSize > 0, "the micromap build-size query reported a zero-size result");
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= isize(sizes.micromapSize),
+              "build_micromap: the storage placed for it holds less than micromap_build_sizes_for reports");
 
-    // The same split as an acceleration structure: a persistent result and a transient scratch, aligned up by hand.
+    // The same split as an acceleration structure: a persistent result where `storage` places it, and a transient scratch, aligned up by hand.
     auto const scratch_alignment = cc::max(
         isize(256), isize(_ctx.acceleration_structure_properties().minAccelerationStructureScratchOffsetAlignment));
-    auto const result_raw
-        = _ctx.persistent.create_raw_buffer(isize(sizes.micromapSize), sg::buffer_usage::accel_structure_storage);
+    auto const result_raw = _ctx.persistent.create_raw_buffer(isize(sizes.micromapSize),
+                                                              sg::buffer_usage::accel_structure_storage, storage);
     auto const scratch_raw = _ctx.transient.create_raw_buffer(isize(sizes.buildScratchSize) + scratch_alignment,
                                                               sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<vulkan_buffer const>(result_raw);
@@ -522,6 +543,18 @@ sg::blas_build_sizes vulkan_context::blas_sizes_of(cc::span<VkAccelerationStruct
     return {.storage_in_bytes = isize(sizes.accelerationStructureSize),
             .build_scratch_in_bytes = isize(sizes.buildScratchSize),
             .update_scratch_in_bytes = isize(sizes.updateScratchSize)};
+}
+
+sg::micromap_build_sizes vulkan_context::query_micromap_build_sizes(sg::micromap_triangles const& triangles) const
+{
+    CC_ASSERT(is_opacity_micromap_supported(), "opacity micromaps are not supported on this device");
+    auto geometry = micromap_geometry();
+    describe_micromap(opacity_micromap_properties(), triangles, geometry);
+    auto sizes = VkMicromapBuildSizesInfoEXT{.sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT};
+    _raytracing_functions.get_micromap_build_sizes(_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                                   &geometry.info, &sizes);
+    CC_ASSERT(sizes.micromapSize > 0, "the micromap build-size query reported a zero-size result");
+    return {.storage_in_bytes = isize(sizes.micromapSize), .build_scratch_in_bytes = isize(sizes.buildScratchSize)};
 }
 
 sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,

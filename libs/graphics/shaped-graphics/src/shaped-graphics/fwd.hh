@@ -130,6 +130,7 @@ enum class instance_cull_mode : u8; // per-instance triangle cull selection
 enum class blas_geometry : u8;      // what a blas was built from: triangles or AABBs
 class micromap;                     // opacity micromap a blas_triangles names (see raytracing/micromap.hh)
 struct micromap_triangles;          // value type — the input to build_micromap
+struct micromap_build_sizes;        // value type — what one micromap build takes, context::micromap_build_sizes_for
 struct micromap_usage;              // value type — how many maps of one level and format
 struct micromap_descriptor;         // the GPU record of one map: where its states start, its level and format
 enum class micromap_format : u16;   // 2-state or 4-state

@@ -184,7 +184,7 @@ void describe_aabbs(cc::span<sg::blas_aabbs const> geometries, blas_geometry& ou
         sg::impl::raytracing_driver_hold const driver_guard;
         device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
     }
-    CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size BLAS result");
+    CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size result");
     return prebuild;
 }
 
@@ -194,6 +194,50 @@ void describe_aabbs(cc::span<sg::blas_aabbs const> geometries, blas_geometry& ou
             .build_scratch_in_bytes = isize(prebuild.ScratchDataSizeInBytes),
             .update_scratch_in_bytes = isize(prebuild.UpdateScratchDataSizeInBytes)};
 }
+
+#if SG_HAS_AGILITY
+/// A micromap array's DXR inputs, which the build and the size query share: the inputs point at the array, the array at the histogram,
+/// so it is filled in place and never moved; and the buffers the build reads.
+struct micromap_geometry
+{
+    cc::vector<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY> histogram;
+    D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC array = {};
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+    dx12_buffer_handle states;
+    dx12_buffer_handle descriptors;
+};
+
+void describe_micromap(sg::micromap_triangles const& triangles, micromap_geometry& out)
+{
+    out.states = require_build_input(triangles.states, "micromap states");
+    out.descriptors = require_build_input(triangles.descriptors, "micromap descriptors");
+    for (auto const& u : triangles.usage)
+    {
+        CC_ASSERTF(u.subdivision_level <= D3D12_RAYTRACING_OPACITY_MICROMAP_OC1_MAX_SUBDIVISION_LEVEL,
+                   "micromap subdivision level {} exceeds DXR's limit of {}", u.subdivision_level,
+                   D3D12_RAYTRACING_OPACITY_MICROMAP_OC1_MAX_SUBDIVISION_LEVEL);
+        out.histogram.push_back({.Count = UINT(u.count),
+                                 .SubdivisionLevel = UINT(u.subdivision_level),
+                                 .Format = D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT(u.format)});
+    }
+    // sg's descriptor is DXR's own record, so the descriptor buffer is read as it is
+    out.array = D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC{
+        .NumOmmHistogramEntries = UINT(out.histogram.size()),
+        .pOmmHistogram = out.histogram.data(),
+        .InputBuffer = out.states->gpu_virtual_address() + UINT64(triangles.states_offset_in_bytes),
+        .PerOmmDescs
+        = {.StartAddress = out.descriptors->gpu_virtual_address() + UINT64(triangles.descriptors_offset_in_bytes),
+           .StrideInBytes = sizeof(sg::micromap_descriptor)},
+    };
+    out.inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS{
+        .Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY,
+        .Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE,
+        .NumDescs = 1,
+        .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
+        .pOpacityMicromapArrayDesc = &out.array,
+    };
+}
+#endif
 } // namespace
 
 bool dx12_command_list::raytracing_is_supported() const
@@ -272,56 +316,23 @@ sg::blas_handle dx12_command_list::raytracing_build_blas_triangles(cc::span<sg::
     return build_blas_common(geometry.descs, geometry.inputs, flags, int(geometries.size()), storage);
 }
 
-sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles)
+sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles,
+                                                                 sg::allocation_info const& storage)
 {
 #if SG_HAS_AGILITY
     CC_ASSERT(_ctx.supports(sg::feature::opacity_micromap), "opacity micromaps are not supported on this device");
-    ComPtr<ID3D12Device5> device5;
-    [[maybe_unused]] HRESULT const device5_hr = _ctx._device.As(&device5);
-    CC_ASSERT(SUCCEEDED(device5_hr) && device5, "ID3D12Device5 unavailable (SDK/driver too old for DXR)");
     ComPtr<ID3D12GraphicsCommandList4> list4;
     [[maybe_unused]] HRESULT const list4_hr = _list.As(&list4);
     CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
 
-    auto const states = require_build_input(triangles.states, "micromap states");
-    auto const descriptors = require_build_input(triangles.descriptors, "micromap descriptors");
-    auto histogram = cc::vector<D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY>();
-    for (auto const& u : triangles.usage)
-    {
-        CC_ASSERTF(u.subdivision_level <= D3D12_RAYTRACING_OPACITY_MICROMAP_OC1_MAX_SUBDIVISION_LEVEL,
-                   "micromap subdivision level {} exceeds DXR's limit of {}", u.subdivision_level,
-                   D3D12_RAYTRACING_OPACITY_MICROMAP_OC1_MAX_SUBDIVISION_LEVEL);
-        histogram.push_back({.Count = UINT(u.count),
-                             .SubdivisionLevel = UINT(u.subdivision_level),
-                             .Format = D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT(u.format)});
-    }
-
-    // sg's descriptor is DXR's own record, so the descriptor buffer is read as it is
-    auto const array = D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC{
-        .NumOmmHistogramEntries = UINT(histogram.size()),
-        .pOmmHistogram = histogram.data(),
-        .InputBuffer = states->gpu_virtual_address() + UINT64(triangles.states_offset_in_bytes),
-        .PerOmmDescs
-        = {.StartAddress = descriptors->gpu_virtual_address() + UINT64(triangles.descriptors_offset_in_bytes),
-           .StrideInBytes = sizeof(sg::micromap_descriptor)},
-    };
-    auto const inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS{
-        .Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY,
-        .Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE,
-        .NumDescs = 1,
-        .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
-        .pOpacityMicromapArrayDesc = &array,
-    };
-
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild = {};
-    {
-        sg::impl::raytracing_driver_hold const driver_guard;
-        device5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
-    }
-    CC_ASSERT(prebuild.ResultDataMaxSizeInBytes > 0, "prebuild reported a zero-size micromap result");
+    auto geometry = micromap_geometry();
+    describe_micromap(triangles, geometry);
+    auto const prebuild = prebuild_of(_ctx._device.Get(), geometry.inputs);
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= isize(prebuild.ResultDataMaxSizeInBytes),
+              "build_micromap: the storage placed for it holds less than micromap_build_sizes_for reports");
 
     auto const result_raw = _ctx.persistent.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
-                                                              sg::buffer_usage::accel_structure_storage);
+                                                              sg::buffer_usage::accel_structure_storage, storage);
     auto const scratch_raw
         = _ctx.transient.create_raw_buffer(isize(prebuild.ScratchDataSizeInBytes), sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<dx12_buffer const>(result_raw);
@@ -333,13 +344,13 @@ sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_tr
     // ordered as a BLAS build is: the result is the structure, the rest are buffers the build reads or scratches
     track_buffer_access(result, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
     track_buffer_access(scratch, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
-    track_buffer_access(states, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
-    track_buffer_access(descriptors, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    track_buffer_access(geometry.states, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    track_buffer_access(geometry.descriptors, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
     flush_barriers();
 
     auto const build_desc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC{
         .DestAccelerationStructureData = result->gpu_virtual_address(),
-        .Inputs = inputs,
+        .Inputs = geometry.inputs,
         .ScratchAccelerationStructureData = scratch->gpu_virtual_address()};
     {
         sg::impl::raytracing_driver_hold const driver_guard;
@@ -347,6 +358,21 @@ sg::micromap_handle dx12_command_list::raytracing_build_micromap(sg::micromap_tr
     }
     return std::make_shared<dx12_micromap>(result, isize(prebuild.ResultDataMaxSizeInBytes),
                                            isize(prebuild.ScratchDataSizeInBytes), triangles.usage);
+#else
+    (void)triangles;
+    (void)storage;
+    CC_UNREACHABLE("micromaps are DXR 1.2's, which only the Agility SDK carries, and this build has none");
+#endif
+}
+
+sg::micromap_build_sizes dx12_context::query_micromap_build_sizes(sg::micromap_triangles const& triangles) const
+{
+#if SG_HAS_AGILITY
+    auto geometry = micromap_geometry();
+    describe_micromap(triangles, geometry);
+    auto const prebuild = prebuild_of(_device.Get(), geometry.inputs);
+    return {.storage_in_bytes = isize(prebuild.ResultDataMaxSizeInBytes),
+            .build_scratch_in_bytes = isize(prebuild.ScratchDataSizeInBytes)};
 #else
     (void)triangles;
     CC_UNREACHABLE("micromaps are DXR 1.2's, which only the Agility SDK carries, and this build has none");

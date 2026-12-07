@@ -150,8 +150,11 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
     return blas;
 }
 
-micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles)
+micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles,
+                                                              allocation_info const& storage)
 {
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_micromap: a micromap is persistent, and so is its "
+                                                           "storage");
     CC_ASSERT(_cmd.context().supports(feature::opacity_micromap),
               "build_micromap: this context has no sg::feature::opacity_micromap (check ctx.supports first)");
     CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "build_micromap: the states and the "
@@ -160,7 +163,7 @@ micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles
     for (auto const& u : triangles.usage)
         maps += isize(u.count);
     CC_ASSERT(maps > 0, "build_micromap: the usage names no map");
-    return _cmd.raytracing_build_micromap(triangles);
+    return _cmd.raytracing_build_micromap(triangles, storage);
 }
 
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const> geometries,

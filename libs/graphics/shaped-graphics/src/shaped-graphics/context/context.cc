@@ -732,6 +732,21 @@ blas_build_sizes context::blas_build_sizes_for(cc::span<blas_aabbs const> geomet
     return query_blas_build_sizes(geometries, flags);
 }
 
+micromap_build_sizes context::micromap_build_sizes_for(micromap_triangles const& triangles) const
+{
+    CC_ASSERT(supports(feature::opacity_micromap), "micromap_build_sizes_for: this context has no "
+                                                   "sg::feature::opacity_micromap");
+    CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "micromap_build_sizes_for: the states "
+                                                                               "and the descriptors are both required");
+    return query_micromap_build_sizes(triangles);
+}
+
+micromap_build_sizes context::query_micromap_build_sizes(micromap_triangles const&) const
+{
+    CC_ASSERT(false, "micromap_build_sizes_for: this backend builds no micromaps");
+    return {};
+}
+
 blas_build_sizes context::query_blas_build_sizes(cc::span<blas_triangles const>, accel_build_flags) const
 {
     CC_ASSERT(false, "blas_build_sizes_for: this backend builds no acceleration structures");

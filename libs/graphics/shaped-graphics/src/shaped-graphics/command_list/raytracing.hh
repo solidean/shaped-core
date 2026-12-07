@@ -45,7 +45,9 @@ public:
     /// Build an opacity micromap, which a later `build_blas` names in a `blas_triangles`.
     /// Requires `sg::feature::opacity_micromap`; `triangles.usage` must name at least one map, and its levels the device's maximum at most.
     /// Throws sg::allocation_exception if the result buffer cannot be allocated.
-    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles);
+    /// `storage` places it as build_blas's places a BLAS, sized by context::micromap_build_sizes_for, and is the caller's until it is released.
+    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles,
+                                                 allocation_info const& storage = {});
 
     /// Build a procedural (AABB) BLAS.
     /// Same contract as the triangle overload; a BLAS is triangles or AABBs, never both.

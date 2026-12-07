@@ -111,6 +111,7 @@ it runs once the structure is released and no list in flight reads it, and a ran
 On dx12 and vulkan the structure is a buffer placed there; on metal it is an acceleration structure of the placement heap's own, which is how Metal suballocates one,
 and the heap's acceleration-structure requirement answers for `accel_structure_storage`.
 webgpu keeps every structure in its own pool, as it keeps every buffer, so it ignores the placement and reports what its pool holds for the structure.
+An opacity micromap is placed the same way, sized by `ctx.micromap_build_sizes_for(triangles)` and built by `build_micromap(triangles, storage)`, on dx12 and vulkan, the backends that have them.
 
 Ordering is inferred, never hand-synchronized.
 A build declares [`accel_write`](../../src/shaped-graphics/barrier/resource_access.hh) on the `accel_build` stage over the structure it produces, and `accel_read` over each referenced BLAS.

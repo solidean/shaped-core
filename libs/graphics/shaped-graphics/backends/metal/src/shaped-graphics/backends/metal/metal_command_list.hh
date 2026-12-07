@@ -234,7 +234,8 @@ private:
                                                               accel_build_flags flags,
                                                               int hit_record_stride,
                                                               allocation_info const& storage) override;
-    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles) override;
+    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles,
+                                                            allocation_info const& storage) override;
     [[nodiscard]] blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                           accel_build_flags flags,
                                                           int hit_record_stride,

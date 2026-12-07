@@ -963,6 +963,7 @@ public:
                                                               sg::accel_build_flags flags) const override;
     [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
     [[nodiscard]] sg::blas_build_sizes blas_sizes_of(cc::span<VkAccelerationStructureGeometryKHR const> geometries,
                                                      cc::span<u32 const> primitive_counts,
                                                      sg::accel_build_flags flags) const;

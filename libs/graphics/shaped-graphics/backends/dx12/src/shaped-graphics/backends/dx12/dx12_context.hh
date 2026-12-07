@@ -768,6 +768,7 @@ public:
                                                               sg::accel_build_flags flags) const override;
     [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
     [[nodiscard]] int in_flight_epoch_count() override;
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;

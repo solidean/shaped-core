@@ -471,7 +471,8 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
                                          int(geometries.size()));
 }
 
-sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_triangles const& /*triangles*/)
+sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_triangles const& /*triangles*/,
+                                                                   sg::allocation_info const& /*storage*/)
 {
     CC_UNREACHABLE("the ray-query polyfill has no opacity micromaps, and webgpu reports no "
                    "sg::feature::opacity_micromap");

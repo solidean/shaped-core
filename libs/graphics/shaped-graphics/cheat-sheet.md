@@ -1238,7 +1238,8 @@ ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
 cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
 cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
-cmd.raytracing.build_micromap(micromap_triangles)  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
+cmd.raytracing.build_micromap(micromap_triangles, allocation_info storage={})  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
+ctx.micromap_build_sizes_for(micromap_triangles)  // -> micromap_build_sizes{storage_in_bytes, build_scratch_in_bytes}; sizes a placement as for a blas
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
                                         .max_global_instances, .allows_partition_translation, .flags})
                                                    // -> partitioned_tlas_handle, a tlas: empty, built by its first update;
