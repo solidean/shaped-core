@@ -16,7 +16,11 @@ Namespace `babel`; headers included by full path from `src/`.
 Each format here shadows it: `babel.obj`, `babel.stl`, `babel.gltf`, `babel.fbx`, `babel.png`, `babel.jpg`, `babel.hdr`, `babel.pfm`, `babel.dds`, `babel.tga`, `babel.image`, `babel.sqlite`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## OBJ (`babel::obj`)
+## Geometry
+
+Meshes and scenes, each in its format's own structure.
+
+### OBJ (`babel::obj`)
 
 ```cpp
 #include <babel-serializer/geometry/obj.hh>
@@ -45,7 +49,7 @@ for (auto ci = f.first_corner; ci < f.first_corner + f.corner_count; ++ci)
     auto const p = m.positions[m.corners[ci].position];
 ```
 
-## STL (`babel::stl`)
+### STL (`babel::stl`)
 
 ```cpp
 #include <babel-serializer/geometry/stl.hh>
@@ -70,30 +74,7 @@ Gotchas:
   Without that check it would fall through to the ascii parse, whose header line reads as a `solid` and whose remaining bytes spell no `facet`.
 - **Nothing is welded, indexed or derived.** STL is a soup of independent triangles and this keeps it one; a zero normal stays zero.
 
-## Fonts (`babel::font`)
-
-```cpp
-#include <babel-serializer/font/font.hh>
-
-auto const f = babel::font::read(pinned_bytes, face_index = 0).value(); // face; + span (COPIES) / read_stream overloads
-                                                                        // keeps the bytes; decodes a glyph only when asked
-f.metrics();          // face_metrics { units_per_em, glyph_count, ascender, descender, line_gap, bounds } in font units
-f.outlines();         // outline_format::truetype | cff | none — only glyf is decoded today
-f.glyph_for(U'A');    // -> optional<glyph_id> via cmap 4 / 12; nullopt when the face has none (or maps it to .notdef)
-f.horizontal(g);      // horizontal_metric { advance, left_side_bearing } from hmtx
-f.pair_kerning(a, b); // i32 advance change after a when b follows, font units: one language system's GPOS `kern` lookups, else legacy `kern` summed
-f.outline(g);         // -> result<glyf_outline>: AS STORED — points + on_curve flags + contour_ends, or components
-o.is_composite();  o.is_empty();   // a space has no record at all and reads as empty, not as an error
-c.glyph  c.args_are_offset  c.arg1  c.arg2  c.xx c.xy c.yx c.yy   // a component's placement, F2Dot14 decoded
-```
-
-Gotchas:
-
-- **Nothing is transformed.** No implied midpoints, no composite flattening, no curves: sr's `slug_outline_of` builds those.
-- **A font file is untrusted input.** Every read is bounds-checked into an error; a truncated file never reads out of range.
-- **CFF / CFF2 outlines are not read yet**: `outlines()` says `cff` and `outline` fails.
-
-## glTF 2.0 / GLB (`babel::gltf`)
+### glTF 2.0 / GLB (`babel::gltf`)
 
 Takes **bytes, not a stream**: every embedded buffer comes back as a `cc::pinned_data` subview sharing the input's owner.
 
@@ -213,7 +194,7 @@ doc.channels_of(an)[0];   // animation_channel { sampler (index into samplers_of
 doc.samplers_of(an)[0];   // animation_sampler { input (f32 seconds), output, interpolation (linear | step | cubic_spline: 3 outputs a key) }
 ```
 
-## FBX (`babel::fbx`)
+### FBX (`babel::fbx`)
 
 Both encodings, every version from 6100 on; the parse is the vendored ufbx's, copied out into FBX's own object model.
 
@@ -275,94 +256,11 @@ Gotchas:
   Both names are untrusted: absolute, drive-lettered, UNC or climbing out with `..`, `relative_filename` included.
 - **Cameras, animation, skinning, blend shapes, constraints, markers, LOD groups and curves are not read**, and each is an `unsupported` issue rather than silence.
 
-## SQLite (`babel::sqlite`)
+## Images & Fonts
 
-A live database engine, not a stream parser — a thin RAII wrapper over an open connection.
-Full read/write.
+Pixels and outlines.
 
-```cpp
-#include <babel-serializer/data/sqlite.hh>
-
-bool ok = babel::sqlite::is_available();  // false if the backend wasn't compiled in (fetch-on-demand)
-
-// open: file (create if missing) / existing file read-only / :memory: / a serialized byte image
-cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open(cc::string_view path);
-cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_readonly(cc::string_view path);
-cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_memory();
-cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_blob(cc::span<cc::byte const> bytes);
-
-auto db = babel::sqlite::database::open_memory().value(); // move-only; closes the handle on destruction
-```
-
-```cpp
-// every call reports babel::sqlite::error — a code, SQLite's own result code, and the message
-struct babel::sqlite::error { error_code code; i32 native_code; cc::string message; };
-// unknown / backend_missing / not_a_database / corrupt / busy / cannot_open / read_only / io_error / constraint / full / misuse
-e.code == babel::sqlite::error_code::busy;  // branch on the code; never match on message text
-// copyable, unlike cc::any_error — a caller can latch the first failure and still read it later
-// converts implicitly into cc::result<T, cc::any_error>, so a caller that ignores the code loses nothing
-```
-
-```cpp
-db.exec("CREATE TABLE t(id INTEGER, name TEXT)");        // result-less SQL (DDL / INSERT / PRAGMA / transactions)
-db.exec("INSERT INTO t VALUES (1, 'shaped')");
-i64 rows = db.changes();                                  // rows touched by the last statement
-i64 rowid = db.last_insert_rowid();
-cc::vector<cc::byte> image = db.serialize();              // dump the main db to a byte image (round-trips via open_blob)
-```
-
-```cpp
-babel::sqlite::statement stmt = db.query("SELECT id, name FROM t WHERE id = ?1").value(); // == prepare, reads as intent
-stmt.bind(1, i64(1));            // parameters are 1-based (SQLite convention); overloads: i64 / double / string_view / span<byte const>
-stmt.bind_null(2);
-
-for (auto row : stmt)            // single-pass range-for over result rows
-{
-    i64 id            = row.as_i64(0);      // columns are 0-based; accessors coerce per SQLite rules
-    cc::string_view s = row.as_string(1);   // bytes owned by SQLite — valid only until the next step
-    cc::span<cc::byte const> b = row.as_blob(2);
-    bool null = row.is_null(0);
-    babel::sqlite::column_kind k = row.column_type(0); // null / integer / real / text / blob
-}
-if (!stmt.is_ok())               // a step error ends the loop silently; read it afterwards
-    use(stmt.last_error());      // sqlite::error const& — named last_error so it doesn't hide the type
-
-stmt.reset();                    // re-execute (keeps bound parameters); clear_bindings() resets them to NULL
-```
-
-```cpp
-// connection configuration — each returns a cc::result
-db.set_journal_mode(babel::sqlite::journal_mode::wal);   // delete_journal / truncate / persist / memory / wal / off
-db.get_journal_mode();                                    // -> result<journal_mode>: what it ACTUALLY is, not what was asked
-db.set_busy_timeout(250);                                 // ms a blocked write waits; 0 = do not wait
-db.set_foreign_keys(true);                                // SQLite defaults this OFF — ON DELETE CASCADE needs it
-db.get_foreign_keys();                                    // -> result<bool>
-
-// the two file-header fields the application owns; both survive a reopen and live outside any table
-db.set_application_id(0x56444F43);  // whose file this is, to anything inspecting it; SQLite never reads it
-db.get_application_id();            // -> result<i32>; 0 on a database nobody has stamped
-db.set_user_version(1);             // the format version
-db.get_user_version();              // -> result<i32>; reading it is the FIRST page read, so not_a_database surfaces here
-```
-
-```cpp
-// one transaction: commit() publishes it, anything else rolls it back
-auto tx = db.begin_transaction().value();  // move-only
-db.exec("INSERT INTO t VALUES (2, 'atomic')");
-tx.commit();                               // the reporting path; the destructor cannot report
-tx.is_open();                              // false once committed or moved from
-```
-
-```cpp
-// incremental blob I/O: read one BLOB cell in pieces, without materializing the row
-auto h = db.open_blob_handle({.table = "chunks", .column = "data", .rowid = 1}).value(); // NOT open_blob (that's a whole db)
-isize n = h.size();                        // the whole value's size in bytes
-h.read_at(offset, out_span);               // the range must lie inside the blob; past the end is an error
-h.reopen(other_rowid);                     // same handle, next row — cheaper than opening another
-// read-only for now; the row's table must be a rowid table (a WITHOUT ROWID one cannot be reached this way)
-```
-
-## Images (`babel::image` + `babel::png` / `babel::jpg` / `babel::hdr` / `babel::pfm` / `babel::dds` / `babel::ktx2` / `babel::tga`)
+### Images (`babel::image` + `babel::png` / `babel::jpg` / `babel::hdr` / `babel::pfm` / `babel::dds` / `babel::ktx2` / `babel::tga`)
 
 Two layers: low-level per-format codecs that expose the format's own metadata, and an aggregator for "just the pixels".
 `png` decodes through the vendored **libspng** and `jpg` through the vendored **stb** — always linked, never visible from a babel header, and never reached by the aggregator.
@@ -468,7 +366,121 @@ babel::bcn::decode_bc1_f32(block) ... decode_bc5_f32(block, is_signed);  // exac
 babel::bcn::decode_bc4_channel(block, is_signed);            // the channel as integers: 0..255 or -127..127
 ```
 
-## Chrome Trace (`trace/chrome_trace.hh`)
+### Fonts (`babel::font`)
+
+```cpp
+#include <babel-serializer/font/font.hh>
+
+auto const f = babel::font::read(pinned_bytes, face_index = 0).value(); // face; + span (COPIES) / read_stream overloads
+                                                                        // keeps the bytes; decodes a glyph only when asked
+f.metrics();          // face_metrics { units_per_em, glyph_count, ascender, descender, line_gap, bounds } in font units
+f.outlines();         // outline_format::truetype | cff | none — only glyf is decoded today
+f.glyph_for(U'A');    // -> optional<glyph_id> via cmap 4 / 12; nullopt when the face has none (or maps it to .notdef)
+f.horizontal(g);      // horizontal_metric { advance, left_side_bearing } from hmtx
+f.pair_kerning(a, b); // i32 advance change after a when b follows, font units: one language system's GPOS `kern` lookups, else legacy `kern` summed
+f.outline(g);         // -> result<glyf_outline>: AS STORED — points + on_curve flags + contour_ends, or components
+o.is_composite();  o.is_empty();   // a space has no record at all and reads as empty, not as an error
+c.glyph  c.args_are_offset  c.arg1  c.arg2  c.xx c.xy c.yx c.yy   // a component's placement, F2Dot14 decoded
+```
+
+Gotchas:
+
+- **Nothing is transformed.** No implied midpoints, no composite flattening, no curves: sr's `slug_outline_of` builds those.
+- **A font file is untrusted input.** Every read is bounds-checked into an error; a truncated file never reads out of range.
+- **CFF / CFF2 outlines are not read yet**: `outlines()` says `cff` and `outline` fails.
+
+## Data & Traces
+
+A database engine, and trace files.
+
+### SQLite (`babel::sqlite`)
+
+A live database engine, not a stream parser — a thin RAII wrapper over an open connection.
+Full read/write.
+
+```cpp
+#include <babel-serializer/data/sqlite.hh>
+
+bool ok = babel::sqlite::is_available();  // false if the backend wasn't compiled in (fetch-on-demand)
+
+// open: file (create if missing) / existing file read-only / :memory: / a serialized byte image
+cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open(cc::string_view path);
+cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_readonly(cc::string_view path);
+cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_memory();
+cc::result<babel::sqlite::database, babel::sqlite::error> babel::sqlite::database::open_blob(cc::span<cc::byte const> bytes);
+
+auto db = babel::sqlite::database::open_memory().value(); // move-only; closes the handle on destruction
+```
+
+```cpp
+// every call reports babel::sqlite::error — a code, SQLite's own result code, and the message
+struct babel::sqlite::error { error_code code; i32 native_code; cc::string message; };
+// unknown / backend_missing / not_a_database / corrupt / busy / cannot_open / read_only / io_error / constraint / full / misuse
+e.code == babel::sqlite::error_code::busy;  // branch on the code; never match on message text
+// copyable, unlike cc::any_error — a caller can latch the first failure and still read it later
+// converts implicitly into cc::result<T, cc::any_error>, so a caller that ignores the code loses nothing
+```
+
+```cpp
+db.exec("CREATE TABLE t(id INTEGER, name TEXT)");        // result-less SQL (DDL / INSERT / PRAGMA / transactions)
+db.exec("INSERT INTO t VALUES (1, 'shaped')");
+i64 rows = db.changes();                                  // rows touched by the last statement
+i64 rowid = db.last_insert_rowid();
+cc::vector<cc::byte> image = db.serialize();              // dump the main db to a byte image (round-trips via open_blob)
+```
+
+```cpp
+babel::sqlite::statement stmt = db.query("SELECT id, name FROM t WHERE id = ?1").value(); // == prepare, reads as intent
+stmt.bind(1, i64(1));            // parameters are 1-based (SQLite convention); overloads: i64 / double / string_view / span<byte const>
+stmt.bind_null(2);
+
+for (auto row : stmt)            // single-pass range-for over result rows
+{
+    i64 id            = row.as_i64(0);      // columns are 0-based; accessors coerce per SQLite rules
+    cc::string_view s = row.as_string(1);   // bytes owned by SQLite — valid only until the next step
+    cc::span<cc::byte const> b = row.as_blob(2);
+    bool null = row.is_null(0);
+    babel::sqlite::column_kind k = row.column_type(0); // null / integer / real / text / blob
+}
+if (!stmt.is_ok())               // a step error ends the loop silently; read it afterwards
+    use(stmt.last_error());      // sqlite::error const& — named last_error so it doesn't hide the type
+
+stmt.reset();                    // re-execute (keeps bound parameters); clear_bindings() resets them to NULL
+```
+
+```cpp
+// connection configuration — each returns a cc::result
+db.set_journal_mode(babel::sqlite::journal_mode::wal);   // delete_journal / truncate / persist / memory / wal / off
+db.get_journal_mode();                                    // -> result<journal_mode>: what it ACTUALLY is, not what was asked
+db.set_busy_timeout(250);                                 // ms a blocked write waits; 0 = do not wait
+db.set_foreign_keys(true);                                // SQLite defaults this OFF — ON DELETE CASCADE needs it
+db.get_foreign_keys();                                    // -> result<bool>
+
+// the two file-header fields the application owns; both survive a reopen and live outside any table
+db.set_application_id(0x56444F43);  // whose file this is, to anything inspecting it; SQLite never reads it
+db.get_application_id();            // -> result<i32>; 0 on a database nobody has stamped
+db.set_user_version(1);             // the format version
+db.get_user_version();              // -> result<i32>; reading it is the FIRST page read, so not_a_database surfaces here
+```
+
+```cpp
+// one transaction: commit() publishes it, anything else rolls it back
+auto tx = db.begin_transaction().value();  // move-only
+db.exec("INSERT INTO t VALUES (2, 'atomic')");
+tx.commit();                               // the reporting path; the destructor cannot report
+tx.is_open();                              // false once committed or moved from
+```
+
+```cpp
+// incremental blob I/O: read one BLOB cell in pieces, without materializing the row
+auto h = db.open_blob_handle({.table = "chunks", .column = "data", .rowid = 1}).value(); // NOT open_blob (that's a whole db)
+isize n = h.size();                        // the whole value's size in bytes
+h.read_at(offset, out_span);               // the range must lie inside the blob; past the end is an error
+h.reopen(other_rowid);                     // same handle, next row — cheaper than opening another
+// read-only for now; the row's table must be a rowid table (a WITHOUT ROWID one cannot be reached this way)
+```
+
+### Chrome Trace (`trace/chrome_trace.hh`)
 
 Writes a `cc::rec::recording` as Chrome Trace Event JSON — the first thing that lets you LOOK at a recording rather than assert on one.
 Write-only: we write traces for other tools to read, and read our own recordings through `cc::rec`.

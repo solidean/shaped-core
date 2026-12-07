@@ -26,7 +26,12 @@ Before doing code work, skim the cheat sheet for the library you're touching and
 ## Format
 
 - **Header block** — title, a one-line purpose, then namespace, dependencies and include convention.
-- **Topic sections** — one fenced `cpp` block per topic.
+- **Concepts** — a `##` heading groups a few topics, with one line under it saying what they share: `## Data Structures`, then `Owning containers, the views over them, and text.`
+  A sheet has a handful of them, ordered as a reader meets the library: vocabulary first, the specialized last.
+  A sheet of four or five topics with no natural seam stays flat, its topics `##`.
+- **Topic sections** — a `###` heading under its concept, with one fenced `cpp` block.
+  A `##` heading with no `###` under it is a topic of its own, which is what Gotchas and Umbrellas are; a heading inside a topic is `####`.
+  Tools that map the API read this structure, so a concept is a heading, never bold text or a comment.
   Lead with the `#include`, then list symbols **one per line**, each with a trailing `// …` comment giving the return type and/or a one-line intuition.
   Show the real names, the key constructors and factories, and the most-used members — not the whole header.
 - **Gotchas section** at the end — the sharp edges: ownership, move-only types, zero and empty handling, signed vs unsigned, when something is gated off, what is still a stub.

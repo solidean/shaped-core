@@ -30,7 +30,11 @@ How to read this: each block leads with the include, then one symbol per line wi
 **Recording domain:** `sg` — each backend shadows it: `sg.dx12`, `sg.vulkan`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Handles & types
+## Core
+
+The context, its handles and enums, errors, epochs, and the backends under them.
+
+### Handles & types
 
 ```cpp
 #include <shaped-graphics/fwd.hh>
@@ -46,27 +50,7 @@ sg::async_compute_pipeline  // std::shared_ptr<cc::async<compute_pipeline_handle
 // these are async<T>, not the read-only async<T const>, so const lands at the read side (try_value yields the const *_handle).
 ```
 
-## bytes_future — download results
-
-```cpp
-#include <shaped-graphics/bytes_future.hh>
-sg::bytes_future                    // returned by cmd.download.bytes_from_buffer; holds {span, pin, completion}
-f.is_valid()                        // bool — backed by a real download (vs default-constructed)
-f.is_ready()                        // bool — NON-BLOCKING poll; true once SETTLED, by delivery OR by cancellation
-f.try_get_bytes()                   // -> cc::optional<cc::pinned_data<cc::byte const>>  (polls; nullopt unless delivered)
-f.completion()                      // -> cc::shared_async<cc::unit const> — depend on it to chain WITHOUT blocking
-co_await f.bytes()                  // -> the bytes once they land; the node FAILS on cancel. Await AFTER submitting the list
-sg::data_future<T>                  // typed wrapper: try_get_data() -> cc::optional<cc::pinned_data<T const>>
-                                    //   co_await df.data() -> cc::pinned_data<T const>; fails on a ragged byte count too
-sg::make_ready_completion()         // -> cc::shared_async<cc::unit>, already settled (empty / synchronous downloads)
-sg::bytes_wait_gate                 // deadlock guard: an inline readback is only waitable once its list is SUBMITTED
-// to WAIT for one download, co_await f.bytes() / df.data() — not idle_completion(), which waits for everything else too
-// to wait for EVERY download at once, co_await ctx.idle_completion() (see epochs), then poll the futures
-// cancellation (dropped list, dropped destination) arrives as cc::async_error::make_cancelled() on completion()
-// sg REQUIRES an installed ambient async scheduler (cc::install_compute_async_scheduler, or a nexus run's)
-```
-
-## Enums
+### Enums
 
 ```cpp
 #include <shaped-graphics/types.hh>
@@ -82,7 +66,7 @@ usage.has(flag)           // bool — cc::flags members: has / has_any / has_all
 sg::present_mode          // vsync | immediate  (swapchain frame pacing — see the swapchain section)
 ```
 
-## context — mutable driver / factory  (see docs/concepts/context.md)
+### context — mutable driver / factory  (see docs/concepts/context.md)
 
 ```cpp
 #include <shaped-graphics/context/context.hh>
@@ -343,7 +327,7 @@ if (auto const* issue = sg::known_issue_affecting(ctx, "radv-aco-scheduler-wrong
     nx::skip_known_issue(issue->id, issue->symptom); // how a test skips for one; `dev.py test --known-issues` tries it anyway
 ```
 
-## exceptions — thrown by the create_* façades + submit/advance  (see docs/error-handling.md)
+### exceptions — thrown by the create_* façades + submit/advance  (see docs/error-handling.md)
 
 ```cpp
 #include <shaped-graphics/exceptions.hh>
@@ -357,7 +341,7 @@ sg::swapchain_creation_exception // create_swapchain failure (bad window / forma
 // and ctx.take_pending_errors() carries what a backend could only report after the call (see epochs)
 ```
 
-## epochs — frame-level GPU lifetime + CPU↔GPU sync  (see docs/concepts/epochs.md)
+### epochs — frame-level GPU lifetime + CPU↔GPU sync  (see docs/concepts/epochs.md)
 
 ```cpp
 #include <shaped-graphics/fwd.hh>
@@ -409,7 +393,45 @@ cmd.context()                           // sg::context& — the context that cre
 buf->add_finalizer([]{ ... })           // void — runs after the GPU handle is freed AND no longer in flight
 ```
 
-## command_list — records GPU work  (abstract)  · [concept](docs/concepts/command-recording.md)
+### backends — subclass the abstract sg types
+
+```cpp
+// context/command_list/buffer are abstract; backends derive directly (no separate bridge layer):
+sg::backend::dx12::dx12_context   : sg::context        // + dx12_command_list, dx12_buffer
+sg::backend::vulkan::vulkan_context : sg::context      // + vulkan_command_list, vulkan_buffer
+// creation: sg::create_dx12_context / sg::create_vulkan_context  (declared in the backend headers)
+// backend-typed API (no downcasts when you hold the concrete context):
+dctx.create_dx12_buffer(size, usage)      // -> cc::result<dx12_buffer_handle>  (shared_ptr<dx12_buffer const>)
+dctx.create_dx12_command_list()           // -> cc::result<std::unique_ptr<dx12_command_list>>
+// the sg::context virtuals are thin forwarders to these backend-typed methods
+// escape hatch: dynamic_cast<sg::backend::vulkan::vulkan_context*>(ctx.get()) — "here be dragons"
+
+// foreign code recording onto an sg list (a vendor SDK, a capture tool) — dx12 and metal, see docs/concepts/barriers.md
+#include <shaped-graphics/backends/dx12/dx12_native_scope.hh>
+auto const native = sg::backend::dx12::dx12_native_scope::open(cmd,   // -> dx12_native_scope (RAII; no rendering scope open)
+    {{.texture = tex, .access = sg::access_flag::shader_write, .stages = sg::pipeline_stage_flag::compute}},
+    {{.buffer = buf, .access = sg::access_flag::shader_read}});
+native.list() / native.device()        // -> ID3D12GraphicsCommandList* / ID3D12Device*
+native.resource(tex)                   // -> ID3D12Resource*; ASSERTS on a handle the scope did not declare
+// open transitions each declared resource and records that as its state; ~scope forgets the list's bind state
+// sg never rebinds by itself: bind a pipeline again before the next draw or dispatch — one that does not ASSERTS
+// under-declaring corrupts the tracker: declare everything the foreign call touches, and nothing it does not
+
+// the Metal twin — foreign encoders meet sg's at a fence, see docs/concepts/barriers.md
+#include <shaped-graphics/backends/metal/metal_native_scope.hh>
+auto const native = sg::backend::metal::metal_native_scope::open(cmd, textures, buffers); // -> metal_native_scope (RAII)
+native.command_buffer() / native.device() / native.compiler()  // -> MTL4::CommandBuffer* / MTL::Device* / MTL4::Compiler*
+native.fence()                         // -> MTL::Fence*: the foreign work MUST wait for it first and update it last
+native.texture(tex) / native.buffer(buf)  // -> MTL::Texture* / MTL::Buffer*; ASSERTS on a handle the scope did not declare
+// MetalFX: set the effect's `fence` to native.fence() and it does both halves itself
+// record no sg work while the scope is alive — an sg encoder opened inside it ASSERTS; let the scope go first
+```
+
+## Recording Work
+
+Command lists, timestamps, readbacks and reusable routines.
+
+### command_list — records GPU work  (abstract)  · [concept](docs/concepts/command-recording.md)
 
 ```cpp
 #include <shaped-graphics/command_list/command_list.hh>
@@ -516,7 +538,7 @@ cmd.raster.draw_indexed_indirect_count(args, count, max_count, first = 0, count_
 //   sg::is_aligned_index_fetch(format, view_offset, first_index) -> bool   // ask instead of asserting
 ```
 
-## sg::gpu_timestamp — result of cmd.query.record_gpu_timestamp
+### sg::gpu_timestamp — result of cmd.query.record_gpu_timestamp
 
 ```cpp
 #include <shaped-graphics/query/gpu_timestamp.hh>
@@ -531,7 +553,101 @@ co_await t.ticks()              // -> cc::u64 once it lands; fails if the readba
 // normal per-frame usage: poll is_ready() a frame or two later, don't block. Two timestamps around work = its GPU duration.
 ```
 
-## raw_buffer — GPU-resident, immutable shape  (abstract)
+### bytes_future — download results
+
+```cpp
+#include <shaped-graphics/bytes_future.hh>
+sg::bytes_future                    // returned by cmd.download.bytes_from_buffer; holds {span, pin, completion}
+f.is_valid()                        // bool — backed by a real download (vs default-constructed)
+f.is_ready()                        // bool — NON-BLOCKING poll; true once SETTLED, by delivery OR by cancellation
+f.try_get_bytes()                   // -> cc::optional<cc::pinned_data<cc::byte const>>  (polls; nullopt unless delivered)
+f.completion()                      // -> cc::shared_async<cc::unit const> — depend on it to chain WITHOUT blocking
+co_await f.bytes()                  // -> the bytes once they land; the node FAILS on cancel. Await AFTER submitting the list
+sg::data_future<T>                  // typed wrapper: try_get_data() -> cc::optional<cc::pinned_data<T const>>
+                                    //   co_await df.data() -> cc::pinned_data<T const>; fails on a ragged byte count too
+sg::make_ready_completion()         // -> cc::shared_async<cc::unit>, already settled (empty / synchronous downloads)
+sg::bytes_wait_gate                 // deadlock guard: an inline readback is only waitable once its list is SUBMITTED
+// to WAIT for one download, co_await f.bytes() / df.data() — not idle_completion(), which waits for everything else too
+// to wait for EVERY download at once, co_await ctx.idle_completion() (see epochs), then poll the futures
+// cancellation (dropped list, dropped destination) arrives as cc::async_error::make_cancelled() on completion()
+// sg REQUIRES an installed ambient async scheduler (cc::install_compute_async_scheduler, or a nexus run's)
+```
+
+### render routines — reusable GPU-work units  (see docs/render-routines.md)
+
+```cpp
+#include <shaped-graphics/routine/render_routine.hh>
+// A routine is a per-context singleton reached BY TYPE. Derive from the CRTP base:
+class my_routine : public sg::render_routine<my_routine> { ... };
+// protected virtuals (both default to a no-op) — two phases, both COROUTINES so a phase awaits instead of blocking:
+cc::shared_async<cc::unit> init_once(sg::routine_init_scope)  // first init only, NEVER on reload; never cancelled
+cc::shared_async<cc::unit> init(sg::routine_init_scope)       // first init + at every reload generation
+//   The scope is taken BY VALUE: a coroutine's reference parameter dangles across its first suspend.
+scope.context() / scope.generation() / scope.is_cancelled()
+co_await scope.with_cmd([&](sg::command_list& cmd) { ... })  // record GPU init work into the TICK's shared list
+//   AWAITED, not just called: a phase may resume long after its tick returned, so this parks until a window is open.
+//   `f` is not a coroutine, which is what keeps a list from being held across an await.
+co_await scope.yield()                     // a budget boundary inside one phase, and a cancellation check
+co_await cc::async_settled(node)           // await WITHOUT short-circuiting — a bad shader is the routine's verdict
+fail_init(scope)                           // void — "will not come good until a reload"; this run reports `failed`
+// static entry points the CRTP adds (all reach the per-context instance by type — no handle, no registration):
+my_routine::try_acquire_exclusive(cmd[, params])  // -> sg::routine_guard<my_routine>  HOLDS the routine's lock; self-> is mutable
+my_routine::try_acquire(cmd[, params])           // -> sg::routine_scope<my_routine>  NO lock held; read-only
+//   NEITHER INITIALIZES. Asking registers the routine; ctx.routines.tick() is what brings it up.
+//   Both report three states — .is_ready() / .is_pending() / .is_failed(); no operator bool, so a site says which it means.
+//   `pending` = still building. `failed` = will not come good until a reload (a shader that was never good).
+my_routine::prewarm(ctx[, params])         // void — register it so the NEXT tick brings it up; it does not build anything itself
+my_routine::evict(ctx[, params])           // void — drop ONE parametrization; evict_all(ctx) drops every one
+// Instance memoized per thread on (context, params hash), weakly — never keeps a routine alive past evict/clear/shutdown.
+
+// Parametrized routines: the template names the parameter's TYPE, the value is runtime.
+class blit_routine : public sg::render_routine<blit_routine, sg::pixel_format> { ... params() ... };
+//   one instance per distinct value; a parameter must come from a SMALL, ENUMERABLE set (documented, not enforced)
+
+// Dependencies, declared in init and redeemed during execution:
+_token = depend_on<other_routine>(ctx[, params]);   // -> sg::routine_dependency<other_routine, P>; records the edge
+auto const& other = self.acquire(_token);           // CANNOT FAIL — the holder is not handed out until its subtree is ready
+auto other = self.acquire_exclusive(_token);        // the same, for a dependency this routine mutates
+//   ONE readiness check per entry into the routine system, not one per routine — that is what the token buys.
+//   A cycle asserts where the edge is declared: it would be a deadlock, not just a hang.
+
+// What a FALLIBLE routine's execute returns — one whose dependencies are not all static tokens:
+[[nodiscard]] sg::routine_outcome   // executed | declined; a routine with only static tokens returns void instead
+
+// Threading:
+//   registry guarded (acquiring from parallel recording is fine);
+//   initialization runs ONLY inside a tick, so the phases are never concurrent and a reload cannot land mid-frame;
+//   _init guards the phase bookkeeping ONLY — a cc::mutex cannot be held across a co_await, so a routine's members
+//     are written by init without it and the pending -> ready transition is the publication barrier;
+//   the read-only scope takes no lock, so what it reaches must be immutable after init or self-guarded.
+// re-init is driven by sg::reload_generation() (process-global); init_once state survives reloads,
+//   and an `init` in flight when the generation moves is cancelled and restarted at the new one.
+
+ctx.routines.tick({.budget_secs = 0.002})  // -> sg::routine_tick_result {initialized, pending, budget_exhausted, is_idle()}
+                                           //    .clock_seconds swaps the clock the budget is spent against (a test advances it)
+//   THE driver. A frame-boundary call: it opens and submits its own command list, so never inside one —
+//   after advance_epoch, before the frame's first acquire.
+//   Runs the phases on the AMBIENT async scheduler and asserts if none is installed; it participates while driving,
+//   so a cc::singlethreaded_scheduler works and the phases then run inline on the ticking thread.
+//   Budget is advisory PACING: it bounds how long the TICK drives, not how long an initialization takes.
+co_await ctx.routines.idle_completion()    // -> the same, summed; ticks until nothing is pending, parking between ticks until a
+                                           //    phase settles — never spins a never_block context. Unbounded: a test / tool /
+                                           //    loading screen, never a frame path
+
+#include <shaped-graphics/routine/routine_registry.hh>   // (via context.hh) — the ctx.routines scope; type-keyed access is private to the CRTP
+ctx.routines.clear()                       // void     — waits out ctx.backlog, then drops all (VRAM pressure / context switch); runs automatically on shutdown
+// Per-context: a routine's cached GPU state dies with the context that built it — never stale across contexts.
+
+#include <shaped-graphics/routine/reload_generation.hh>
+sg::reload_generation()                    // -> u64   — process-global "content-derived state invalidated" counter (read)
+sg::signal_reload()                        // void     — bump it (the shader library calls this on hot reload)
+```
+
+## Resources
+
+Buffers, textures, their views and formats, samplers, swapchains and memory.
+
+### raw_buffer — GPU-resident, immutable shape  (abstract)
 
 ```cpp
 #include <shaped-graphics/resource/raw_buffer.hh>
@@ -567,7 +683,7 @@ b.as_buffer<T>()                           // -> buffer<T>              (asserts
 b.try_as_buffer<T>()                       // -> cc::optional<buffer<T>> (nullopt on a trailing partial element)
 ```
 
-## buffer<T> — typed buffer wrapper  (element type fixed at compile time)
+### buffer<T> — typed buffer wrapper  (element type fixed at compile time)
 
 ```cpp
 #include <shaped-graphics/resource/buffer.hh>       // the typed buffer<T> wrapper
@@ -601,7 +717,7 @@ buf.as_vertex_buffer() / (range)           // -> vertex_buffer_view (stride = si
 buf.as_index_buffer() / (range)            // -> index_buffer_view  (only buffer<u16>/buffer<u32>; width follows T; range in indices)
 ```
 
-## pixel_format — texel formats  (restrictive; all backends have an equivalent)
+### pixel_format — texel formats  (restrictive; all backends have an equivalent)
 
 ```cpp
 #include <shaped-graphics/resource/pixel_format.hh>
@@ -630,7 +746,7 @@ sg::format_aspect_at(f, i)      // texture_aspect — the plane at POSITIONAL in
                                 //   depth on a depth one. Never cast an aspect index to texture_aspect directly.
 ```
 
-## texture — GPU-resident texture  (raw resource + typed wrapper)
+### texture — GPU-resident texture  (raw resource + typed wrapper)
 
 ```cpp
 #include <shaped-graphics/resource/raw_texture.hh>   // the raw resource + its description
@@ -684,7 +800,7 @@ tex.as_render_target_2d_view({.slice=2})       // array/cube -> one layer/face a
 // texture → texture_layout::shader_texture (SRV), image → shader_image (UAV).
 ```
 
-## views — strongly-typed resource views  (see docs/concepts/views.md)
+### views — strongly-typed resource views  (see docs/concepts/views.md)
 
 ```cpp
 #include <shaped-graphics/resource/views.hh>
@@ -737,7 +853,27 @@ v.aspect_ratio()             // -> float  width/height; both clamped >= 1, so ne
 sg::is_render_target_format(f) // bool — a renderable color format (not depth, not compressed, not undefined)
 ```
 
-## swapchain — window presentation  (see docs/concepts/presentation.md; dx12 + vulkan, via ctx.create_swapchain)
+### samplers — how a shader reads a texture  (see docs/concepts/bindings.md)
+
+```cpp
+#include <shaped-graphics/binding/sampler.hh>
+sg::sampler                 // { min/mag/mip_filter; address_u/v/w; mip_lod_bias; max_anisotropy;
+                            //   min/max_lod; cc::optional<compare_op> compare }  — value type, ==
+                            //   defaults = trilinear, repeat, no anisotropy, no comparison (max_lod = sampler::lod_max)
+sg::sampler_filter          // nearest | linear
+sg::sampler_address_mode    // repeat | mirror_repeat | clamp_edge   — no border / mirror-once: WebGPU has neither
+sg::compare_op              // never|less|equal|less_equal|greater|not_equal|greater_equal|always (comparison/shadow sampler)
+// mip_lod_bias and max_anisotropy pick dx12's level on every backend: NVIDIA's vulkan driver blends anisotropic mips up
+//   to 1/4 level later, and sg's vulkan backend biases that away (docs/concepts/anisotropic-lod.md)
+// two ways in (see the bind path): STATIC = named_sampler on create_binding_group_layout (baked into the pipeline layout's root sig);
+//                                  DYNAMIC = named_sampler on create_binding_group (written to a sampler heap).
+// per backend: dx12 puts them in their own descriptor heap + root table, vulkan makes a group's statics the set
+//   layout's immutable samplers, metal writes them into the group's argument buffer at their binding index.
+//   A pipeline-level static sampler (a bound_sampler, on no group) at register n: dx12 s<n> in its space, vulkan and webgpu
+//   group 3 binding n + 1, metal [[sampler(n)]]. n < sg::max_bound_samplers (16), unique whatever the space, on every backend.
+```
+
+### swapchain — window presentation  (see docs/concepts/presentation.md; dx12 + vulkan, via ctx.create_swapchain)
 
 ```cpp
 #include <shaped-graphics/present/swapchain.hh>
@@ -767,27 +903,36 @@ sc->format() sc->buffer_count() sc->present_mode() sc->is_hdr_enabled() sc->wind
 // acquire / submit_command_list_and_present throw sg::device_lost_exception on device loss. Bad handle / count / format asserts.
 ```
 
-## samplers — how a shader reads a texture  (see docs/concepts/bindings.md)
+### memory placement — heaps & alloc-info
 
 ```cpp
-#include <shaped-graphics/binding/sampler.hh>
-sg::sampler                 // { min/mag/mip_filter; address_u/v/w; mip_lod_bias; max_anisotropy;
-                            //   min/max_lod; cc::optional<compare_op> compare }  — value type, ==
-                            //   defaults = trilinear, repeat, no anisotropy, no comparison (max_lod = sampler::lod_max)
-sg::sampler_filter          // nearest | linear
-sg::sampler_address_mode    // repeat | mirror_repeat | clamp_edge   — no border / mirror-once: WebGPU has neither
-sg::compare_op              // never|less|equal|less_equal|greater|not_equal|greater_equal|always (comparison/shadow sampler)
-// mip_lod_bias and max_anisotropy pick dx12's level on every backend: NVIDIA's vulkan driver blends anisotropic mips up
-//   to 1/4 level later, and sg's vulkan backend biases that away (docs/concepts/anisotropic-lod.md)
-// two ways in (see the bind path): STATIC = named_sampler on create_binding_group_layout (baked into the pipeline layout's root sig);
-//                                  DYNAMIC = named_sampler on create_binding_group (written to a sampler heap).
-// per backend: dx12 puts them in their own descriptor heap + root table, vulkan makes a group's statics the set
-//   layout's immutable samplers, metal writes them into the group's argument buffer at their binding index.
-//   A pipeline-level static sampler (a bound_sampler, on no group) at register n: dx12 s<n> in its space, vulkan and webgpu
-//   group 3 binding n + 1, metal [[sampler(n)]]. n < sg::max_bound_samplers (16), unique whatever the space, on every backend.
+#include <shaped-graphics/fwd.hh>
+sg::lifetime_scope                      // persistent | transient  (hard lifetime contract; transient expires at epoch retire)
+#include <shaped-graphics/memory/allocation_info.hh>
+sg::allocation_info                     // value type: where a resource's memory lives (cheap to copy)
+ai.heap                                 // memory_heap_handle — null = dedicated / self-allocating
+ai.offset / ai.size_in_bytes            // isize — placement within `heap` (ignored when dedicated)
+ai.scope                                // sg::lifetime_scope
+ai.is_dedicated()                       // bool — heap == nullptr (owns its allocation; "committed" in dx12)
+ai.is_placed()                          // bool — heap != nullptr (sub-allocated into a shared heap)
+
+#include <shaped-graphics/memory/memory_heap.hh>
+sg::memory_requirements                 // { isize alignment_in_bytes; isize size_in_bytes; }  (backend-reported)
+// abstract, immutable; a backend subclasses it. shared via memory_heap_handle = shared_ptr<memory_heap const>
+h.size_in_bytes()                       // isize — total underlying allocation
+h.memory_requirements_for_buffer(size, usage)         // -> memory_requirements (alignment + actual occupied size)
+h.acquire_allocation_for_buffer(size, usage, offset)  // -> allocation_info, const (validates offset alignment/bounds, mints handle back to h; no tracking)
+// protected pure-virtual query_buffer_requirements(size, usage) is the backend hook both public methods build on
+// flow: query reqs -> your allocator picks offset -> h.acquire_allocation_for_*(...) -> pass allocation_info to create_*
+// create_raw_buffer takes the allocation_info; dedicated and placed both work on dx12 (CreatePlacedResource).
+// Textures are not placeable — memory_heap only sizes buffers.
 ```
 
-## bindings & compiled shaders — reflection data model  (see docs/concepts/bindings.md)
+## Pipelines & Bindings
+
+What a shader binds, and the pipelines that run it.
+
+### bindings & compiled shaders — reflection data model  (see docs/concepts/bindings.md)
 
 ```cpp
 #include <shaped-graphics/binding/binding.hh>
@@ -834,7 +979,7 @@ sg::compiled_shader_handle  // std::shared_ptr<compiled_shader const>
 // data model only: no compiler yet (construct by hand / future loader)
 ```
 
-## bind path — group layout / pipeline layout / pipeline / group + compute dispatch  (all three backends real)
+### bind path — group layout / pipeline layout / pipeline / group + compute dispatch  (all three backends real)
 
 ```cpp
 #include <shaped-graphics/binding/binding_group_layout.hh>   // + pipeline_layout.hh / compute_pipeline.hh / binding_group.hh
@@ -995,7 +1140,56 @@ raster_pipeline.cached_pipeline_data()  // -> pinned_data<byte const> — serial
 // Concurrent command lists are fine — each takes a tracking slot. See docs/concepts/barriers.md.
 ```
 
-## acceleration structures — ray-tracing blas / tlas  (see docs/concepts/acceleration-structures.md)
+### cached layouts + pipelines — the built-in cache  (ctx.cached / pipeline_cache)
+
+```cpp
+#include <shaped-graphics/context/cached.hh>   // (via context.hh) — the ctx.cached scope
+#include <shaped-graphics/context/pipeline_cache.hh>   // the cache itself
+// Every context has a built-in pipeline_cache (default in-memory tiers installed). "acquire" = get-or-create.
+ctx.cached.acquire_binding_group_layout(span<binding const>, static_samplers={}) // -> binding_group_layout_handle  SYNC; (bindings, static_samplers) keyed => one shared handle
+ctx.cached.acquire_pipeline_layout({.groups={gl0, ...}})       // -> pipeline_layout_handle  SYNC; keyed on the ordered group-layout identities => one shared handle
+ctx.cached.acquire_compute_pipeline({.shader=, .layout=})      // -> sg::async_compute_pipeline  async PSO build; identical (shader, pipeline layout) => one node
+                                                               //   drive: cc::async_blocking_get(p) -> compute_pipeline_handle; or poll p->is_ready()/try_value()
+ctx.cached.acquire_raster_pipeline(raster_desc)               // -> sg::async_raster_pipeline  async PSO build; keyed on all shaders + layout + vertex input + every fixed-function state
+ctx.cached.acquire_raster_pipeline(source, parts, customize)  // any sg::raster_pipeline_source: `source.description(ctx, parts, customize)` is acquired
+                                                              //   — a generated SGL pipeline is one: acquire_raster_pipeline(shaders::cube::pipeline, {.color = f})
+                                                              //   parts is `S::open`, not deduced, so a braced {.field = …} works; customize edits the description last
+ctx.cached.acquire_raster_pipeline(shared_async<desc>)       // the same once a description arrives; its failure is the result's
+                                                               //   NOT keyed on .cached_pipeline — that blob only accelerates a build
+ctx.cached.acquire_raytracing_pipeline(rt_desc)               // -> sg::async_raytracing_pipeline  async state-object build; keyed on all shaders + layout + limits
+ctx.cached.cache()                                             // -> pipeline_cache&  to install extra tiers / run bookkeeping
+ctx.backlog                                                    // cc::async_backlog — every build above is tracked here, awaited or not
+ctx.backlog.start(node);  ctx.backlog.settled()                //   detach work that references ctx HERE; routines.clear() waits for it, a test awaits settled()
+// keys = hash128 over the logical args (group layout: bindings + static samplers; pipeline layout: its groups'
+//   structural hashes + static samplers + inline constants; compute pipeline: shader bytecode+entry+signature + the
+//   pipeline layout's structural hash).
+// COMPUTE + RAYTRACING take the layout STRUCTURALLY, never the handle address -> identical layouts built independently
+//   dedup, and the key still names the same thing in the next process, which is what the persistent tier needs.
+//   Acquiring the layout through the cache is convenience for those two, not a precondition for dedup.
+// RASTER takes the layout's ADDRESS, so acquire it through the cache or two identical layouts miss each other.
+//   In-memory only today; it would have to go structural before raster PSOs could be persisted.
+ctx.cached.cache().set_blob_cache(&c)   // persistent 2nd tier: serialized PSO blobs surviving across RUNS (bcache::blob_cache*)
+// SC_SG_COLD=pipelines|shaders|all (comma-combined) runs that tier, and/or the shader compilers' tiers, cold: neither read nor written (context/cold_caches.hh)
+                                        // defaults to bcache::default_cache(); nullptr = off. Keyed on adapter + driver too
+                                        // The build PARKS on the store: with no ambient scheduler and no worker scope, the tier
+                                        //   is skipped and the pipeline is built plainly
+                                        // Drive with cc::async_blocking_get — it resumes on an ambient-scheduler worker, and
+                                        //   without threads it sweeps cc::thread_pump_all() rather than sleeping
+cc::thread_pump_all()                   // -> bool; one cycle of every semantic thread with no OS thread of its own
+                                        // sg has NO pump of its own: an unthreaded actor registers itself, so blocking is enough
+                                        // one atomic load WITH threads, so call it unconditionally
+// Threading: free-threaded. Layouts deduplicate under the cache's lock; a build runs on ctx.device_home() where
+// there is one, and on a pool worker otherwise (dx12 / vulkan creates are free-threaded).
+pipeline_cache pc;                                            // standalone use (acquire_* take a context&)
+pc.acquire_binding_group_layout(ctx, bindings);  pc.acquire_pipeline_layout(ctx, {.groups={gl}});  pc.acquire_compute_pipeline(ctx, desc);
+pc.add_default_in_memory_providers(max=4096);  pc.add_binding_group_layout_provider(p);  pc.apply_bookkeeping();
+```
+
+## Ray Tracing
+
+Acceleration structures and ray-tracing pipelines.
+
+### acceleration structures — ray-tracing blas / tlas  (see docs/concepts/acceleration-structures.md)
 
 ```cpp
 #include <shaped-graphics/raytracing/acceleration_structure.hh>   // resources + input structs (also via command_list/raytracing.hh)
@@ -1088,7 +1282,7 @@ cmd.raytracing.build_clusters_indirect(pool, {.clusters = indirect_records{...},
 tlas.as_view()  // -> tlas_view — bind the TLAS as HLSL RaytracingAccelerationStructure (inline RayQuery, or a full TraceRay pipeline)
 ```
 
-## raytracing pipeline + shader table + dispatch_rays  (dx12, vulkan, metal — not webgpu; see docs/concepts/raytracing-pipeline.md)
+### raytracing pipeline + shader table + dispatch_rays  (dx12, vulkan, metal — not webgpu; see docs/concepts/raytracing-pipeline.md)
 
 ```cpp
 #include <shaped-graphics/raytracing/raytracing_pipeline.hh>
@@ -1129,178 +1323,4 @@ cmd.raytracing.dispatch_rays(table, raygen_index, w, h=1, d=1)   // void — tra
 //   metal: ONE tlas per dispatch (the first bound one's hit-group offsets; a second logs a warning);
 //   an empty closest-hit slot is no function there, so a kernel must not call it (slib fills SGL's)
 // an SGL `@raytracing pipeline` generates all of the above — slib's docs/raytracing-pipelines.md
-```
-
-## cached layouts + pipelines — the built-in cache  (ctx.cached / pipeline_cache)
-
-```cpp
-#include <shaped-graphics/context/cached.hh>   // (via context.hh) — the ctx.cached scope
-#include <shaped-graphics/context/pipeline_cache.hh>   // the cache itself
-// Every context has a built-in pipeline_cache (default in-memory tiers installed). "acquire" = get-or-create.
-ctx.cached.acquire_binding_group_layout(span<binding const>, static_samplers={}) // -> binding_group_layout_handle  SYNC; (bindings, static_samplers) keyed => one shared handle
-ctx.cached.acquire_pipeline_layout({.groups={gl0, ...}})       // -> pipeline_layout_handle  SYNC; keyed on the ordered group-layout identities => one shared handle
-ctx.cached.acquire_compute_pipeline({.shader=, .layout=})      // -> sg::async_compute_pipeline  async PSO build; identical (shader, pipeline layout) => one node
-                                                               //   drive: cc::async_blocking_get(p) -> compute_pipeline_handle; or poll p->is_ready()/try_value()
-ctx.cached.acquire_raster_pipeline(raster_desc)               // -> sg::async_raster_pipeline  async PSO build; keyed on all shaders + layout + vertex input + every fixed-function state
-ctx.cached.acquire_raster_pipeline(source, parts, customize)  // any sg::raster_pipeline_source: `source.description(ctx, parts, customize)` is acquired
-                                                              //   — a generated SGL pipeline is one: acquire_raster_pipeline(shaders::cube::pipeline, {.color = f})
-                                                              //   parts is `S::open`, not deduced, so a braced {.field = …} works; customize edits the description last
-ctx.cached.acquire_raster_pipeline(shared_async<desc>)       // the same once a description arrives; its failure is the result's
-                                                               //   NOT keyed on .cached_pipeline — that blob only accelerates a build
-ctx.cached.acquire_raytracing_pipeline(rt_desc)               // -> sg::async_raytracing_pipeline  async state-object build; keyed on all shaders + layout + limits
-ctx.cached.cache()                                             // -> pipeline_cache&  to install extra tiers / run bookkeeping
-ctx.backlog                                                    // cc::async_backlog — every build above is tracked here, awaited or not
-ctx.backlog.start(node);  ctx.backlog.settled()                //   detach work that references ctx HERE; routines.clear() waits for it, a test awaits settled()
-// keys = hash128 over the logical args (group layout: bindings + static samplers; pipeline layout: its groups'
-//   structural hashes + static samplers + inline constants; compute pipeline: shader bytecode+entry+signature + the
-//   pipeline layout's structural hash).
-// COMPUTE + RAYTRACING take the layout STRUCTURALLY, never the handle address -> identical layouts built independently
-//   dedup, and the key still names the same thing in the next process, which is what the persistent tier needs.
-//   Acquiring the layout through the cache is convenience for those two, not a precondition for dedup.
-// RASTER takes the layout's ADDRESS, so acquire it through the cache or two identical layouts miss each other.
-//   In-memory only today; it would have to go structural before raster PSOs could be persisted.
-ctx.cached.cache().set_blob_cache(&c)   // persistent 2nd tier: serialized PSO blobs surviving across RUNS (bcache::blob_cache*)
-// SC_SG_COLD=pipelines|shaders|all (comma-combined) runs that tier, and/or the shader compilers' tiers, cold: neither read nor written (context/cold_caches.hh)
-                                        // defaults to bcache::default_cache(); nullptr = off. Keyed on adapter + driver too
-                                        // The build PARKS on the store: with no ambient scheduler and no worker scope, the tier
-                                        //   is skipped and the pipeline is built plainly
-                                        // Drive with cc::async_blocking_get — it resumes on an ambient-scheduler worker, and
-                                        //   without threads it sweeps cc::thread_pump_all() rather than sleeping
-cc::thread_pump_all()                   // -> bool; one cycle of every semantic thread with no OS thread of its own
-                                        // sg has NO pump of its own: an unthreaded actor registers itself, so blocking is enough
-                                        // one atomic load WITH threads, so call it unconditionally
-// Threading: free-threaded. Layouts deduplicate under the cache's lock; a build runs on ctx.device_home() where
-// there is one, and on a pool worker otherwise (dx12 / vulkan creates are free-threaded).
-pipeline_cache pc;                                            // standalone use (acquire_* take a context&)
-pc.acquire_binding_group_layout(ctx, bindings);  pc.acquire_pipeline_layout(ctx, {.groups={gl}});  pc.acquire_compute_pipeline(ctx, desc);
-pc.add_default_in_memory_providers(max=4096);  pc.add_binding_group_layout_provider(p);  pc.apply_bookkeeping();
-```
-
-## render routines — reusable GPU-work units  (see docs/render-routines.md)
-
-```cpp
-#include <shaped-graphics/routine/render_routine.hh>
-// A routine is a per-context singleton reached BY TYPE. Derive from the CRTP base:
-class my_routine : public sg::render_routine<my_routine> { ... };
-// protected virtuals (both default to a no-op) — two phases, both COROUTINES so a phase awaits instead of blocking:
-cc::shared_async<cc::unit> init_once(sg::routine_init_scope)  // first init only, NEVER on reload; never cancelled
-cc::shared_async<cc::unit> init(sg::routine_init_scope)       // first init + at every reload generation
-//   The scope is taken BY VALUE: a coroutine's reference parameter dangles across its first suspend.
-scope.context() / scope.generation() / scope.is_cancelled()
-co_await scope.with_cmd([&](sg::command_list& cmd) { ... })  // record GPU init work into the TICK's shared list
-//   AWAITED, not just called: a phase may resume long after its tick returned, so this parks until a window is open.
-//   `f` is not a coroutine, which is what keeps a list from being held across an await.
-co_await scope.yield()                     // a budget boundary inside one phase, and a cancellation check
-co_await cc::async_settled(node)           // await WITHOUT short-circuiting — a bad shader is the routine's verdict
-fail_init(scope)                           // void — "will not come good until a reload"; this run reports `failed`
-// static entry points the CRTP adds (all reach the per-context instance by type — no handle, no registration):
-my_routine::try_acquire_exclusive(cmd[, params])  // -> sg::routine_guard<my_routine>  HOLDS the routine's lock; self-> is mutable
-my_routine::try_acquire(cmd[, params])           // -> sg::routine_scope<my_routine>  NO lock held; read-only
-//   NEITHER INITIALIZES. Asking registers the routine; ctx.routines.tick() is what brings it up.
-//   Both report three states — .is_ready() / .is_pending() / .is_failed(); no operator bool, so a site says which it means.
-//   `pending` = still building. `failed` = will not come good until a reload (a shader that was never good).
-my_routine::prewarm(ctx[, params])         // void — register it so the NEXT tick brings it up; it does not build anything itself
-my_routine::evict(ctx[, params])           // void — drop ONE parametrization; evict_all(ctx) drops every one
-// Instance memoized per thread on (context, params hash), weakly — never keeps a routine alive past evict/clear/shutdown.
-
-// Parametrized routines: the template names the parameter's TYPE, the value is runtime.
-class blit_routine : public sg::render_routine<blit_routine, sg::pixel_format> { ... params() ... };
-//   one instance per distinct value; a parameter must come from a SMALL, ENUMERABLE set (documented, not enforced)
-
-// Dependencies, declared in init and redeemed during execution:
-_token = depend_on<other_routine>(ctx[, params]);   // -> sg::routine_dependency<other_routine, P>; records the edge
-auto const& other = self.acquire(_token);           // CANNOT FAIL — the holder is not handed out until its subtree is ready
-auto other = self.acquire_exclusive(_token);        // the same, for a dependency this routine mutates
-//   ONE readiness check per entry into the routine system, not one per routine — that is what the token buys.
-//   A cycle asserts where the edge is declared: it would be a deadlock, not just a hang.
-
-// What a FALLIBLE routine's execute returns — one whose dependencies are not all static tokens:
-[[nodiscard]] sg::routine_outcome   // executed | declined; a routine with only static tokens returns void instead
-
-// Threading:
-//   registry guarded (acquiring from parallel recording is fine);
-//   initialization runs ONLY inside a tick, so the phases are never concurrent and a reload cannot land mid-frame;
-//   _init guards the phase bookkeeping ONLY — a cc::mutex cannot be held across a co_await, so a routine's members
-//     are written by init without it and the pending -> ready transition is the publication barrier;
-//   the read-only scope takes no lock, so what it reaches must be immutable after init or self-guarded.
-// re-init is driven by sg::reload_generation() (process-global); init_once state survives reloads,
-//   and an `init` in flight when the generation moves is cancelled and restarted at the new one.
-
-ctx.routines.tick({.budget_secs = 0.002})  // -> sg::routine_tick_result {initialized, pending, budget_exhausted, is_idle()}
-                                           //    .clock_seconds swaps the clock the budget is spent against (a test advances it)
-//   THE driver. A frame-boundary call: it opens and submits its own command list, so never inside one —
-//   after advance_epoch, before the frame's first acquire.
-//   Runs the phases on the AMBIENT async scheduler and asserts if none is installed; it participates while driving,
-//   so a cc::singlethreaded_scheduler works and the phases then run inline on the ticking thread.
-//   Budget is advisory PACING: it bounds how long the TICK drives, not how long an initialization takes.
-co_await ctx.routines.idle_completion()    // -> the same, summed; ticks until nothing is pending, parking between ticks until a
-                                           //    phase settles — never spins a never_block context. Unbounded: a test / tool /
-                                           //    loading screen, never a frame path
-
-#include <shaped-graphics/routine/routine_registry.hh>   // (via context.hh) — the ctx.routines scope; type-keyed access is private to the CRTP
-ctx.routines.clear()                       // void     — waits out ctx.backlog, then drops all (VRAM pressure / context switch); runs automatically on shutdown
-// Per-context: a routine's cached GPU state dies with the context that built it — never stale across contexts.
-
-#include <shaped-graphics/routine/reload_generation.hh>
-sg::reload_generation()                    // -> u64   — process-global "content-derived state invalidated" counter (read)
-sg::signal_reload()                        // void     — bump it (the shader library calls this on hot reload)
-```
-
-## memory placement — heaps & alloc-info
-
-```cpp
-#include <shaped-graphics/fwd.hh>
-sg::lifetime_scope                      // persistent | transient  (hard lifetime contract; transient expires at epoch retire)
-#include <shaped-graphics/memory/allocation_info.hh>
-sg::allocation_info                     // value type: where a resource's memory lives (cheap to copy)
-ai.heap                                 // memory_heap_handle — null = dedicated / self-allocating
-ai.offset / ai.size_in_bytes            // isize — placement within `heap` (ignored when dedicated)
-ai.scope                                // sg::lifetime_scope
-ai.is_dedicated()                       // bool — heap == nullptr (owns its allocation; "committed" in dx12)
-ai.is_placed()                          // bool — heap != nullptr (sub-allocated into a shared heap)
-
-#include <shaped-graphics/memory/memory_heap.hh>
-sg::memory_requirements                 // { isize alignment_in_bytes; isize size_in_bytes; }  (backend-reported)
-// abstract, immutable; a backend subclasses it. shared via memory_heap_handle = shared_ptr<memory_heap const>
-h.size_in_bytes()                       // isize — total underlying allocation
-h.memory_requirements_for_buffer(size, usage)         // -> memory_requirements (alignment + actual occupied size)
-h.acquire_allocation_for_buffer(size, usage, offset)  // -> allocation_info, const (validates offset alignment/bounds, mints handle back to h; no tracking)
-// protected pure-virtual query_buffer_requirements(size, usage) is the backend hook both public methods build on
-// flow: query reqs -> your allocator picks offset -> h.acquire_allocation_for_*(...) -> pass allocation_info to create_*
-// create_raw_buffer takes the allocation_info; dedicated and placed both work on dx12 (CreatePlacedResource).
-// Textures are not placeable — memory_heap only sizes buffers.
-```
-
-## backends — subclass the abstract sg types
-
-```cpp
-// context/command_list/buffer are abstract; backends derive directly (no separate bridge layer):
-sg::backend::dx12::dx12_context   : sg::context        // + dx12_command_list, dx12_buffer
-sg::backend::vulkan::vulkan_context : sg::context      // + vulkan_command_list, vulkan_buffer
-// creation: sg::create_dx12_context / sg::create_vulkan_context  (declared in the backend headers)
-// backend-typed API (no downcasts when you hold the concrete context):
-dctx.create_dx12_buffer(size, usage)      // -> cc::result<dx12_buffer_handle>  (shared_ptr<dx12_buffer const>)
-dctx.create_dx12_command_list()           // -> cc::result<std::unique_ptr<dx12_command_list>>
-// the sg::context virtuals are thin forwarders to these backend-typed methods
-// escape hatch: dynamic_cast<sg::backend::vulkan::vulkan_context*>(ctx.get()) — "here be dragons"
-
-// foreign code recording onto an sg list (a vendor SDK, a capture tool) — dx12 and metal, see docs/concepts/barriers.md
-#include <shaped-graphics/backends/dx12/dx12_native_scope.hh>
-auto const native = sg::backend::dx12::dx12_native_scope::open(cmd,   // -> dx12_native_scope (RAII; no rendering scope open)
-    {{.texture = tex, .access = sg::access_flag::shader_write, .stages = sg::pipeline_stage_flag::compute}},
-    {{.buffer = buf, .access = sg::access_flag::shader_read}});
-native.list() / native.device()        // -> ID3D12GraphicsCommandList* / ID3D12Device*
-native.resource(tex)                   // -> ID3D12Resource*; ASSERTS on a handle the scope did not declare
-// open transitions each declared resource and records that as its state; ~scope forgets the list's bind state
-// sg never rebinds by itself: bind a pipeline again before the next draw or dispatch — one that does not ASSERTS
-// under-declaring corrupts the tracker: declare everything the foreign call touches, and nothing it does not
-
-// the Metal twin — foreign encoders meet sg's at a fence, see docs/concepts/barriers.md
-#include <shaped-graphics/backends/metal/metal_native_scope.hh>
-auto const native = sg::backend::metal::metal_native_scope::open(cmd, textures, buffers); // -> metal_native_scope (RAII)
-native.command_buffer() / native.device() / native.compiler()  // -> MTL4::CommandBuffer* / MTL::Device* / MTL4::Compiler*
-native.fence()                         // -> MTL::Fence*: the foreign work MUST wait for it first and update it last
-native.texture(tex) / native.buffer(buf)  // -> MTL::Texture* / MTL::Buffer*; ASSERTS on a handle the scope did not declare
-// MetalFX: set the effect's `fence` to native.fence() and it does both halves itself
-// record no sg work while the scope is alive — an sg encoder opened inside it ASSERTS; let the scope go first
 ```

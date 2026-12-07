@@ -14,7 +14,11 @@ How to read this: each block leads with the include; one symbol per line with a 
 **Recording domain:** `slib`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## declaring a package (CMake)
+## Declaring Packages
+
+What a target declares in CMake, and how its sources are found.
+
+### declaring a package (CMake)
 
 ```cmake
 sc_add_shader_package(
@@ -59,7 +63,7 @@ sc_add_shader_package(
 #   it; declared on a LIBRARY target it stages nothing, and the exe must copy them itself.
 ```
 
-### SGL modules (CMake)
+#### SGL modules (CMake)
 
 ```cmake
 sc_add_shader_package(
@@ -93,7 +97,78 @@ auto const group = ctx.transient.create_binding_group(cmd, layout, sgl_modules::
 pass.bind_group(0, *group);                   // ONE group for every pipeline listing view.frame first: they share its layout
 ```
 
-## generated symbols
+### package types
+
+```cpp
+#include <shaped-shader-library/shader_package.hh>
+slib::shader_definition   // { string_view path; sg::shader_stage stage; string_view entry_point;
+                          //   shader_asset_handle* asset; }   asset = the generated global to fill in
+slib::shader_package      // { string_view name; shader_language language; string_view source_dir;
+                          //   span<embedded_file const> embedded_files; span<shader_definition const> definitions;
+                          //   span<module_dir const> module_dirs; }
+                          //   source_dir is absolute + baked at configure; MAY NOT EXIST (a shipped build)
+slib::module_dir          // { string_view path; string_view source_dir; }  an SGL package's module directory:
+                          //   path "" is its own source dir; a MODULE_DIRS one stands at ".modules/<i>" of the mount
+```
+
+### include resolution
+
+```
+#include "x.hlsli" is looked for, most specific first — all three resolved from the SHADER being
+compiled, at every include depth, not from whichever file issued the #include:
+  1. the shader's own directory        dir/a.hlsl  ->  dir/x.hlsli
+  2. at the package root               dir/a.hlsl  ->  x.hlsli
+  3. at the mount root                 reaches a shared mount:  #include "common/brdf.hlsli"
+every resolved path is recorded as a dependency -> editing an .hlsli reloads what includes it.
+```
+
+### the virtual filesystem
+
+```cpp
+#include <shaped-shader-library/filesystem/filesystem.hh>
+slib::file_revision                 // enum : u64; `none` = absent. Opaque — NOT a timestamp.
+slib::filesystem                    // read_text(path) -> optional<string>;  revision(path);  exists(path)
+                                    //   paths are '/'-separated, normalized, root-relative; '..' cannot escape
+fs.watch(prefix, sink)              // -> optional<watch_subscription>; OPTIONAL capability, default nullopt
+
+#include <shaped-shader-library/filesystem/watch.hh>
+slib::watch_sink                    // cc::unique_function<void()>; fires from ANY thread -> enqueue + return
+slib::watch_subscription            // move-only; ~it unsubscribes AND guarantees the sink is neither
+                                    //   running nor callable again. Must not outlive its filesystem.
+                                    //   A default-constructed one is VALID and never fires.
+// watch() is a HINT TO RESCAN, never a report of what changed: it may coalesce, fire spuriously, and watch
+// a whole directory when you asked for one file. revision() stays the truth. nullopt = "I cannot notify,
+// poll me" -> which is NOT the same as a subscription that never fires ("nothing here can ever change").
+
+#include <shaped-shader-library/filesystem/mount_table.hh>
+slib::mount_table                   // a filesystem built from others: mount(virtual_dir, fs); mount_count()
+                                    //   lookup: longest prefix first, then MOST RECENTLY mounted first
+                                    //   -> an overlay is just two mounts at one prefix (embedded, then source)
+                                    //   watch: composes every INTERSECTING mount (inside the prefix, or
+                                    //   containing it). ANY of them nullopt -> the whole watch is nullopt.
+
+#include <shaped-shader-library/filesystem/memory_filesystem.hh>
+slib::memory_filesystem             // write(path, text) bumps the revision; remove(path). TESTS USE THIS:
+                                    //   a hot reload is a write(), not a sleep — and write() fires the
+                                    //   watch synchronously, so the notify path is deterministic too.
+#include <shaped-shader-library/filesystem/embedded_filesystem.hh>
+slib::embedded_file                 // { cc::string_view path; cc::string_view text; }  (generated, static)
+slib::embedded_filesystem           // over a span of those; constant revision (nothing to reload)
+                                    //   watch -> a subscription that NEVER fires (and never nullopt)
+#include <shaped-shader-library/filesystem/real_filesystem.hh>
+slib::real_filesystem               // rooted at a real dir; revision folds mtime+size.
+                                    //   THE ONLY THING IN slib THAT TOUCHES THE DISK (with its watch
+                                    //   backends). A missing root is not an error — it just finds nothing,
+                                    //   which is how ship-vs-dev works.
+                                    //   watch -> ReadDirectoryChangesW on Windows; nullopt on Linux/macOS
+                                    //   (not yet written), under SC_THREADS=OFF, and for a missing dir.
+```
+
+## Using Shaders
+
+Generated symbols, startup, acquiring bytecode, and the compiler behind it.
+
+### generated symbols
 
 ```cpp
 #include <my_shaders.hh>                    // the NAME above
@@ -104,7 +179,7 @@ my::shaders::package()                      // -> slib::shader_package const&  (
 // the handles are null until add_package fills them in
 ```
 
-## startup
+### startup
 
 ```cpp
 #include <shaped-shader-library/shader_library.hh>
@@ -151,7 +226,7 @@ slib::reload_config                         // { double interval_ms = 200; bool 
                                             //   (and the recompile). Forced where there are no threads.
 ```
 
-## using a shader
+### using a shader
 
 ```cpp
 #include <shaped-shader-library/shader_asset.hh>
@@ -173,7 +248,7 @@ asset->dependencies()               // -> vector<string>; source, resolved inclu
 //   compiled separately from the same source.
 ```
 
-## the compiler seam
+### the compiler seam
 
 ```cpp
 #include <shaped-shader-library/compiler/shader_compiler.hh>
@@ -254,7 +329,11 @@ slib::parse_wgsl_declarations(src) // -> cc::result<wgsl_declarations>; { stage;
                                    //   (multisampled excepted); a caller binding unfilterable data changes them
 ```
 
-## binding groups
+## Bindings
+
+Binding groups, and the types an SGL package generates for the host.
+
+### binding groups
 
 ```cpp
 #include <shaped-shader-library/binding/binding_groups.hh>
@@ -360,7 +439,7 @@ namespace frame_bindings
 //   there is no opt-out mark: a shader wanting its own addresses is ordinary HLSL, outside a package.
 ```
 
-## the generated group is data; the verbs are sg's scopes'
+### the generated group is data; the verbs are sg's scopes'
 
 ```cpp
 // an annotated namespace becomes ONE type, named after it, satisfying sg::declared_binding_group:
@@ -531,73 +610,6 @@ open_t::add_row(table_desc, open_t::first_host_hit_group);
 //   slib::frozen_moved_of(def) says what moved
 // refused at generation: a ray type without a miss; a binding list naming a group that was not generated
 // webgpu has no pipeline: gate on ctx.supports(sg::feature::raytracing_pipeline)
-```
-
-## include resolution
-
-```
-#include "x.hlsli" is looked for, most specific first — all three resolved from the SHADER being
-compiled, at every include depth, not from whichever file issued the #include:
-  1. the shader's own directory        dir/a.hlsl  ->  dir/x.hlsli
-  2. at the package root               dir/a.hlsl  ->  x.hlsli
-  3. at the mount root                 reaches a shared mount:  #include "common/brdf.hlsli"
-every resolved path is recorded as a dependency -> editing an .hlsli reloads what includes it.
-```
-
-## the virtual filesystem
-
-```cpp
-#include <shaped-shader-library/filesystem/filesystem.hh>
-slib::file_revision                 // enum : u64; `none` = absent. Opaque — NOT a timestamp.
-slib::filesystem                    // read_text(path) -> optional<string>;  revision(path);  exists(path)
-                                    //   paths are '/'-separated, normalized, root-relative; '..' cannot escape
-fs.watch(prefix, sink)              // -> optional<watch_subscription>; OPTIONAL capability, default nullopt
-
-#include <shaped-shader-library/filesystem/watch.hh>
-slib::watch_sink                    // cc::unique_function<void()>; fires from ANY thread -> enqueue + return
-slib::watch_subscription            // move-only; ~it unsubscribes AND guarantees the sink is neither
-                                    //   running nor callable again. Must not outlive its filesystem.
-                                    //   A default-constructed one is VALID and never fires.
-// watch() is a HINT TO RESCAN, never a report of what changed: it may coalesce, fire spuriously, and watch
-// a whole directory when you asked for one file. revision() stays the truth. nullopt = "I cannot notify,
-// poll me" -> which is NOT the same as a subscription that never fires ("nothing here can ever change").
-
-#include <shaped-shader-library/filesystem/mount_table.hh>
-slib::mount_table                   // a filesystem built from others: mount(virtual_dir, fs); mount_count()
-                                    //   lookup: longest prefix first, then MOST RECENTLY mounted first
-                                    //   -> an overlay is just two mounts at one prefix (embedded, then source)
-                                    //   watch: composes every INTERSECTING mount (inside the prefix, or
-                                    //   containing it). ANY of them nullopt -> the whole watch is nullopt.
-
-#include <shaped-shader-library/filesystem/memory_filesystem.hh>
-slib::memory_filesystem             // write(path, text) bumps the revision; remove(path). TESTS USE THIS:
-                                    //   a hot reload is a write(), not a sleep — and write() fires the
-                                    //   watch synchronously, so the notify path is deterministic too.
-#include <shaped-shader-library/filesystem/embedded_filesystem.hh>
-slib::embedded_file                 // { cc::string_view path; cc::string_view text; }  (generated, static)
-slib::embedded_filesystem           // over a span of those; constant revision (nothing to reload)
-                                    //   watch -> a subscription that NEVER fires (and never nullopt)
-#include <shaped-shader-library/filesystem/real_filesystem.hh>
-slib::real_filesystem               // rooted at a real dir; revision folds mtime+size.
-                                    //   THE ONLY THING IN slib THAT TOUCHES THE DISK (with its watch
-                                    //   backends). A missing root is not an error — it just finds nothing,
-                                    //   which is how ship-vs-dev works.
-                                    //   watch -> ReadDirectoryChangesW on Windows; nullopt on Linux/macOS
-                                    //   (not yet written), under SC_THREADS=OFF, and for a missing dir.
-```
-
-## package types
-
-```cpp
-#include <shaped-shader-library/shader_package.hh>
-slib::shader_definition   // { string_view path; sg::shader_stage stage; string_view entry_point;
-                          //   shader_asset_handle* asset; }   asset = the generated global to fill in
-slib::shader_package      // { string_view name; shader_language language; string_view source_dir;
-                          //   span<embedded_file const> embedded_files; span<shader_definition const> definitions;
-                          //   span<module_dir const> module_dirs; }
-                          //   source_dir is absolute + baked at configure; MAY NOT EXIST (a shipped build)
-slib::module_dir          // { string_view path; string_view source_dir; }  an SGL package's module directory:
-                          //   path "" is its own source dir; a MODULE_DIRS one stands at ".modules/<i>" of the mount
 ```
 
 ## gotchas

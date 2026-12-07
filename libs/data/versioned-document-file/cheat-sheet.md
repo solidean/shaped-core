@@ -9,7 +9,11 @@ Depends on versioned-document and babel-serializer.
 **Recording domain:** `vdoc.file` — shadows vdoc's.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Opening and reading
+## The Store
+
+Opening a file, publishing into it, and the workspace beside the history.
+
+### Opening and reading
 
 ```cpp
 auto [file, loaded] = vdoc::file::store::open("project.vdoc");  // returns AT ONCE, having touched no disk
@@ -35,7 +39,7 @@ Everything else is a load issue and the file still opens.
 **`open` hands back the store synchronously and reports the load separately.**
 That is not a convenience: the caller must own the store from the first instant, because an actor holding the last reference would tear itself down on its own thread.
 
-## Publishing
+### Publishing
 
 ```cpp
 file->publish({
@@ -59,7 +63,7 @@ file->close();             // flush workspace, drain publishes, reject new ones,
 `is_saved` means *queued*, not *committed* — refs update at enqueue time.
 A publish that later failed **un-claims its ops**, so `is_saved` goes back to false and a retry writes them again.
 
-## Workspace
+### Workspace
 
 ```cpp
 file->set_workspace("viewport/camera", {.version = 1, .value = v});  // no I/O, safe every frame
@@ -74,7 +78,7 @@ file->flush_workspace();                                             // writes o
 - A workspace failure is deliberately **not** latched into the sticky error.
 - `close()` flushes, so state cannot be lost by forgetting to.
 
-## Diagnostics
+### Diagnostics
 
 ```cpp
 file->report().is_empty();
@@ -86,7 +90,11 @@ file->report().find_first(kind);   // load_issue const* — the op, asset or tab
 String-free: a kind plus the id it concerns, so a caller localizes the message and a test asserts on the kind exactly.
 The fourteen kinds are [format.md](docs/format.md#loading)'s table.
 
-## Assets and blobs
+## Content & History
+
+Embedded assets, snapshots, pruning, and recovering from a peer.
+
+### Assets and blobs
 
 ```cpp
 struct asset_record
@@ -151,7 +159,7 @@ Gotchas:
   Cycles are ordinary too.
 - **`load` never blocks and never re-enters its caller.** It may be called with a caller's lock held, so the answer always arrives later — pump your loop.
 
-## Snapshots, pruning and recovery
+### Snapshots, pruning and recovery
 
 ```cpp
 vdoc::install_snapshot(file->ops(), head, file->snapshot_cache());   // explicit, in the model library

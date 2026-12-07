@@ -14,7 +14,11 @@ Format conventions for this sheet live in [docs/guides/cheat-sheets.md](../../..
 **Recording domain:** `nexus`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Writing a test
+## Writing Tests
+
+A test, its checks and sections, and what it may log.
+
+### Writing a test
 
 ```cpp
 #include <nexus/test.hh>                 // pulls in check, section, config
@@ -64,242 +68,7 @@ ASYNC_TEST("cache - resolves a miss")    // a TEST whose body is a coroutine; ne
 // substring filter never leaves the swept bucket (`test "bench"` won't drag in manual tests — use --manual).
 ```
 
-## The run seed (`nx::test_seed`)
-
-```cpp
-auto rng = nx::test_random();            // cc::random seeded from this test's seed: run seed + test NAME
-u64 s = nx::test_seed();                 // pinned by nx::config::seed(n); 0 outside a test
-```
-
-- **A real run shuffles** the schedule and every invocation's children, by a clock seed it PRINTS first;
-  `--seed N` (or `dev.py test --seed N`) reproduces the order and every test seed at once.
-- Name-derived, so a filtered re-run of one test gets the seed it had in the full run; a child derives from its driver.
-- Fuzz tests draw their seeds from the test seed.
-- A hand-built config does not shuffle.
-
-## Thorough runs (`nx::is_thorough`)
-
-```cpp
-if (!nx::is_thorough())                  // false by default; true under --thorough / `dev.py test --thorough`
-    fuzz->cap_seed_count(24);            // a default run NARROWS the full-strength test: fewer seeds, lower caps,
-                                         //   smaller inputs — never fewer checks. fuzz->cap_max_executions(n) too
-```
-
-```cpp
-if (nx::is_smoke())                      // true under --smoke, which `check` passes to every preset but its default:
-    SKIP("covered by the default preset");//   a heavy test narrows to its smallest case, or skips what no preset's flags reach
-```
-
-```cpp
-TEST("corpus soak", thorough_only) { }   // skipped (a passing SKIP) unless --thorough; for a test with no narrow
-                                         //   version. Also honoured on an INVOCABLE_TEST, whatever its driver holds
-```
-
-```cpp
-TEST("corpus soak", thorough_only,                  // `dev.py check` runs this test with --thorough whenever the change
-     rerun_on("libs/x/src/x/cut.cc"))               //   touches the glob; opt-in per test, a glob matching nothing is an error
-```
-
-A flag, not a bucket: the test runs either way, and `manual` is not where a thorough test goes.
-
-```cpp
-nx::skip_known_issue(id, symptom);      // SKIP for the external bug docs/bugs-external/<id>, reason `known issue <id>: …`;
-                                        //   under --known-issues / `dev.py test --known-issues` it returns and the test runs on
-nx::runs_known_issues()                 // true under --known-issues; sg::known_issue_affecting decides whether a context has the bug
-```
-[docs/test-runtime.md](docs/test-runtime.md) has the rules.
-
-## The source tree (`nx::source_root`)
-
-```cmake
-sc_target_source_paths(my-test PRIVATE MY_DATA_DIR tests/data)   # a string literal RELATIVE to the top-level source dir
-```
-
-```cpp
-#include <nexus/source_root.hh>
-nx::source_path(MY_DATA_DIR)             // cc::string, absolute: the directory joined onto the source root
-nx::source_path(MY_DATA_DIR "/a.obj")    //   a literal suffix concatenates as usual
-nx::source_root()                        // cc::string_view: SC_SOURCE_ROOT, else the CMakeCache.txt above the executable;
-                                         //   neither ends the process naming both. Resolved once, thread-safe
-```
-
-- **Never an absolute path in a definition**: `check`'s `abspaths` gate refuses one ([coding guidelines](../../../docs/coding-guidelines.md#build-configurations)).
-- `dev.py` sets `SC_SOURCE_ROOT` for every binary it runs; a binary started by hand finds its build's `CMakeCache.txt`, wherever that build directory is.
-- For tests, examples and tools: a shipped library never asks, and links no nexus.
-
-## File access (`cc::file_access`)
-
-```cpp
-#include <clean-core/platform/file_access.hh>
-cc::file_access::note_read(path);        // DECLARE a file read past clean-core (std::filesystem, fopen, a library's own IO)
-cc::file_access::note_write(path);       //   ...written, created or deleted
-cc::file_access::note_list(directory);   //   ...a directory listed (clean-core has no iteration, so always declared)
-```
-
-- **Touch files through clean-core**: its streams record every path they open when a runner asks (`NX_EXTERNAL_RUNNER_REPORT`).
-  Anything past them is not seen unless declared, and a runner caching on reads then misses the dependency ([docs/external-runner.md](docs/external-runner.md)).
-- Free while nothing records: one relaxed atomic load.
-
-## Examples (`EXAMPLE`)
-
-A runnable demonstration of an API **in practice**, in the `example` bucket, run one at a time by `dev.py example`.
-Every build compiles them and no sweep runs one; [docs/guides/examples.md](../../../docs/guides/examples.md) is the concept and the CMake side.
-
-```cpp
-EXAMPLE("clean-core/vector")             // swept only via `--examples`, or run by its exact name
-{                                        //   no CHECK required — a failing one still fails
-    auto v = cc::vector<int>::create_filled(5, 1);
-    cc::println("{} elements", v.size());
-}
-// The name is a slash path: it is the CLI argument and the gallery entry, so it is an identifier, not a sentence.
-// `main_thread` and `exclusive()` are baked in, so the body runs on the thread nx::run was entered on, alone.
-// The run still installs an ambient async scheduler; EXAMPLE("x", no_scheduler) is how one installs its own.
-
-ASYNC_EXAMPLE("clean-net/download")      // nexus/async-test.hh: the same bucket and asks, with a coroutine body
-{                                        //   homed to main; the main loop also sweeps thread pumps, so an unthreaded
-    auto const r = co_await client->send(request);   // io_system completes while this awaits
-}
-```
-
-## Apps and commands (`APP`, `COMMAND`)
-
-A program living in a nexus binary beside its tests, so a tool needs no separate `-core` library to be testable.
-
-```cpp
-COMMAND("lint", default_entry)            // exits with what it returns; a failed CHECK turns a 0 into 1
-{
-    auto const findings = lint(nx::test_args());
-    return findings.empty() ? 0 : 2;
-}
-APP("viewer") { run_viewer(nx::test_args()); }   // runs until closed; ASYNC_APP / ASYNC_COMMAND (co_return the status) too
-// Both bake in main_thread and exclusive(), like EXAMPLE. Never swept by a test run.
-
-TEST("lint - a clean file exits 0", main_thread, exclusive())   // run_command runs in THIS test's slot
-{ CHECK(nx::run_command("lint", {"fixtures/clean.cc"}) == 0); }
-```
-
-**What a command line selects**, name first:
-
-```bash
-tool lint a.cc          # an app or command named first runs with the rest of the line
-tool -j8 lint a.cc      # a --jobs before the name sizes its run's pool; after the name it is the command's own
-tool --tests "lint -"   # --tests (or --examples, --benchmarks, --manual, --apps, --commands, --list-tests-json,
-                        #   --list-hw-counters, --reporter) hands the line to nexus; an exact test name does too
-tool a.cc --fix         # otherwise the default_entry takes the WHOLE line — nexus parses none of it
-tool                    # no default: an overview of what the binary holds, exit 0
-```
-
-- **At most one `default_entry`, and only on an app or command** — checked on every run, `--tests` included.
-- dev.py passes `--tests`; a substring filter without it is an error naming the fix.
-
-## Benchmarks (`BENCHMARK` + `nx::bench`)
-
-Measures whether one implementation beats another, with statistics rather than a stopwatch.
-Full guide: [docs/guides/benchmarking.md](../../../docs/guides/benchmarking.md).
-
-```cpp
-BENCHMARK("sort - cc::sort vs std::sort")  // a test in the `benchmark` bucket; always exclusive_global + main_thread,
-{                                          //   swept only via `--benchmarks`, or run by exact name
-                                           // BENCHMARK(name, manual) stays a benchmark, run only by its exact name: never in a sweep
-    auto data = make_input();
-
-    nx::bench::run("cc::sort", [&] { cc::sort(data); });   // first loop declared is the table's baseline
-    nx::bench::run("std::sort", [&] { std::sort(...); });  // every later one is compared against it
-}
-```
-
-```cpp
-// The three body shapes — the harness picks by signature, no opt-in needed.
-nx::bench::run("name", [] { work(); });                       // void()            — the harness owns the loop
-nx::bench::run("name", [](nx::bench::iteration& it) { … });   // void(iteration&)  — items, pause/resume, quantities
-nx::bench::run("name", [](isize count) { … });                // void(isize)       — the body owns the inner loop
-
-// Inside a void(iteration&) body:
-it.items(n);                                   // n elements this iteration -> the items/s column
-it.pause(); setup(); it.resume();              // keep setup out of the measurement
-it.record("bytes", cc::rec::unit_bytes, n);    // an extra column; the unit says how it aggregates
-it.index(); it.is_warmup();                    // where in the run this iteration is
-
-// Guards — without one, the optimizer deletes work nothing observes.
-nx::bench::sink(value);                        // the write side: value is now observed
-auto v = nx::bench::keep(expr);                // the read side: expr's input cannot be folded away
-nx::bench::compiler_barrier();                 // zero instructions, orders the optimizer only
-nx::bench::evict_data_caches();                // real milliseconds; a cold-cache measurement wants it
-
-// Config — a designated-initializer literal at the call site, never filled field by field.
-nx::bench::run("name", {.min_time_secs = 2.0, .target_relative_error = 0.05}, body);
-nx::bench::run_config::standard();             // the defaults
-nx::bench::run_config::single_shot();          // one iteration per sample, no batching, no calibration
-// .batch = false           -> one sample IS one iteration, which is what makes p95/p99 meaningful
-// .no_baseline = true      -> a sweep: no comparison column at all
-// .is_baseline = true      -> this loop is the baseline instead of the first declared
-```
-
-```cpp
-// A result, if you want the numbers rather than the table.
-auto const r = nx::bench::run("name", body);
-r.time.median; r.time.p95; r.time.ci95_low;    // seconds; p95/p99 only meaningful when .batch = false
-r.items_per_second; r.converged;
-r.find_warning(nx::bench::warning_kind::body_deleted);   // nullptr if it did not fire
-```
-
-```cpp
-#include <nexus/async-test.hh>
-#include <nexus/bench/run_async.hh>
-ASYNC_BENCHMARK("sg stream - upload latency")       // benchmark bucket + main_thread, with a coroutine body
-{
-    auto ctx = co_await make_context();              // setup awaits instead of blocking
-    auto const r = co_await nx::bench::run_async("4 MiB", [&] { return upload(ctx).completion(); });
-}   // run_async: ONE awaited iteration per sample — no batching, no counter pass, no overhead estimate
-```
-
-Run them: `uv run dev.py benchmark "<match>"` (no arg lists them all).
-Defaults to a **release** preset — the only `dev.py` subcommand that does, because `relwithdebinfo-*` compiles `CC_ASSERT` in.
-`--json <file>` writes a sidecar carrying every sample; `--rec <file>` writes a `.ccrec` of the whole run.
-`--log-rec <file>` (or `NX_LOG_REC_DIR`) writes it compacted and compressed, about a megabyte; `dev.py test` keeps one per binary in `run-logs/`.
-
-## PGO benchmarks (PGO metrics)
-
-A **tracking signal**, not a benchmarking framework: a few stable points per subject, consumed by `dev.py pgo`.
-To compare two implementations, write a `BENCHMARK` instead — the section above.
-The two live happily in one file: a `BENCHMARK` sweeping the space, and a `PGO_BENCHMARK` pinning two stable points out of it.
-
-```cpp
-#include <nexus/pgo.hh>
-
-PGO_BENCHMARK("hash - throughput")     // a test in the pgo_benchmark bucket (implies no-CHECK is fine);
-{                                        //   swept only via `--pgo-benchmarks`, or run by exact name
-    double gbps = measure(...);
-    nx::pgo::report("xxh3@8B", bytes_per_s, nx::bench::unit_bytes_per_second);  // the unit carries the orientation
-    nx::pgo::report_elements_per_sec("keys", n_per_s);  // unit_items_per_second, higher is better
-    nx::pgo::report_time_for("op", seconds);            // unit_seconds,          lower  is better
-}
-// Recorded metrics print as a table and, with `--pgo-json <file>`, write a sidecar consumed by `dev.py pgo`.
-```
-
-## Hardware counters (`nx::bench`)
-
-```cpp
-#include <nexus/bench/bench.hh>
-
-auto const m = nx::bench::measure_hw_counters([&] { work(); });   // ONE invocation; loop inside the body yourself
-if (auto const ins = m.value_of(nx::bench::hw_counter::instructions_retired); ins.has_value())
-    cc::println("retired {} instructions", ins.value());          // nullopt = not requested, or unreadable this run
-
-nx::bench::available_hw_counters();      // what THIS machine can measure right now (the runtime source of truth)
-nx::bench::print_hw_counters();          // the same, printed;  `uv run dev.py profiling counters` is the CLI
-```
-
-- **Best-effort, never fails as a whole** — elapsed time always comes back, and reference cycles wherever a cheap counter exists (x86).
-- An unreadable counter is `nullopt`, so gate on `has_value()` rather than on a machine assumption.
-- **`core_cycles` against `reference_cycles` is the clock the core really ran at**; the reference count tracks wall time.
-- **Only a few PMU counters fit at once**, and how many cannot be queried.
-  `hw_measure_config::measure_all` re-runs the body over subsets, narrowing until they fit, so the budget never leaves a counter unmeasured — only unavailability does.
-  The body must be deterministic for that.
-- [docs/guides/profiling.md](../../../docs/guides/profiling.md) owns this surface: the counter list, the per-platform rules, and the Windows non-admin setup.
-  It also has a worked cache-traversal example.
-
-## Checks
+### Checks
 
 ```cpp
 #include <nexus/tests/check.hh>          // (already included via <nexus/test.hh>)
@@ -321,7 +90,7 @@ FAIL();  FAIL("msg");                    // unconditional hard fail
 SKIP();  SKIP("not implemented yet");    // skip the test (a pass, but named by reason in the summary and JUnit's <skipped>)
 ```
 
-## Checks off the test's own thread
+### Checks off the test's own thread
 
 ```cpp
 #include <nexus/tests/thread_scope.hh>
@@ -346,7 +115,7 @@ nx::test_thread_scope const s(captured);    \ ... on that thread
 - **Every check reported during a pass lands on that pass's section**, whichever thread or worker reported it.
 - **Leaving async work running past the end of a section fails that section and ends the test**, by name: it would otherwise report into whatever runs next.
 
-## Chaining diagnostics (on the check_handle)
+### Chaining diagnostics (on the check_handle)
 
 ```cpp
 CHECK(result == expected)
@@ -356,7 +125,7 @@ CHECK(result == expected)
     .dump(expected);                     // unlabeled dump
 ```
 
-## Sections (nested test paths)
+### Sections (nested test paths)
 
 ```cpp
 #include <nexus/tests/section.hh>        // (already included via <nexus/test.hh>)
@@ -373,7 +142,59 @@ TEST("string ops")
 }
 ```
 
-## Invocable tests (parametrized / data-driven / generator)
+### Recording — what did this test record?
+
+```cpp
+#include <nexus/rec.hh>
+TEST("x", nx::config::recorded)      // OPT IN — bucketing is per test and paid per test
+{
+    auto rec = nx::test_recording(); // the running test's bucket, found via the ambient chain
+    rec.sync();                      // -> recording, ONLY the new events; the sole blocking call here
+    rec.all();                       // -> recording, everything synced so far — the full cc::rec query API
+    rec.is_attached();               // false without nx::config::recorded, and under --no-recording
+}
+TEST("y", nx::config::exclusive(), nx::config::owns_recorder)  // this test drives cc::rec::initialize itself
+```
+
+- **`sync()` drains the recorder under a process-wide mutex** — a few per test is nothing, one per check in a loop is not.
+- Every `nx::run` installs the console logger, so `CC_LOG_*` prints from tests and examples with zero source changes.
+- Every `nx::run` caps its process at 30 GB (`SC_DEV_MEMORY_PROCESS_GB`, 0 for none), as dev.py caps what it starts; a tool with its own `main` calls `nx::install_memory_cap()`.
+- A **failing** test's recording is written next to the JUnit XML at the end of the run; a passing one's is dropped.
+- Opting in is what keeps it free: bucketing EVERY test costs the worst binary in this repo 31%, the handful that ask ~0%.
+- `--record` buckets EVERY test and dumps each failing one — a debug flag, normally with a filter, retention unbounded.
+- `--no-recording` turns the run's recorder off entirely (console logger and dumps included), and wins over `--record`.
+- `--sample <file>` profiles the run: samples the recorder's threads, prints where the busy time went, keeps the `.ccrec` — `dev.py test --sample`.
+
+[docs/recording.md](docs/recording.md) has the mechanism and the measurements.
+
+### The log rule — a passing test logs no undeclared warning or error
+
+```cpp
+// in scope via <nexus/test.hh>; each call declares for the CURRENT section pass, and may follow the line it covers
+nx::expect_warning("ring of * bytes did not fit");         // must appear at least once; absent fails the test
+nx::expect_error("refusing connection", nx::exactly(1));   // exactly n; nx::log_expectation{.domain, .at_least, .at_most}
+nx::allow_warnings("in-flight stream", "my-lib");          // may appear, any count; domain optional, matched exactly
+nx::allow_errors("peer reset");
+TEST("stress", nx::config::allow_logs(cc::rec::level::warning))  // the whole test waives that level and below
+NX_ALLOW_LOGS(cc::rec::level::warning, "sg.dx12", "clear value");  // every test in the binary; "" domain for any
+NX_ALLOW_LOGS(cc::rec::level::warning, "sg.dx12", patterns);        // ... or each of a cc::span<cc::string_view const>; in a .cc, never a header
+```
+
+- A pattern is a text glob matched **anywhere** in the message (`/` ordinary), so a pasted console line matches itself.
+- `expect_*` / `allow_*` match their level **exactly**; `allow_logs` and `NX_ALLOW_LOGS` cover their level **and below**.
+- A declaration inside a `SECTION` does not cover its sibling; one above the sections covers every pass.
+- Judged once at the end of `execute_tests`, after one flush — the console **withholds** a test's warnings until then.
+- A warning or error under **no test** fails the run; no per-test declaration reaches it, but `NX_ALLOW_LOGS` does, since it is scoped to the binary.
+  The `nexus` domain never counts.
+- `owns_recorder` tests and `--no-recording` runs are outside the rule.
+
+[docs/log-rule.md](docs/log-rule.md) has the scope, the timing and the console behavior.
+
+## Generated Cases
+
+Tests over many inputs: parametrized, fuzzed, seeded.
+
+### Invocable tests (parametrized / data-driven / generator)
 
 ```cpp
 // An INVOCABLE_TEST takes arguments and is INERT (a sweep never runs it). params are a parenthesized macro
@@ -440,7 +261,78 @@ ASYNC_TEST("sg dx12 backend")                        // only an ASYNC body can a
   `exclusive()` needs an `exclusive()` driver and is refused `in_parallel`; scheduler modes must match the driver's.
 - Boxed arguments outlive every child, so `T const&` parameters are safe across a suspend.
 
-## Running tests
+### Fuzz testing (`nx::fuzz`)
+
+API-sequence fuzzing: declare typed *operations*, seed *values* and *invariants*, and the engine composes random type-correct programs.
+It finds a failure, shrinks it, and prints copy-pasteable regression code.
+[docs/fuzz-testing.md](docs/fuzz-testing.md) is the full mechanism, including the shared-state trap.
+
+```cpp
+#include <nexus/fuzz/fuzz.hh>
+
+TEST("add1 never reaches 7")                 // ordinary TEST: build setup once, drive it from SECTIONs
+{
+    auto test = nx::fuzz::test::create();
+    test->add_value("3", 3);                 // seed value (copyable); produced on demand
+    test->add_op("add1", [](int a){ return a + 1; });   // operation: any callable, args sourced from slots
+    test->add_invariant("is-not-7", [](int i){ return i != 7; }); // checked after each int is produced/mutated
+
+    SECTION("fuzz") { CHECK(test->execute_fuzz_test()); }          // generate + shrink + print a reproducer
+    SECTION("regression") { /* paste the emitted SECTION body here */ }
+}
+
+// builder (chainable):   ->execute_at_least(n) / ->execute_at_most(n) / ->execute_once()
+//                        ->when(pred)   // precondition: nullary, single-arg (per matching input), or exact-arity
+// invariant flavors:     return bool (must be true)  OR  return void and CHECK(...) inside
+// rng-driven ops:        add_op("gen", [](cc::random& r){ return r.uniform(0,10); });  // seeded + replayable
+
+// eval (what emitted regression SECTIONs call; chain results to mutate/feed forward):
+test->eval_op_to<int>("add1", 41);          // == 42  (also eval_op -> typed_value, eval_op_bool -> bool)
+auto res = test->execute_fuzzer(seed);      // one deterministic run; res.failing_run on a finding
+auto min = res.failing_run.value().minimize(rng);   // shrink; min.emit_regression("test", dialect)
+```
+
+Async ops — an op returning `cc::shared_async<T>` is awaited, one step at a time, and `T` is what reaches the slot:
+
+```cpp
+#include <nexus/async-test.hh>
+#include <nexus/fuzz/async.hh>                // needed wherever an async op is registered
+
+ASYNC_TEST("cache survives random sequences")
+{
+    auto test = nx::fuzz::test::create();
+    test->add_op("mk", [] { return cache(); });                                          // sync, mixed freely
+    test->add_op("load", [](cache& c) -> cc::shared_async<entry> { co_return co_await c.load("a"); });
+    test->add_op("flush", [](cache& c) -> cc::shared_async<cc::unit> { co_await c.flush(); });   // async void
+    test->set_inherit_home(true);             // run every op where this body is homed (a thread-bound device)
+
+    SECTION("fuzz") { CHECK(co_await test->execute_fuzz_test_async()); }
+    SECTION("regression") { auto e1 = co_await test->eval_op_async("load", c0); /* ... */ }
+}
+// execute_fuzz_test() on a test holding ANY async op is a setup error naming them; the awaited entry runs any mix
+// an async op's CHECKs count for its step from any thread — AND so does anything else reporting for the test meanwhile
+// the engine TAKES the value out of the op's node; keep a pending handle in a slot by wrapping it in your own struct
+// async invariants work (-> cc::shared_async<bool>); async preconditions and seed values do not compile
+```
+
+### The run seed (`nx::test_seed`)
+
+```cpp
+auto rng = nx::test_random();            // cc::random seeded from this test's seed: run seed + test NAME
+u64 s = nx::test_seed();                 // pinned by nx::config::seed(n); 0 outside a test
+```
+
+- **A real run shuffles** the schedule and every invocation's children, by a clock seed it PRINTS first;
+  `--seed N` (or `dev.py test --seed N`) reproduces the order and every test seed at once.
+- Name-derived, so a filtered re-run of one test gets the seed it had in the full run; a child derives from its driver.
+- Fuzz tests draw their seeds from the test seed.
+- A hand-built config does not shuffle.
+
+## Running & Environment
+
+How a run is selected, and what a test may ask of it.
+
+### Running tests
 
 ```bash
 # NEVER run the *-test binary directly — always go through the repo driver:
@@ -481,7 +373,7 @@ uv run dev.py test                       # build + run the whole suite
 // On Windows every sc_nexus_binary runs in the UTF-8 code page (a manifest), so a test name outside ASCII matches.
 ```
 
-## Command-line arguments (`nx::args`)
+### Command-line arguments (`nx::args`)
 
 ```cpp
 #include <nexus/args/args.hh>
@@ -546,107 +438,235 @@ Gotchas: `-j=8` is rejected for short options (`-j8` or `-j 8`); a bool takes a 
 `.env` is held to `.validate` like a typed value is, and a bound `in_range` the argument's type cannot hold asserts at declaration.
 [docs/args.md](docs/args.md) is the full reference and carries the grammar as a spec.
 
-## Fuzz testing (`nx::fuzz`)
-
-API-sequence fuzzing: declare typed *operations*, seed *values* and *invariants*, and the engine composes random type-correct programs.
-It finds a failure, shrinks it, and prints copy-pasteable regression code.
-[docs/fuzz-testing.md](docs/fuzz-testing.md) is the full mechanism, including the shared-state trap.
+### Thorough runs (`nx::is_thorough`)
 
 ```cpp
-#include <nexus/fuzz/fuzz.hh>
-
-TEST("add1 never reaches 7")                 // ordinary TEST: build setup once, drive it from SECTIONs
-{
-    auto test = nx::fuzz::test::create();
-    test->add_value("3", 3);                 // seed value (copyable); produced on demand
-    test->add_op("add1", [](int a){ return a + 1; });   // operation: any callable, args sourced from slots
-    test->add_invariant("is-not-7", [](int i){ return i != 7; }); // checked after each int is produced/mutated
-
-    SECTION("fuzz") { CHECK(test->execute_fuzz_test()); }          // generate + shrink + print a reproducer
-    SECTION("regression") { /* paste the emitted SECTION body here */ }
-}
-
-// builder (chainable):   ->execute_at_least(n) / ->execute_at_most(n) / ->execute_once()
-//                        ->when(pred)   // precondition: nullary, single-arg (per matching input), or exact-arity
-// invariant flavors:     return bool (must be true)  OR  return void and CHECK(...) inside
-// rng-driven ops:        add_op("gen", [](cc::random& r){ return r.uniform(0,10); });  // seeded + replayable
-
-// eval (what emitted regression SECTIONs call; chain results to mutate/feed forward):
-test->eval_op_to<int>("add1", 41);          // == 42  (also eval_op -> typed_value, eval_op_bool -> bool)
-auto res = test->execute_fuzzer(seed);      // one deterministic run; res.failing_run on a finding
-auto min = res.failing_run.value().minimize(rng);   // shrink; min.emit_regression("test", dialect)
+if (!nx::is_thorough())                  // false by default; true under --thorough / `dev.py test --thorough`
+    fuzz->cap_seed_count(24);            // a default run NARROWS the full-strength test: fewer seeds, lower caps,
+                                         //   smaller inputs — never fewer checks. fuzz->cap_max_executions(n) too
 ```
 
-Async ops — an op returning `cc::shared_async<T>` is awaited, one step at a time, and `T` is what reaches the slot:
+```cpp
+if (nx::is_smoke())                      // true under --smoke, which `check` passes to every preset but its default:
+    SKIP("covered by the default preset");//   a heavy test narrows to its smallest case, or skips what no preset's flags reach
+```
+
+```cpp
+TEST("corpus soak", thorough_only) { }   // skipped (a passing SKIP) unless --thorough; for a test with no narrow
+                                         //   version. Also honoured on an INVOCABLE_TEST, whatever its driver holds
+```
+
+```cpp
+TEST("corpus soak", thorough_only,                  // `dev.py check` runs this test with --thorough whenever the change
+     rerun_on("libs/x/src/x/cut.cc"))               //   touches the glob; opt-in per test, a glob matching nothing is an error
+```
+
+A flag, not a bucket: the test runs either way, and `manual` is not where a thorough test goes.
+
+```cpp
+nx::skip_known_issue(id, symptom);      // SKIP for the external bug docs/bugs-external/<id>, reason `known issue <id>: …`;
+                                        //   under --known-issues / `dev.py test --known-issues` it returns and the test runs on
+nx::runs_known_issues()                 // true under --known-issues; sg::known_issue_affecting decides whether a context has the bug
+```
+[docs/test-runtime.md](docs/test-runtime.md) has the rules.
+
+### The source tree (`nx::source_root`)
+
+```cmake
+sc_target_source_paths(my-test PRIVATE MY_DATA_DIR tests/data)   # a string literal RELATIVE to the top-level source dir
+```
+
+```cpp
+#include <nexus/source_root.hh>
+nx::source_path(MY_DATA_DIR)             // cc::string, absolute: the directory joined onto the source root
+nx::source_path(MY_DATA_DIR "/a.obj")    //   a literal suffix concatenates as usual
+nx::source_root()                        // cc::string_view: SC_SOURCE_ROOT, else the CMakeCache.txt above the executable;
+                                         //   neither ends the process naming both. Resolved once, thread-safe
+```
+
+- **Never an absolute path in a definition**: `check`'s `abspaths` gate refuses one ([coding guidelines](../../../docs/coding-guidelines.md#build-configurations)).
+- `dev.py` sets `SC_SOURCE_ROOT` for every binary it runs; a binary started by hand finds its build's `CMakeCache.txt`, wherever that build directory is.
+- For tests, examples and tools: a shipped library never asks, and links no nexus.
+
+### File access (`cc::file_access`)
+
+```cpp
+#include <clean-core/platform/file_access.hh>
+cc::file_access::note_read(path);        // DECLARE a file read past clean-core (std::filesystem, fopen, a library's own IO)
+cc::file_access::note_write(path);       //   ...written, created or deleted
+cc::file_access::note_list(directory);   //   ...a directory listed (clean-core has no iteration, so always declared)
+```
+
+- **Touch files through clean-core**: its streams record every path they open when a runner asks (`NX_EXTERNAL_RUNNER_REPORT`).
+  Anything past them is not seen unless declared, and a runner caching on reads then misses the dependency ([docs/external-runner.md](docs/external-runner.md)).
+- Free while nothing records: one relaxed atomic load.
+
+## Performance
+
+Benchmarks, tracked PGO metrics and hardware counters.
+
+### Benchmarks (`BENCHMARK` + `nx::bench`)
+
+Measures whether one implementation beats another, with statistics rather than a stopwatch.
+Full guide: [docs/guides/benchmarking.md](../../../docs/guides/benchmarking.md).
+
+```cpp
+BENCHMARK("sort - cc::sort vs std::sort")  // a test in the `benchmark` bucket; always exclusive_global + main_thread,
+{                                          //   swept only via `--benchmarks`, or run by exact name
+                                           // BENCHMARK(name, manual) stays a benchmark, run only by its exact name: never in a sweep
+    auto data = make_input();
+
+    nx::bench::run("cc::sort", [&] { cc::sort(data); });   // first loop declared is the table's baseline
+    nx::bench::run("std::sort", [&] { std::sort(...); });  // every later one is compared against it
+}
+```
+
+```cpp
+// The three body shapes — the harness picks by signature, no opt-in needed.
+nx::bench::run("name", [] { work(); });                       // void()            — the harness owns the loop
+nx::bench::run("name", [](nx::bench::iteration& it) { … });   // void(iteration&)  — items, pause/resume, quantities
+nx::bench::run("name", [](isize count) { … });                // void(isize)       — the body owns the inner loop
+
+// Inside a void(iteration&) body:
+it.items(n);                                   // n elements this iteration -> the items/s column
+it.pause(); setup(); it.resume();              // keep setup out of the measurement
+it.record("bytes", cc::rec::unit_bytes, n);    // an extra column; the unit says how it aggregates
+it.index(); it.is_warmup();                    // where in the run this iteration is
+
+// Guards — without one, the optimizer deletes work nothing observes.
+nx::bench::sink(value);                        // the write side: value is now observed
+auto v = nx::bench::keep(expr);                // the read side: expr's input cannot be folded away
+nx::bench::compiler_barrier();                 // zero instructions, orders the optimizer only
+nx::bench::evict_data_caches();                // real milliseconds; a cold-cache measurement wants it
+
+// Config — a designated-initializer literal at the call site, never filled field by field.
+nx::bench::run("name", {.min_time_secs = 2.0, .target_relative_error = 0.05}, body);
+nx::bench::run_config::standard();             // the defaults
+nx::bench::run_config::single_shot();          // one iteration per sample, no batching, no calibration
+// .batch = false           -> one sample IS one iteration, which is what makes p95/p99 meaningful
+// .no_baseline = true      -> a sweep: no comparison column at all
+// .is_baseline = true      -> this loop is the baseline instead of the first declared
+```
+
+```cpp
+// A result, if you want the numbers rather than the table.
+auto const r = nx::bench::run("name", body);
+r.time.median; r.time.p95; r.time.ci95_low;    // seconds; p95/p99 only meaningful when .batch = false
+r.items_per_second; r.converged;
+r.find_warning(nx::bench::warning_kind::body_deleted);   // nullptr if it did not fire
+```
 
 ```cpp
 #include <nexus/async-test.hh>
-#include <nexus/fuzz/async.hh>                // needed wherever an async op is registered
-
-ASYNC_TEST("cache survives random sequences")
+#include <nexus/bench/run_async.hh>
+ASYNC_BENCHMARK("sg stream - upload latency")       // benchmark bucket + main_thread, with a coroutine body
 {
-    auto test = nx::fuzz::test::create();
-    test->add_op("mk", [] { return cache(); });                                          // sync, mixed freely
-    test->add_op("load", [](cache& c) -> cc::shared_async<entry> { co_return co_await c.load("a"); });
-    test->add_op("flush", [](cache& c) -> cc::shared_async<cc::unit> { co_await c.flush(); });   // async void
-    test->set_inherit_home(true);             // run every op where this body is homed (a thread-bound device)
-
-    SECTION("fuzz") { CHECK(co_await test->execute_fuzz_test_async()); }
-    SECTION("regression") { auto e1 = co_await test->eval_op_async("load", c0); /* ... */ }
-}
-// execute_fuzz_test() on a test holding ANY async op is a setup error naming them; the awaited entry runs any mix
-// an async op's CHECKs count for its step from any thread — AND so does anything else reporting for the test meanwhile
-// the engine TAKES the value out of the op's node; keep a pending handle in a slot by wrapping it in your own struct
-// async invariants work (-> cc::shared_async<bool>); async preconditions and seed values do not compile
+    auto ctx = co_await make_context();              // setup awaits instead of blocking
+    auto const r = co_await nx::bench::run_async("4 MiB", [&] { return upload(ctx).completion(); });
+}   // run_async: ONE awaited iteration per sample — no batching, no counter pass, no overhead estimate
 ```
 
-## Recording — what did this test record?
+Run them: `uv run dev.py benchmark "<match>"` (no arg lists them all).
+Defaults to a **release** preset — the only `dev.py` subcommand that does, because `relwithdebinfo-*` compiles `CC_ASSERT` in.
+`--json <file>` writes a sidecar carrying every sample; `--rec <file>` writes a `.ccrec` of the whole run.
+`--log-rec <file>` (or `NX_LOG_REC_DIR`) writes it compacted and compressed, about a megabyte; `dev.py test` keeps one per binary in `run-logs/`.
+
+### PGO benchmarks (PGO metrics)
+
+A **tracking signal**, not a benchmarking framework: a few stable points per subject, consumed by `dev.py pgo`.
+To compare two implementations, write a `BENCHMARK` instead — the section above.
+The two live happily in one file: a `BENCHMARK` sweeping the space, and a `PGO_BENCHMARK` pinning two stable points out of it.
 
 ```cpp
-#include <nexus/rec.hh>
-TEST("x", nx::config::recorded)      // OPT IN — bucketing is per test and paid per test
-{
-    auto rec = nx::test_recording(); // the running test's bucket, found via the ambient chain
-    rec.sync();                      // -> recording, ONLY the new events; the sole blocking call here
-    rec.all();                       // -> recording, everything synced so far — the full cc::rec query API
-    rec.is_attached();               // false without nx::config::recorded, and under --no-recording
+#include <nexus/pgo.hh>
+
+PGO_BENCHMARK("hash - throughput")     // a test in the pgo_benchmark bucket (implies no-CHECK is fine);
+{                                        //   swept only via `--pgo-benchmarks`, or run by exact name
+    double gbps = measure(...);
+    nx::pgo::report("xxh3@8B", bytes_per_s, nx::bench::unit_bytes_per_second);  // the unit carries the orientation
+    nx::pgo::report_elements_per_sec("keys", n_per_s);  // unit_items_per_second, higher is better
+    nx::pgo::report_time_for("op", seconds);            // unit_seconds,          lower  is better
 }
-TEST("y", nx::config::exclusive(), nx::config::owns_recorder)  // this test drives cc::rec::initialize itself
+// Recorded metrics print as a table and, with `--pgo-json <file>`, write a sidecar consumed by `dev.py pgo`.
 ```
 
-- **`sync()` drains the recorder under a process-wide mutex** — a few per test is nothing, one per check in a loop is not.
-- Every `nx::run` installs the console logger, so `CC_LOG_*` prints from tests and examples with zero source changes.
-- Every `nx::run` caps its process at 30 GB (`SC_DEV_MEMORY_PROCESS_GB`, 0 for none), as dev.py caps what it starts; a tool with its own `main` calls `nx::install_memory_cap()`.
-- A **failing** test's recording is written next to the JUnit XML at the end of the run; a passing one's is dropped.
-- Opting in is what keeps it free: bucketing EVERY test costs the worst binary in this repo 31%, the handful that ask ~0%.
-- `--record` buckets EVERY test and dumps each failing one — a debug flag, normally with a filter, retention unbounded.
-- `--no-recording` turns the run's recorder off entirely (console logger and dumps included), and wins over `--record`.
-- `--sample <file>` profiles the run: samples the recorder's threads, prints where the busy time went, keeps the `.ccrec` — `dev.py test --sample`.
-
-[docs/recording.md](docs/recording.md) has the mechanism and the measurements.
-
-## The log rule — a passing test logs no undeclared warning or error
+### Hardware counters (`nx::bench`)
 
 ```cpp
-// in scope via <nexus/test.hh>; each call declares for the CURRENT section pass, and may follow the line it covers
-nx::expect_warning("ring of * bytes did not fit");         // must appear at least once; absent fails the test
-nx::expect_error("refusing connection", nx::exactly(1));   // exactly n; nx::log_expectation{.domain, .at_least, .at_most}
-nx::allow_warnings("in-flight stream", "my-lib");          // may appear, any count; domain optional, matched exactly
-nx::allow_errors("peer reset");
-TEST("stress", nx::config::allow_logs(cc::rec::level::warning))  // the whole test waives that level and below
-NX_ALLOW_LOGS(cc::rec::level::warning, "sg.dx12", "clear value");  // every test in the binary; "" domain for any
-NX_ALLOW_LOGS(cc::rec::level::warning, "sg.dx12", patterns);        // ... or each of a cc::span<cc::string_view const>; in a .cc, never a header
+#include <nexus/bench/bench.hh>
+
+auto const m = nx::bench::measure_hw_counters([&] { work(); });   // ONE invocation; loop inside the body yourself
+if (auto const ins = m.value_of(nx::bench::hw_counter::instructions_retired); ins.has_value())
+    cc::println("retired {} instructions", ins.value());          // nullopt = not requested, or unreadable this run
+
+nx::bench::available_hw_counters();      // what THIS machine can measure right now (the runtime source of truth)
+nx::bench::print_hw_counters();          // the same, printed;  `uv run dev.py profiling counters` is the CLI
 ```
 
-- A pattern is a text glob matched **anywhere** in the message (`/` ordinary), so a pasted console line matches itself.
-- `expect_*` / `allow_*` match their level **exactly**; `allow_logs` and `NX_ALLOW_LOGS` cover their level **and below**.
-- A declaration inside a `SECTION` does not cover its sibling; one above the sections covers every pass.
-- Judged once at the end of `execute_tests`, after one flush — the console **withholds** a test's warnings until then.
-- A warning or error under **no test** fails the run; no per-test declaration reaches it, but `NX_ALLOW_LOGS` does, since it is scoped to the binary.
-  The `nexus` domain never counts.
-- `owns_recorder` tests and `--no-recording` runs are outside the rule.
+- **Best-effort, never fails as a whole** — elapsed time always comes back, and reference cycles wherever a cheap counter exists (x86).
+- An unreadable counter is `nullopt`, so gate on `has_value()` rather than on a machine assumption.
+- **`core_cycles` against `reference_cycles` is the clock the core really ran at**; the reference count tracks wall time.
+- **Only a few PMU counters fit at once**, and how many cannot be queried.
+  `hw_measure_config::measure_all` re-runs the body over subsets, narrowing until they fit, so the budget never leaves a counter unmeasured — only unavailability does.
+  The body must be deterministic for that.
+- [docs/guides/profiling.md](../../../docs/guides/profiling.md) owns this surface: the counter list, the per-platform rules, and the Windows non-admin setup.
+  It also has a worked cache-traversal example.
 
-[docs/log-rule.md](docs/log-rule.md) has the scope, the timing and the console behavior.
+## Examples & Apps
+
+Programs that live in a nexus binary beside its tests.
+
+### Examples (`EXAMPLE`)
+
+A runnable demonstration of an API **in practice**, in the `example` bucket, run one at a time by `dev.py example`.
+Every build compiles them and no sweep runs one; [docs/guides/examples.md](../../../docs/guides/examples.md) is the concept and the CMake side.
+
+```cpp
+EXAMPLE("clean-core/vector")             // swept only via `--examples`, or run by its exact name
+{                                        //   no CHECK required — a failing one still fails
+    auto v = cc::vector<int>::create_filled(5, 1);
+    cc::println("{} elements", v.size());
+}
+// The name is a slash path: it is the CLI argument and the gallery entry, so it is an identifier, not a sentence.
+// `main_thread` and `exclusive()` are baked in, so the body runs on the thread nx::run was entered on, alone.
+// The run still installs an ambient async scheduler; EXAMPLE("x", no_scheduler) is how one installs its own.
+
+ASYNC_EXAMPLE("clean-net/download")      // nexus/async-test.hh: the same bucket and asks, with a coroutine body
+{                                        //   homed to main; the main loop also sweeps thread pumps, so an unthreaded
+    auto const r = co_await client->send(request);   // io_system completes while this awaits
+}
+```
+
+### Apps and commands (`APP`, `COMMAND`)
+
+A program living in a nexus binary beside its tests, so a tool needs no separate `-core` library to be testable.
+
+```cpp
+COMMAND("lint", default_entry)            // exits with what it returns; a failed CHECK turns a 0 into 1
+{
+    auto const findings = lint(nx::test_args());
+    return findings.empty() ? 0 : 2;
+}
+APP("viewer") { run_viewer(nx::test_args()); }   // runs until closed; ASYNC_APP / ASYNC_COMMAND (co_return the status) too
+// Both bake in main_thread and exclusive(), like EXAMPLE. Never swept by a test run.
+
+TEST("lint - a clean file exits 0", main_thread, exclusive())   // run_command runs in THIS test's slot
+{ CHECK(nx::run_command("lint", {"fixtures/clean.cc"}) == 0); }
+```
+
+**What a command line selects**, name first:
+
+```bash
+tool lint a.cc          # an app or command named first runs with the rest of the line
+tool -j8 lint a.cc      # a --jobs before the name sizes its run's pool; after the name it is the command's own
+tool --tests "lint -"   # --tests (or --examples, --benchmarks, --manual, --apps, --commands, --list-tests-json,
+                        #   --list-hw-counters, --reporter) hands the line to nexus; an exact test name does too
+tool a.cc --fix         # otherwise the default_entry takes the WHOLE line — nexus parses none of it
+tool                    # no default: an overview of what the binary holds, exit 0
+```
+
+- **At most one `default_entry`, and only on an app or command** — checked on every run, `--tests` included.
+- dev.py passes `--tests`; a substring filter without it is an error naming the fix.
 
 ## Gotchas
 
