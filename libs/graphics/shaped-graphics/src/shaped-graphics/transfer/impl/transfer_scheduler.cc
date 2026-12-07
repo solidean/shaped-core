@@ -1,3 +1,4 @@
+#include <clean-core/algorithm/sort.hh>
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh>
 #include <shaped-graphics/transfer/impl/transfer_scheduler.hh>
@@ -52,22 +53,29 @@ cc::optional<isize> transfer_scheduler::pick_next(cc::span<transfer_candidate co
     transfer_flavor const other
         = _window_primary == transfer_flavor::async ? transfer_flavor::streaming : transfer_flavor::async;
 
-    if (auto const primary = pick_of_flavor(candidates, _window_primary); primary.has_value())
-        return primary;
-    return pick_of_flavor(candidates, other);
-}
+    // Each family's head, the job of it submitted first, found by sorting once rather than by comparing every pair:
+    // pairwise, a pick of thousands of queued jobs took long enough to stall every list waiting on a copy.
+    // An INELIGIBLE head still blocks its family, which is what keeps same-destination transfers composing.
+    _by_family.clear_resize_to_uninitialized(candidates.size());
+    for (isize i = 0; i < candidates.size(); ++i)
+        _by_family[i] = i;
+    cc::sort(_by_family,
+             [&](isize a, isize b)
+             {
+                 return candidates[a].family != candidates[b].family ? candidates[a].family < candidates[b].family
+                                                                     : candidates[a].sequence < candidates[b].sequence;
+             });
+    _heads.clear_resize_to_filled(candidates.size(), false);
+    for (isize k = 0; k < _by_family.size(); ++k)
+        _heads[_by_family[k]] = k == 0 || candidates[_by_family[k]].family != candidates[_by_family[k - 1]].family;
 
-/// Whether `i` is the head of its family — no same-family job was submitted before it.
-/// An INELIGIBLE head still blocks its family, which is what keeps same-destination transfers composing.
-[[nodiscard]] static bool is_family_head(cc::span<transfer_candidate const> candidates, isize i)
-{
-    for (isize j = 0; j < candidates.size(); ++j)
-        if (j != i && candidates[j].family == candidates[i].family && candidates[j].sequence < candidates[i].sequence)
-            return false;
-    return true;
+    if (auto const primary = pick_of_flavor(candidates, _heads, _window_primary); primary.has_value())
+        return primary;
+    return pick_of_flavor(candidates, _heads, other);
 }
 
 cc::optional<isize> transfer_scheduler::pick_of_flavor(cc::span<transfer_candidate const> candidates,
+                                                       cc::span<bool const> heads,
                                                        transfer_flavor flavor) const
 {
     // Linear, because aging makes an effective priority change continuously and any sorted structure goes stale.
@@ -76,7 +84,7 @@ cc::optional<isize> transfer_scheduler::pick_of_flavor(cc::span<transfer_candida
     float best_effective = 0.0f;
     for (isize i = 0; i < candidates.size(); ++i)
     {
-        if (!candidates[i].eligible || candidates[i].flavor != flavor || !is_family_head(candidates, i))
+        if (!candidates[i].eligible || candidates[i].flavor != flavor || !heads[i])
             continue;
 
         if (flavor == transfer_flavor::async) // FIFO: async carries the strong guarantee and has no priority
