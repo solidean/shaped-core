@@ -365,6 +365,8 @@ A write after the freeze asserts, whichever list or transfer makes it, as does r
 Dropping the freezing list undoes the freeze.
 
 **A BLAS built without `allow_update` is frozen by its build**, since nothing else ever writes it.
+One built with it stays tracked, since `refit_blas` writes it: every trace of a TLAS over it declares `accel_read` on its storage as well as the TLAS's.
+dx12 and vulkan add those to a binding group's hazard views when the group is made, so a dispatch pays nothing more for them.
 Cluster BLASes are rebuilt in their pools, and stay tracked.
 Metal and webgpu track a frozen resource as any other: it only ever gets reads, which their tracking handles already.
 

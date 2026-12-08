@@ -1,3 +1,4 @@
+#include <clean-core/algorithm/sort.hh>
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
@@ -36,7 +37,7 @@ void command_list::bind_raytracing_group(int group_index, binding_group const& g
 
 void command_list::dispatch_rays(raytracing_shader_table const& table, raygen_index raygen, int width, int height, int depth)
 {
-    check_cluster_pools(_raytracing_groups, "dispatch_rays");
+    check_bound_tlases(_raytracing_groups, "dispatch_rays");
     if (context().hit_record_checks() && check_hit_records(table))
     {
         CC_LOG_ERROR("dispatch_rays skipped a dispatch whose hit records reach past the shader table's end");
@@ -45,18 +46,21 @@ void command_list::dispatch_rays(raytracing_shader_table const& table, raygen_in
     raytracing_dispatch_rays(table, raygen, width, height, depth);
 }
 
-void command_list::check_cluster_pools(cc::span<binding_group const* const> groups, cc::string_view what) const
+void command_list::check_bound_tlases(cc::span<binding_group const* const> groups, cc::string_view what) const
 {
-    if (!context().hit_record_checks())
+    auto const checks_pools = context().hit_record_checks();
+    if (!checks_pools && !CC_ASSERT_ENABLED)
         return;
     for (auto const* group : groups)
         if (group != nullptr)
             for (auto const& tlas : impl::tlases_of(*group))
-                CC_ASSERTF(!impl::reaches_rebuilt_pool(*tlas),
+            {
+                impl::check_current(*tlas, what);
+                CC_ASSERTF(!checks_pools || !impl::reaches_rebuilt_pool(*tlas),
                            "{}: a bound tlas reaches a cluster BLAS whose pool was rebuilt since the tlas was built, "
-                           "so "
-                           "the clusters it lists are gone",
+                           "so the clusters it lists are gone",
                            what);
+            }
 }
 
 bool command_list::check_hit_records(raytracing_shader_table const& table)
@@ -106,6 +110,72 @@ bool command_list_raytracing_scope::is_supported() const
     return _cmd.raytracing_is_supported();
 }
 
+namespace
+{
+/// Keeps what a refit of `blas` is checked against, where its build allows one.
+template <class Geometry>
+void record_layouts(blas const& blas, cc::span<Geometry const> geometries, accel_build_flags flags)
+{
+    if (!flags.has(accel_build_flag::allow_update))
+        return;
+    auto layouts = cc::vector<impl::geometry_layout>();
+    layouts.reserve(geometries.size());
+    for (auto const& g : geometries)
+        layouts.push_back(impl::layout_of(g));
+    impl::set_layouts(blas, cc::move(layouts));
+}
+
+/// The first field `refit` gives otherwise than `built`, which an update may not change; empty where none.
+[[maybe_unused]] cc::string_view first_difference(impl::geometry_layout const& refit, impl::geometry_layout const& built)
+{
+    if (refit.count != built.count)
+        return "vertex or AABB count";
+    if (refit.stride_in_bytes != built.stride_in_bytes)
+        return "stride";
+    if (refit.is_indexed != built.is_indexed)
+        return "being indexed";
+    if (refit.index_count != built.index_count)
+        return "index count";
+    if (refit.index_type != built.index_type)
+        return "index format";
+    if (refit.has_transform != built.has_transform)
+        return "having a transform";
+    if (refit.is_opaque != built.is_opaque)
+        return "is_opaque";
+    if (refit.micromap != built.micromap)
+        return "micromap";
+    if (refit.micromap_index_type != built.micromap_index_type)
+        return "micromap index format";
+    if (refit.pose_count != built.pose_count)
+        return "number of later poses";
+    return {};
+}
+
+/// What every refit checks of its target and geometries, before the backend records it.
+template <class Geometry>
+void check_refit([[maybe_unused]] blas const& target,
+                 [[maybe_unused]] cc::span<Geometry const> geometries,
+                 [[maybe_unused]] blas_geometry kind)
+{
+    CC_ASSERT(!target.is_expired(), "refit_blas: the BLAS is expired");
+    CC_ASSERT(target.allows_update(), "refit_blas: the BLAS was built without accel_build_flag::allow_update");
+    CC_ASSERT(!target.build_flags().has(accel_build_flag::software_trace),
+              "refit_blas: a BLAS built with accel_build_flag::software_trace is not refit, so build it again instead");
+    CC_ASSERT(target.geometry() == kind, "refit_blas: a BLAS is refit from the kind of geometry it was built from");
+#if CC_ASSERT_ENABLED
+    auto const layouts = impl::layouts_of(target);
+    CC_ASSERTF(geometries.size() == layouts.size(), "refit_blas: {} geometries for a BLAS built from {}",
+               geometries.size(), layouts.size());
+    for (auto i = isize(0); i < geometries.size(); ++i)
+    {
+        auto const difference = first_difference(impl::layout_of(geometries[i]), layouts[i]);
+        CC_ASSERTF(difference.empty(), "refit_blas: geometry {} differs from its build in its {}, which a refit keeps",
+                   i, difference);
+    }
+#endif
+}
+} // namespace
+
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles const> geometries,
                                                       accel_build_flags flags,
                                                       int hit_record_stride,
@@ -146,6 +216,7 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         impl::set_build_record(*blas, blas_geometry::triangles, hit_record_stride);
         if (!micromaps.empty())
             impl::set_micromaps(*blas, cc::move(micromaps));
+        record_layouts(*blas, geometries, flags);
     }
     return blas;
 }
@@ -180,8 +251,23 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const>
         if (auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr)
             impl::set_software_region(*blas, impl::build_software_blas(*pool, geometries));
         impl::set_build_record(*blas, blas_geometry::aabbs, hit_record_stride);
+        record_layouts(*blas, geometries, flags);
     }
     return blas;
+}
+
+void command_list_raytracing_scope::refit_blas(blas const& target, cc::span<blas_triangles const> geometries)
+{
+    check_refit(target, geometries, blas_geometry::triangles);
+    _cmd.raytracing_refit_blas_triangles(target, geometries);
+    impl::count_refit(target);
+}
+
+void command_list_raytracing_scope::refit_blas(blas const& target, cc::span<blas_aabbs const> geometries)
+{
+    check_refit(target, geometries, blas_geometry::aabbs);
+    _cmd.raytracing_refit_blas_aabbs(target, geometries);
+    impl::count_refit(target);
 }
 
 namespace
@@ -218,6 +304,21 @@ void record_built(command_list const& cmd,
 {
     if (pool != nullptr)
         impl::set_software_region(built, impl::build_software_tlas(*pool, instances));
+
+    // What a refit may change under it, once each, which its traces declare and check it is current for.
+    auto refittable = cc::vector<blas const*>();
+    for (auto const& inst : instances)
+        if (auto const* const blas = impl::blas_of(inst); blas != nullptr && blas->allows_update())
+            refittable.push_back(blas);
+    if (!refittable.empty())
+    {
+        cc::sort_and_dedup(refittable);
+        auto updatable = cc::vector<impl::updatable_blas>();
+        updatable.reserve(refittable.size());
+        for (auto const* const blas : refittable)
+            updatable.push_back({.blas = blas->weak_from_this(), .refits = impl::refits_of(*blas)});
+        impl::set_updatable_blases(built, cc::move(updatable));
+    }
 
     // Only what the hit-record check at dispatch_rays reads, and only where it runs.
     if (cmd.context().hit_record_checks())

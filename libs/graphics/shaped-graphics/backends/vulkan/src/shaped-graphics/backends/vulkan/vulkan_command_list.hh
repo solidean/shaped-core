@@ -252,6 +252,12 @@ public:
     // Flushes what the build declared, then records it.
     void record_acceleration_structure_build(built_acceleration_structure const& built);
 
+    // Refits `target` in place from its described geometry: MODE_UPDATE with the target as source and destination, and
+    // transient update scratch; the caller declares the geometry's inputs first.
+    void refit_acceleration_structure(sg::blas const& target,
+                                      cc::span<VkAccelerationStructureGeometryKHR const> geometries,
+                                      cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges);
+
     /// Meets one bind point's live array declarations with its bound groups and `footprint`, and tracks what
     /// sg::impl::array_declaration_book::apply decides at `op_stages`.
     /// A mismatch is logged against `pipeline`.
@@ -428,6 +434,8 @@ protected:
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride,
                                                               sg::allocation_info const& storage) override;
+    void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<sg::blas_triangles const> geometries) override;
+    void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;

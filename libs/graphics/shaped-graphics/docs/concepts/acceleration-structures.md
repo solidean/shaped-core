@@ -64,7 +64,7 @@ Every constraint here is a portability choice, not a backend limitation to route
 Flags select trade-offs the driver bakes into the structure; they cannot be changed afterward:
 
 - **fast-trace vs fast-build** — optimize traversal speed (default) or build speed.
-- **allow-update** — permit later *refit* (cheap rebuild reusing topology). Must be set at build time.
+- **allow-update** — permit a later *refit*, `refit_blas`: new positions under the same topology, see [Refitting a BLAS](#refitting-a-blas). Must be set at build time.
 - **allow-compaction** (BLAS only) — enable copying the built structure into a smaller buffer.
   Metal needs no opt-in for this and ignores the flag: `copyAndCompactAccelerationStructure` works on any built structure, where DXR and Vulkan want it declared at build.
   That is Metal asking for less ceremony rather than offering less capability.
@@ -98,8 +98,9 @@ Build scratch is transient either way.
 ### A BLAS's storage, dedicated or placed
 
 **By default a BLAS's storage is an allocation of its own**, a committed resource on dx12, which the driver allocates and zeroes for each structure.
-That costs the CPU about 0.3 ms to make and 0.15 ms to free on a laptop RTX 5070, far more than recording the build of a small mesh,
-so a caller building many structures, such as a streamed world's meshes, places them instead, as it places buffers:
+That costs the CPU about 0.3 ms to make and 0.15 ms to free on a laptop RTX 5070, far more than recording the build of a small mesh.
+On an Intel Arc B580 a build of 5000 triangles costs 3.5 ms on dx12, and 90 µs on vulkan on an RTX 5080; placed, either costs about 6 µs (`blas-cost-benchmark.cc`).
+**So a caller building many structures, or rebuilding any every frame, places them instead**, as it places buffers:
 
 1. `ctx.blas_build_sizes_for(geometries, flags)` reports the storage the build needs, from the same geometry the build is given; it records nothing and may be asked from any thread.
 2. The caller's own allocator places that many bytes in a [`memory_heap`](memory.md#backing-dedicated-vs-placed),
@@ -113,9 +114,26 @@ and the heap's acceleration-structure requirement answers for `accel_structure_s
 webgpu keeps every structure in its own pool, as it keeps every buffer, so it ignores the placement and reports what its pool holds for the structure.
 An opacity micromap is placed the same way, sized by `ctx.micromap_build_sizes_for(triangles)` and built by `build_micromap(triangles, storage)`, on dx12 and vulkan, the backends that have them.
 
+### Refitting a BLAS
+
+**`cmd.raytracing.refit_blas(blas, geometries)` moves a BLAS's primitives in place**, its handle kept: a deforming mesh, a skinned one above all, pays no build each frame.
+It costs the CPU about 2.5 µs on dx12 and vulkan, since it allocates nothing but transient scratch and asks no prebuild query.
+- **The BLAS was built with `allow_update`**, and without `software_trace`, whose structure is written on the CPU at build time.
+- **The geometries have the layout the build had**: as many, of the same kind, each with the same counts, stride, index format, flags and micromap, all asserted.
+  The buffers may differ, and the positions, boxes and transforms in them are the refit's to change.
+  The index contents must be the build's, which nothing checks.
+- **A TLAS bakes in its BLASes' bounds, so one built before the refit is built again before a trace.**
+  Each BLAS counts its refits as they are recorded and a TLAS keeps the counts it was built over, so tracing a stale one asserts at the dispatch.
+- **A refit traces worse the further the pose strays from the one built**, so a caller rebuilds now and then, into placed storage as above.
+- **webgpu builds the structure again into its own region**, the same work as its build, since its tree is sorted by the records' centers.
+- **A partitioned tlas keeps no such counts yet**, so neither the stale check nor the ordering against earlier traces covers its BLASes.
+  [feat-sg-refit-under-partitioned-tlas](../issues/feat-sg-refit-under-partitioned-tlas.md) is that gap.
+
 Ordering is inferred, never hand-synchronized.
 A build declares [`accel_write`](../../src/shaped-graphics/barrier/resource_access.hh) on the `accel_build` stage over the structure it produces, and `accel_read` over each referenced BLAS.
 A later trace declares `accel_read` on the `raytracing` stage, and the [barriers](barriers.md) system turns those into the right GPU barriers.
+**A trace also declares `accel_read` on every BLAS of its TLAS built with `allow_update`**, which a refit may write, so a refit waits for the traces before it.
+A refit declares `accel_read` and `accel_write` on the BLAS it updates.
 
 ## Opacity micromaps
 
@@ -224,11 +242,14 @@ Preserve these; the rest is tuning:
   This is the one buffer usage that overrides the backend's default COMMON creation, in [`dx12_buffer.cc`](../../backends/dx12/src/shaped-graphics/backends/dx12/dx12_buffer.cc).
 - **Under the Agility runtime they also carry `D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE`**, which a micromap array requires.
   The legacy creation calls drop that flag, so such a buffer is created through `CreateCommittedResource3` or `CreatePlacedResource2`, which take a layout rather than a state.
+  Every structure carries it once a context has micromaps, and before that only a BLAS built with `allow_update`, whose update the debug layer refuses without it.
+- **A refit is a build with `PERFORM_UPDATE`**, its source and destination the BLAS's own storage, with transient scratch of `update_scratch_size_in_bytes()`.
 
 ## metal implementation
 
 - Sizing via `MTL::Device::accelerationStructureSizes`, which answers the result, build-scratch and **refit**-scratch sizes in one query.
   So `update_scratch_size_in_bytes()` is filled in from the start, long before anything refits.
+- A refit is `refitAccelerationStructure` on the compute encoder, its source and destination the same structure.
 - The structure is minted by `newAccelerationStructure(size)` and built on the **compute encoder**.
   MTL4 puts `buildAccelerationStructure` alongside dispatch and the copies that stand in for a blit encoder, so there is no separate acceleration-structure encoder to open.
 - Residency is declared rather than inferred, like every other Metal resource.
@@ -297,7 +318,7 @@ Placed allocations, which a future transient variant would want, are not impleme
 
 **Today:** the single-shot build path, on all four backends, webgpu's as the polyfill above.
 `sg::blas` / `sg::tlas` with `blas_handle` / `tlas_handle`, plus the input vocabulary: `blas_triangles`, `blas_aabbs`, `tlas_instance`, `accel_build_flags`, `instance_cull_mode`, `index_format`.
-On the `cmd.raytracing` scope: `build_blas` for triangles and procedural AABBs, `build_tlas`, and `is_supported()`.
+On the `cmd.raytracing` scope: `build_blas` and `refit_blas` for triangles and procedural AABBs, `build_tlas`, and `is_supported()`.
 **dx12** is the reference realization — prebuild-sized result plus transient scratch, `BuildRaytracingAccelerationStructure`, gated on `D3D12_RAYTRACING_TIER` — and it runs on WARP.
 **metal** builds on the compute encoder, as above, and reports `is_supported() == true` on every device above its Metal 4 floor.
 **vulkan** builds through `VK_KHR_acceleration_structure`.
@@ -310,7 +331,7 @@ See [raytracing-pipeline](raytracing-pipeline.md), which also says which feature
 
 **Deferred** (see [epic-sg-acceleration-structure-gaps](../issues/epic-sg-acceleration-structure-gaps.md) and [epic-sg-raytracing-pipeline-gaps](../issues/epic-sg-raytracing-pipeline-gaps.md)):
 
-- the **transient (single-epoch) variant**, and the **refit / update + compaction** runtime path;
+- **compaction**, and refitting a TLAS;
 - the shader table's own storage abstraction — it is backed by a plain readable buffer today, and [types.hh](../../src/shaped-graphics/types.hh) rules an SBT out of `buffer_usage` deliberately;
 - **local root signatures** — a record stores only a 32-byte shader identifier today, under one global root signature.
 

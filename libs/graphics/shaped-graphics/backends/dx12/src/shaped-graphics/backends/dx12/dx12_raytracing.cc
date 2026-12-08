@@ -3,6 +3,7 @@
 // See libs/graphics/shaped-graphics/docs/concepts/acceleration-structures.md.
 
 #include <clean-core/common/assertf.hh>
+#include <clean-core/common/utility.hh>
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <shaped-graphics/backends/dx12/dx12_acceleration_structure.hh>
@@ -265,8 +266,12 @@ sg::blas_handle dx12_command_list::build_blas_common(cc::span<D3D12_RAYTRACING_G
               "build_blas: the storage placed for it holds less than blas_build_sizes_for reports");
 
     // Persistent result (across-epoch), where `storage` places it + transient scratch (recycled once its epoch retires).
-    auto const result_raw = _ctx.persistent.create_raw_buffer(isize(prebuild.ResultDataMaxSizeInBytes),
-                                                              sg::buffer_usage::accel_structure_storage, storage);
+    // A refit reads and writes the result, which the Agility runtime allows only a buffer marked as a structure.
+    auto const result_size = isize(prebuild.ResultDataMaxSizeInBytes);
+    auto const result_raw
+        = flags.has(sg::accel_build_flag::allow_update)
+            ? _ctx.create_marked_structure_storage(result_size, storage)
+            : _ctx.persistent.create_raw_buffer(result_size, sg::buffer_usage::accel_structure_storage, storage);
     auto const scratch_raw
         = _ctx.transient.create_raw_buffer(isize(prebuild.ScratchDataSizeInBytes), sg::buffer_usage::readwrite_buffer);
     auto const result = std::dynamic_pointer_cast<dx12_buffer const>(result_raw);
@@ -387,6 +392,61 @@ sg::blas_handle dx12_command_list::raytracing_build_blas_aabbs(cc::span<sg::blas
     auto geometry = blas_geometry();
     describe_aabbs(geometries, geometry);
     return build_blas_common(geometry.descs, geometry.inputs, flags, int(geometries.size()), storage);
+}
+
+void dx12_command_list::refit_blas_common(sg::blas const& target,
+                                          cc::span<D3D12_RAYTRACING_GEOMETRY_DESC const> geometry_descs,
+                                          cc::span<dx12_buffer_handle const> input_buffers)
+{
+    CC_ASSERT(dynamic_cast<dx12_blas const*>(&target) != nullptr, "refit_blas: the BLAS is not a dx12 blas");
+    auto const& storage = static_cast<dx12_blas const&>(target)._dx12_storage;
+
+    ComPtr<ID3D12GraphicsCommandList4> list4;
+    [[maybe_unused]] HRESULT const list4_hr = _list.As(&list4);
+    CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
+
+    // The flags must be the build's, and PERFORM_UPDATE reads the structure from its source, which is itself.
+    auto inputs = blas_inputs_of(geometry_descs, target.build_flags());
+    inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+    auto const scratch_raw = _ctx.transient.create_raw_buffer(cc::max(target.update_scratch_size_in_bytes(), isize(1)),
+                                                              sg::buffer_usage::readwrite_buffer);
+    auto const scratch = std::dynamic_pointer_cast<dx12_buffer const>(scratch_raw);
+    CC_ASSERT(scratch != nullptr, "acceleration-structure scratch is not a dx12 buffer");
+
+    // The update reads and writes the structure, so it is ordered after every trace and build that read it before.
+    track_buffer_access(storage, sg::pipeline_stage_flag::accel_build,
+                        sg::access_flag::accel_read | sg::access_flag::accel_write);
+    track_buffer_access(scratch, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    for (auto const& in : input_buffers)
+        track_buffer_access(in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    flush_barriers();
+
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build_desc = {};
+    build_desc.DestAccelerationStructureData = storage->gpu_virtual_address();
+    build_desc.SourceAccelerationStructureData = storage->gpu_virtual_address();
+    build_desc.ScratchAccelerationStructureData = scratch->gpu_virtual_address();
+    build_desc.Inputs = inputs;
+    {
+        sg::impl::raytracing_driver_hold const driver_guard;
+        list4->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
+    }
+}
+
+void dx12_command_list::raytracing_refit_blas_triangles(sg::blas const& target,
+                                                        cc::span<sg::blas_triangles const> geometries)
+{
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    for (auto const& micromap : geometry.micromaps)
+        track_buffer_access(micromap, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    refit_blas_common(target, geometry.descs, geometry.inputs);
+}
+
+void dx12_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries)
+{
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    refit_blas_common(target, geometry.descs, geometry.inputs);
 }
 
 sg::blas_build_sizes dx12_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,

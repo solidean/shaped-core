@@ -56,6 +56,21 @@ public:
                                          int hit_record_stride = 1,
                                          allocation_info const& storage = {});
 
+    /// Refits `target` in place to `geometries`: the same triangles at new positions, its handle and storage kept.
+    /// `target` must have been built with `accel_build_flag::allow_update` and without `software_trace`, which such a caller rebuilds instead.
+    /// Each geometry must match its build's in everything but the vertex positions, the transform's contents and which buffers and offsets hold them:
+    /// counts, stride, formats, whether it is indexed or transformed, `is_opaque`, its micromap and its number of later poses,
+    /// and **the index contents, which nothing checks**.
+    /// It allocates nothing but transient scratch, which is what makes it cheap enough to run on every deforming mesh every frame.
+    /// **A TLAS over `target` must be built again to see it**: one built before the refit and traced after it asserts.
+    /// A refit traces worse the further the geometry strays from the pose it was built at, so a caller rebuilds now and then.
+    /// The tracker orders it after every recorded trace that reads `target`, and before every later one.
+    /// webgpu rebuilds the structure into its own storage, which keeps the contract.
+    void refit_blas(blas const& target, cc::span<blas_triangles const> geometries);
+
+    /// The procedural form: the same boxes, by count and stride, at new places.
+    void refit_blas(blas const& target, cc::span<blas_aabbs const> geometries);
+
     /// Build a TLAS over `instances`.
     /// Each instance's `blas` must be non-null and already built, and the TLAS holds every referenced blas_handle alive.
     /// `instance_id` / `hit_group_offset` are 24-bit, and assert on overflow.

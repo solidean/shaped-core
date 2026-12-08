@@ -146,6 +146,20 @@ public:
     /// The first unit of a new pool region of `units`, with this list's older writes already brought forward.
     [[nodiscard]] u32 allocate_acceleration_region(isize units);
 
+    /// Where a BLAS's records went.
+    struct blas_region
+    {
+        u32 unit = 0;
+        u32 units = 0;
+    };
+    /// Records a BLAS build, into a new region, or into `refit`'s own, which the same counts lay out alike.
+    [[nodiscard]] blas_region record_blas_triangles(cc::span<sg::blas_triangles const> geometries,
+                                                    sg::accel_build_flags flags,
+                                                    sg::blas const* refit);
+    [[nodiscard]] blas_region record_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
+                                                sg::accel_build_flags flags,
+                                                sg::blas const* refit);
+
     /// Records the copy of `cpu_part` into the start of the region at `unit`, and remembers the region as written.
     void write_acceleration_region(u32 unit, isize units, cc::span<u32 const> cpu_part);
 
@@ -376,6 +390,8 @@ protected:
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride,
                                                               sg::allocation_info const& storage) override;
+    void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<sg::blas_triangles const> geometries) override;
+    void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;

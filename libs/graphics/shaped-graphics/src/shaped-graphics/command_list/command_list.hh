@@ -353,6 +353,10 @@ protected:
                                                                   accel_build_flags flags,
                                                                   int hit_record_stride,
                                                                   allocation_info const& storage) = 0;
+    // Refits `target` in place from `geometries`, after the scope checked them against the layout its build recorded.
+    // No allocation but transient update scratch, and no size query: the sizes are the target's.
+    virtual void raytracing_refit_blas_triangles(blas const& target, cc::span<blas_triangles const> geometries) = 0;
+    virtual void raytracing_refit_blas_aabbs(blas const& target, cc::span<blas_aabbs const> geometries) = 0;
     // A backend that keeps no transient structures builds a persistent one for `scope` transient, and leaves it marked so.
     [[nodiscard]] virtual tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                             accel_build_flags flags,
@@ -460,8 +464,9 @@ private:
     void check_raster_aliasing(bool indexed);
     // Whether any bound tlas reaches a hit record past the end of `table`, which dispatch_rays must not submit.
     bool check_hit_records(raytracing_shader_table const& table);
-    // Under context::hit_record_checks, asserts no tlas `groups` bind reaches a cluster pool rebuilt since it was built.
-    void check_cluster_pools(cc::span<binding_group const* const> groups, cc::string_view what) const;
+    // Asserts no tlas `groups` bind is traced over a BLAS refit since it was built, and under context::hit_record_checks
+    // that none reaches a cluster pool rebuilt since.
+    void check_bound_tlases(cc::span<binding_group const* const> groups, cc::string_view what) const;
 
     // One entry per open debug marker region, innermost last: whether it opened inside a rendering scope.
     cc::vector<bool> _debug_markers;

@@ -5,6 +5,7 @@
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>
+#include <shaped-graphics/exceptions.hh>
 
 namespace sg::backend::dx12
 {
@@ -13,7 +14,7 @@ sg::context& ctx_base_of(dx12_context& ctx)
     return ctx;
 }
 
-D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages usage)
+D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages usage, bool is_marked)
 {
     CC_ASSERT(size_in_bytes > 0, "buffer resource desc requires a positive size");
 
@@ -37,9 +38,12 @@ D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages 
     desc.Flags = needs_uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
 #if SG_HAS_AGILITY
     // The Agility runtime marks an acceleration structure's buffer with a flag of its own, which a micromap array must
-    // carry beside the UAV flag.
-    if (usage.has(sg::buffer_usage::accel_structure_storage) && marks_acceleration_structures())
+    // carry beside the UAV flag, and so must a structure a refit reads and writes.
+    if (usage.has(sg::buffer_usage::accel_structure_storage)
+        && (marks_acceleration_structures() || (is_marked && runs_agility_runtime())))
         desc.Flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+#else
+    (void)is_marked;
 #endif
     return desc;
 }
@@ -158,9 +162,24 @@ dx12_buffer::~dx12_buffer()
     release_storage();
 } // no-op if expire() already released the storage
 
+sg::raw_buffer_handle dx12_context::create_marked_structure_storage(isize size_in_bytes, sg::allocation_info const& alloc)
+{
+    CC_ASSERT(alloc.scope == sg::lifetime_scope::persistent, "structure storage must be a persistent allocation");
+    auto created = create_dx12_buffer(size_in_bytes, sg::buffer_usage::accel_structure_storage, alloc, true);
+    if (!created.has_value())
+    {
+        if (is_device_lost())
+            throw sg::device_lost_exception(device_loss_reason());
+        throw sg::allocation_exception("persistent buffer allocation failed", size_in_bytes, created.error());
+    }
+    _stats.add(sg::stat::buffers_created);
+    return cc::move(created.value());
+}
+
 cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_bytes,
                                                                 sg::buffer_usages usage,
-                                                                sg::allocation_info const& alloc)
+                                                                sg::allocation_info const& alloc,
+                                                                bool is_marked)
 {
     // sg tracks no VRAM usage of its own — only the budgets you SET, never the bytes you took — so these are the
     // first numbers that say how much a program actually allocated.
@@ -178,7 +197,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
     // Empty buffer: no allocation (D3D12 rejects a zero-width resource); null is the representation.
     if (size_in_bytes > 0)
     {
-        D3D12_RESOURCE_DESC const desc = buffer_resource_desc(size_in_bytes, usage);
+        D3D12_RESOURCE_DESC const desc = buffer_resource_desc(size_in_bytes, usage, is_marked);
 
         // Created in COMMON: buffer copies rely on D3D12 implicit state promotion/decay (a buffer is
         // promoted from COMMON to COPY_DEST / COPY_SOURCE on use and decays back at ExecuteCommandLists),

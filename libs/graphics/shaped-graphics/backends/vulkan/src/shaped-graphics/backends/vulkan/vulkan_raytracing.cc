@@ -505,6 +505,71 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
                                          int(geometries.size()));
 }
 
+void vulkan_command_list::refit_acceleration_structure(sg::blas const& target,
+                                                       cc::span<VkAccelerationStructureGeometryKHR const> geometries,
+                                                       cc::span<VkAccelerationStructureBuildRangeInfoKHR const> ranges)
+{
+    CC_ASSERT(dynamic_cast<vulkan_blas const*>(&target) != nullptr, "refit_blas: the BLAS is not a vulkan blas");
+    auto const& blas = static_cast<vulkan_blas const&>(target);
+
+    // Over-allocated by the alignment so the offset can be aligned up, as build_acceleration_structure does.
+    auto const scratch_alignment
+        = isize(_ctx.acceleration_structure_properties().minAccelerationStructureScratchOffsetAlignment);
+    auto const scratch_raw = _ctx.transient.create_raw_buffer(target.update_scratch_size_in_bytes() + scratch_alignment,
+                                                              sg::buffer_usage::readwrite_buffer);
+    auto const scratch = std::dynamic_pointer_cast<vulkan_buffer const>(scratch_raw);
+    CC_ASSERT(scratch != nullptr, "acceleration-structure scratch is not a vulkan buffer");
+    auto scratch_address = scratch->_device_address;
+    if (scratch_alignment > 1)
+    {
+        auto const mask = VkDeviceAddress(scratch_alignment) - 1;
+        scratch_address = (scratch_address + mask) & ~mask;
+    }
+
+    // The flags must be the build's, and an update reads the structure from its source, which is itself.
+    auto const info = VkAccelerationStructureBuildGeometryInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+        .flags = to_vk_build_flags(target.build_flags()),
+        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR,
+        .srcAccelerationStructure = blas._accel,
+        .dstAccelerationStructure = blas._accel,
+        .geometryCount = u32(geometries.size()),
+        .pGeometries = geometries.data(),
+        .scratchData = {.deviceAddress = scratch_address},
+    };
+
+    // The update reads and writes the structure, so it is ordered after every trace and build that read it before.
+    track_buffer_access(*blas._vulkan_storage, sg::pipeline_stage_flag::accel_build,
+                        sg::access_flag::accel_read | sg::access_flag::accel_write);
+    track_buffer_access(*scratch, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    flush_barriers();
+
+    VkAccelerationStructureBuildRangeInfoKHR const* range_ptr = ranges.data();
+    _ctx._raytracing_functions.cmd_build_acceleration_structures(_buffer, 1, &info, &range_ptr);
+}
+
+void vulkan_command_list::raytracing_refit_blas_triangles(sg::blas const& target,
+                                                          cc::span<sg::blas_triangles const> geometries)
+{
+    auto geometry = blas_geometry();
+    describe_triangles(geometries, geometry);
+    for (auto const& in : geometry.inputs)
+        track_buffer_access(*in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    for (auto const& micromap : geometry.micromap_storage)
+        track_buffer_access(*micromap, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    refit_acceleration_structure(target, geometry.descs, geometry.ranges);
+}
+
+void vulkan_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries)
+{
+    auto geometry = blas_geometry();
+    describe_aabbs(geometries, geometry);
+    for (auto const& in : geometry.inputs)
+        track_buffer_access(*in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    refit_acceleration_structure(target, geometry.descs, geometry.ranges);
+}
+
 sg::blas_build_sizes vulkan_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
                                                             sg::accel_build_flags flags) const
 {

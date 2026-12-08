@@ -259,7 +259,8 @@ VkAccelerationStructureGeometryTrianglesDataKHR -> sg::blas_triangles
 VkAccelerationStructureGeometryAabbsDataKHR -> sg::blas_aabbs
 VkAccelerationStructureInstanceKHR          -> sg::tlas_instance                   // transform is ROW-major 3x4, unlike tg
 VkBuildAccelerationStructureFlagsKHR        -> sg::accel_build_flags
-VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR -> none yet: rebuild; a per-frame tlas can live in the transient scope
+VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR (BLAS) -> cmd.raytracing.refit_blas(blas, geometries)  // in place; built with allow_update
+VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR (TLAS) -> none: rebuild; a per-frame tlas can live in the transient scope
 vkCmdCopyAccelerationStructureKHR (compact) -> none yet
 VK_EXT_opacity_micromap                     -> cmd.raytracing.build_micromap(triangles)   // sg::feature::opacity_micromap
 vkCreateRayTracingPipelinesKHR              -> ctx.cached.acquire_raytracing_pipeline(desc)   // sg::raytracing_pipeline_description

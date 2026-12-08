@@ -7,6 +7,7 @@
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
 #include <clean-core/function/unique_function.hh>
+#include <clean-core/string/string_view.hh>
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/raytracing/micromap.hh> // blas_triangles::micromap
@@ -259,6 +260,50 @@ void set_build_record(blas const& blas, blas_geometry geometry, int hit_record_s
 /// A later call replaces the snapshot, and one a check already holds stays as it was.
 void set_instance_records(tlas const& tlas, cc::vector<tlas_instance_record> records);
 
+/// What a refit must give one geometry exactly as its build did: everything but the positions, the transform's contents and the buffers.
+/// The index contents belong here too, but no CPU copy of them exists to compare.
+struct geometry_layout
+{
+    isize count = 0;           ///< vertex_count, or aabb_count
+    isize stride_in_bytes = 0; ///< the vertex or AABB stride
+    isize index_count = 0;
+    index_format index_type = index_format::uint32;
+    sg::micromap const* micromap = nullptr; ///< by identity
+    index_format micromap_index_type = index_format::uint32;
+    isize pose_count = 0;
+    bool is_indexed = false;
+    bool has_transform = false;
+    bool is_opaque = true;
+
+    bool operator==(geometry_layout const&) const = default;
+};
+[[nodiscard]] geometry_layout layout_of(blas_triangles const& geometry);
+[[nodiscard]] geometry_layout layout_of(blas_aabbs const& geometry);
+
+/// Records each geometry's layout, which only a build with `allow_update` does, before anyone else holds the BLAS.
+void set_layouts(blas const& blas, cc::vector<geometry_layout> layouts);
+/// Empty where the build was not made to be refit.
+[[nodiscard]] cc::span<geometry_layout const> layouts_of(blas const& blas);
+
+/// Counts a refit of `blas` as it is recorded.
+void count_refit(blas const& blas);
+/// How many refits of `blas` were recorded so far, which a TLAS keeps at its build to tell it is current.
+[[nodiscard]] u64 refits_of(blas const& blas);
+
+/// A BLAS a TLAS reaches that may be refit, at the count of refits the TLAS was built over.
+/// Weak, since a transient TLAS borrows its BLASes, and a BLAS gone can be refit no more.
+struct updatable_blas
+{
+    std::weak_ptr<blas const> blas;
+    u64 refits = 0;
+};
+/// Records the BLASes of `tlas` built with `allow_update`, once each, which every trace of it reads besides the TLAS.
+/// Only a build does, before anyone else holds the TLAS.
+void set_updatable_blases(tlas const& tlas, cc::vector<updatable_blas> blases);
+[[nodiscard]] cc::span<updatable_blas const> updatable_blases_of(tlas const& tlas);
+/// Asserts that no BLAS of `tlas` was refit since its build, which a trace of it would see only in part; `what` names the trace.
+void check_current(tlas const& tlas, cc::string_view what);
+
 /// Records the micromaps a BLAS was built from, which it then holds.
 void set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps);
 
@@ -383,8 +428,14 @@ private:
     friend void impl::set_software_region(blas const& blas, impl::software_region region);
     friend impl::software_region const& impl::software_region_of(blas const& blas);
     friend bool impl::first_take(blas const& blas, u64 build);
+    friend void impl::set_layouts(blas const& blas, cc::vector<impl::geometry_layout> layouts);
+    friend cc::span<impl::geometry_layout const> impl::layouts_of(blas const& blas);
+    friend void impl::count_refit(blas const& blas);
+    friend u64 impl::refits_of(blas const& blas);
 
     impl::software_region _software;
+    cc::vector<impl::geometry_layout> _layouts; // what a refit is checked against; empty without allow_update
+    mutable std::atomic<u64> _refits = {0};     // refits recorded, which a TLAS keeps at its build
     blas_geometry _geometry = blas_geometry::triangles;
     int _hit_record_stride = 1;
     cc::vector<micromap_handle> _micromaps;   // the ownership edge: keeps every micromap a geometry named alive
@@ -456,8 +507,11 @@ private:
     friend void impl::set_software_region(tlas const& tlas, impl::software_region region);
     friend impl::software_region const& impl::software_region_of(tlas const& tlas);
     friend void impl::set_scope(tlas const& tlas, lifetime_scope scope);
+    friend void impl::set_updatable_blases(tlas const& tlas, cc::vector<impl::updatable_blas> blases);
+    friend cc::span<impl::updatable_blas const> impl::updatable_blases_of(tlas const& tlas);
 
     impl::software_region _software;
+    cc::vector<impl::updatable_blas> _updatable; // the BLASes a refit may change under it, which its traces declare
     // mutable: a partitioned tlas replaces the snapshot at each update, through a const handle
     mutable cc::mutex<std::shared_ptr<cc::vector<impl::tlas_instance_record> const>> _instance_records;
     mutable cc::mutex<cc::vector<impl::reached_pool>> _reached_pools; // of the records, set and cleared with them

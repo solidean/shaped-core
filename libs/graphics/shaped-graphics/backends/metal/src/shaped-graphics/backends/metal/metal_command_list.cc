@@ -1359,10 +1359,16 @@ void metal_command_list::declare_bound_groups(pipeline_stage_flags stages, sg::i
     for (auto const* const bound_group : _bound_groups)
         if (bound_group != nullptr)
             for (auto const& bound : bound_group->bound_tlases())
-            {
-                auto const& mtl_tlas = static_cast<metal_tlas const&>(*bound);
-                declare_accel(bound, mtl_tlas.storage(), stages, sg::access_flag::accel_read);
-            }
+                declare_traced(bound, stages);
+}
+
+void metal_command_list::declare_traced(tlas_handle const& bound, pipeline_stage_flags stages)
+{
+    declare_accel(bound, static_cast<metal_tlas const&>(*bound).storage(), stages, sg::access_flag::accel_read);
+    // A BLAS a refit may rewrite is read by the trace too, which is what orders a refit against it.
+    for (auto const& u : sg::impl::updatable_blases_of(*bound))
+        if (auto const blas = u.blas.lock())
+            declare_accel(blas, static_cast<metal_blas const&>(*blas).storage(), stages, sg::access_flag::accel_read);
 }
 
 void metal_command_list::raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group)
@@ -1382,10 +1388,7 @@ void metal_command_list::raster_prepare_group(raster_pipeline const& pipeline, i
         if (auto const a = sg::access_at(footprint, group_index, bound.binding, bound.bound_as, stages); a.has_value())
             declare_texture(bound.texture, a.value().stages, a.value().access);
     for (auto const& bound : mtl_group.bound_tlases())
-    {
-        auto const& mtl_tlas = static_cast<metal_tlas const&>(*bound);
-        declare_accel(bound, mtl_tlas.storage(), stages, sg::access_flag::accel_read);
-    }
+        declare_traced(bound, stages);
 
     // The draw declares the pipeline's debug window too, which a reset copy may have written just before.
     if (sg::impl::debug_windows::k_enabled)

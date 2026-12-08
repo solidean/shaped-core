@@ -8,14 +8,17 @@ refs:
 # Acceleration structures: what is still open
 
 See [concepts/acceleration-structures.md](../concepts/acceleration-structures.md).
-The abstract types already carry the stats a refit needs — build and update scratch sizes, and the flags.
+A BLAS is placed and refit in place (`refit_blas`) on every backend; what is open is compaction, refitting a TLAS, and the refit's own gaps below.
 
-**Metal implements refit, compaction and placement natively, and sg exposes none of them.**
+**Metal implements compaction natively, and sg exposes none of it.**
 Recorded here so the eventual surface is designed against three APIs rather than two.
 
-- `MTL4::ComputeCommandEncoder` carries `refitAccelerationStructure(source, descriptor, destination, scratch)`, with `VertexData` / `PerPrimitiveData` options.
-- Beside it are `copyAndCompactAccelerationStructure` and `writeCompactedAccelerationStructureSize`.
-- `MTL::Device::accelerationStructureSizes` already returns the refit scratch, which is the number `update_scratch_size_in_bytes()` holds a slot for.
-- Placement is `heapAccelerationStructureSizeAndAlign` plus `MTL::Heap::newAccelerationStructure(size, offset)`.
+- `MTL4::ComputeCommandEncoder` carries `copyAndCompactAccelerationStructure` and `writeCompactedAccelerationStructureSize`.
+- Its `refitAccelerationStructure` also refits into a separate structure, as DXR and Vulkan do; sg refits in place alone.
 
-All three APIs support refitting in place and into a separate structure, so a refit call would not be a Metal shape the others get bent into.
+The refit's open pieces:
+
+- [feat-sg-webgpu-refit-kernel](feat-sg-webgpu-refit-kernel.md): webgpu rebuilds into the region, where a refit kernel would keep its sorted order.
+- [feat-sg-refit-software-trace](feat-sg-refit-software-trace.md): a BLAS built with `software_trace` cannot be refit.
+- [feat-sg-stale-tlas-at-submit](feat-sg-stale-tlas-at-submit.md): the stale-TLAS check is exact within a list alone.
+- [feat-sg-refit-under-partitioned-tlas](feat-sg-refit-under-partitioned-tlas.md): a partitioned tlas records no updatable BLASes.

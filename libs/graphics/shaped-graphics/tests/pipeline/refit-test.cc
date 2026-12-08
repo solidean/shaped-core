@@ -1,0 +1,225 @@
+#include "../shaders/shader_fixtures.hh"
+
+#include <clean-core/container/vector.hh>
+#include <clean-core/string/format.hh>
+#include <clean-core/thread/async_coroutine.hh>
+#include <nexus/async-test.hh>
+#include <sg_test_sgl_shaders.hh>
+#include <shaped-graphics/command_list/command_list.hh>
+#include <shaped-graphics/command_list/raytracing.hh>
+#include <shaped-graphics/compute/compute_pipeline.hh>
+#include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/raytracing/acceleration_structure.hh>
+
+using namespace cc::primitive_defines;
+
+namespace shaders = sg::test::sgl_shaders;
+
+// refit_blas against raytracing.sgl's inline traces, on every backend with ray queries.
+//
+// One list traces the scene, refits its BLAS from vertices lifted by 2, builds the TLAS again and traces once more.
+// The first trace must see the BLAS as built and the second as refit, so the refit is ordered after the trace before it.
+
+namespace
+{
+constexpr int grid = 8;
+constexpr auto updatable = sg::accel_build_flag::fast_trace | sg::accel_build_flag::allow_update;
+
+/// What one trace of the grid reads back.
+struct grid_readback
+{
+    sg::data_future<tg::vec4f> hits;
+    sg::data_future<tg::vec4i> ids;
+};
+
+/// The buffers one trace of the grid writes.
+struct grid_buffers
+{
+    sg::buffer<tg::vec4f> hits;
+    sg::buffer<tg::vec4i> ids;
+};
+
+/// Records a trace of `tlas` over the grid into fresh buffers.
+grid_buffers record_dispatch(sg::context_handle const& ctx,
+                             sg::command_list& cmd,
+                             sg::compute_pipeline const& pipeline,
+                             sg::tlas_handle const& tlas)
+{
+    auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src;
+    auto out = grid_buffers{
+        .hits = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4f>::create_defaulted(grid * grid), usage),
+        .ids = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4i>::create_defaulted(grid * grid), usage),
+    };
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::raytracing::scene>();
+    auto const group
+        = ctx->transient.create_binding_group(cmd, layout,
+                                              shaders::raytracing::scene{.world = tlas->as_view(),
+                                                                         .hits = out.hits.as_readwrite_buffer(),
+                                                                         .ids = out.ids.as_readwrite_buffer()});
+    cmd.compute.bind_pipeline(pipeline);
+    cmd.compute.bind_group(0, *group);
+    cmd.compute.dispatch_threads(grid, grid);
+    return out;
+}
+
+/// Records a trace of `tlas` over the grid, and the downloads of what it wrote.
+grid_readback record_trace(sg::context_handle const& ctx,
+                           sg::command_list& cmd,
+                           sg::compute_pipeline const& pipeline,
+                           sg::tlas_handle const& tlas)
+{
+    auto const out = record_dispatch(ctx, cmd, pipeline, tlas);
+    return {.hits = cmd.download.data_from_buffer(out.hits), .ids = cmd.download.data_from_buffer(out.ids)};
+}
+
+/// Checks that every cell of the square's lower rows is hit at `t`, by instance 0 (id 10) below x = 4.
+cc::shared_async<cc::unit> check_square_at(grid_readback back, float t)
+{
+    auto const got_hits = co_await back.hits.data();
+    auto const got_ids = co_await back.ids.data();
+    REQUIRE(got_hits.size() == grid * grid);
+    REQUIRE(got_ids.size() == grid * grid);
+    for (auto y = 0; y < grid / 2; ++y)
+        for (auto x = 0; x < grid / 2; ++x)
+        {
+            auto const at = y * grid + x;
+            auto const where = cc::format("cell ({}, {})", x, y);
+            CHECK(got_ids[at][0] == 1).context(where);
+            CHECK(got_ids[at][1] == 10).context(where);
+            CHECK(tg::abs(got_hits[at][0] - t) < 1e-4f).context(where);
+        }
+    co_return;
+}
+} // namespace
+
+ASYNC_INVOCABLE_TEST("sg - a refit moves what a trace hits, and a trace recorded before it in the same list sees the "
+                     "BLAS as built",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    // the square of ray-query-test.cc, and the same square lifted to z = 2
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    float const lifted[] = {0, 0, 2, 4, 0, 2, 0, 4, 2, 4, 0, 2, 4, 4, 2, 0, 4, 2};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const lifted_input
+        = ctx->persistent.create_buffer_from_data(lifted, sg::buffer_usage::accel_structure_build_input);
+
+    auto cmd = ctx->create_command_list();
+    auto const built = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&built, 1), updatable);
+    REQUIRE(blas != nullptr);
+    sg::tlas_instance const instances[] = {{.blas = blas, .instance_id = 10}};
+    auto const before = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
+
+    auto const refit = sg::blas_triangles{.vertices = lifted_input.raw(), .vertex_count = 6};
+    cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_triangles const>(&refit, 1));
+    auto const after = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
+    ctx->submit_command_list(cc::move(cmd));
+
+    co_await check_square_at(before, 1.0f);
+    co_await check_square_at(after, 3.0f);
+}
+
+ASYNC_INVOCABLE_TEST("sg - a refit of a procedural BLAS moves its boxes, and a ray through where they were misses",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    auto const pipeline = co_await shaders::raytracing::trace_spheres_all.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    // ray-query-test.cc's two boxes, each around a unit sphere, and the same boxes moved past the grid along x
+    float const boxes[] = {0, 0, 0, 2, 2, 2, 2, 0, 0, 4, 2, 2};
+    float const moved[] = {10, 0, 0, 12, 2, 2, 12, 0, 0, 14, 2, 2};
+    auto const input = ctx->persistent.create_buffer_from_data(boxes, sg::buffer_usage::accel_structure_build_input);
+    auto const moved_input
+        = ctx->persistent.create_buffer_from_data(moved, sg::buffer_usage::accel_structure_build_input);
+
+    auto const usage = sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src;
+    auto const hits
+        = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4f>::create_defaulted(grid * grid), usage);
+    auto const ids = ctx->persistent.create_buffer_from_data(cc::vector<tg::vec4i>::create_defaulted(grid * grid), usage);
+
+    auto cmd = ctx->create_command_list();
+    auto const built = sg::blas_aabbs{.aabbs = input.raw(), .aabb_count = 2};
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_aabbs const>(&built, 1), updatable);
+    REQUIRE(blas != nullptr);
+    auto const refit = sg::blas_aabbs{.aabbs = moved_input.raw(), .aabb_count = 2};
+    cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_aabbs const>(&refit, 1));
+    sg::tlas_instance const instances[] = {{.blas = blas, .instance_id = 30}};
+    auto const tlas = cmd->raytracing.build_tlas(instances);
+
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::raytracing::sphere_scene>();
+    auto const group
+        = ctx->transient.create_binding_group(*cmd, layout,
+                                              shaders::raytracing::sphere_scene{.world = tlas->as_view(),
+                                                                                .hits = hits.as_readwrite_buffer(),
+                                                                                .ids = ids.as_readwrite_buffer()});
+    cmd->compute.bind_pipeline(*pipeline);
+    cmd->compute.bind_group(0, *group);
+    cmd->compute.dispatch_threads(grid, grid);
+    auto const hits_back = cmd->download.data_from_buffer(hits);
+    auto const ids_back = cmd->download.data_from_buffer(ids);
+    ctx->submit_command_list(cc::move(cmd));
+
+    // the shader's spheres stay where the boxes were built, so only a box still there could report one
+    auto const got_ids = co_await ids_back.data();
+    co_await hits_back.data();
+    REQUIRE(got_ids.size() == grid * grid);
+    for (auto at = 0; at < grid * grid; ++at)
+        CHECK(got_ids[at][0] == 0).context(cc::format("cell ({}, {})", at % grid, at / grid));
+}
+
+ASYNC_INVOCABLE_TEST("sg - a refit asserts on a BLAS it cannot update, and a trace of a TLAS built before it asserts",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const six = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto const three = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 3};
+    float const box[] = {0, 0, 0, 1, 1, 1};
+    auto const box_input = ctx->persistent.create_buffer_from_data(box, sg::buffer_usage::accel_structure_build_input);
+    auto const one_box = sg::blas_aabbs{.aabbs = box_input.raw(), .aabb_count = 1};
+
+    auto cmd = ctx->create_command_list();
+    auto const frozen = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&six, 1));
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&six, 1), updatable);
+
+    // a BLAS built without allow_update, a geometry of another layout and one of another kind are refused
+    CHECK_ASSERTS(cmd->raytracing.refit_blas(*frozen, cc::span<sg::blas_triangles const>(&six, 1)));
+    CHECK_ASSERTS(cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_triangles const>(&three, 1)));
+    CHECK_ASSERTS(cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_aabbs const>(&one_box, 1)));
+    CHECK_ASSERTS(cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_triangles const>()));
+
+    // a TLAS built before the refit no longer describes the BLAS, so a trace of it is refused; one built after is not
+    sg::tlas_instance const instances[] = {{.blas = blas, .instance_id = 10}};
+    auto const stale = cmd->raytracing.build_tlas(instances);
+    cmd->raytracing.refit_blas(*blas, cc::span<sg::blas_triangles const>(&six, 1));
+    CHECK_ASSERTS(record_dispatch(ctx, *cmd, *pipeline, stale));
+    auto const current = cmd->raytracing.build_tlas(instances);
+    auto const traced = record_dispatch(ctx, *cmd, *pipeline, current);
+    ctx->drop_command_list(cc::move(cmd));
+
+    co_await ctx->idle_completion();
+}

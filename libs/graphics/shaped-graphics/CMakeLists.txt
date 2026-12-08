@@ -500,6 +500,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/stages-test.cc
             tests/pipeline/vertex-pipeline-atomics-test.cc
             tests/pipeline/ray-query-test.cc
+            tests/pipeline/refit-test.cc
             tests/pipeline/partitioned-tlas-test.cc
             tests/pipeline/sgl-mesh-test.cc
             tests/pipeline/mesh-polyfill-test.cc
@@ -511,6 +512,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/ray-query-carried-test.cc
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
+            tests/raytracing/blas-cost-benchmark.cc
         )
         sc_add_shader_package(
             TARGET     shaped-graphics-test

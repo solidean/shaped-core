@@ -369,6 +369,59 @@ sg::blas_handle metal_command_list::raytracing_build_blas_aabbs(cc::span<blas_aa
     return result;
 }
 
+void metal_command_list::refit_blas_common(sg::blas const& target,
+                                           MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
+                                           cc::span<sg::raw_buffer_handle const> input_buffers)
+{
+    CC_ASSERT(dynamic_cast<metal_blas const*>(&target) != nullptr, "refit_blas: the BLAS is not a metal blas");
+    auto const& blas = static_cast<metal_blas const&>(target);
+    auto const scratch_raw = _metal_context.transient.create_raw_buffer(
+        cc::max(target.update_scratch_size_in_bytes(), isize(1)), sg::buffer_usage::readwrite_buffer);
+
+    // The refit reads and writes the structure, so it is ordered after every trace and build that read it before.
+    declare_accel(target.shared_from_this(), blas.storage(), sg::pipeline_stage_flag::accel_build,
+                  sg::access_flag::accel_read | sg::access_flag::accel_write);
+    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    for (auto const& in : input_buffers)
+        declare_buffer(in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    flush_barriers();
+
+    // In place: the structure is the refit's source and its destination.
+    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
+    auto* const accel = blas.storage().accel();
+    compute_encoder()->refitAccelerationStructure(accel, descriptor, accel,
+                                                  range_of(scratch, 0, target.update_scratch_size_in_bytes()));
+}
+
+void metal_command_list::raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries)
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto const upload_table = [&](cc::span<MTL4::BufferRange const> table, cc::vector<sg::raw_buffer_handle>& in)
+    {
+        auto const table_bytes = isize(table.size() * sizeof(MTL4::BufferRange));
+        auto const table_raw = _metal_context.transient.create_raw_buffer(
+            table_bytes, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+        upload_bytes_to_buffer(table_raw, cc::as_bytes(table), 0);
+        in.push_back(table_raw);
+        return range_of(static_cast<metal_buffer const&>(*table_raw), 0, table_bytes);
+    };
+    // The descriptor must be the build's, its hit-record stride included.
+    auto* const descriptor
+        = describe_triangles(geometries, target.build_flags(), target.hit_record_stride(), upload_table, inputs);
+    refit_blas_common(target, descriptor, inputs);
+    descriptor->release();
+}
+
+void metal_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries)
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto* const descriptor = describe_aabbs(geometries, target.build_flags(), target.hit_record_stride(), inputs);
+    refit_blas_common(target, descriptor, inputs);
+    descriptor->release();
+}
+
 sg::blas_build_sizes metal_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
                                                            sg::accel_build_flags flags) const
 {

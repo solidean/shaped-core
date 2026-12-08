@@ -47,6 +47,16 @@ constexpr isize storage_offset_alignment = 256;
 
 using tree_layout = sg::impl::acceleration_tree;
 
+/// The first unit of the region a refit of `target` writes again, which must be as large as its build laid out.
+[[nodiscard]] u32 region_of(sg::blas const& target, isize units)
+{
+    CC_ASSERT(dynamic_cast<webgpu_blas const*>(&target) != nullptr, "refit_blas: the BLAS is not a webgpu blas");
+    auto const& blas = static_cast<webgpu_blas const&>(target);
+    CC_ASSERT(isize(blas.units()) == units, "refit_blas: the geometry lays out a region of another size than the "
+                                            "build's");
+    return blas.unit();
+}
+
 void check_build_flags(sg::accel_build_flags flags)
 {
     CC_ASSERT(!flags.has_all(sg::accel_build_flag::fast_trace | sg::accel_build_flag::fast_build),
@@ -346,6 +356,23 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
                                                                      sg::allocation_info const& /*storage*/)
 {
     // A placement is ignored, as a buffer's is: every structure lives in the context's own pool.
+    auto const region = record_blas_triangles(geometries, flags, nullptr);
+    return std::make_shared<webgpu_blas>(_ctx, region.unit, region.units, webgpu_blas::primitive_kind::triangles, flags,
+                                         int(geometries.size()));
+}
+
+void webgpu_command_list::raytracing_refit_blas_triangles(sg::blas const& target,
+                                                          cc::span<sg::blas_triangles const> geometries)
+{
+    // The whole build again, into the target's own region, which the same counts lay out alike.
+    // The pass order puts every trace recorded before it on the old structure and every one after on the new.
+    (void)record_blas_triangles(geometries, target.build_flags(), &target);
+}
+
+webgpu_command_list::blas_region webgpu_command_list::record_blas_triangles(cc::span<sg::blas_triangles const> geometries,
+                                                                            sg::accel_build_flags flags,
+                                                                            sg::blas const* refit)
+{
     check_build_flags(flags);
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
@@ -396,7 +423,7 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
     auto const stride = is_moving ? u32(6) : u32(3);
     auto const units = isize(records) + isize(stride) * isize(triangle_count);
     CC_ASSERT(units == triangle_units(geometries), "the size query reckons a triangle BLAS as its build lays it out");
-    auto const unit = allocate_acceleration_region(units);
+    auto const unit = refit != nullptr ? region_of(*refit, units) : allocate_acceleration_region(units);
     auto const first_record = unit + records;
     auto const kind_word = u32(webgpu_blas::primitive_kind::triangles) | (is_moving ? 4u : 0u);
     write_acceleration_region(unit, units, region_start(tree, first_record, triangle_count, kind_word));
@@ -466,9 +493,7 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
         record_spatial_sort(u32(webgpu_blas::primitive_kind::triangles), first_record, 3, triangle_count);
     // leaf kind 4 is triangles that move, whose box holds both of their poses
     record_tree_boxes(*this, unit, tree, is_moving ? 4 : u32(webgpu_blas::primitive_kind::triangles), first_record);
-
-    return std::make_shared<webgpu_blas>(_ctx, unit, u32(units), webgpu_blas::primitive_kind::triangles, flags,
-                                         int(geometries.size()));
+    return {.unit = unit, .units = u32(units)};
 }
 
 sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_triangles const& /*triangles*/,
@@ -484,6 +509,21 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
                                                                  sg::allocation_info const& /*storage*/)
 {
     // A placement is ignored, as a buffer's is: every structure lives in the context's own pool.
+    auto const region = record_blas_aabbs(geometries, flags, nullptr);
+    return std::make_shared<webgpu_blas>(_ctx, region.unit, region.units, webgpu_blas::primitive_kind::boxes, flags,
+                                         int(geometries.size()));
+}
+
+void webgpu_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries)
+{
+    // As the triangle form: the whole build again, into the target's own region.
+    (void)record_blas_aabbs(geometries, target.build_flags(), &target);
+}
+
+webgpu_command_list::blas_region webgpu_command_list::record_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
+                                                                        sg::accel_build_flags flags,
+                                                                        sg::blas const* refit)
+{
     check_build_flags(flags);
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
@@ -504,7 +544,7 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
     auto const units = isize(records) + 2 * isize(box_count);
     CC_ASSERT(units == region_units(u32(box_count), 2), "the size query reckons a procedural BLAS as its build lays it "
                                                         "out");
-    auto const unit = allocate_acceleration_region(units);
+    auto const unit = refit != nullptr ? region_of(*refit, units) : allocate_acceleration_region(units);
     auto const first_record = unit + records;
     write_acceleration_region(unit, units,
                               region_start(tree, first_record, box_count, u32(webgpu_blas::primitive_kind::boxes)));
@@ -532,9 +572,7 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
     if (!flags.has(sg::accel_build_flag::fast_build))
         record_spatial_sort(u32(webgpu_blas::primitive_kind::boxes), first_record, 2, box_count);
     record_tree_boxes(*this, unit, tree, u32(webgpu_blas::primitive_kind::boxes), first_record);
-
-    return std::make_shared<webgpu_blas>(_ctx, unit, u32(units), webgpu_blas::primitive_kind::boxes, flags,
-                                         int(geometries.size()));
+    return {.unit = unit, .units = u32(units)};
 }
 
 sg::tlas_handle webgpu_command_list::raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,

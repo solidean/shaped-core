@@ -1,3 +1,4 @@
+#include <clean-core/common/assertf.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/impl/software_trace.hh>
@@ -66,6 +67,72 @@ void impl::set_build_record(blas const& blas, blas_geometry geometry, int hit_re
     auto& b = const_cast<sg::blas&>(blas);
     b._geometry = geometry;
     b._hit_record_stride = hit_record_stride;
+}
+
+impl::geometry_layout impl::layout_of(blas_triangles const& geometry)
+{
+    return {.count = geometry.vertex_count,
+            .stride_in_bytes = geometry.vertex_stride_in_bytes,
+            .index_count = geometry.indices != nullptr ? geometry.index_count : 0,
+            .index_type = geometry.indices != nullptr ? geometry.index_type : index_format::uint32,
+            .micromap = geometry.micromap.get(),
+            .micromap_index_type = geometry.micromap != nullptr ? geometry.micromap_index_type : index_format::uint32,
+            .pose_count = geometry.later_poses.size(),
+            .is_indexed = geometry.indices != nullptr,
+            .has_transform = geometry.transform != nullptr,
+            .is_opaque = geometry.is_opaque};
+}
+
+impl::geometry_layout impl::layout_of(blas_aabbs const& geometry)
+{
+    return {.count = geometry.aabb_count,
+            .stride_in_bytes = geometry.aabb_stride_in_bytes,
+            .is_opaque = geometry.is_opaque};
+}
+
+void impl::set_layouts(blas const& blas, cc::vector<geometry_layout> layouts)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    const_cast<sg::blas&>(blas)._layouts = cc::move(layouts);
+}
+
+cc::span<impl::geometry_layout const> impl::layouts_of(blas const& blas)
+{
+    return blas._layouts;
+}
+
+void impl::count_refit(blas const& blas)
+{
+    blas._refits.fetch_add(1, std::memory_order_relaxed);
+}
+
+u64 impl::refits_of(blas const& blas)
+{
+    return blas._refits.load(std::memory_order_relaxed);
+}
+
+void impl::set_updatable_blases(tlas const& tlas, cc::vector<updatable_blas> blases)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    const_cast<sg::tlas&>(tlas)._updatable = cc::move(blases);
+}
+
+cc::span<impl::updatable_blas const> impl::updatable_blases_of(tlas const& tlas)
+{
+    return tlas._updatable;
+}
+
+void impl::check_current([[maybe_unused]] tlas const& tlas, [[maybe_unused]] cc::string_view what)
+{
+#if CC_ASSERT_ENABLED
+    for (auto const& u : updatable_blases_of(tlas))
+        if (auto const blas = u.blas.lock())
+            CC_ASSERTF(refits_of(*blas) == u.refits,
+                       "{}: a tlas is traced over a BLAS refit since the tlas was built, so the trace would see it "
+                       "only "
+                       "in part; build the tlas again after the refit",
+                       what);
+#endif
 }
 
 void impl::set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps)

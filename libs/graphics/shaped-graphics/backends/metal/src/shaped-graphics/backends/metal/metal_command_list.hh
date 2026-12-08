@@ -240,6 +240,8 @@ private:
                                                           accel_build_flags flags,
                                                           int hit_record_stride,
                                                           allocation_info const& storage) override;
+    void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries) override;
+    void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries) override;
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
@@ -406,6 +408,14 @@ private:
                                                 accel_build_flags flags,
                                                 int geometry_count,
                                                 allocation_info const& storage);
+
+    /// The refit twin, in place, with transient refit scratch and no size query.
+    void refit_blas_common(sg::blas const& target,
+                           MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
+                           cc::span<raw_buffer_handle const> input_buffers);
+
+    /// What a trace against `bound` reads: its structure, and each BLAS under it that a refit may rewrite.
+    void declare_traced(tlas_handle const& bound, pipeline_stage_flags stages);
 
     /// A retain on an overflow download's staging buffer, or null for a reservation inside the ring.
     [[nodiscard]] static MTL::Buffer* retain_download_staging(metal_staging_ring::reservation const& staging);

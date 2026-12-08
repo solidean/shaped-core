@@ -1233,6 +1233,10 @@ cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_
 // storage: dedicated by default; placed in a memory_heap as a buffer of accel_structure_storage is, sized by
 ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace)  // -> blas_build_sizes{storage_in_bytes, build_scratch_in_bytes, update_scratch_in_bytes}; any thread
 // a placement is the caller's until the blas is released: blas->add_finalizer(f) runs f once it is free to place again (webgpu ignores placements)
+// GOTCHA: dedicated storage is nearly all a build's CPU cost (3.5 ms dx12 on Intel Arc, 90 µs vulkan; ~6 µs placed): place a blas rebuilt every frame
+cmd.raytracing.refit_blas(blas, span<blas_triangles|blas_aabbs const>)  // in place, handle kept, ~2.5 µs CPU; built with allow_update, no software_trace;
+                                                   //   the build's layout (counts, stride, formats, flags, micromap) asserted, index contents not;
+                                                   //   a tlas built before it asserts when traced: build_tlas again; webgpu rebuilds into its region
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)

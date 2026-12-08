@@ -398,9 +398,14 @@ public:
     // backend-typed API — prefer these when you already hold a dx12_context
 
     [[nodiscard]] cc::result<std::unique_ptr<dx12_command_list>> create_dx12_command_list();
+    /// `is_marked` is buffer_resource_desc's: storage a refit will read and write is marked as a structure.
     [[nodiscard]] cc::result<dx12_buffer_handle> create_dx12_buffer(isize size_in_bytes,
                                                                     sg::buffer_usages usage,
-                                                                    sg::allocation_info const& alloc);
+                                                                    sg::allocation_info const& alloc,
+                                                                    bool is_marked = false);
+    /// Persistent acceleration-structure storage created marked, as `ctx.persistent.create_raw_buffer` would otherwise.
+    [[nodiscard]] sg::raw_buffer_handle create_marked_structure_storage(isize size_in_bytes,
+                                                                        sg::allocation_info const& alloc);
     [[nodiscard]] cc::result<dx12_texture_handle> create_dx12_texture(sg::texture_description const& desc,
                                                                       sg::allocation_info const& alloc);
 

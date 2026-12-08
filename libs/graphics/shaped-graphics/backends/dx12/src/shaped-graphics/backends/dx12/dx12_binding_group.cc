@@ -245,6 +245,15 @@ cc::result<dx12_binding_group_handle> dx12_binding_group::create_resolved(dx12_c
                     group->referenced.push_back(storage);
                     group->hazard_views.push_back({storage, sg::view_class::acceleration_structure, binding});
                 }
+                // A BLAS a refit may rewrite is read by the trace too, which is what orders a refit against it.
+                if (av->tlas != nullptr)
+                    for (auto const& u : sg::impl::updatable_blases_of(*av->tlas))
+                        if (auto const blas = u.blas.lock())
+                        {
+                            auto const& blas_storage = static_cast<dx12_blas const&>(*blas)._dx12_storage;
+                            group->referenced.push_back(blas_storage);
+                            group->hazard_views.push_back({blas_storage, sg::view_class::acceleration_structure, binding});
+                        }
             }
             else if (auto const* tv = sg::try_as_texture_view(view))
             {

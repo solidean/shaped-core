@@ -361,6 +361,8 @@ protected:
                                                               sg::accel_build_flags flags,
                                                               int hit_record_stride,
                                                               sg::allocation_info const& storage) override;
+    void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<sg::blas_triangles const> geometries) override;
+    void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;
@@ -441,6 +443,12 @@ private:
                                                     sg::accel_build_flags flags,
                                                     int geometry_count,
                                                     sg::allocation_info const& storage);
+
+    // Shared in-place refit for both geometry families: PERFORM_UPDATE with the target as source and destination,
+    // transient update scratch, and no prebuild query.
+    void refit_blas_common(sg::blas const& target,
+                           cc::span<D3D12_RAYTRACING_GEOMETRY_DESC const> geometry_descs,
+                           cc::span<dx12_buffer_handle const> input_buffers);
 
     // Declare `stages`/`access`/`layout` over `range` on `texture` for this list's slot.
     // Emit the per-box layout-transition barriers the tracker asks for, and record the texture so its slot is finalized at submit/drop.
