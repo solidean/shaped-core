@@ -14,6 +14,7 @@ vulkan-sdk, LunarG's SDK at the version `tools/vulkan-sdk.version` pins, is a fo
 android-sdk, the NDK and SDK tools `tools/android-sdk.version` pins, is a folder in ~/tools/android-sdk that every dev.py run points ANDROID_NDK_ROOT at.
 It asks for `--accept-license` — install_android_sdk.py.
 monado, the simulated headset at the commit `tools/monado.version` pins, is built in ~/tools/monado, and `dev.py test` selects it — install_monado.py.
+sgl, SGL's command-line tool, is a copy out of a release build, in a folder outside every build directory — install_sgl.py.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from tools.dev.lib.core.layout import DRIVER_ROOT
 from tools.dev.lib.toolchain import jsruntime as jsr
 
 from . import args as a
-from . import install_android_sdk, install_monado, install_shaped_view, install_vulkan_sdk
+from . import install_android_sdk, install_monado, install_sgl, install_shaped_view, install_vulkan_sdk
 from .context import Context
 
 NAME = "install"
@@ -195,6 +196,7 @@ def _list(ctx: Context) -> None:
     install_monado.list_state()
     install_android_sdk.list_state()
     install_shaped_view.list_state()
+    install_sgl.list_state()
     print(console.dim(f"\n  uv run dev.py {NAME} <name> [--editor <e>] [--emsdk-path <dir>] [--archive <file>] [--uninstall]"))
 
 
@@ -433,6 +435,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         return
     if args.name == _DENO:
         _install_deno(args, ctx)
+        return
+    if args.name == install_sgl.NAME:
+        install_sgl.run(args, ctx)
         return
     if args.name == install_shaped_view.NAME:
         install_shaped_view.run(args, ctx)

@@ -440,6 +440,8 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
         tools/sgl/test_command.cc
         tools/sgl/format_command.cc
         tools/sgl/lsp_command.cc
+        tools/sgl/build_stamp.hh
+        tools/sgl/version_command.cc
         # the SGL half of the language server, which translates what the library answers into LSP
         tools/sgl/lsp/analysis.hh
         tools/sgl/lsp/analysis.cc
@@ -466,6 +468,18 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
     else()
         sc_nexus_binary(sgl KINDS tool)
     endif()
+    # `sgl version` names the commit the binary was built from, so the stamp is rewritten on every build;
+    # an unchanged commit and tree leave its text, and so the binary, as they were.
+    set(_sgl_build_stamp "${CMAKE_CURRENT_BINARY_DIR}/generated/sgl_build_stamp.cc")
+    add_custom_target(sgl-build-stamp
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${_sgl_build_stamp}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/sgl/build_stamp.cmake"
+        BYPRODUCTS "${_sgl_build_stamp}"
+        COMMENT "Stamping sgl with its commit"
+        VERBATIM)
+    target_sources(sgl PRIVATE "${_sgl_build_stamp}")
+    target_include_directories(sgl PRIVATE tools/sgl)
+    add_dependencies(sgl sgl-build-stamp)
     # babel-data writes `describe`'s JSON; the tool may take it, and the library must not.
     target_link_libraries(sgl PRIVATE shaped-graphics-language sgl-lsp-protocol babel-data nexus)
     sc_target_source_paths(sgl PRIVATE
