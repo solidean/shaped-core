@@ -341,14 +341,18 @@ protected:
     // raytracing_is_supported gates them; a backend without RT returns false.
     [[nodiscard]] virtual bool raytracing_is_supported() const = 0;
     // `hit_record_stride` is what each geometry's record offset advances by, which only metal bakes in.
+    // `storage` places the result, dedicated where it names no heap; a placement must hold the size the build queries.
     [[nodiscard]] virtual blas_handle raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
                                                                       accel_build_flags flags,
-                                                                      int hit_record_stride) = 0;
+                                                                      int hit_record_stride,
+                                                                      allocation_info const& storage) = 0;
     // Reached only where the context reports sg::feature::opacity_micromap; the scope checks that first.
-    [[nodiscard]] virtual micromap_handle raytracing_build_micromap(micromap_triangles const& triangles) = 0;
+    [[nodiscard]] virtual micromap_handle raytracing_build_micromap(micromap_triangles const& triangles,
+                                                                    allocation_info const& storage) = 0;
     [[nodiscard]] virtual blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                                   accel_build_flags flags,
-                                                                  int hit_record_stride) = 0;
+                                                                  int hit_record_stride,
+                                                                  allocation_info const& storage) = 0;
     // A backend that keeps no transient structures builds a persistent one for `scope` transient, and leaves it marked so.
     [[nodiscard]] virtual tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                             accel_build_flags flags,

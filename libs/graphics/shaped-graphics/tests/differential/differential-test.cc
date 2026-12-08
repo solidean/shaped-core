@@ -31,8 +31,9 @@ struct configuration
 };
 
 /// Holds a configuration's differences from a ground truth: each fails, unless the file knows its driver diverges.
-/// A known `bug-` divergence that no longer shows fails too, so a fixed driver retires its line.
+/// A known `bug-` divergence that no longer shows fails too, so a fixed driver bounds its line.
 /// A `debt-` one names a difference both APIs allow, which a driver may show or not, so agreement only logs.
+/// So does a bounded one, since a release known to diverge may compute it right on another GPU.
 void judge(sg_diff::workload const& w,
            configuration const& c,
            cc::string_view against,
@@ -49,9 +50,14 @@ void judge(sg_diff::workload const& w,
     if (lines.empty() && cc::string_view(known->issue).starts_with("debt-"))
         CC_LOG_INFO("differential: {} {} on {} agrees with {}, which {} allows", w.file, w.entry, c.label, against,
                     known->issue);
+    else if (lines.empty() && known->through.has_value())
+        CC_LOG_INFO("differential: {} {} on {} agrees with {}, though {} knows its releases up to {}.{} to diverge",
+                    w.file, w.entry, c.label, against, known->issue, known->through.value().major,
+                    known->through.value().minor);
     else if (lines.empty())
-        CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: remove that `known` "
-                                        "line, and check whether the issue is fixed",
+        CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: if the driver "
+                                        "fixed it, bound that `known` line by the newest release that diverged, "
+                                        "`nvidia<=610.88`, and check the issue",
                                         w.file, w.entry, c.label, against, known->issue));
     else
         CC_LOG_INFO("differential: {} {} on {} diverges from {} as {} says: {}", w.file, w.entry, c.label, against,

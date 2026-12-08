@@ -21,6 +21,7 @@ add_library(shaped-rendering
     src/shaped-rendering/mix_routine.cc
     src/shaped-rendering/bloom_routine.cc
     src/shaped-rendering/exposure_meter_routine.cc
+    src/shaped-rendering/flip_routine.cc
     src/shaped-rendering/micromap_bake_routine.cc
     src/shaped-rendering/dlss_rr_routine.cc
     src/shaped-rendering/nrd_denoise_routine.cc
@@ -70,6 +71,7 @@ target_sources(shaped-rendering
     src/shaped-rendering/mix_routine.hh
     src/shaped-rendering/bloom_routine.hh
     src/shaped-rendering/exposure_meter_routine.hh
+    src/shaped-rendering/flip_routine.hh
     src/shaped-rendering/micromap_bake_routine.hh
     src/shaped-rendering/dlss_rr_routine.hh
     src/shaped-rendering/nrd_denoise_routine.hh
@@ -306,6 +308,7 @@ sc_add_shader_package(
         mix.sgl:*
         bloom.sgl:*
         exposure_meter.sgl:*
+        flip.sgl:*
         micromap_bake.sgl:*
         atrous_denoise.sgl:*
         svgf.sgl:*
@@ -440,6 +443,7 @@ if(SC_BUILD_TESTS)
             tests/fsr-clear-test.cc
             tests/mix-test.cc
             tests/exposure-meter-test.cc
+            tests/flip-test.cc
             tests/micromap-bake-test.cc
             tests/svgf-reference-test.cc
             tests/oidn-test.cc

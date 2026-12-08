@@ -47,6 +47,7 @@ cc::optional<cc::string> sgl::ir::compile_spirv(emit::impl::plan const& plan, pr
 {
     if (auto gap = lower_to_ssa(plan, p); gap.has_value())
         return gap;
+    p.stores_table_rows = plan.compiled_for.device_features.has(check::feature::float3_table_workaround);
     // DXIL's passes, each keeping what a SPIR-V header names: its merge, and a loop's continue target
     simplify(p, control_flow::structured);
     assert_whole(p, control_flow::structured, "simplify");

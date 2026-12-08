@@ -17,16 +17,19 @@ metal_memory_heap::~metal_memory_heap()
     _ctx.epochs().defer([heap] { heap->release(); });
 }
 
-sg::memory_requirements metal_memory_heap::query_buffer_requirements(isize size_in_bytes, sg::buffer_usages) const
+sg::memory_requirements metal_memory_heap::query_buffer_requirements(isize size_in_bytes, sg::buffer_usages usage) const
 {
     // An empty buffer occupies nothing and needs no alignment, and asking Metal about a zero length is a validation
     // error rather than an answer.
     if (size_in_bytes <= 0)
         return {.alignment_in_bytes = 1, .size_in_bytes = 0};
 
-    // Metal derives the requirement from the length and the options, not from any usage — a buffer is a buffer here,
+    // Metal derives a buffer's requirement from the length and the options, not from any usage — a buffer is a buffer here,
     // where D3D12 and Vulkan both want to know what it is for.
-    auto const size_and_align = _ctx.device()->heapBufferSizeAndAlign(NS::UInteger(size_in_bytes), k_buffer_options);
+    // Acceleration-structure storage is the exception: what the heap places for it is a structure, not a buffer (see build_blas).
+    auto const size_and_align = usage.has(sg::buffer_usage::accel_structure_storage)
+                                  ? _ctx.device()->heapAccelerationStructureSizeAndAlign(NS::UInteger(size_in_bytes))
+                                  : _ctx.device()->heapBufferSizeAndAlign(NS::UInteger(size_in_bytes), k_buffer_options);
 
     auto const alignment = isize(size_and_align.align);
     CC_ASSERT(alignment > 0, "metal reported a zero buffer alignment");

@@ -833,6 +833,11 @@ void vulkan_upload_async_system::upload_buffer(sg::raw_buffer_handle const& buff
     job.dst_offset = offset;
     job.src = cc::move(data);
     job.family = u64(reinterpret_cast<uintptr_t>(dst.get()));
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread:
+    // taken otherwise, a job whose token names a list could be scheduled before a job that list waits on, and the two
+    // queues would wait on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
 
     // Reserved on the caller's thread, so completion values are ordered the way the jobs were handed over — which is
@@ -846,7 +851,7 @@ void vulkan_upload_async_system::upload_buffer(sg::raw_buffer_handle const& buff
                              .timeline = rec::id(job.completion.group.get()),
                              .value = job.completion.value,
                              .bytes = u64(job.src.size())});
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
+    job.wait_token = wait_token;
     // Every readback enqueued before this, async or streaming: one maximum, since both stamps share one timeline.
     if (auto const pending = cc::max(dst->_pending_async_download_value.load(cc::memory_order_acquire),
                                      dst->_pending_stream_download_value.load(cc::memory_order_acquire));
@@ -888,6 +893,11 @@ sg::stream_upload_handle vulkan_upload_async_system::stream_source_buffer(sg::ra
     job.source = cc::move(source);
     job.stream = control;
     job.family = u64(reinterpret_cast<uintptr_t>(dst.get()));
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread:
+    // taken otherwise, a job whose token names a list could be scheduled before a job that list waits on, and the two
+    // queues would wait on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
     job.completion = {.group = dst->_upload_group, .value = dst->_upload_group->reserve()};
 
@@ -900,7 +910,7 @@ sg::stream_upload_handle vulkan_upload_async_system::stream_source_buffer(sg::ra
     // rest of the buffer stays free.
     (scope == sg::stream_scope::region ? dst->_pending_region_stream_copy_value : dst->_pending_stream_copy_value)
         .store(job.completion.value, cc::memory_order_release);
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
+    job.wait_token = wait_token;
     // Every readback enqueued before this, async or streaming: one maximum, since both stamps share one timeline.
     if (auto const pending = cc::max(dst->_pending_async_download_value.load(cc::memory_order_acquire),
                                      dst->_pending_stream_download_value.load(cc::memory_order_acquire));
@@ -966,6 +976,9 @@ void vulkan_upload_async_system::upload_texture(sg::raw_texture_handle const& te
     // Running first also means the last-used token read below already covers the fixup.
     (void)_ctx->prepare_texture_for_async(texture, sg::subresource_range(subresource), sg::async_direction::upload);
     static_cast<vulkan_texture const*>(texture.get())->note_transfer(sg::subresource_range(subresource));
+    // The wait token, then the sequence and the value, as one step against every other upload; see the buffer's.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     auto const ticket = dst->reserve_upload(_next_sequence);
 
     vulkan_async_upload_job job;
@@ -987,7 +1000,7 @@ void vulkan_upload_async_system::upload_texture(sg::raw_texture_handle const& te
                              .timeline = rec::id(job.completion.group.get()),
                              .value = job.completion.value,
                              .bytes = u64(job.src.size())});
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
+    job.wait_token = wait_token;
     // No wait on a readback of the texture: one here hung the GPU under the full suite on an Arc B580, see
     // bug-sg-vulkan-texture-upload-ignores-readback.
 
@@ -1032,6 +1045,9 @@ sg::stream_upload_handle vulkan_upload_async_system::stream_source_texture(sg::r
     // Running first also means the last-used token read below already covers the fixup.
     (void)_ctx->prepare_texture_for_async(texture, sg::subresource_range(subresource), sg::async_direction::upload);
     static_cast<vulkan_texture const*>(texture.get())->note_transfer(sg::subresource_range(subresource));
+    // The wait token, then the sequence and the value, as one step against every other upload; see the buffer's.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
     auto const ticket = dst->reserve_upload(_next_sequence);
 
     vulkan_async_upload_job job;
@@ -1049,7 +1065,7 @@ sg::stream_upload_handle vulkan_upload_async_system::stream_source_texture(sg::r
     job.completion = {.group = dst->_upload_group, .value = ticket.value};
 
     dst->_pending_stream_copy_value.store(job.completion.value, cc::memory_order_release);
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(cc::memory_order_acquire));
+    job.wait_token = wait_token;
     // No wait on a readback of the texture: one here hung the GPU under the full suite on an Arc B580, see
     // bug-sg-vulkan-texture-upload-ignores-readback.
 

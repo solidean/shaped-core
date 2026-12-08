@@ -523,6 +523,13 @@ public:
         case sg::feature::float_round_trip_workaround:
             // NIR's algebraic pass folds an inexact f2f of an f2f, so every Mesa driver does
             return cc::string_view(metrics.adapter().driver_info).starts_with("Mesa");
+        case sg::feature::float3_table_workaround:
+        {
+            // docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced: seen on 617.14 and 621.47, not 610.88
+            auto const& adapter = metrics.adapter();
+            return !adapter.is_software && adapter.vendor_id == 0x10de && adapter.release.has_value()
+                && adapter.release.value() > sg::driver_release{.major = 610, .minor = 88};
+        }
         }
         return false;
     }
@@ -951,6 +958,15 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _current_epoch; }
     [[nodiscard]] sg::epoch completed_epoch() const override;
     void do_advance_epoch() override;
+    // From the same descs the build records, in vulkan_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
+    [[nodiscard]] sg::blas_build_sizes blas_sizes_of(cc::span<VkAccelerationStructureGeometryKHR const> geometries,
+                                                     cc::span<u32 const> primitive_counts,
+                                                     sg::accel_build_flags flags) const;
     [[nodiscard]] int in_flight_epoch_count() override;
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;

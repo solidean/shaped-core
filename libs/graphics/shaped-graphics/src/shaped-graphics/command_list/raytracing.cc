@@ -108,9 +108,11 @@ bool command_list_raytracing_scope::is_supported() const
 
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles const> geometries,
                                                       accel_build_flags flags,
-                                                      int hit_record_stride)
+                                                      int hit_record_stride,
+                                                      allocation_info const& storage)
 {
     CC_ASSERT(hit_record_stride >= 1, "build_blas: hit_record_stride must be >= 1");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_blas: a BLAS is persistent, and so is its storage");
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
     // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
     auto const has_native_trace
@@ -136,7 +138,7 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         micromaps.push_back(g.micromap);
     }
     _cmd._stats.add(stat::blas_builds);
-    auto blas = _cmd.raytracing_build_blas_triangles(geometries, flags, hit_record_stride);
+    auto blas = _cmd.raytracing_build_blas_triangles(geometries, flags, hit_record_stride, storage);
     if (blas != nullptr)
     {
         if (pool != nullptr)
@@ -148,8 +150,11 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
     return blas;
 }
 
-micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles)
+micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles,
+                                                              allocation_info const& storage)
 {
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_micromap: a micromap is persistent, and so is its "
+                                                           "storage");
     CC_ASSERT(_cmd.context().supports(feature::opacity_micromap),
               "build_micromap: this context has no sg::feature::opacity_micromap (check ctx.supports first)");
     CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "build_micromap: the states and the "
@@ -158,16 +163,18 @@ micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles
     for (auto const& u : triangles.usage)
         maps += isize(u.count);
     CC_ASSERT(maps > 0, "build_micromap: the usage names no map");
-    return _cmd.raytracing_build_micromap(triangles);
+    return _cmd.raytracing_build_micromap(triangles, storage);
 }
 
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const> geometries,
                                                       accel_build_flags flags,
-                                                      int hit_record_stride)
+                                                      int hit_record_stride,
+                                                      allocation_info const& storage)
 {
     CC_ASSERT(hit_record_stride >= 1, "build_blas: hit_record_stride must be >= 1");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_blas: a BLAS is persistent, and so is its storage");
     _cmd._stats.add(stat::blas_builds);
-    auto blas = _cmd.raytracing_build_blas_aabbs(geometries, flags, hit_record_stride);
+    auto blas = _cmd.raytracing_build_blas_aabbs(geometries, flags, hit_record_stride, storage);
     if (blas != nullptr)
     {
         if (auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr)

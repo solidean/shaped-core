@@ -716,6 +716,49 @@ cc::result<cluster_pool_handle> context::try_create_cluster_pool(cluster_pool_de
     return cc::error("this context has no sg::feature::clustered_geometry");
 }
 
+blas_build_sizes context::blas_build_sizes_for(cc::span<blas_triangles const> geometries, accel_build_flags flags) const
+{
+    CC_ASSERT(!geometries.empty(), "blas_build_sizes_for needs at least one geometry");
+    CC_ASSERT(supports(feature::ray_query) || supports(feature::raytracing_pipeline), "blas_build_sizes_for: this "
+                                                                                      "context has no ray tracing");
+    return query_blas_build_sizes(geometries, flags);
+}
+
+blas_build_sizes context::blas_build_sizes_for(cc::span<blas_aabbs const> geometries, accel_build_flags flags) const
+{
+    CC_ASSERT(!geometries.empty(), "blas_build_sizes_for needs at least one geometry");
+    CC_ASSERT(supports(feature::ray_query) || supports(feature::raytracing_pipeline), "blas_build_sizes_for: this "
+                                                                                      "context has no ray tracing");
+    return query_blas_build_sizes(geometries, flags);
+}
+
+micromap_build_sizes context::micromap_build_sizes_for(micromap_triangles const& triangles) const
+{
+    CC_ASSERT(supports(feature::opacity_micromap), "micromap_build_sizes_for: this context has no "
+                                                   "sg::feature::opacity_micromap");
+    CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "micromap_build_sizes_for: the states "
+                                                                               "and the descriptors are both required");
+    return query_micromap_build_sizes(triangles);
+}
+
+micromap_build_sizes context::query_micromap_build_sizes(micromap_triangles const&) const
+{
+    CC_ASSERT(false, "micromap_build_sizes_for: this backend builds no micromaps");
+    return {};
+}
+
+blas_build_sizes context::query_blas_build_sizes(cc::span<blas_triangles const>, accel_build_flags) const
+{
+    CC_ASSERT(false, "blas_build_sizes_for: this backend builds no acceleration structures");
+    return {};
+}
+
+blas_build_sizes context::query_blas_build_sizes(cc::span<blas_aabbs const>, accel_build_flags) const
+{
+    CC_ASSERT(false, "blas_build_sizes_for: this backend builds no acceleration structures");
+    return {};
+}
+
 u64 context::blas_address_of(blas const&) const
 {
     CC_ASSERT(false, "blas_address_of: this context has no sg::feature::partitioned_tlas");

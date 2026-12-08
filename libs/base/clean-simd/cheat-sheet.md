@@ -3,20 +3,11 @@
 Namespace `cimd`, include `<clean-simd/all.hh>`.
 Every value type takes a kernel `K`; [readme.md](readme.md) says why.
 
-## Kernels
+## Lanes
 
-```cpp
-cimd::scalar  cimd::sse2  cimd::sse42  cimd::avx2  cimd::avx512  cimd::neon  cimd::simd128
-cimd::local                          // the best kernel THIS TU's flags allow; for code that runs where it was built
-cimd::is_available<K>                // whether this TU can compile K's code; using an unavailable K is a static_assert
-K::native_bits; K::has_native_fma;   // 256 and true on avx2; scalar's "register" is a 128-bit array
-cimd::native_lanes<K, f32>           // 8 on avx2, 4 on sse/neon/simd128/scalar
-cimd::native<K, f32>                 // simd<f32, native_lanes, K> — on avx2 the SAME type as f32x8<K>
-cimd::kernel_name(K::id)             // "avx2"
-cimd::kernel<K>                      // concept: K has ::id and ::native_bits; nothing constrains on it yet
-```
+The lane types, their values and their masks.
 
-## Types
+### Types
 
 ```cpp
 cimd::simd<T, N, K>                  // T: f32 f64 i8 i16 i32 i64 u8 u16 u32 u64; N a power of two, 128 bits to 64 KiB
@@ -26,7 +17,7 @@ cimd::f32x8_storage                  // kernel-free bytes for data structures; i
 V::is_loop_free  V::registers  V::generated   // flat up to 8 registers; above, every operation loops (is_loop_free false)
 ```
 
-## Values
+### Values
 
 ```cpp
 auto v = cimd::f32x8<K>(1.f);        // broadcast — ONLY from exactly the element type: f32x8<K>(1) and v * 2.0 do not compile
@@ -53,7 +44,7 @@ a.permute(idx)  V::gather(base, idx) // idx is simd<iB, N, K> for B the element'
 // u8/i8 a.mul(b) (no 8-bit multiply on x86 or wasm), i64/u64 a.mul(b) (none below AVX-512), i8 a.shr(n)
 ```
 
-## Masks
+### Masks
 
 ```cpp
 a < b  a <= b  a == b  a != b …      // -> mask_t; float compares are ordered (false on NaN), != is true on NaN
@@ -64,7 +55,24 @@ m.any()  m.all()  m.none()           // cheaper than bits() != 0 where the kerne
 M::from_bits(b)
 ```
 
-## Dispatch
+## Kernels & Dispatch
+
+Which instruction set a type compiles for, and choosing one at run time.
+
+### Kernels
+
+```cpp
+cimd::scalar  cimd::sse2  cimd::sse42  cimd::avx2  cimd::avx512  cimd::neon  cimd::simd128
+cimd::local                          // the best kernel THIS TU's flags allow; for code that runs where it was built
+cimd::is_available<K>                // whether this TU can compile K's code; using an unavailable K is a static_assert
+K::native_bits; K::has_native_fma;   // 256 and true on avx2; scalar's "register" is a 128-bit array
+cimd::native_lanes<K, f32>           // 8 on avx2, 4 on sse/neon/simd128/scalar
+cimd::native<K, f32>                 // simd<f32, native_lanes, K> — on avx2 the SAME type as f32x8<K>
+cimd::kernel_name(K::id)             // "avx2"
+cimd::kernel<K>                      // concept: K has ::id and ::native_bits; nothing constrains on it yet
+```
+
+### Dispatch
 
 ```cpp
 // header: an ordinary template whose signature does not depend on K

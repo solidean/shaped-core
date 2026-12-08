@@ -340,6 +340,12 @@ enum class sg::feature
     /// each primitive where one is below 0: SGL's `@clip_distances` field.
     /// D3D12 and Metal grant it on every device, Vulkan with `shaderClipDistance`, and WebGPU with `clip-distances`.
     clip_distances,
+
+    /// Not a capability: this device's vulkan driver places a whole-array write of structures with a `float3` followed
+    /// by a scalar otherwise than an index reads it, so SGL's SPIR-V writes such a table a row at a time.
+    /// vulkan sets it on NVIDIA hardware after release 610.88; every other device keeps the table's initializer.
+    /// See docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced.
+    float3_table_workaround,
 };
 
 CC_FLAG_ENUM_INDEXED(sg, feature, cc::u64);
@@ -406,8 +412,9 @@ inline constexpr feature k_all_features[] = {
     feature::independent_blend,
     feature::early_depth_test,
     feature::clip_distances,
+    feature::float3_table_workaround,
 };
-static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::clip_distances) + 1,
+static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::float3_table_workaround) + 1,
               "k_all_features lists every feature");
 
 /// The enumerator's name, `ray_query`, which is also what SGL's `require` spells it as.
@@ -525,6 +532,8 @@ static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize
         return "early_depth_test";
     case feature::clip_distances:
         return "clip_distances";
+    case feature::float3_table_workaround:
+        return "float3_table_workaround";
     }
     return "";
 }

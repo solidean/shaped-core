@@ -28,6 +28,8 @@ public:
     {
     }
 
+    ~dx12_blas() override { hand_finalizers_to_storage(); }
+
     /// The structure's location: its storage's GPU virtual address, which never changes, read once here.
     D3D12_GPU_VIRTUAL_ADDRESS const _address;
 
@@ -35,8 +37,19 @@ public:
     dx12_buffer_handle _dx12_storage;
 
 private:
+    /// The structure is its storage, so what waits for it waits for the storage, which runs them once released and no longer in flight:
+    /// when a placement the caller gave the build is free to place again.
+    void hand_finalizers_to_storage() const
+    {
+        if (_dx12_storage)
+            for (auto& f : _finalizers)
+                _dx12_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_dx12_storage)
             _dx12_storage->expire();
     }
@@ -54,11 +67,23 @@ public:
     {
     }
 
+    ~dx12_micromap() override { hand_finalizers_to_storage(); }
+
     dx12_buffer_handle _dx12_storage;
 
 private:
+    /// As dx12_blas's: the micromap is its storage, which runs them once released and no longer in flight.
+    void hand_finalizers_to_storage() const
+    {
+        if (_dx12_storage)
+            for (auto& f : _finalizers)
+                _dx12_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_dx12_storage)
             _dx12_storage->expire();
     }

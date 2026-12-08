@@ -18,6 +18,25 @@ namespace sg::backend::webgpu
 {
 namespace
 {
+/// The pool units a BLAS of `primitives` takes: its tree's records, then `per_primitive` units each, which the build and the size query share.
+[[nodiscard]] isize region_units(u32 primitives, u32 per_primitive)
+{
+    auto const tree = sg::impl::lay_out_acceleration_tree(primitives);
+    return isize(1 + 2 * tree.node_count) + isize(per_primitive) * isize(primitives);
+}
+
+/// The units a triangle BLAS of `geometries` takes: three a triangle, six where any geometry moves, its pose at time 1 beside.
+[[nodiscard]] isize triangle_units(cc::span<sg::blas_triangles const> geometries)
+{
+    auto triangles = u32(0);
+    auto is_moving = false;
+    for (auto const& g : geometries)
+    {
+        triangles += u32(g.indices != nullptr ? g.index_count / 3 : g.vertex_count / 3);
+        is_moving = is_moving || !g.later_poses.empty();
+    }
+    return region_units(triangles, is_moving ? 6u : 3u);
+}
 constexpr u32 kernel_group_size = 64;
 
 /// WebGPU's default maxComputeWorkgroupsPerDimension, which the device is requested with.
@@ -323,8 +342,10 @@ void webgpu_command_list::record_spatial_sort(u32 record_kind, u32 first_record_
 
 sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg::blas_triangles const> geometries,
                                                                      sg::accel_build_flags flags,
-                                                                     int /*hit_record_stride*/)
+                                                                     int /*hit_record_stride*/,
+                                                                     sg::allocation_info const& /*storage*/)
 {
+    // A placement is ignored, as a buffer's is: every structure lives in the context's own pool.
     check_build_flags(flags);
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
@@ -374,6 +395,7 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
     // a BLAS with a moving geometry gives each triangle its pose at time 1 too, in units 3 to 5
     auto const stride = is_moving ? u32(6) : u32(3);
     auto const units = isize(records) + isize(stride) * isize(triangle_count);
+    CC_ASSERT(units == triangle_units(geometries), "the size query reckons a triangle BLAS as its build lays it out");
     auto const unit = allocate_acceleration_region(units);
     auto const first_record = unit + records;
     auto const kind_word = u32(webgpu_blas::primitive_kind::triangles) | (is_moving ? 4u : 0u);
@@ -449,7 +471,8 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_triangles(cc::span<sg
                                          int(geometries.size()));
 }
 
-sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_triangles const& /*triangles*/)
+sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_triangles const& /*triangles*/,
+                                                                   sg::allocation_info const& /*storage*/)
 {
     CC_UNREACHABLE("the ray-query polyfill has no opacity micromaps, and webgpu reports no "
                    "sg::feature::opacity_micromap");
@@ -457,8 +480,10 @@ sg::micromap_handle webgpu_command_list::raytracing_build_micromap(sg::micromap_
 
 sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                                  sg::accel_build_flags flags,
-                                                                 int /*hit_record_stride*/)
+                                                                 int /*hit_record_stride*/,
+                                                                 sg::allocation_info const& /*storage*/)
 {
+    // A placement is ignored, as a buffer's is: every structure lives in the context's own pool.
     check_build_flags(flags);
     CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
 
@@ -477,6 +502,8 @@ sg::blas_handle webgpu_command_list::raytracing_build_blas_aabbs(cc::span<sg::bl
     auto const tree = sg::impl::lay_out_acceleration_tree(box_count);
     auto const records = 1 + 2 * tree.node_count;
     auto const units = isize(records) + 2 * isize(box_count);
+    CC_ASSERT(units == region_units(u32(box_count), 2), "the size query reckons a procedural BLAS as its build lays it "
+                                                        "out");
     auto const unit = allocate_acceleration_region(units);
     auto const first_record = unit + records;
     write_acceleration_region(unit, units,
@@ -576,5 +603,20 @@ void webgpu_command_list::raytracing_dispatch_rays(sg::raytracing_shader_table c
 {
     CC_UNREACHABLE("webgpu has no ray-tracing pipeline, only ray queries; check "
                    "ctx.supports(sg::feature::raytracing_pipeline)");
+}
+sg::blas_build_sizes webgpu_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                            sg::accel_build_flags) const
+{
+    // what the pool holds for it, which no placement takes: a build is a dispatch writing the pool, with no scratch
+    return {.storage_in_bytes = triangle_units(geometries) * acceleration_unit_bytes};
+}
+
+sg::blas_build_sizes webgpu_context::query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                            sg::accel_build_flags) const
+{
+    auto boxes = u32(0);
+    for (auto const& g : geometries)
+        boxes += u32(g.aabb_count);
+    return {.storage_in_bytes = region_units(boxes, 2) * acceleration_unit_bytes};
 }
 } // namespace sg::backend::webgpu

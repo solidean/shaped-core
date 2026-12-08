@@ -5,10 +5,12 @@
 #include <shaped-graphics/binding/binding_group.hh> // sg::declared_binding_group, for bind<G>
 #include <shaped-graphics/command_list/array_access_declaration.hh>
 #include <shaped-graphics/fwd.hh>
+#include <shaped-graphics/memory/allocation_info.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 
 /// Ray-tracing recording facade for a command list, reached as `cmd.raytracing`: build acceleration structures and trace rays.
-/// A build sizes and allocates the result buffer from a prebuild query, records the GPU build with transient scratch, and returns a **persistent** handle valid across epochs.
+/// A build sizes the result from a prebuild query and allocates it, or a BLAS's goes where the caller placed it,
+/// records the GPU build with transient scratch, and returns a **persistent** handle valid across epochs.
 /// See libs/graphics/shaped-graphics/docs/concepts/acceleration-structures.md.
 /// libs/graphics/shaped-graphics/docs/concepts/raytracing-pipeline.md covers the trace path.
 class sg::command_list_raytracing_scope
@@ -29,20 +31,30 @@ public:
     /// `hit_record_stride` is the number of shader-table records one geometry of this BLAS takes: the ray count of the pipelines that trace it, and must be >= 1.
     /// Metal bakes it into the structure, setting geometry g's intersection-function-table offset to `g * hit_record_stride`.
     /// dx12 and vulkan take the multiplier per trace instead and ignore it.
+    ///
+    /// `storage` places the structure, as a create_* call's allocation_info places a buffer: dedicated by default, an allocation of its own;
+    /// or in a memory_heap, sized by context::blas_build_sizes_for for these same geometries and flags,
+    /// and acquired for a buffer of buffer_usage::accel_structure_storage, which every backend places alike.
+    /// **A placement is the caller's until the BLAS is released**, which its finalizer (blas::add_finalizer) reports: a range freed then is safe to place again.
+    /// It must be persistent; webgpu keeps every structure in its own pool and ignores it, as it ignores a buffer's.
     [[nodiscard]] blas_handle build_blas(cc::span<blas_triangles const> geometries,
                                          accel_build_flags flags = accel_build_flag::fast_trace,
-                                         int hit_record_stride = 1);
+                                         int hit_record_stride = 1,
+                                         allocation_info const& storage = {});
 
     /// Build an opacity micromap, which a later `build_blas` names in a `blas_triangles`.
     /// Requires `sg::feature::opacity_micromap`; `triangles.usage` must name at least one map, and its levels the device's maximum at most.
     /// Throws sg::allocation_exception if the result buffer cannot be allocated.
-    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles);
+    /// `storage` places it as build_blas's places a BLAS, sized by context::micromap_build_sizes_for, and is the caller's until it is released.
+    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles,
+                                                 allocation_info const& storage = {});
 
     /// Build a procedural (AABB) BLAS.
     /// Same contract as the triangle overload; a BLAS is triangles or AABBs, never both.
     [[nodiscard]] blas_handle build_blas(cc::span<blas_aabbs const> geometries,
                                          accel_build_flags flags = accel_build_flag::fast_trace,
-                                         int hit_record_stride = 1);
+                                         int hit_record_stride = 1,
+                                         allocation_info const& storage = {});
 
     /// Build a TLAS over `instances`.
     /// Each instance's `blas` must be non-null and already built, and the TLAS holds every referenced blas_handle alive.

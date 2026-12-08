@@ -122,6 +122,16 @@ struct sg::blas_aabbs
     cc::span<byte const> cpu_aabbs = {};
 };
 
+/// What one BLAS build takes, from context::blas_build_sizes_for: the bytes its structure occupies, which storage the caller places for it
+/// (cmd.raytracing.build_blas's `storage`) must hold at least, and the scratch the build and a later refit allocate transient themselves.
+struct sg::blas_build_sizes
+{
+    /// What a placement for it is sized by, as a buffer of buffer_usage::accel_structure_storage: memory_heap::memory_requirements_for_buffer.
+    isize storage_in_bytes = 0;
+    isize build_scratch_in_bytes = 0;
+    isize update_scratch_in_bytes = 0;
+};
+
 /// Winding-based triangle cull selection for a TLAS instance.
 /// `none` disables triangle culling, while `back` and `front` differ by winding — `front` flips it.
 /// The final cull also depends on the ray flags at trace time.
@@ -175,6 +185,11 @@ struct sg::tlas_instance
     /// A value forces the whole instance opaque or non-opaque — DX12 FORCE_OPAQUE / FORCE_NON_OPAQUE.
     cc::optional<bool> opaque_override = {};
 
+    /// Whether its BLAS's opacity micromaps decide its rays; off, every triangle takes its geometry's own opacity, as with no micromap —
+    /// DX12 DISABLE_OMMS, Vulkan DISABLE_OPACITY_MICROMAPS.
+    /// What turns off a micromap whose opaque texels a shader must still be asked about, such as foliage shedding per leaf.
+    bool uses_micromaps = true;
+
     /// The same instance with its BLAS borrowed, for `build_transient_tlas`; it holds no reference to it.
     [[nodiscard]] tlas_instance_ref borrowed() const;
 };
@@ -185,7 +200,7 @@ struct sg::tlas_instance
 /// The fields past `blas` are tlas_instance's, with its constraints.
 struct sg::tlas_instance_ref
 {
-    blas const* blas = nullptr;
+    sg::blas const* blas = nullptr;
     float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     cc::optional<cc::fixed_array<float, 12>> transform_at_end = {};
     u32 instance_id = 0;
@@ -193,6 +208,7 @@ struct sg::tlas_instance_ref
     u8 mask = 0xFF;
     instance_cull_mode cull_mode = instance_cull_mode::back;
     cc::optional<bool> opaque_override = {};
+    bool uses_micromaps = true;
 
     /// The same instance holding its BLAS, for a TLAS that outlives the epoch.
     [[nodiscard]] tlas_instance held() const;
@@ -206,7 +222,8 @@ inline sg::tlas_instance_ref sg::tlas_instance::borrowed() const
                                  .hit_group_offset = hit_group_offset,
                                  .mask = mask,
                                  .cull_mode = cull_mode,
-                                 .opaque_override = opaque_override};
+                                 .opaque_override = opaque_override,
+                                 .uses_micromaps = uses_micromaps};
     for (auto k = 0; k < 12; ++k)
         ref.transform[k] = transform[k];
     return ref;
@@ -455,7 +472,8 @@ inline sg::tlas_instance sg::tlas_instance_ref::held() const
                                   .hit_group_offset = hit_group_offset,
                                   .mask = mask,
                                   .cull_mode = cull_mode,
-                                  .opaque_override = opaque_override};
+                                  .opaque_override = opaque_override,
+                                  .uses_micromaps = uses_micromaps};
     for (auto k = 0; k < 12; ++k)
         instance.transform[k] = transform[k];
     return instance;

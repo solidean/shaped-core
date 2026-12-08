@@ -30,7 +30,11 @@ How to read this: each block leads with the include, then one symbol per line wi
 **Recording domain:** `sg` — each backend shadows it: `sg.dx12`, `sg.vulkan`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Handles & types
+## Core
+
+The context, its handles and enums, errors, epochs, and the backends under them.
+
+### Handles & types
 
 ```cpp
 #include <shaped-graphics/fwd.hh>
@@ -46,27 +50,7 @@ sg::async_compute_pipeline  // std::shared_ptr<cc::async<compute_pipeline_handle
 // these are async<T>, not the read-only async<T const>, so const lands at the read side (try_value yields the const *_handle).
 ```
 
-## bytes_future — download results
-
-```cpp
-#include <shaped-graphics/bytes_future.hh>
-sg::bytes_future                    // returned by cmd.download.bytes_from_buffer; holds {span, pin, completion}
-f.is_valid()                        // bool — backed by a real download (vs default-constructed)
-f.is_ready()                        // bool — NON-BLOCKING poll; true once SETTLED, by delivery OR by cancellation
-f.try_get_bytes()                   // -> cc::optional<cc::pinned_data<cc::byte const>>  (polls; nullopt unless delivered)
-f.completion()                      // -> cc::shared_async<cc::unit const> — depend on it to chain WITHOUT blocking
-co_await f.bytes()                  // -> the bytes once they land; the node FAILS on cancel. Await AFTER submitting the list
-sg::data_future<T>                  // typed wrapper: try_get_data() -> cc::optional<cc::pinned_data<T const>>
-                                    //   co_await df.data() -> cc::pinned_data<T const>; fails on a ragged byte count too
-sg::make_ready_completion()         // -> cc::shared_async<cc::unit>, already settled (empty / synchronous downloads)
-sg::bytes_wait_gate                 // deadlock guard: an inline readback is only waitable once its list is SUBMITTED
-// to WAIT for one download, co_await f.bytes() / df.data() — not idle_completion(), which waits for everything else too
-// to wait for EVERY download at once, co_await ctx.idle_completion() (see epochs), then poll the futures
-// cancellation (dropped list, dropped destination) arrives as cc::async_error::make_cancelled() on completion()
-// sg REQUIRES an installed ambient async scheduler (cc::install_compute_async_scheduler, or a nexus run's)
-```
-
-## Enums
+### Enums
 
 ```cpp
 #include <shaped-graphics/types.hh>
@@ -82,7 +66,7 @@ usage.has(flag)           // bool — cc::flags members: has / has_any / has_all
 sg::present_mode          // vsync | immediate  (swapchain frame pacing — see the swapchain section)
 ```
 
-## context — mutable driver / factory  (see docs/concepts/context.md)
+### context — mutable driver / factory  (see docs/concepts/context.md)
 
 ```cpp
 #include <shaped-graphics/context/context.hh>
@@ -137,6 +121,8 @@ ctx.supports(sg::feature::ray_query)               // bool — THE capability qu
                                                    //     element's length from another lane, so SGL asks it at uniform indices)
                                                    //   | float_round_trip_workaround (no capability: Mesa folds a float's round trip through a
                                                    //     narrower one, so SGL writes it where it cannot at .precise; EMIT-282)
+                                                   //   | float3_table_workaround (no capability: NVIDIA's vulkan after 610.88 misplaces a whole
+                                                   //     write of float3-then-scalar rows, so SGL's SPIR-V stores such a table a row at a time; EMIT-307)
                                                    //     SGL's @view_index; dx12's ViewInstancingTier, vulkan's multiview,
                                                    //     false on metal (amplification not wired yet) and webgpu)
                                                    //   | vertex_pipeline_stores (a vertex, geometry or tessellation stage writes
@@ -186,9 +172,10 @@ ctx.set_hit_record_checks(bool)                    // dispatch_rays checks the h
 ctx.threading()                                    // sg::thread_model — which ops are concurrency-safe
 ctx.is_on_device_thread()                          // -> bool; may this thread make a bound call (always true under multi_threaded)
 ctx.device_home()                                  // cc::async_scheduler* — where sg's asyncs move before touching the device; main under main_thread
-ctx.metrics.adapter()                              // sg::adapter_info const& — { name, vendor_id, device_id, driver_version, driver_name, driver_info, luid, is_software }, fixed at creation
+ctx.metrics.adapter()                              // sg::adapter_info const& — { name, vendor_id, device_id, driver_version, driver_name, driver_info, release, luid, is_software }, fixed at creation
 ctx.metrics.adapter().driver_name                  // cc::string — vulkan's driverName ("radv", "NVIDIA"); empty on dx12, metal, webgpu
 ctx.metrics.adapter().driver_info                  // cc::string — vulkan's driverInfo ("Mesa 26.2.0-devel (git-…)"); free text, match a prefix, never parse
+ctx.metrics.adapter().release                      // optional<sg::driver_release> — { major, minor }, ordered: NVIDIA's 621.47 on dx12 and vulkan alike; absent elsewhere = unknown, never old
 ctx.metrics.adapter().luid                         // optional<u64> — the GPU's id across dx12, vulkan and XR runtimes; Windows only, never persist it
                                                    // driver_version is OPAQUE: compare for equality, never parse. Empty = unknown. Key any driver-produced blob on this
 ctx.metrics.adapter().dedicated_video_memory_bytes // optional<i64> — what the BOARD has; 0 is real on an integrated GPU
@@ -340,7 +327,7 @@ if (auto const* issue = sg::known_issue_affecting(ctx, "radv-aco-scheduler-wrong
     nx::skip_known_issue(issue->id, issue->symptom); // how a test skips for one; `dev.py test --known-issues` tries it anyway
 ```
 
-## exceptions — thrown by the create_* façades + submit/advance  (see docs/error-handling.md)
+### exceptions — thrown by the create_* façades + submit/advance  (see docs/error-handling.md)
 
 ```cpp
 #include <shaped-graphics/exceptions.hh>
@@ -354,7 +341,7 @@ sg::swapchain_creation_exception // create_swapchain failure (bad window / forma
 // and ctx.take_pending_errors() carries what a backend could only report after the call (see epochs)
 ```
 
-## epochs — frame-level GPU lifetime + CPU↔GPU sync  (see docs/concepts/epochs.md)
+### epochs — frame-level GPU lifetime + CPU↔GPU sync  (see docs/concepts/epochs.md)
 
 ```cpp
 #include <shaped-graphics/fwd.hh>
@@ -406,7 +393,45 @@ cmd.context()                           // sg::context& — the context that cre
 buf->add_finalizer([]{ ... })           // void — runs after the GPU handle is freed AND no longer in flight
 ```
 
-## command_list — records GPU work  (abstract)  · [concept](docs/concepts/command-recording.md)
+### backends — subclass the abstract sg types
+
+```cpp
+// context/command_list/buffer are abstract; backends derive directly (no separate bridge layer):
+sg::backend::dx12::dx12_context   : sg::context        // + dx12_command_list, dx12_buffer
+sg::backend::vulkan::vulkan_context : sg::context      // + vulkan_command_list, vulkan_buffer
+// creation: sg::create_dx12_context / sg::create_vulkan_context  (declared in the backend headers)
+// backend-typed API (no downcasts when you hold the concrete context):
+dctx.create_dx12_buffer(size, usage)      // -> cc::result<dx12_buffer_handle>  (shared_ptr<dx12_buffer const>)
+dctx.create_dx12_command_list()           // -> cc::result<std::unique_ptr<dx12_command_list>>
+// the sg::context virtuals are thin forwarders to these backend-typed methods
+// escape hatch: dynamic_cast<sg::backend::vulkan::vulkan_context*>(ctx.get()) — "here be dragons"
+
+// foreign code recording onto an sg list (a vendor SDK, a capture tool) — dx12 and metal, see docs/concepts/barriers.md
+#include <shaped-graphics/backends/dx12/dx12_native_scope.hh>
+auto const native = sg::backend::dx12::dx12_native_scope::open(cmd,   // -> dx12_native_scope (RAII; no rendering scope open)
+    {{.texture = tex, .access = sg::access_flag::shader_write, .stages = sg::pipeline_stage_flag::compute}},
+    {{.buffer = buf, .access = sg::access_flag::shader_read}});
+native.list() / native.device()        // -> ID3D12GraphicsCommandList* / ID3D12Device*
+native.resource(tex)                   // -> ID3D12Resource*; ASSERTS on a handle the scope did not declare
+// open transitions each declared resource and records that as its state; ~scope forgets the list's bind state
+// sg never rebinds by itself: bind a pipeline again before the next draw or dispatch — one that does not ASSERTS
+// under-declaring corrupts the tracker: declare everything the foreign call touches, and nothing it does not
+
+// the Metal twin — foreign encoders meet sg's at a fence, see docs/concepts/barriers.md
+#include <shaped-graphics/backends/metal/metal_native_scope.hh>
+auto const native = sg::backend::metal::metal_native_scope::open(cmd, textures, buffers); // -> metal_native_scope (RAII)
+native.command_buffer() / native.device() / native.compiler()  // -> MTL4::CommandBuffer* / MTL::Device* / MTL4::Compiler*
+native.fence()                         // -> MTL::Fence*: the foreign work MUST wait for it first and update it last
+native.texture(tex) / native.buffer(buf)  // -> MTL::Texture* / MTL::Buffer*; ASSERTS on a handle the scope did not declare
+// MetalFX: set the effect's `fence` to native.fence() and it does both halves itself
+// record no sg work while the scope is alive — an sg encoder opened inside it ASSERTS; let the scope go first
+```
+
+## Recording Work
+
+Command lists, timestamps, readbacks and reusable routines.
+
+### command_list — records GPU work  (abstract)  · [concept](docs/concepts/command-recording.md)
 
 ```cpp
 #include <shaped-graphics/command_list/command_list.hh>
@@ -513,7 +538,7 @@ cmd.raster.draw_indexed_indirect_count(args, count, max_count, first = 0, count_
 //   sg::is_aligned_index_fetch(format, view_offset, first_index) -> bool   // ask instead of asserting
 ```
 
-## sg::gpu_timestamp — result of cmd.query.record_gpu_timestamp
+### sg::gpu_timestamp — result of cmd.query.record_gpu_timestamp
 
 ```cpp
 #include <shaped-graphics/query/gpu_timestamp.hh>
@@ -528,7 +553,101 @@ co_await t.ticks()              // -> cc::u64 once it lands; fails if the readba
 // normal per-frame usage: poll is_ready() a frame or two later, don't block. Two timestamps around work = its GPU duration.
 ```
 
-## raw_buffer — GPU-resident, immutable shape  (abstract)
+### bytes_future — download results
+
+```cpp
+#include <shaped-graphics/bytes_future.hh>
+sg::bytes_future                    // returned by cmd.download.bytes_from_buffer; holds {span, pin, completion}
+f.is_valid()                        // bool — backed by a real download (vs default-constructed)
+f.is_ready()                        // bool — NON-BLOCKING poll; true once SETTLED, by delivery OR by cancellation
+f.try_get_bytes()                   // -> cc::optional<cc::pinned_data<cc::byte const>>  (polls; nullopt unless delivered)
+f.completion()                      // -> cc::shared_async<cc::unit const> — depend on it to chain WITHOUT blocking
+co_await f.bytes()                  // -> the bytes once they land; the node FAILS on cancel. Await AFTER submitting the list
+sg::data_future<T>                  // typed wrapper: try_get_data() -> cc::optional<cc::pinned_data<T const>>
+                                    //   co_await df.data() -> cc::pinned_data<T const>; fails on a ragged byte count too
+sg::make_ready_completion()         // -> cc::shared_async<cc::unit>, already settled (empty / synchronous downloads)
+sg::bytes_wait_gate                 // deadlock guard: an inline readback is only waitable once its list is SUBMITTED
+// to WAIT for one download, co_await f.bytes() / df.data() — not idle_completion(), which waits for everything else too
+// to wait for EVERY download at once, co_await ctx.idle_completion() (see epochs), then poll the futures
+// cancellation (dropped list, dropped destination) arrives as cc::async_error::make_cancelled() on completion()
+// sg REQUIRES an installed ambient async scheduler (cc::install_compute_async_scheduler, or a nexus run's)
+```
+
+### render routines — reusable GPU-work units  (see docs/render-routines.md)
+
+```cpp
+#include <shaped-graphics/routine/render_routine.hh>
+// A routine is a per-context singleton reached BY TYPE. Derive from the CRTP base:
+class my_routine : public sg::render_routine<my_routine> { ... };
+// protected virtuals (both default to a no-op) — two phases, both COROUTINES so a phase awaits instead of blocking:
+cc::shared_async<cc::unit> init_once(sg::routine_init_scope)  // first init only, NEVER on reload; never cancelled
+cc::shared_async<cc::unit> init(sg::routine_init_scope)       // first init + at every reload generation
+//   The scope is taken BY VALUE: a coroutine's reference parameter dangles across its first suspend.
+scope.context() / scope.generation() / scope.is_cancelled()
+co_await scope.with_cmd([&](sg::command_list& cmd) { ... })  // record GPU init work into the TICK's shared list
+//   AWAITED, not just called: a phase may resume long after its tick returned, so this parks until a window is open.
+//   `f` is not a coroutine, which is what keeps a list from being held across an await.
+co_await scope.yield()                     // a budget boundary inside one phase, and a cancellation check
+co_await cc::async_settled(node)           // await WITHOUT short-circuiting — a bad shader is the routine's verdict
+fail_init(scope)                           // void — "will not come good until a reload"; this run reports `failed`
+// static entry points the CRTP adds (all reach the per-context instance by type — no handle, no registration):
+my_routine::try_acquire_exclusive(cmd[, params])  // -> sg::routine_guard<my_routine>  HOLDS the routine's lock; self-> is mutable
+my_routine::try_acquire(cmd[, params])           // -> sg::routine_scope<my_routine>  NO lock held; read-only
+//   NEITHER INITIALIZES. Asking registers the routine; ctx.routines.tick() is what brings it up.
+//   Both report three states — .is_ready() / .is_pending() / .is_failed(); no operator bool, so a site says which it means.
+//   `pending` = still building. `failed` = will not come good until a reload (a shader that was never good).
+my_routine::prewarm(ctx[, params])         // void — register it so the NEXT tick brings it up; it does not build anything itself
+my_routine::evict(ctx[, params])           // void — drop ONE parametrization; evict_all(ctx) drops every one
+// Instance memoized per thread on (context, params hash), weakly — never keeps a routine alive past evict/clear/shutdown.
+
+// Parametrized routines: the template names the parameter's TYPE, the value is runtime.
+class blit_routine : public sg::render_routine<blit_routine, sg::pixel_format> { ... params() ... };
+//   one instance per distinct value; a parameter must come from a SMALL, ENUMERABLE set (documented, not enforced)
+
+// Dependencies, declared in init and redeemed during execution:
+_token = depend_on<other_routine>(ctx[, params]);   // -> sg::routine_dependency<other_routine, P>; records the edge
+auto const& other = self.acquire(_token);           // CANNOT FAIL — the holder is not handed out until its subtree is ready
+auto other = self.acquire_exclusive(_token);        // the same, for a dependency this routine mutates
+//   ONE readiness check per entry into the routine system, not one per routine — that is what the token buys.
+//   A cycle asserts where the edge is declared: it would be a deadlock, not just a hang.
+
+// What a FALLIBLE routine's execute returns — one whose dependencies are not all static tokens:
+[[nodiscard]] sg::routine_outcome   // executed | declined; a routine with only static tokens returns void instead
+
+// Threading:
+//   registry guarded (acquiring from parallel recording is fine);
+//   initialization runs ONLY inside a tick, so the phases are never concurrent and a reload cannot land mid-frame;
+//   _init guards the phase bookkeeping ONLY — a cc::mutex cannot be held across a co_await, so a routine's members
+//     are written by init without it and the pending -> ready transition is the publication barrier;
+//   the read-only scope takes no lock, so what it reaches must be immutable after init or self-guarded.
+// re-init is driven by sg::reload_generation() (process-global); init_once state survives reloads,
+//   and an `init` in flight when the generation moves is cancelled and restarted at the new one.
+
+ctx.routines.tick({.budget_secs = 0.002})  // -> sg::routine_tick_result {initialized, pending, budget_exhausted, is_idle()}
+                                           //    .clock_seconds swaps the clock the budget is spent against (a test advances it)
+//   THE driver. A frame-boundary call: it opens and submits its own command list, so never inside one —
+//   after advance_epoch, before the frame's first acquire.
+//   Runs the phases on the AMBIENT async scheduler and asserts if none is installed; it participates while driving,
+//   so a cc::singlethreaded_scheduler works and the phases then run inline on the ticking thread.
+//   Budget is advisory PACING: it bounds how long the TICK drives, not how long an initialization takes.
+co_await ctx.routines.idle_completion()    // -> the same, summed; ticks until nothing is pending, parking between ticks until a
+                                           //    phase settles — never spins a never_block context. Unbounded: a test / tool /
+                                           //    loading screen, never a frame path
+
+#include <shaped-graphics/routine/routine_registry.hh>   // (via context.hh) — the ctx.routines scope; type-keyed access is private to the CRTP
+ctx.routines.clear()                       // void     — waits out ctx.backlog, then drops all (VRAM pressure / context switch); runs automatically on shutdown
+// Per-context: a routine's cached GPU state dies with the context that built it — never stale across contexts.
+
+#include <shaped-graphics/routine/reload_generation.hh>
+sg::reload_generation()                    // -> u64   — process-global "content-derived state invalidated" counter (read)
+sg::signal_reload()                        // void     — bump it (the shader library calls this on hot reload)
+```
+
+## Resources
+
+Buffers, textures, their views and formats, samplers, swapchains and memory.
+
+### raw_buffer — GPU-resident, immutable shape  (abstract)
 
 ```cpp
 #include <shaped-graphics/resource/raw_buffer.hh>
@@ -564,7 +683,7 @@ b.as_buffer<T>()                           // -> buffer<T>              (asserts
 b.try_as_buffer<T>()                       // -> cc::optional<buffer<T>> (nullopt on a trailing partial element)
 ```
 
-## buffer<T> — typed buffer wrapper  (element type fixed at compile time)
+### buffer<T> — typed buffer wrapper  (element type fixed at compile time)
 
 ```cpp
 #include <shaped-graphics/resource/buffer.hh>       // the typed buffer<T> wrapper
@@ -598,7 +717,7 @@ buf.as_vertex_buffer() / (range)           // -> vertex_buffer_view (stride = si
 buf.as_index_buffer() / (range)            // -> index_buffer_view  (only buffer<u16>/buffer<u32>; width follows T; range in indices)
 ```
 
-## pixel_format — texel formats  (restrictive; all backends have an equivalent)
+### pixel_format — texel formats  (restrictive; all backends have an equivalent)
 
 ```cpp
 #include <shaped-graphics/resource/pixel_format.hh>
@@ -627,7 +746,7 @@ sg::format_aspect_at(f, i)      // texture_aspect — the plane at POSITIONAL in
                                 //   depth on a depth one. Never cast an aspect index to texture_aspect directly.
 ```
 
-## texture — GPU-resident texture  (raw resource + typed wrapper)
+### texture — GPU-resident texture  (raw resource + typed wrapper)
 
 ```cpp
 #include <shaped-graphics/resource/raw_texture.hh>   // the raw resource + its description
@@ -681,7 +800,7 @@ tex.as_render_target_2d_view({.slice=2})       // array/cube -> one layer/face a
 // texture → texture_layout::shader_texture (SRV), image → shader_image (UAV).
 ```
 
-## views — strongly-typed resource views  (see docs/concepts/views.md)
+### views — strongly-typed resource views  (see docs/concepts/views.md)
 
 ```cpp
 #include <shaped-graphics/resource/views.hh>
@@ -734,7 +853,27 @@ v.aspect_ratio()             // -> float  width/height; both clamped >= 1, so ne
 sg::is_render_target_format(f) // bool — a renderable color format (not depth, not compressed, not undefined)
 ```
 
-## swapchain — window presentation  (see docs/concepts/presentation.md; dx12 + vulkan, via ctx.create_swapchain)
+### samplers — how a shader reads a texture  (see docs/concepts/bindings.md)
+
+```cpp
+#include <shaped-graphics/binding/sampler.hh>
+sg::sampler                 // { min/mag/mip_filter; address_u/v/w; mip_lod_bias; max_anisotropy;
+                            //   min/max_lod; cc::optional<compare_op> compare }  — value type, ==
+                            //   defaults = trilinear, repeat, no anisotropy, no comparison (max_lod = sampler::lod_max)
+sg::sampler_filter          // nearest | linear
+sg::sampler_address_mode    // repeat | mirror_repeat | clamp_edge   — no border / mirror-once: WebGPU has neither
+sg::compare_op              // never|less|equal|less_equal|greater|not_equal|greater_equal|always (comparison/shadow sampler)
+// mip_lod_bias and max_anisotropy pick dx12's level on every backend: NVIDIA's vulkan driver blends anisotropic mips up
+//   to 1/4 level later, and sg's vulkan backend biases that away (docs/concepts/anisotropic-lod.md)
+// two ways in (see the bind path): STATIC = named_sampler on create_binding_group_layout (baked into the pipeline layout's root sig);
+//                                  DYNAMIC = named_sampler on create_binding_group (written to a sampler heap).
+// per backend: dx12 puts them in their own descriptor heap + root table, vulkan makes a group's statics the set
+//   layout's immutable samplers, metal writes them into the group's argument buffer at their binding index.
+//   A pipeline-level static sampler (a bound_sampler, on no group) at register n: dx12 s<n> in its space, vulkan and webgpu
+//   group 3 binding n + 1, metal [[sampler(n)]]. n < sg::max_bound_samplers (16), unique whatever the space, on every backend.
+```
+
+### swapchain — window presentation  (see docs/concepts/presentation.md; dx12 + vulkan, via ctx.create_swapchain)
 
 ```cpp
 #include <shaped-graphics/present/swapchain.hh>
@@ -764,27 +903,36 @@ sc->format() sc->buffer_count() sc->present_mode() sc->is_hdr_enabled() sc->wind
 // acquire / submit_command_list_and_present throw sg::device_lost_exception on device loss. Bad handle / count / format asserts.
 ```
 
-## samplers — how a shader reads a texture  (see docs/concepts/bindings.md)
+### memory placement — heaps & alloc-info
 
 ```cpp
-#include <shaped-graphics/binding/sampler.hh>
-sg::sampler                 // { min/mag/mip_filter; address_u/v/w; mip_lod_bias; max_anisotropy;
-                            //   min/max_lod; cc::optional<compare_op> compare }  — value type, ==
-                            //   defaults = trilinear, repeat, no anisotropy, no comparison (max_lod = sampler::lod_max)
-sg::sampler_filter          // nearest | linear
-sg::sampler_address_mode    // repeat | mirror_repeat | clamp_edge   — no border / mirror-once: WebGPU has neither
-sg::compare_op              // never|less|equal|less_equal|greater|not_equal|greater_equal|always (comparison/shadow sampler)
-// mip_lod_bias and max_anisotropy pick dx12's level on every backend: NVIDIA's vulkan driver blends anisotropic mips up
-//   to 1/4 level later, and sg's vulkan backend biases that away (docs/concepts/anisotropic-lod.md)
-// two ways in (see the bind path): STATIC = named_sampler on create_binding_group_layout (baked into the pipeline layout's root sig);
-//                                  DYNAMIC = named_sampler on create_binding_group (written to a sampler heap).
-// per backend: dx12 puts them in their own descriptor heap + root table, vulkan makes a group's statics the set
-//   layout's immutable samplers, metal writes them into the group's argument buffer at their binding index.
-//   A pipeline-level static sampler (a bound_sampler, on no group) at register n: dx12 s<n> in its space, vulkan and webgpu
-//   group 3 binding n + 1, metal [[sampler(n)]]. n < sg::max_bound_samplers (16), unique whatever the space, on every backend.
+#include <shaped-graphics/fwd.hh>
+sg::lifetime_scope                      // persistent | transient  (hard lifetime contract; transient expires at epoch retire)
+#include <shaped-graphics/memory/allocation_info.hh>
+sg::allocation_info                     // value type: where a resource's memory lives (cheap to copy)
+ai.heap                                 // memory_heap_handle — null = dedicated / self-allocating
+ai.offset / ai.size_in_bytes            // isize — placement within `heap` (ignored when dedicated)
+ai.scope                                // sg::lifetime_scope
+ai.is_dedicated()                       // bool — heap == nullptr (owns its allocation; "committed" in dx12)
+ai.is_placed()                          // bool — heap != nullptr (sub-allocated into a shared heap)
+
+#include <shaped-graphics/memory/memory_heap.hh>
+sg::memory_requirements                 // { isize alignment_in_bytes; isize size_in_bytes; }  (backend-reported)
+// abstract, immutable; a backend subclasses it. shared via memory_heap_handle = shared_ptr<memory_heap const>
+h.size_in_bytes()                       // isize — total underlying allocation
+h.memory_requirements_for_buffer(size, usage)         // -> memory_requirements (alignment + actual occupied size)
+h.acquire_allocation_for_buffer(size, usage, offset)  // -> allocation_info, const (validates offset alignment/bounds, mints handle back to h; no tracking)
+// protected pure-virtual query_buffer_requirements(size, usage) is the backend hook both public methods build on
+// flow: query reqs -> your allocator picks offset -> h.acquire_allocation_for_*(...) -> pass allocation_info to create_*
+// create_raw_buffer takes the allocation_info; dedicated and placed both work on dx12 (CreatePlacedResource).
+// Textures are not placeable — memory_heap only sizes buffers.
 ```
 
-## bindings & compiled shaders — reflection data model  (see docs/concepts/bindings.md)
+## Pipelines & Bindings
+
+What a shader binds, and the pipelines that run it.
+
+### bindings & compiled shaders — reflection data model  (see docs/concepts/bindings.md)
 
 ```cpp
 #include <shaped-graphics/binding/binding.hh>
@@ -831,7 +979,7 @@ sg::compiled_shader_handle  // std::shared_ptr<compiled_shader const>
 // data model only: no compiler yet (construct by hand / future loader)
 ```
 
-## bind path — group layout / pipeline layout / pipeline / group + compute dispatch  (all three backends real)
+### bind path — group layout / pipeline layout / pipeline / group + compute dispatch  (all three backends real)
 
 ```cpp
 #include <shaped-graphics/binding/binding_group_layout.hh>   // + pipeline_layout.hh / compute_pipeline.hh / binding_group.hh
@@ -992,140 +1140,7 @@ raster_pipeline.cached_pipeline_data()  // -> pinned_data<byte const> — serial
 // Concurrent command lists are fine — each takes a tracking slot. See docs/concepts/barriers.md.
 ```
 
-## acceleration structures — ray-tracing blas / tlas  (see docs/concepts/acceleration-structures.md)
-
-```cpp
-#include <shaped-graphics/raytracing/acceleration_structure.hh>   // resources + input structs (also via command_list/raytracing.hh)
-sg::blas_handle   // std::shared_ptr<sg::blas const>   — bottom-level (one mesh's triangles or AABBs); persistent
-sg::tlas_handle   // std::shared_ptr<sg::tlas const>   — top-level (instances of blas); a tlas keeps its blases alive
-// input structs (value types; build-input buffers need buffer_usage::accel_structure_build_input):
-sg::blas_triangles { vertices(float3), vertex_count/stride/offset; optional indices+count+offset+index_type;
-                     optional transform buffer(3x4 row-major)+offset; is_opaque=true;
-                     vector<blas_pose> later_poses — at most one, the vertices at time 1; moving, needs ray_tracing_motion_blur;
-                     span<byte const> cpu_vertices/cpu_indices/cpu_transform — what those buffers hold, for software_trace }
-sg::blas_pose      { vertices(laid out as blas_triangles::vertices), offset_in_bytes, cpu_vertices }
-sg::blas_aabbs     { aabbs(6 floats each), aabb_count/stride/offset; is_opaque=true; cpu_aabbs }
-sg::tlas_instance  { blas_handle blas; float transform[12] ROW-MAJOR 3x4 (transform[r*4+c], not tg col-major);
-                     u32 instance_id:24; u32 hit_group_offset:24; u8 mask=0xFF; instance_cull_mode; optional opaque_override;
-                     optional<fixed_array<float, 12>> transform_at_end — moving, needs ray_tracing_motion_blur }
-sg::tlas_instance_ref  // tlas_instance with `blas const* blas` BORROWED, for build_transient_tlas; tlas_instance::borrowed() makes one, .held() turns it back
-sg::accel_build_flag    // fast_trace(default)/fast_build/allow_update/allow_compaction/software_trace/minimize_memory
-                        // software_trace: dx12/vulkan also write the software walk's structure, from the cpu_* spans; what moves needs it
-sg::accel_build_flags   // cc::flags<accel_build_flag> — a set of them; combine with |, test with .has()
-sg::index_format        // uint16 | uint32  — index-buffer element width (shared with draw's bind_index_buffer)
-sg::index_size_in_bytes(format)          // -> 2 | 4
-sg::index_buffer_offset_alignment        // 4 — portable floor an index fetch must start on
-sg::is_aligned_index_fetch(fmt, off, i)  // -> bool; the rule over (view offset + first index)
-sg::instance_cull_mode  // back(default) | front | none
-// opacity micromaps — sg::feature::opacity_micromap only (raytracing/micromap.hh):
-sg::micromap_handle     // std::shared_ptr<sg::micromap const> — persistent; a blas built from it holds it
-sg::micromap_triangles  { states buffer+offset (2 bits a micro-triangle, lowest first); descriptors buffer+offset;
-                          vector<micromap_usage> usage }  // both buffers accel_structure_build_input, 256-byte aligned at the offset
-sg::micromap_descriptor { u32 states_offset_in_bytes; u16 subdivision_level; micromap_format format }  // 8 bytes, both APIs' record
-sg::micromap_usage      { u32 count; u32 subdivision_level; micromap_format format }  // CPU-side counts both APIs size the build from
-sg::micromap_format     // two_state = 1 | four_state = 2
-sg::micromap_state      // transparent 0 | opaque 1 | unknown_transparent 2 | unknown_opaque 3
-sg::micromap_special_index  // fully_transparent -1 | fully_opaque -2 | fully_unknown_transparent -3 | fully_unknown_opaque -4
-// blas_triangles gains: micromap, micromap_indices (+offset, micromap_index_type), micromap_usage_counts (empty = the micromap's own)
-
-// recording (on a command_list, via the cmd.raytracing scope). Sizes+allocates the persistent result from a
-// prebuild query, records the build with transient scratch, returns a persistent handle. Throws sg::allocation_exception.
-cmd.raytracing.is_supported()                    // bool — ray_query OR raytracing_pipeline, i.e. structures build here; gate on the feature you trace with
-cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1)  // -> blas_handle
-cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1)  // -> blas_handle  (triangles OR aabbs)
-//   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
-//   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
-cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
-cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
-cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
-cmd.raytracing.build_micromap(micromap_triangles)  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
-ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
-                                        .max_global_instances, .allows_partition_translation, .flags})
-                                                   // -> partitioned_tlas_handle, a tlas: empty, built by its first update;
-                                                   //    needs sg::feature::partitioned_tlas (vulkan's NV extension; dx12's preview Agility SDK)
-cmd.raytracing.update(ptlas, {.writes, .updates, .clears, .translations})
-                                                   // in place; a slot once per update; ptlas_write{index, partition, tlas_instance},
-                                                   // ptlas_update{index, blas, hit_group_offset}, ptlas_translation{partition, xyz};
-                                                   // sg::global_partition for what moves every frame. GOTCHA: vulkan traces one
-                                                   // by address, which SGL writes on both routes; a package's own HLSL sees
-                                                   // the null structure
-ctx.persistent.create_blas_table(span<blas_handle const>)
-                                                   // -> blas_table_handle: holds them; table->view() binds as buffer[accel.blas_ref]
-cmd.raytracing.update_indirect(ptlas, {.writes, .updates, .translations, .tables})
-                                                   // records a shader wrote (SGL's `use accel`), each indirect_records
-                                                   // {records, offset, max_count, count, count_offset}; sg copies each u32 count
-                                                   // into the operation it writes. gpu_ptlas_write is opaque: only a shader fills one
-cmd.raytracing.build_clusters(span<cluster_triangles const>{vertices, vertex_count, indices, triangle_count, cluster_id,
-                                                            geometry_index, is_opaque, ...}, flags=fast_trace)
-                                                   // -> cluster_set_handle: immutable, <= 256 triangles and vertices a cluster;
-                                                   //    needs sg::feature::clustered_geometry (vulkan's NV extension; dx12's preview Agility SDK)
-cmd.raytracing.build_cluster_blas(set, span<cluster_range const>{first, count}, flags, hit_record_stride=1)
-                                                   // -> vector<blas_handle>, one per contiguous range, each holding the set
-ctx.persistent.create_cluster_pool({.max_clusters, .max_total_triangles, .max_total_vertices, .max_triangles_per_cluster,
-                                    .max_vertices_per_cluster, .max_geometry_index, .index_type, .flags})
-                                                   // -> cluster_pool_handle: a cluster_set rebuilt in place; generation()
-ctx.persistent.create_buffer_table(span<raw_buffer_handle const>)
-                                                   // -> buffer_table_handle: table->view() binds as buffer[accel.buffer_ref]
-cmd.raytracing.build_clusters_indirect(pool, {.clusters = indirect_records{...}, .tables})
-                                                   // accel.clas_triangles records a shader wrote; bumps the generation, so
-                                                   // a BLAS built before is_stale() and a tlas build asserts on it;
-                                                   // so does a dispatch through a tlas built earlier (hit_record_checks)
-// blas/tlas: size_in_bytes(); build_scratch_size_in_bytes()/update_scratch_size_in_bytes();
-//   geometry_count()/instance_count(); build_flags(); allows_update(); is_expired()/is_valid()/expire()/add_finalizer().
-// blas.geometry()           // -> sg::blas_geometry — triangles | aabbs
-// blas.hit_record_stride()  // -> int, as build_blas was given it
-// NO storage(): a built structure is a buffer on DXR and a resource of its own on Metal, so the base holds no handle to it.
-//   dx12, vulkan and metal all real (dx12 on WARP).
-//   webgpu: a polyfill — every blas/tlas is a region of ONE storage buffer per context (<= 128 MiB), a BVH over the primitive
-//   order (no spatial sort); flags change nothing; a pipeline layout binds at most 16 structures (group 3, bindings 17/18)
-//   metal: a tlas also keeps each instance's hit_group_offset in a buffer, which dispatch_rays binds for the kernel (MSL buffer 5)
-tlas.as_view()  // -> tlas_view — bind the TLAS as HLSL RaytracingAccelerationStructure (inline RayQuery, or a full TraceRay pipeline)
-```
-
-## raytracing pipeline + shader table + dispatch_rays  (dx12, vulkan, metal — not webgpu; see docs/concepts/raytracing-pipeline.md)
-
-```cpp
-#include <shaped-graphics/raytracing/raytracing_pipeline.hh>
-#include <shaped-graphics/raytracing/raytracing_shader_table.hh>
-// each RT shader is its own single-entry lib_6_x compiled_shader (stage raygen/miss/closest_hit/any_hit/intersection/callable)
-sg::hit_shader { optional<compiled_shader> closest_hit, any_hit, intersection; }  // intersection present ⇒ procedural hit group
-                                                   // all three absent ⇒ empty triangle group: accepts every hit, runs nothing
-sg::raytracing_pipeline_description { pipeline_layout_handle layout;              // global root signature (one, no local root sigs)
-    vector<compiled_shader> raygen_shaders, miss_shaders, callable_shaders; vector<hit_shader> hit_shaders;
-    u32 max_recursion_depth=1; isize max_payload_size=0, max_attribute_size=8; pinned_data cached_pipeline; }
-//   phase 1 — register in the pipeline, returns a *_shader_handle:
-desc.add_raygen_shader(compiled_shader)  // -> raygen_shader_handle    (also add_miss_shader / add_callable_shader)
-desc.add_hit_shader(hit_shader)          // -> hit_shader_handle
-ctx.uncached.create_raytracing_pipeline(desc)      // -> raytracing_pipeline_handle (throws; sync escape hatch)
-ctx.cached.acquire_raytracing_pipeline(desc)       // -> async_raytracing_pipeline  (memoized, async build)
-
-sg::raytracing_shader_table_description { raytracing_pipeline_handle pipeline;
-    vector<raygen_shader_handle> raygen; vector<miss_shader_handle> miss; vector<hit_shader_handle> hit; vector<callable_shader_handle> callable;
-    int ray_count=1; }                             // ray types tracing through it; trace r uses contribution r, multiplier ray_count
-//   phase 2 — place a handle in the table, returns a *_index (what HLSL TraceRay / dispatch_rays address):
-tbl.add_raygen_shader(raygen_shader_handle)  // -> raygen_index         (also add_miss_shader / add_hit_shader / add_callable_shader)
-tbl.add_hit_row(span<hit_shader_handle const>)  // -> sg::hit_row — ray_count consecutive hit records; size must == ray_count
-                                                //   mixes freely with add_hit_shader; a group may repeat within and across rows
-ctx.uncached.create_raytracing_shader_table(tbl)   // -> raytracing_shader_table_handle (persistent, uncached, ties to one pipeline)
-table.offset_of(hit_row)   // -> u32 — the tlas_instance::hit_group_offset for that row; geometry g reads offset + g*ray_count + r
-table.ray_count()  table.hit_records()   // -> int / span<hit_shader_handle const> (the group behind each hit record)
-
-// recording (on a command_list, via cmd.raytracing). Binds through the compute root signature.
-cmd.raytracing.bind_pipeline(raytracing_pipeline const&)          // void — sets the DXR state object + global root signature
-cmd.raytracing.bind_group(int group_index, binding_group const&) // void — like compute; bind a tlas here (surfaces accel_read)
-cmd.raytracing.dispatch_rays(table, raygen_index, w, h=1, d=1)   // void — traces w*h*d rays (product <= 2^30)
-//   under ctx.hit_record_checks() (default ON where CC_ASSERT is compiled in, OFF in release): every instance of every bound tlas is checked against the records it reaches
-//   (exists; procedural iff its blas holds AABBs; stride == ray_count for a blas of 2+ geometries) — LOGS an error once per table+tlas per list, never asserts.
-//   a record PAST THE TABLE's end SKIPS the dispatch (logged; every later dispatch of that pair in the list too) — metal can fault the GPU on it.
-//   a record of the wrong kind logs and still dispatches.
-//   assumes every trace's multiplier == ray_count; hand-written HLSL passing another (e.g. 0) sets ctx.set_hit_record_checks(false)
-//   Sees only tlases built and groups (staging groups included) created while the checks were on.
-//   metal: ONE tlas per dispatch (the first bound one's hit-group offsets; a second logs a warning);
-//   an empty closest-hit slot is no function there, so a kernel must not call it (slib fills SGL's)
-// an SGL `@raytracing pipeline` generates all of the above — slib's docs/raytracing-pipelines.md
-```
-
-## cached layouts + pipelines — the built-in cache  (ctx.cached / pipeline_cache)
+### cached layouts + pipelines — the built-in cache  (ctx.cached / pipeline_cache)
 
 ```cpp
 #include <shaped-graphics/context/cached.hh>   // (via context.hh) — the ctx.cached scope
@@ -1170,131 +1185,143 @@ pc.acquire_binding_group_layout(ctx, bindings);  pc.acquire_pipeline_layout(ctx,
 pc.add_default_in_memory_providers(max=4096);  pc.add_binding_group_layout_provider(p);  pc.apply_bookkeeping();
 ```
 
-## render routines — reusable GPU-work units  (see docs/render-routines.md)
+## Ray Tracing
+
+Acceleration structures and ray-tracing pipelines.
+
+### acceleration structures — ray-tracing blas / tlas  (see docs/concepts/acceleration-structures.md)
 
 ```cpp
-#include <shaped-graphics/routine/render_routine.hh>
-// A routine is a per-context singleton reached BY TYPE. Derive from the CRTP base:
-class my_routine : public sg::render_routine<my_routine> { ... };
-// protected virtuals (both default to a no-op) — two phases, both COROUTINES so a phase awaits instead of blocking:
-cc::shared_async<cc::unit> init_once(sg::routine_init_scope)  // first init only, NEVER on reload; never cancelled
-cc::shared_async<cc::unit> init(sg::routine_init_scope)       // first init + at every reload generation
-//   The scope is taken BY VALUE: a coroutine's reference parameter dangles across its first suspend.
-scope.context() / scope.generation() / scope.is_cancelled()
-co_await scope.with_cmd([&](sg::command_list& cmd) { ... })  // record GPU init work into the TICK's shared list
-//   AWAITED, not just called: a phase may resume long after its tick returned, so this parks until a window is open.
-//   `f` is not a coroutine, which is what keeps a list from being held across an await.
-co_await scope.yield()                     // a budget boundary inside one phase, and a cancellation check
-co_await cc::async_settled(node)           // await WITHOUT short-circuiting — a bad shader is the routine's verdict
-fail_init(scope)                           // void — "will not come good until a reload"; this run reports `failed`
-// static entry points the CRTP adds (all reach the per-context instance by type — no handle, no registration):
-my_routine::try_acquire_exclusive(cmd[, params])  // -> sg::routine_guard<my_routine>  HOLDS the routine's lock; self-> is mutable
-my_routine::try_acquire(cmd[, params])           // -> sg::routine_scope<my_routine>  NO lock held; read-only
-//   NEITHER INITIALIZES. Asking registers the routine; ctx.routines.tick() is what brings it up.
-//   Both report three states — .is_ready() / .is_pending() / .is_failed(); no operator bool, so a site says which it means.
-//   `pending` = still building. `failed` = will not come good until a reload (a shader that was never good).
-my_routine::prewarm(ctx[, params])         // void — register it so the NEXT tick brings it up; it does not build anything itself
-my_routine::evict(ctx[, params])           // void — drop ONE parametrization; evict_all(ctx) drops every one
-// Instance memoized per thread on (context, params hash), weakly — never keeps a routine alive past evict/clear/shutdown.
+#include <shaped-graphics/raytracing/acceleration_structure.hh>   // resources + input structs (also via command_list/raytracing.hh)
+sg::blas_handle   // std::shared_ptr<sg::blas const>   — bottom-level (one mesh's triangles or AABBs); persistent
+sg::tlas_handle   // std::shared_ptr<sg::tlas const>   — top-level (instances of blas); a tlas keeps its blases alive
+// input structs (value types; build-input buffers need buffer_usage::accel_structure_build_input):
+sg::blas_triangles { vertices(float3), vertex_count/stride/offset; optional indices+count+offset+index_type;
+                     optional transform buffer(3x4 row-major)+offset; is_opaque=true;
+                     vector<blas_pose> later_poses — at most one, the vertices at time 1; moving, needs ray_tracing_motion_blur;
+                     span<byte const> cpu_vertices/cpu_indices/cpu_transform — what those buffers hold, for software_trace }
+sg::blas_pose      { vertices(laid out as blas_triangles::vertices), offset_in_bytes, cpu_vertices }
+sg::blas_aabbs     { aabbs(6 floats each), aabb_count/stride/offset; is_opaque=true; cpu_aabbs }
+sg::tlas_instance  { blas_handle blas; float transform[12] ROW-MAJOR 3x4 (transform[r*4+c], not tg col-major);
+                     u32 instance_id:24; u32 hit_group_offset:24; u8 mask=0xFF; instance_cull_mode; optional opaque_override;
+                     optional<fixed_array<float, 12>> transform_at_end — moving, needs ray_tracing_motion_blur }
+sg::tlas_instance_ref  // tlas_instance with `blas const* blas` BORROWED, for build_transient_tlas; tlas_instance::borrowed() makes one, .held() turns it back
+sg::accel_build_flag    // fast_trace(default)/fast_build/allow_update/allow_compaction/software_trace/minimize_memory
+                        // software_trace: dx12/vulkan also write the software walk's structure, from the cpu_* spans; what moves needs it
+sg::accel_build_flags   // cc::flags<accel_build_flag> — a set of them; combine with |, test with .has()
+sg::index_format        // uint16 | uint32  — index-buffer element width (shared with draw's bind_index_buffer)
+sg::index_size_in_bytes(format)          // -> 2 | 4
+sg::index_buffer_offset_alignment        // 4 — portable floor an index fetch must start on
+sg::is_aligned_index_fetch(fmt, off, i)  // -> bool; the rule over (view offset + first index)
+sg::instance_cull_mode  // back(default) | front | none
+// opacity micromaps — sg::feature::opacity_micromap only (raytracing/micromap.hh):
+sg::micromap_handle     // std::shared_ptr<sg::micromap const> — persistent; a blas built from it holds it
+sg::micromap_triangles  { states buffer+offset (2 bits a micro-triangle, lowest first); descriptors buffer+offset;
+                          vector<micromap_usage> usage }  // both buffers accel_structure_build_input, 256-byte aligned at the offset
+sg::micromap_descriptor { u32 states_offset_in_bytes; u16 subdivision_level; micromap_format format }  // 8 bytes, both APIs' record
+sg::micromap_usage      { u32 count; u32 subdivision_level; micromap_format format }  // CPU-side counts both APIs size the build from
+sg::micromap_format     // two_state = 1 | four_state = 2
+sg::micromap_state      // transparent 0 | opaque 1 | unknown_transparent 2 | unknown_opaque 3
+sg::micromap_special_index  // fully_transparent -1 | fully_opaque -2 | fully_unknown_transparent -3 | fully_unknown_opaque -4
+// blas_triangles gains: micromap, micromap_indices (+offset, micromap_index_type), micromap_usage_counts (empty = the micromap's own)
 
-// Parametrized routines: the template names the parameter's TYPE, the value is runtime.
-class blit_routine : public sg::render_routine<blit_routine, sg::pixel_format> { ... params() ... };
-//   one instance per distinct value; a parameter must come from a SMALL, ENUMERABLE set (documented, not enforced)
-
-// Dependencies, declared in init and redeemed during execution:
-_token = depend_on<other_routine>(ctx[, params]);   // -> sg::routine_dependency<other_routine, P>; records the edge
-auto const& other = self.acquire(_token);           // CANNOT FAIL — the holder is not handed out until its subtree is ready
-auto other = self.acquire_exclusive(_token);        // the same, for a dependency this routine mutates
-//   ONE readiness check per entry into the routine system, not one per routine — that is what the token buys.
-//   A cycle asserts where the edge is declared: it would be a deadlock, not just a hang.
-
-// What a FALLIBLE routine's execute returns — one whose dependencies are not all static tokens:
-[[nodiscard]] sg::routine_outcome   // executed | declined; a routine with only static tokens returns void instead
-
-// Threading:
-//   registry guarded (acquiring from parallel recording is fine);
-//   initialization runs ONLY inside a tick, so the phases are never concurrent and a reload cannot land mid-frame;
-//   _init guards the phase bookkeeping ONLY — a cc::mutex cannot be held across a co_await, so a routine's members
-//     are written by init without it and the pending -> ready transition is the publication barrier;
-//   the read-only scope takes no lock, so what it reaches must be immutable after init or self-guarded.
-// re-init is driven by sg::reload_generation() (process-global); init_once state survives reloads,
-//   and an `init` in flight when the generation moves is cancelled and restarted at the new one.
-
-ctx.routines.tick({.budget_secs = 0.002})  // -> sg::routine_tick_result {initialized, pending, budget_exhausted, is_idle()}
-                                           //    .clock_seconds swaps the clock the budget is spent against (a test advances it)
-//   THE driver. A frame-boundary call: it opens and submits its own command list, so never inside one —
-//   after advance_epoch, before the frame's first acquire.
-//   Runs the phases on the AMBIENT async scheduler and asserts if none is installed; it participates while driving,
-//   so a cc::singlethreaded_scheduler works and the phases then run inline on the ticking thread.
-//   Budget is advisory PACING: it bounds how long the TICK drives, not how long an initialization takes.
-co_await ctx.routines.idle_completion()    // -> the same, summed; ticks until nothing is pending, parking between ticks until a
-                                           //    phase settles — never spins a never_block context. Unbounded: a test / tool /
-                                           //    loading screen, never a frame path
-
-#include <shaped-graphics/routine/routine_registry.hh>   // (via context.hh) — the ctx.routines scope; type-keyed access is private to the CRTP
-ctx.routines.clear()                       // void     — waits out ctx.backlog, then drops all (VRAM pressure / context switch); runs automatically on shutdown
-// Per-context: a routine's cached GPU state dies with the context that built it — never stale across contexts.
-
-#include <shaped-graphics/routine/reload_generation.hh>
-sg::reload_generation()                    // -> u64   — process-global "content-derived state invalidated" counter (read)
-sg::signal_reload()                        // void     — bump it (the shader library calls this on hot reload)
+// recording (on a command_list, via the cmd.raytracing scope). Sizes+allocates the persistent result from a
+// prebuild query, records the build with transient scratch, returns a persistent handle. Throws sg::allocation_exception.
+cmd.raytracing.is_supported()                    // bool — ray_query OR raytracing_pipeline, i.e. structures build here; gate on the feature you trace with
+cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle
+cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle  (triangles OR aabbs)
+// storage: dedicated by default; placed in a memory_heap as a buffer of accel_structure_storage is, sized by
+ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace)  // -> blas_build_sizes{storage_in_bytes, build_scratch_in_bytes, update_scratch_in_bytes}; any thread
+// a placement is the caller's until the blas is released: blas->add_finalizer(f) runs f once it is free to place again (webgpu ignores placements)
+//   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
+//   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
+cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
+cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
+cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
+cmd.raytracing.build_micromap(micromap_triangles, allocation_info storage={})  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
+ctx.micromap_build_sizes_for(micromap_triangles)  // -> micromap_build_sizes{storage_in_bytes, build_scratch_in_bytes}; sizes a placement as for a blas
+ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
+                                        .max_global_instances, .allows_partition_translation, .flags})
+                                                   // -> partitioned_tlas_handle, a tlas: empty, built by its first update;
+                                                   //    needs sg::feature::partitioned_tlas (vulkan's NV extension; dx12's preview Agility SDK)
+cmd.raytracing.update(ptlas, {.writes, .updates, .clears, .translations})
+                                                   // in place; a slot once per update; ptlas_write{index, partition, tlas_instance},
+                                                   // ptlas_update{index, blas, hit_group_offset}, ptlas_translation{partition, xyz};
+                                                   // sg::global_partition for what moves every frame. GOTCHA: vulkan traces one
+                                                   // by address, which SGL writes on both routes; a package's own HLSL sees
+                                                   // the null structure
+ctx.persistent.create_blas_table(span<blas_handle const>)
+                                                   // -> blas_table_handle: holds them; table->view() binds as buffer[accel.blas_ref]
+cmd.raytracing.update_indirect(ptlas, {.writes, .updates, .translations, .tables})
+                                                   // records a shader wrote (SGL's `use accel`), each indirect_records
+                                                   // {records, offset, max_count, count, count_offset}; sg copies each u32 count
+                                                   // into the operation it writes. gpu_ptlas_write is opaque: only a shader fills one
+cmd.raytracing.build_clusters(span<cluster_triangles const>{vertices, vertex_count, indices, triangle_count, cluster_id,
+                                                            geometry_index, is_opaque, ...}, flags=fast_trace)
+                                                   // -> cluster_set_handle: immutable, <= 256 triangles and vertices a cluster;
+                                                   //    needs sg::feature::clustered_geometry (vulkan's NV extension; dx12's preview Agility SDK)
+cmd.raytracing.build_cluster_blas(set, span<cluster_range const>{first, count}, flags, hit_record_stride=1)
+                                                   // -> vector<blas_handle>, one per contiguous range, each holding the set
+ctx.persistent.create_cluster_pool({.max_clusters, .max_total_triangles, .max_total_vertices, .max_triangles_per_cluster,
+                                    .max_vertices_per_cluster, .max_geometry_index, .index_type, .flags})
+                                                   // -> cluster_pool_handle: a cluster_set rebuilt in place; generation()
+ctx.persistent.create_buffer_table(span<raw_buffer_handle const>)
+                                                   // -> buffer_table_handle: table->view() binds as buffer[accel.buffer_ref]
+cmd.raytracing.build_clusters_indirect(pool, {.clusters = indirect_records{...}, .tables})
+                                                   // accel.clas_triangles records a shader wrote; bumps the generation, so
+                                                   // a BLAS built before is_stale() and a tlas build asserts on it;
+                                                   // so does a dispatch through a tlas built earlier (hit_record_checks)
+// blas/tlas: size_in_bytes(); build_scratch_size_in_bytes()/update_scratch_size_in_bytes();
+//   geometry_count()/instance_count(); build_flags(); allows_update(); is_expired()/is_valid()/expire()/add_finalizer().
+// blas.geometry()           // -> sg::blas_geometry — triangles | aabbs
+// blas.hit_record_stride()  // -> int, as build_blas was given it
+// NO storage(): a built structure is a buffer on DXR and a resource of its own on Metal, so the base holds no handle to it.
+//   dx12, vulkan and metal all real (dx12 on WARP).
+//   webgpu: a polyfill — every blas/tlas is a region of ONE storage buffer per context (<= 128 MiB), a BVH over the primitive
+//   order (no spatial sort); flags change nothing; a pipeline layout binds at most 16 structures (group 3, bindings 17/18)
+//   metal: a tlas also keeps each instance's hit_group_offset in a buffer, which dispatch_rays binds for the kernel (MSL buffer 5)
+tlas.as_view()  // -> tlas_view — bind the TLAS as HLSL RaytracingAccelerationStructure (inline RayQuery, or a full TraceRay pipeline)
 ```
 
-## memory placement — heaps & alloc-info
+### raytracing pipeline + shader table + dispatch_rays  (dx12, vulkan, metal — not webgpu; see docs/concepts/raytracing-pipeline.md)
 
 ```cpp
-#include <shaped-graphics/fwd.hh>
-sg::lifetime_scope                      // persistent | transient  (hard lifetime contract; transient expires at epoch retire)
-#include <shaped-graphics/memory/allocation_info.hh>
-sg::allocation_info                     // value type: where a resource's memory lives (cheap to copy)
-ai.heap                                 // memory_heap_handle — null = dedicated / self-allocating
-ai.offset / ai.size_in_bytes            // isize — placement within `heap` (ignored when dedicated)
-ai.scope                                // sg::lifetime_scope
-ai.is_dedicated()                       // bool — heap == nullptr (owns its allocation; "committed" in dx12)
-ai.is_placed()                          // bool — heap != nullptr (sub-allocated into a shared heap)
+#include <shaped-graphics/raytracing/raytracing_pipeline.hh>
+#include <shaped-graphics/raytracing/raytracing_shader_table.hh>
+// each RT shader is its own single-entry lib_6_x compiled_shader (stage raygen/miss/closest_hit/any_hit/intersection/callable)
+sg::hit_shader { optional<compiled_shader> closest_hit, any_hit, intersection; }  // intersection present ⇒ procedural hit group
+                                                   // all three absent ⇒ empty triangle group: accepts every hit, runs nothing
+sg::raytracing_pipeline_description { pipeline_layout_handle layout;              // global root signature (one, no local root sigs)
+    vector<compiled_shader> raygen_shaders, miss_shaders, callable_shaders; vector<hit_shader> hit_shaders;
+    u32 max_recursion_depth=1; isize max_payload_size=0, max_attribute_size=8; pinned_data cached_pipeline; }
+//   phase 1 — register in the pipeline, returns a *_shader_handle:
+desc.add_raygen_shader(compiled_shader)  // -> raygen_shader_handle    (also add_miss_shader / add_callable_shader)
+desc.add_hit_shader(hit_shader)          // -> hit_shader_handle
+ctx.uncached.create_raytracing_pipeline(desc)      // -> raytracing_pipeline_handle (throws; sync escape hatch)
+ctx.cached.acquire_raytracing_pipeline(desc)       // -> async_raytracing_pipeline  (memoized, async build)
 
-#include <shaped-graphics/memory/memory_heap.hh>
-sg::memory_requirements                 // { isize alignment_in_bytes; isize size_in_bytes; }  (backend-reported)
-// abstract, immutable; a backend subclasses it. shared via memory_heap_handle = shared_ptr<memory_heap const>
-h.size_in_bytes()                       // isize — total underlying allocation
-h.memory_requirements_for_buffer(size, usage)         // -> memory_requirements (alignment + actual occupied size)
-h.acquire_allocation_for_buffer(size, usage, offset)  // -> allocation_info, const (validates offset alignment/bounds, mints handle back to h; no tracking)
-// protected pure-virtual query_buffer_requirements(size, usage) is the backend hook both public methods build on
-// flow: query reqs -> your allocator picks offset -> h.acquire_allocation_for_*(...) -> pass allocation_info to create_*
-// create_raw_buffer takes the allocation_info; dedicated and placed both work on dx12 (CreatePlacedResource).
-// Textures are not placeable — memory_heap only sizes buffers.
-```
+sg::raytracing_shader_table_description { raytracing_pipeline_handle pipeline;
+    vector<raygen_shader_handle> raygen; vector<miss_shader_handle> miss; vector<hit_shader_handle> hit; vector<callable_shader_handle> callable;
+    int ray_count=1; }                             // ray types tracing through it; trace r uses contribution r, multiplier ray_count
+//   phase 2 — place a handle in the table, returns a *_index (what HLSL TraceRay / dispatch_rays address):
+tbl.add_raygen_shader(raygen_shader_handle)  // -> raygen_index         (also add_miss_shader / add_hit_shader / add_callable_shader)
+tbl.add_hit_row(span<hit_shader_handle const>)  // -> sg::hit_row — ray_count consecutive hit records; size must == ray_count
+                                                //   mixes freely with add_hit_shader; a group may repeat within and across rows
+ctx.uncached.create_raytracing_shader_table(tbl)   // -> raytracing_shader_table_handle (persistent, uncached, ties to one pipeline)
+table.offset_of(hit_row)   // -> u32 — the tlas_instance::hit_group_offset for that row; geometry g reads offset + g*ray_count + r
+table.ray_count()  table.hit_records()   // -> int / span<hit_shader_handle const> (the group behind each hit record)
 
-## backends — subclass the abstract sg types
-
-```cpp
-// context/command_list/buffer are abstract; backends derive directly (no separate bridge layer):
-sg::backend::dx12::dx12_context   : sg::context        // + dx12_command_list, dx12_buffer
-sg::backend::vulkan::vulkan_context : sg::context      // + vulkan_command_list, vulkan_buffer
-// creation: sg::create_dx12_context / sg::create_vulkan_context  (declared in the backend headers)
-// backend-typed API (no downcasts when you hold the concrete context):
-dctx.create_dx12_buffer(size, usage)      // -> cc::result<dx12_buffer_handle>  (shared_ptr<dx12_buffer const>)
-dctx.create_dx12_command_list()           // -> cc::result<std::unique_ptr<dx12_command_list>>
-// the sg::context virtuals are thin forwarders to these backend-typed methods
-// escape hatch: dynamic_cast<sg::backend::vulkan::vulkan_context*>(ctx.get()) — "here be dragons"
-
-// foreign code recording onto an sg list (a vendor SDK, a capture tool) — dx12 and metal, see docs/concepts/barriers.md
-#include <shaped-graphics/backends/dx12/dx12_native_scope.hh>
-auto const native = sg::backend::dx12::dx12_native_scope::open(cmd,   // -> dx12_native_scope (RAII; no rendering scope open)
-    {{.texture = tex, .access = sg::access_flag::shader_write, .stages = sg::pipeline_stage_flag::compute}},
-    {{.buffer = buf, .access = sg::access_flag::shader_read}});
-native.list() / native.device()        // -> ID3D12GraphicsCommandList* / ID3D12Device*
-native.resource(tex)                   // -> ID3D12Resource*; ASSERTS on a handle the scope did not declare
-// open transitions each declared resource and records that as its state; ~scope forgets the list's bind state
-// sg never rebinds by itself: bind a pipeline again before the next draw or dispatch — one that does not ASSERTS
-// under-declaring corrupts the tracker: declare everything the foreign call touches, and nothing it does not
-
-// the Metal twin — foreign encoders meet sg's at a fence, see docs/concepts/barriers.md
-#include <shaped-graphics/backends/metal/metal_native_scope.hh>
-auto const native = sg::backend::metal::metal_native_scope::open(cmd, textures, buffers); // -> metal_native_scope (RAII)
-native.command_buffer() / native.device() / native.compiler()  // -> MTL4::CommandBuffer* / MTL::Device* / MTL4::Compiler*
-native.fence()                         // -> MTL::Fence*: the foreign work MUST wait for it first and update it last
-native.texture(tex) / native.buffer(buf)  // -> MTL::Texture* / MTL::Buffer*; ASSERTS on a handle the scope did not declare
-// MetalFX: set the effect's `fence` to native.fence() and it does both halves itself
-// record no sg work while the scope is alive — an sg encoder opened inside it ASSERTS; let the scope go first
+// recording (on a command_list, via cmd.raytracing). Binds through the compute root signature.
+cmd.raytracing.bind_pipeline(raytracing_pipeline const&)          // void — sets the DXR state object + global root signature
+cmd.raytracing.bind_group(int group_index, binding_group const&) // void — like compute; bind a tlas here (surfaces accel_read)
+cmd.raytracing.dispatch_rays(table, raygen_index, w, h=1, d=1)   // void — traces w*h*d rays (product <= 2^30)
+//   under ctx.hit_record_checks() (default ON where CC_ASSERT is compiled in, OFF in release): every instance of every bound tlas is checked against the records it reaches
+//   (exists; procedural iff its blas holds AABBs; stride == ray_count for a blas of 2+ geometries) — LOGS an error once per table+tlas per list, never asserts.
+//   a record PAST THE TABLE's end SKIPS the dispatch (logged; every later dispatch of that pair in the list too) — metal can fault the GPU on it.
+//   a record of the wrong kind logs and still dispatches.
+//   assumes every trace's multiplier == ray_count; hand-written HLSL passing another (e.g. 0) sets ctx.set_hit_record_checks(false)
+//   Sees only tlases built and groups (staging groups included) created while the checks were on.
+//   metal: ONE tlas per dispatch (the first bound one's hit-group offsets; a second logs a warning);
+//   an empty closest-hit slot is no function there, so a kernel must not call it (slib fills SGL's)
+// an SGL `@raytracing pipeline` generates all of the above — slib's docs/raytracing-pipelines.md
 ```

@@ -14,6 +14,8 @@ vulkan-sdk, LunarG's SDK at the version `tools/vulkan-sdk.version` pins, is a fo
 android-sdk, the NDK and SDK tools `tools/android-sdk.version` pins, is a folder in ~/tools/android-sdk that every dev.py run points ANDROID_NDK_ROOT at.
 It asks for `--accept-license` — install_android_sdk.py.
 monado, the simulated headset at the commit `tools/monado.version` pins, is built in ~/tools/monado, and `dev.py test` selects it — install_monado.py.
+nsight-graphics, NVIDIA's D3D12 and Vulkan profiler at the version `tools/nsight-graphics.version` pins, is a folder in ~/tools/nsight-graphics.
+It asks for `--accept-license` too, and `--uninstall` removes its folder — install_nsight_graphics.py.
 sgl, SGL's command-line tool, is a copy out of a release build, in a folder outside every build directory — install_sgl.py.
 """
 
@@ -40,7 +42,7 @@ from tools.dev.lib.core.layout import DRIVER_ROOT
 from tools.dev.lib.toolchain import jsruntime as jsr
 
 from . import args as a
-from . import install_android_sdk, install_monado, install_sgl, install_shaped_view, install_vulkan_sdk
+from . import install_android_sdk, install_monado, install_nsight_graphics, install_sgl, install_shaped_view, install_vulkan_sdk
 from .context import Context
 
 NAME = "install"
@@ -122,7 +124,7 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p.add_argument("--no-build", action="store_true", help="Install what is already built, and build nothing first")
     p.add_argument("--archive", metavar="FILE",
                    help="sde only: the kit downloaded from Intel's page, after accepting its license there")
-    p.add_argument("--accept-license", action="store_true", help="android-sdk only: accept Google's Android SDK license")
+    p.add_argument("--accept-license", action="store_true", help="android-sdk and nsight-graphics: accept Google's or NVIDIA's license")
     a.emsdk(p)
     return p
 
@@ -195,6 +197,7 @@ def _list(ctx: Context) -> None:
     install_vulkan_sdk.list_state()
     install_monado.list_state()
     install_android_sdk.list_state()
+    install_nsight_graphics.list_state()
     install_shaped_view.list_state()
     install_sgl.list_state()
     print(console.dim(f"\n  uv run dev.py {NAME} <name> [--editor <e>] [--emsdk-path <dir>] [--archive <file>] [--uninstall]"))
@@ -450,6 +453,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         return
     if args.name == install_android_sdk.NAME:
         install_android_sdk.run(args, ctx)
+        return
+    if args.name == install_nsight_graphics.NAME:
+        install_nsight_graphics.run(args, ctx)
         return
     item = next((i for i in _INSTALLABLES if i.name == args.name), None)
     if item is None:

@@ -745,6 +745,15 @@ A NaN or an infinity decides a comparison outright, which nothing here needs to 
 A denormal stays because a target that flushes reads it as a zero: `float(0) <= -1e-40` holds there and `0 <= -1` does not.
 Below `.ieee` either answer is the comparison's, and leaving it keeps the rule exact at every level without asking which.
 
+## EMIT-307
+
+NVIDIA's vulkan driver after release 610.88 places an array of `struct { float3; float }` written whole otherwise than an index reads it.
+The whole-array write packs the scalar into the `float3`'s padding, and the access chain reads it 16 bytes later, so a row past the first reads another's fields.
+[The bug's entry](../../../../../../../docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced/readme.md) reduces it to hand-written SPIR-V the validator accepts.
+A store per row reads right there, as DXC's SPIR-V, which stores element by element, always did.
+The rule holds only where sg reports the feature and only for a table of that shape, since an initializer is what every other driver and table should keep.
+A fixed driver gives the feature an upper release, and the rule goes when no supported driver needs it.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.

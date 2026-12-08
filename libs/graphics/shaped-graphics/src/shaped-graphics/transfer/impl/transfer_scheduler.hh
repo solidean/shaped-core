@@ -1,6 +1,7 @@
 #pragma once
 
 #include <clean-core/container/span.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
 #include <shaped-graphics/fwd.hh>
 
@@ -90,9 +91,15 @@ public:
     [[nodiscard]] cc::optional<isize> pick_next(cc::span<transfer_candidate const> candidates) const;
 
 private:
-    /// Best candidate of one flavor, or nullopt; applies eligibility and the family-order rule itself.
+    /// Best candidate of one flavor, or nullopt; applies eligibility and the family-order rule, `heads` marking each family's head.
     [[nodiscard]] cc::optional<isize> pick_of_flavor(cc::span<transfer_candidate const> candidates,
+                                                     cc::span<bool const> heads,
                                                      transfer_flavor flavor) const;
+
+    /// Scratch for pick_next's family heads, kept to reuse its storage: a burst at a world's start queues thousands of jobs,
+    /// and a pick runs for every chunk packed.
+    mutable cc::vector<isize> _by_family;
+    mutable cc::vector<bool> _heads;
 
     float _stream_ratio = 0.1f;
     float _aging_factor = 0.0f;

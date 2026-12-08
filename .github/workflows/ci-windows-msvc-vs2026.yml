@@ -16,6 +16,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # A runner has little RAM to spare, and nothing else on it to protect from swapping.
+  SC_DEV_MEMORY_FREE_GB: "1"
+
 jobs:
   build-and-test:
     runs-on: windows-2025-vs2026

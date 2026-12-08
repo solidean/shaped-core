@@ -532,10 +532,12 @@ tg::vec2f reconstruct_jitter(sg::context const& ctx,
     auto const input_extent = reconstruct_input_extent(ctx, settings, output_extent, available_guides);
 
     // A member that upscales by itself leaves the sequence to its caller, so it gets the Halton one wherever it runs at
-    // a smaller extent; at the native extent it runs too, unjittered.
-    if (upscales_itself(resolve_with(support, settings, available_guides)))
-        return input_extent == output_extent ? tg::vec2f(0, 0)
-                                             : impl::halton_jitter(frame_index, input_extent, output_extent);
+    // a smaller extent.
+    // At the native extent dlss_rr is jittered too, which is what anti-aliases its frame; metalfx_rr runs there unjittered.
+    if (auto const m = resolve_with(support, settings, available_guides); upscales_itself(m))
+        return input_extent == output_extent && m != denoise_method::dlss_rr
+                 ? tg::vec2f(0, 0)
+                 : impl::halton_jitter(frame_index, input_extent, output_extent);
 
     auto const upscaler = planned_upscaler(support, settings, available_guides);
     if (upscaler == upscale_method::none)

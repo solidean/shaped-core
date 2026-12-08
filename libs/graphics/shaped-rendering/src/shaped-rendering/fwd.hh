@@ -38,9 +38,20 @@ struct display_transform;      // an exposure in stops and a curve
 class bloom_routine;           // light scattered in a lens, on a linear image (bloom_routine.hh)
 class exposure_meter_routine;  // an image's mean log luminance, for an automatic exposure (exposure_meter_routine.hh)
 
+// FLIP, the perceptual difference between two displayed images (see flip_routine.hh).
+struct flip_input;  // a reference and a test image, and the viewing distance in pixels per degree
+struct flip_result; // each pixel's error, and each row's summed
+class flip_routine; // the GPU comparison
+/// How many pixels a degree of sight spans on a display `display_width_meters` wide of `display_width_pixels`, seen from `distance_meters`.
+[[nodiscard]] constexpr f32 flip_pixels_per_degree(f32 distance_meters, f32 display_width_pixels, f32 display_width_meters)
+{
+    return distance_meters * (display_width_pixels / display_width_meters) * (3.14159265358979f / 180.f);
+}
+
 // Opacity micromaps baked from a texture (see micromap_bake_routine.hh).
 struct micromap_bake_input;  // UVs, indices and the opacity texture
 struct micromap_bake;        // what build_micromap and a blas_triangles take
+struct micromap_host_bake;   // its states for the host to read back
 class micromap_bake_routine; // the GPU bake
 
 // Reconstruction (see reconstruct.hh): one front routine over denoise and upscale members.

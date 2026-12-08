@@ -63,6 +63,15 @@ static_assert(sizeof(sg::micromap_descriptor) == 8, "a micromap descriptor is th
 /// The input to `build_micromap`: the packed states and one descriptor per map.
 /// Both buffers must carry `buffer_usage::accel_structure_build_input`, and both must start 256-byte aligned at their offsets.
 /// A map's states are packed micro-triangle by micro-triangle in the APIs' fixed order, lowest bits first.
+/// What one micromap build takes, from context::micromap_build_sizes_for: the bytes the micromap occupies,
+/// which storage the caller places for it (cmd.raytracing.build_micromap's `storage`) must hold at least, and the scratch the build allocates transient itself.
+struct sg::micromap_build_sizes
+{
+    /// What a placement for it is sized by, as a buffer of buffer_usage::accel_structure_storage: memory_heap::memory_requirements_for_buffer.
+    isize storage_in_bytes = 0;
+    isize build_scratch_in_bytes = 0;
+};
+
 struct sg::micromap_triangles
 {
     raw_buffer_handle states = nullptr;

@@ -16,7 +16,11 @@ Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/ch
 **Recording domain:** `tg`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Types & typedefs
+## Types & Vocabulary
+
+The type families, scalars and the seams they extend through.
+
+### Types & typedefs
 
 ```cpp
 #include <typed-geometry/fwd.hh>          // forward decls + all aliases
@@ -30,7 +34,93 @@ tg::quat_f tg::quat_d   tg::angle_f tg::angle_d        // quat/angle end in a le
 tg::f16                                                // tg::half_float; no linalg aliases, write tg::vec<3, tg::f16>
 ```
 
-## vec — displacement / direction
+### angle — radian/degree-safe scalar
+
+```cpp
+#include <typed-geometry/scalar/angle.hh>
+tg::angle_f a;                                  // default 0; tg::angle_f / tg::angle_d
+tg::angle_f::make_from_radians(x);  tg::angle_f::make_from_degree(d);   // only ways to build
+a.radians();   a.degree();                       // read back as T
+a + b   a - b   -a   a * s   s * a   a / s        // 1D vector space; NO wrap-around
+a += b; a -= b; a *= s; a /= s;                   // compound forms of the same
+a == b   a < b   a <=> b                          // ordered by the value: 370_deg_f > 10_deg_f, never equal to it
+a.sin(); a.cos(); a.tan(); a.sin_cos(); a.sec(); a.csc(); a.cot();   // trig members (has_trigonometry)
+using namespace tg::literals;  90_deg_f;  3.14_rad_d;  // _rad_f/_rad_d/_deg_f/_deg_d
+// PREFER the literal over make_from_degree for constants: `60_deg_f`, not `angle_f::make_from_degree(60)`
+```
+
+### half_float (binary16)
+
+```cpp
+#include <typed-geometry/scalar/half_float.hh>
+tg::f16 h = tg::f16(0.1f);                        // tg::half_float; explicit, rounds to nearest even -> 0.0999755859375
+tg::f16(0.1); tg::f16(3); 0.5_f16;                // from f64 and integers in one rounding; literal in tg::literals
+f32(h); h.to_f32(); h.to_f64();                    // explicit, exact
+tg::f16::make_from_bits(0x3c00); h.bits();         // the raw u16
+h + h; h * h; h /= h; -h;                          // binary16 arithmetic: computed in f32, rounded once (IEEE-exact)
+h == h; h < h; h <=> h;                            // on the bits; -0 == +0, NaN unordered -> std::partial_ordering
+h.is_nan(); h.is_inf(); h.is_finite(); h.is_subnormal(); h.sign_bit();
+tg::floor(h); tg::sqrt(h); tg::sin(a);             // every scalar_traits family; vec<3, tg::f16> works
+tg::f16::max; lowest; min_normal; denorm_min; epsilon; infinity; quiet_nan;   // constexpr, unlike other tg constants
+cc::format("{}", h);                               // shortest digits for f16: "0.1"; `{:.5f}` prints the exact value
+// h + 1.0f does not compile: widen explicitly, f32(h) + 1.0f, or stay in f16, h + tg::f16(1).
+// Each operation rounds, so a long chain in f16 drifts: widen once for heavy math.
+```
+
+### scalar traits (extensibility seam)
+
+```cpp
+#include <typed-geometry/scalar/scalar.hh>   // pulls in scalar/traits.hh + constants.hh
+tg::scalar_traits<T>;                     // specialize this to teach tg about a new scalar type
+tg::vec3f::scalar_t;                      // f32 — every value type (linalg, primitives, transforms) names its scalar
+tg::traits::has_sqrt<T>;  tg::traits::has_trigonometry<T>;   // inline constexpr bool flags
+tg::traits::has_abs<T>;  tg::traits::has_exponential<T>;  tg::traits::has_rounding<T>;
+tg::traits::has_pow2<T>;                  // the exact base-two family; f32/f64 only
+tg::traits::is_zero(x);  tg::traits::is_one(x);   // bool — routed through the trait (symbolic-friendly)
+tg::traits::is_exact<T>; tg::traits::is_field<T>; // exact arithmetic; a division that inverts multiplication (floats, bigrat; not integers)
+tg::traits::lowest<T>();  tg::traits::highest<T>(); // the extremes of T's order: +-inf for floats and f16, the limits for ints / fixed_int
+tg::one<T>();                             // T   — multiplicative identity (always)
+tg::sqrt(x);                              // T   — requires has_sqrt<T>
+tg::abs(x);                               // T   — constexpr; requires has_abs<T> (integers too, not bool)
+tg::is_finite(x); tg::is_nan(x); tg::is_inf(x);  // constexpr bool — requires has_non_finite<T>: f32, f64, f16; an integer is a compile error
+tg::sin(a); tg::cos(a); tg::tan(a);       // angle<T> -> T          — requires has_trigonometry<T>
+tg::sec(a); tg::csc(a); tg::cot(a);       // angle<T> -> T          — reciprocals (free == member a.sin()…)
+tg::sin_cos(a);                           // angle<T> -> cc::pair<T,T> {sin, cos}
+tg::asin(x); tg::acos(x); tg::atan(x);    // T -> angle<T>          — inverse trig
+tg::atan2(y, x);                          // (T, T) -> angle<T>     — requires has_trigonometry<T>
+tg::pow(base, exp);                       // (T, T) -> T            — same T both sides; requires has_exponential<T>
+tg::exp(x); tg::log(x);                   // T -> T                 — log needs x > 0
+tg::round(x); tg::floor(x); tg::ceil(x);  // T -> T                 — requires has_rounding<T>; float-only
+tg::pow2_by_int<T>(n);                    // int -> T               — 2^n exactly; requires has_pow2<T>
+tg::scale_by_pow2(x, n);                  // (T, int) -> T          — x * 2^n exactly (C's ldexp); n must be integral
+tg::exponent_of(x);                       // T -> int               — floor(log2(|x|)); x finite and non-zero
+tg::split_pow2(x);                        // T -> tg::pow2_split<T> {significand, exponent}
+tg::pi<T>;                                // inline constexpr T  (scalar/constants.hh)
+// scalars: f32/f64 have the lot (via std:: — see docs/issues/perf-tg-std-math-routing.md); all integer types except plain `char`
+// get one/is_zero/is_one + abs (signed/unsigned char count; `char` does not); bool is special.
+// round/floor/ceil return T, not an int — narrow explicitly: int(tg::round(x)).
+// tg::abs on the most negative integer is UB — that value has no representable magnitude.
+// split_pow2's significand is in [1, 2), NOT C frexp's [0.5, 1): x == significand * 2^exponent, so
+// exponent is floor(log2(|x|)). Porting frexp-shaped code means adjusting the exponent by one.
+```
+
+### object_traits (point-set classification seam)
+
+```cpp
+#include <typed-geometry/geometry/traits.hh>
+tg::object_traits<ObjT>;                   // specialize per object type (in its own header)
+tg::traits::intrinsic_dim<ObjT>;           // int  — manifold dim of the set (triangle3f -> 2)
+tg::traits::ambient_dim<ObjT>;             // int  — dim of the surrounding space (triangle3f -> 3)
+tg::traits::is_finite<ObjT>;               // bool — is the point set bounded? (triangle yes, plane no)
+// intrinsic_dim <= ambient_dim; plane is codimension 1. The primary template is undefined on purpose:
+//   a type that forgets to specialize it is a compile error, not a silent default.
+```
+
+## Vectors & Points
+
+Displacements, points, raw components and bivectors.
+
+### vec — displacement / direction
 
 ```cpp
 #include <typed-geometry/linalg/vec.hh>
@@ -64,7 +154,7 @@ tg::orthonormal_basis(n, up);              // the same with the roll fixed: w to
                                            //   a camera frame in either handedness; up must not be parallel to n
 ```
 
-## pos — point (affine arithmetic)
+### pos — point (affine arithmetic)
 
 ```cpp
 #include <typed-geometry/linalg/pos.hh>
@@ -85,7 +175,7 @@ p.distance_sqr_to(q);                      // T  — squared distance (any scala
 p.distance_to(q);                          // T  — requires has_sqrt<T>
 ```
 
-## comp — neutral component container (raw component-wise arithmetic)
+### comp — neutral component container (raw component-wise arithmetic)
 
 ```cpp
 #include <typed-geometry/linalg/comp.hh>
@@ -104,7 +194,7 @@ tg::min(a, b);  tg::max(a, b);            // comp — component-wise
 tg::min(a, s);  tg::max(a, s);            // comp — against a broadcast scalar bound
 ```
 
-## bivec — bivector + the 3D cross/dual
+### bivec — bivector + the 3D cross/dual
 
 ```cpp
 #include <typed-geometry/linalg/bivec.hh>
@@ -122,22 +212,11 @@ tg::dual(biv);                            // vec3   — Hodge dual; dual(cross(a
 tg::undual(v);                            // bivec3 — inverse of dual
 ```
 
-## angle — radian/degree-safe scalar
+## Transforms & Cameras
 
-```cpp
-#include <typed-geometry/scalar/angle.hh>
-tg::angle_f a;                                  // default 0; tg::angle_f / tg::angle_d
-tg::angle_f::make_from_radians(x);  tg::angle_f::make_from_degree(d);   // only ways to build
-a.radians();   a.degree();                       // read back as T
-a + b   a - b   -a   a * s   s * a   a / s        // 1D vector space; NO wrap-around
-a += b; a -= b; a *= s; a /= s;                   // compound forms of the same
-a == b   a < b   a <=> b                          // ordered by the value: 370_deg_f > 10_deg_f, never equal to it
-a.sin(); a.cos(); a.tan(); a.sin_cos(); a.sec(); a.csc(); a.cot();   // trig members (has_trigonometry)
-using namespace tg::literals;  90_deg_f;  3.14_rad_d;  // _rad_f/_rad_d/_deg_f/_deg_d
-// PREFER the literal over make_from_degree for constants: `60_deg_f`, not `angle_f::make_from_degree(60)`
-```
+Matrices, rotations, rigid motions, and projections.
 
-## mat — column-major matrix
+### mat — column-major matrix
 
 ```cpp
 #include <typed-geometry/linalg/mat.hh>
@@ -162,7 +241,7 @@ m.cofactor();                                    // mat — det(m) * m.inverse()
 // cofactor is what a NORMAL transforms by; adjugate stays defined for singular matrices.
 ```
 
-## quat — quaternion rotation
+### quat — quaternion rotation
 
 ```cpp
 #include <typed-geometry/linalg/quat.hh>
@@ -182,7 +261,7 @@ q1 + q2;  q1 - q2;  -q;  q * s;  s * q;           // component-wise: a blend's a
 tg::dot(q1, q2);                                  // 4D dot — negative: opposite sides, q and -q are one rotation
 ```
 
-## dual_quat — rigid motions that blend
+### dual_quat — rigid motions that blend
 
 ```cpp
 #include <typed-geometry/linalg/dual_quat.hh>
@@ -201,7 +280,7 @@ tg::blend<float>(span_of_dqs, span_of_weights);   // skinning's blend: signs ali
 tg::sclerp(a, b, t);                              // along the one screw from a to b; both UNIT
 ```
 
-## transform — one type over a capability lattice
+### transform — one type over a capability lattice
 
 ```cpp
 // The flag machinery lives in tg::impl and is NOT how you name a class — use the aliases below.
@@ -292,7 +371,7 @@ t(obj);               // the call spelling of t.transform(obj) — application, 
 // `composed` is opt-in per transform type and IS probeable: requires { a.composed(b); }
 ```
 
-## camera — projections, views, project / unproject
+### camera — projections, views, project / unproject
 
 ```cpp
 #include <typed-geometry/camera/camera.hh>
@@ -323,7 +402,11 @@ tg::ndc_from_pixel(pixel, size);  tg::pixel_from_ndc(ndc, size); // pixels: top-
 - **The depth convention is passed, not read off the matrix** — a zoo projection's caller passes the `clip_depth` its name states.
 - **`segment` / `triangle` `.transformed(projective)` assert every vertex is on one side of the projection** (one sign of w); `vp.project` is the spelling that clips.
 
-## geometry primitives (each denotes a set of points)
+## Geometry
+
+Point sets, what they answer about themselves and each other, and sampling them.
+
+### geometry primitives (each denotes a set of points)
 
 ```cpp
 #include <typed-geometry/geometry/primitives/aabb.hh>      // and box/triangle/segment/ray/line/plane/halfspace.hh
@@ -404,7 +487,7 @@ obj.transformed(t);   // every primitive; which transforms it accepts is a geome
 //                                                 an affine image is elliptic, which no type here encodes)
 ```
 
-## unary members (per type, inline)
+### unary members (per type, inline)
 
 ```cpp
 seg.length();  tri.area();  tri.perimeter();  box.volume();   // by intrinsic dim: 1 length, 2 area + perimeter, 3 volume
@@ -423,30 +506,7 @@ o.parameter_of(p);                      // inverse of at; segment/ray/line: of p
                                         //   triangle/aabb/box: unclamped (barycentrics go negative)
 ```
 
-## sampling
-
-```cpp
-o.sample_uniform(rng);   // cc::random&; uniform over the object's point set — the TYPE says which set:
-                         //   sphere3f the ball, sphere3f_surface the surface, aabb3f_surface the faces
-// every bounded object whose point set is a linear image of a simple one or a union of such pieces, e.g. a capsule's surface
-// direct methods with a fixed draw count, except the ball/ellipsoid: rejection measured 2x faster
-// also disk3 / circle3 (through an orthonormal basis of their plane); not yet ellipsoid_boundary (not a linear image)
-```
-
-## spatial — grids and their traversals
-
-```cpp
-#include <typed-geometry/spatial/spatial.hh>
-auto const grid = tg::uniform_grid3f{.origin = tg::pos3f::zero, .cell_size = tg::vec3f(16)};  // holds no data
-grid.cell_at(p);  grid.box_of(cell);  grid.plane_of(index, axis);      // cell: pos3i, floor per axis
-for (auto const step : grid.cells_along(ray, t_min, t_max))            // front to back (Amanatides-Woo); break whenever
-    visit(step.cell, step.along);                                      // along: hit_interval, where the ray enters and leaves
-// stretches are contiguous bit for bit; an edge or corner crossing steps every tied axis at once (no touched-only cells)
-// a ray starting on a face starts in the cell it heads into; t_max may be infinite, then only the caller stops the walk
-cc::set<tg::pos3i> cells;                                              // pos and vec hash: they key cc::map / cc::set
-```
-
-## geometric queries (members; definitions per verb)
+### geometric queries (members; definitions per verb)
 
 ```cpp
 #include <typed-geometry/geometry/query/query.hh>     // or one verb: query/distance.hh, query/project.hh, …
@@ -486,56 +546,34 @@ a.intersects(b, eps);  p_obj.contains(p, eps);  // bool: true if they meet, fals
 // exact scalars (tg::traits::is_exact: ints, bool, fixed_int) get only exact kernels: no projection onto a segment.
 ```
 
-## object_traits (point-set classification seam)
+### sampling
 
 ```cpp
-#include <typed-geometry/geometry/traits.hh>
-tg::object_traits<ObjT>;                   // specialize per object type (in its own header)
-tg::traits::intrinsic_dim<ObjT>;           // int  — manifold dim of the set (triangle3f -> 2)
-tg::traits::ambient_dim<ObjT>;             // int  — dim of the surrounding space (triangle3f -> 3)
-tg::traits::is_finite<ObjT>;               // bool — is the point set bounded? (triangle yes, plane no)
-// intrinsic_dim <= ambient_dim; plane is codimension 1. The primary template is undefined on purpose:
-//   a type that forgets to specialize it is a compile error, not a silent default.
+o.sample_uniform(rng);   // cc::random&; uniform over the object's point set — the TYPE says which set:
+                         //   sphere3f the ball, sphere3f_surface the surface, aabb3f_surface the faces
+// every bounded object whose point set is a linear image of a simple one or a union of such pieces, e.g. a capsule's surface
+// direct methods with a fixed draw count, except the ball/ellipsoid: rejection measured 2x faster
+// also disk3 / circle3 (through an orthonormal basis of their plane); not yet ellipsoid_boundary (not a linear image)
 ```
 
-## scalar traits (extensibility seam)
+### spatial — grids and their traversals
 
 ```cpp
-#include <typed-geometry/scalar/scalar.hh>   // pulls in scalar/traits.hh + constants.hh
-tg::scalar_traits<T>;                     // specialize this to teach tg about a new scalar type
-tg::vec3f::scalar_t;                      // f32 — every value type (linalg, primitives, transforms) names its scalar
-tg::traits::has_sqrt<T>;  tg::traits::has_trigonometry<T>;   // inline constexpr bool flags
-tg::traits::has_abs<T>;  tg::traits::has_exponential<T>;  tg::traits::has_rounding<T>;
-tg::traits::has_pow2<T>;                  // the exact base-two family; f32/f64 only
-tg::traits::is_zero(x);  tg::traits::is_one(x);   // bool — routed through the trait (symbolic-friendly)
-tg::traits::is_exact<T>; tg::traits::is_field<T>; // exact arithmetic; a division that inverts multiplication (floats, bigrat; not integers)
-tg::traits::lowest<T>();  tg::traits::highest<T>(); // the extremes of T's order: +-inf for floats and f16, the limits for ints / fixed_int
-tg::one<T>();                             // T   — multiplicative identity (always)
-tg::sqrt(x);                              // T   — requires has_sqrt<T>
-tg::abs(x);                               // T   — constexpr; requires has_abs<T> (integers too, not bool)
-tg::is_finite(x); tg::is_nan(x); tg::is_inf(x);  // constexpr bool — requires has_non_finite<T>: f32, f64, f16; an integer is a compile error
-tg::sin(a); tg::cos(a); tg::tan(a);       // angle<T> -> T          — requires has_trigonometry<T>
-tg::sec(a); tg::csc(a); tg::cot(a);       // angle<T> -> T          — reciprocals (free == member a.sin()…)
-tg::sin_cos(a);                           // angle<T> -> cc::pair<T,T> {sin, cos}
-tg::asin(x); tg::acos(x); tg::atan(x);    // T -> angle<T>          — inverse trig
-tg::atan2(y, x);                          // (T, T) -> angle<T>     — requires has_trigonometry<T>
-tg::pow(base, exp);                       // (T, T) -> T            — same T both sides; requires has_exponential<T>
-tg::exp(x); tg::log(x);                   // T -> T                 — log needs x > 0
-tg::round(x); tg::floor(x); tg::ceil(x);  // T -> T                 — requires has_rounding<T>; float-only
-tg::pow2_by_int<T>(n);                    // int -> T               — 2^n exactly; requires has_pow2<T>
-tg::scale_by_pow2(x, n);                  // (T, int) -> T          — x * 2^n exactly (C's ldexp); n must be integral
-tg::exponent_of(x);                       // T -> int               — floor(log2(|x|)); x finite and non-zero
-tg::split_pow2(x);                        // T -> tg::pow2_split<T> {significand, exponent}
-tg::pi<T>;                                // inline constexpr T  (scalar/constants.hh)
-// scalars: f32/f64 have the lot (via std:: — see docs/issues/perf-tg-std-math-routing.md); all integer types except plain `char`
-// get one/is_zero/is_one + abs (signed/unsigned char count; `char` does not); bool is special.
-// round/floor/ceil return T, not an int — narrow explicitly: int(tg::round(x)).
-// tg::abs on the most negative integer is UB — that value has no representable magnitude.
-// split_pow2's significand is in [1, 2), NOT C frexp's [0.5, 1): x == significand * 2^exponent, so
-// exponent is floor(log2(|x|)). Porting frexp-shaped code means adjusting the exponent by one.
+#include <typed-geometry/spatial/spatial.hh>
+auto const grid = tg::uniform_grid3f{.origin = tg::pos3f::zero, .cell_size = tg::vec3f(16)};  // holds no data
+grid.cell_at(p);  grid.box_of(cell);  grid.plane_of(index, axis);      // cell: pos3i, floor per axis
+for (auto const step : grid.cells_along(ray, t_min, t_max))            // front to back (Amanatides-Woo); break whenever
+    visit(step.cell, step.along);                                      // along: hit_interval, where the ray enters and leaves
+// stretches are contiguous bit for bit; an edge or corner crossing steps every tied axis at once (no touched-only cells)
+// a ray starting on a face starts in the cell it heads into; t_max may be infinite, then only the caller stops the walk
+cc::set<tg::pos3i> cells;                                              // pos and vec hash: they key cc::map / cc::set
 ```
 
-## fixed_int (wide two's-complement integers)
+## Exact Arithmetic
+
+Numbers that do not round: wide integers, exact floats, rationals.
+
+### fixed_int (wide two's-complement integers)
 
 ```cpp
 #include <typed-geometry/scalar/fixed_int/fixed_int.hh>    // the types and their operators
@@ -566,7 +604,7 @@ x.to_string(); cc::format("{:'x}", x);                     // decimal; the full 
 // vec<3, fi64> exists, and its dot product is computed (and wraps) in fi64.
 ```
 
-## bigfloat (exact binary float)
+### bigfloat (exact binary float)
 
 ```cpp
 #include <typed-geometry/scalar/bigfloat/bigfloat.hh>
@@ -584,7 +622,7 @@ x.limbs(); x.exponent(); x.is_inline(); x.capacity();  // the trimmed mantissa, 
 // A msum summand refers to its operands: build it in the msum's own full expression.
 ```
 
-## float_expansion (exact sum of doubles)
+### float_expansion (exact sum of doubles)
 
 ```cpp
 #include <typed-geometry/scalar/float_expansion/float_expansion.hh>
@@ -598,7 +636,7 @@ x.components(); x.approximate();                   // smallest magnitude first, 
 // tg::bigfloat has no range limit, and is faster past degree 3 (docs/modules/scalar.md).
 ```
 
-## bigint (arbitrary-precision integer)
+### bigint (arbitrary-precision integer)
 
 ```cpp
 #include <typed-geometry/scalar/bigint/bigint.hh>
@@ -618,7 +656,7 @@ x.limbs(); x.size(); x.capacity(); x.bit_width();           // the magnitude, le
 // + - * of one- and two-limb operands are inline; products up to 16 x 16 limbs are unrolled, Karatsuba above.
 ```
 
-## bigrat (exact rational)
+### bigrat (exact rational)
 
 ```cpp
 #include <typed-geometry/scalar/bigrat/bigrat.hh>
@@ -635,7 +673,11 @@ tg::bigrat_unreduced u = a; u += b; u *= c; u.sign(); u.reduced(); // no gcd per
 // For a predicate's sign alone, bigrat_unreduced skips every gcd: about 5x cheaper on orient3d over rational points.
 ```
 
-## polynomial (univariate, dense)
+## Polynomials
+
+Univariate, multivariate and rational polynomials.
+
+### polynomial (univariate, dense)
 
 ```cpp
 #include <typed-geometry/symbolic/polynomial.hh>
@@ -659,7 +701,7 @@ real_roots(c, 0.0, 1.0);                                    // float p: roots in
 tg::polynomial<tg::polynomial<tg::bigint>> xy;              // a polynomial is a coefficient: nesting gives more variables
 ```
 
-## multi_polynomial (sparse, packed exponents)
+### multi_polynomial (sparse, packed exponents)
 
 ```cpp
 #include <typed-geometry/symbolic/multi_polynomial.hh>
@@ -686,7 +728,7 @@ derivative(p, x); substitute(p, x, q);                      // q a polynomial or
 // The infinitesimal order is local (1 is the largest monomial): it ranks for signs, not for division.
 ```
 
-## rational_polynomial (a field of polynomial quotients)
+### rational_polynomial (a field of polynomial quotients)
 
 ```cpp
 #include <typed-geometry/symbolic/rational_polynomial.hh>
@@ -696,24 +738,6 @@ a + b; a - b; a * b; a / b; a == b;                         // canonical parts w
 r(tg::bigrat(1, 3));                                        // evaluation needs a field's value
 r.sign();                                                   // over infinitesimal variables: the parts' signs multiplied
 tg::polynomial<R> p; divrem(p, q);                          // a field, so polynomials over it divide
-```
-
-## half_float (binary16)
-
-```cpp
-#include <typed-geometry/scalar/half_float.hh>
-tg::f16 h = tg::f16(0.1f);                        // tg::half_float; explicit, rounds to nearest even -> 0.0999755859375
-tg::f16(0.1); tg::f16(3); 0.5_f16;                // from f64 and integers in one rounding; literal in tg::literals
-f32(h); h.to_f32(); h.to_f64();                    // explicit, exact
-tg::f16::make_from_bits(0x3c00); h.bits();         // the raw u16
-h + h; h * h; h /= h; -h;                          // binary16 arithmetic: computed in f32, rounded once (IEEE-exact)
-h == h; h < h; h <=> h;                            // on the bits; -0 == +0, NaN unordered -> std::partial_ordering
-h.is_nan(); h.is_inf(); h.is_finite(); h.is_subnormal(); h.sign_bit();
-tg::floor(h); tg::sqrt(h); tg::sin(a);             // every scalar_traits family; vec<3, tg::f16> works
-tg::f16::max; lowest; min_normal; denorm_min; epsilon; infinity; quiet_nan;   // constexpr, unlike other tg constants
-cc::format("{}", h);                               // shortest digits for f16: "0.1"; `{:.5f}` prints the exact value
-// h + 1.0f does not compile: widen explicitly, f32(h) + 1.0f, or stay in f16, h + tg::f16(1).
-// Each operation rounds, so a long chain in f16 drifts: widen once for heavy math.
 ```
 
 ## Umbrellas

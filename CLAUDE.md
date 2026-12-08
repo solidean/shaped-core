@@ -158,6 +158,7 @@ One-liner per library:
   Depends on shaped-graphics, plus shaped-graphics-language privately.
   The compiler edges are optional: shaped-shader-compiler-dxc where DXC exists, shaped-shader-compiler-msl on Apple — **sg does not depend on it**.
 * **`libs/graphics/shaped-rendering`** — concrete render routines on top of sg's routine framework (mipmap gen, tonemapping, texture compression, …).
+  `sr::flip_routine` is FLIP, the perceptual difference of two displayed images, held in tests to NVIDIA's reference.
   Namespace `sr`.
   Depends on shaped-graphics + shaped-shader-library (routines acquire their shaders through it), plus the vendored `imgui` bundle (Dear ImGui + ImPlot + ImGuizmo).
   Also on babel-serializer, since Slug reads fonts through `babel::font`.
@@ -611,7 +612,7 @@ Many apparent gaps are a different name, or absent on purpose with the replaceme
 | Sanity-check the toolchain       | `uv run dev.py doctor`                                            |
 | Update a consumer's submodules   | `uv run dev.py submodules sync [--tip \| --bump]` — to the recorded commits (or the branch heads), fast-forwards only, never touches local work ([consuming-shaped-core](docs/guides/consuming-shaped-core.md#keeping-the-submodules-current)) |
 | Clone an opt-in companion repo   | `uv run dev.py companions init shader-rosetta` (`list` shows them, `sync` fast-forwards; [building-and-testing](docs/guides/building-and-testing.md#companion-repositories-companions)) |
-| Install a repo tool                  | `uv run dev.py install` (lists them; `install sgl-vscode` links the SGL extension, `install emsdk` the pinned Emscripten SDK, `install deno` the pinned deno, `install sde --archive <file>` Intel's CPU emulator, `install vulkan-sdk` the pinned Vulkan SDK every dev.py run then builds against, `install android-sdk --accept-license` the pinned NDK and SDK tools, `install monado` the simulated headset `dev.py test` then runs shaped-xr's session tests on, `install shaped-view` the model viewer a double-click opens, `install sgl` SGL's tool outside `build/`, for programs that run it) |
+| Install a repo tool                  | `uv run dev.py install` (lists them; `install sgl-vscode` links the SGL extension, `install emsdk` the pinned Emscripten SDK, `install deno` the pinned deno, `install sde --archive <file>` Intel's CPU emulator, `install vulkan-sdk` the pinned Vulkan SDK every dev.py run then builds against, `install android-sdk --accept-license` the pinned NDK and SDK tools, `install monado` the simulated headset `dev.py test` then runs shaped-xr's session tests on, `install nsight-graphics --accept-license` NVIDIA's D3D12 and Vulkan profiler, `install shaped-view` the model viewer a double-click opens, `install sgl` SGL's tool outside `build/`, for programs that run it) |
 | List presets / targets           | `uv run dev.py list-presets` / `list-targets`                     |
 | Pin a compiler version           | `uv run dev.py build --toolset <ver>` (`list-toolsets` shows them) |
 | Review a PR, a branch or a design | `uv run review.py init <name> --range A..B --goal <goal>` ([readme](tools/review/readme.md); the `reviewing-a-pr` skill drives it) |

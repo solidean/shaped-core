@@ -353,11 +353,14 @@ protected:
     [[nodiscard]] bool raytracing_is_supported() const override;
     [[nodiscard]] sg::blas_handle raytracing_build_blas_triangles(cc::span<sg::blas_triangles const> geometries,
                                                                   sg::accel_build_flags flags,
-                                                                  int hit_record_stride) override;
-    [[nodiscard]] sg::micromap_handle raytracing_build_micromap(sg::micromap_triangles const& triangles) override;
+                                                                  int hit_record_stride,
+                                                                  sg::allocation_info const& storage) override;
+    [[nodiscard]] sg::micromap_handle raytracing_build_micromap(sg::micromap_triangles const& triangles,
+                                                                sg::allocation_info const& storage) override;
     [[nodiscard]] sg::blas_handle raytracing_build_blas_aabbs(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags,
-                                                              int hit_record_stride) override;
+                                                              int hit_record_stride,
+                                                              sg::allocation_info const& storage) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;
@@ -436,7 +439,8 @@ private:
     [[nodiscard]] sg::blas_handle build_blas_common(cc::span<D3D12_RAYTRACING_GEOMETRY_DESC const> geometry_descs,
                                                     cc::span<dx12_buffer_handle const> input_buffers,
                                                     sg::accel_build_flags flags,
-                                                    int geometry_count);
+                                                    int geometry_count,
+                                                    sg::allocation_info const& storage);
 
     // Declare `stages`/`access`/`layout` over `range` on `texture` for this list's slot.
     // Emit the per-box layout-transition barriers the tracker asks for, and record the texture so its slot is finalized at submit/drop.

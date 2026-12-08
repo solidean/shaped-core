@@ -373,6 +373,7 @@ public:
             return !_withhold_binding_arrays && !metrics.adapter().is_software
                 && (metrics.adapter().vendor_id == 0x8086 || metrics.adapter().vendor_id == 0x1002);
         case sg::feature::nonuniform_length_workaround:
+        case sg::feature::float3_table_workaround:
             // a vulkan driver's alone
             return false;
         case sg::feature::float_round_trip_workaround:
@@ -762,6 +763,12 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _current_epoch; }
     [[nodiscard]] sg::epoch completed_epoch() const override;
     void do_advance_epoch() override;
+    // From the same descs the build records, in dx12_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
     [[nodiscard]] int in_flight_epoch_count() override;
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;

@@ -17,7 +17,11 @@ Headers are included by full path from `src/`: `#include <shaped-rendering/<name
 **Recording domain:** `sr`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## Windows
+## Windows & Input
+
+A window, what the user does in it, and Dear ImGui over it.
+
+### Windows
 
 Always available.
 Without a backend (SDL3 not fetched) `try_create` fails instead of the API disappearing.
@@ -86,7 +90,7 @@ wsys->displays();                 // -> vector<display_info>: position/size/work
 - **A window must not outlive its system**, and `~window_system` asserts if one does.
 - **`native_window()` is invalid under a headless system**, and for a windowing system sr has no mapping for — nothing can present against those.
 
-## Input
+### Input
 
 ```cpp
 #include <shaped-rendering/input.hh>   // pulled in by window.hh
@@ -160,7 +164,7 @@ win->start_text_input();              // begin text_events + IME for this window
   Reach for them, or for `payload.visit(...)` with one handler per alternative for an exhaustive dispatch.
 - **A missed `try_as_*` builds an error, which allocates** — branch once per kind you handle, and `visit` the payload when you dispatch over all five.
 
-## Input map — semantic actions over real inputs
+### Input map — semantic actions over real inputs
 
 ```cpp
 #include <shaped-rendering/input_map.hh>
@@ -201,7 +205,7 @@ map.load_bindings(json_ref);          // replaces the actions it names; unknown 
 - **Without the focus nothing is held**, since the releases of keys let go elsewhere never arrive.
 - **The text names are a file format**: they are the enumerators' names, so renaming a scancode or a button breaks saved bindings.
 
-## Dear ImGui
+### Dear ImGui
 
 Full doc: [docs/imgui.md](docs/imgui.md). Vendored docking-branch bundle (Dear ImGui + ImPlot + ImGuizmo); headers include as `<imgui/imgui.h>`, `<imgui/implot.h>`, `<imgui/imguizmo.h>`.
 
@@ -270,7 +274,7 @@ Gotchas:
   An app drawing its own cursor over the 3D view is left alone.
   Copy and paste reach the system clipboard.
 
-## Capture
+### Capture
 
 How a tool asks a program that renders to produce an image instead of a window.
 Environment rather than API, because the program being driven is one `dev.py` did not write — the same reason `sr::background_request_env_var` exists.
@@ -329,7 +333,11 @@ sr::encode_capture_image_async(rb, size, path, {.png_compression_level = 1})  //
   A JPEG truncated on a 4096-byte boundary still DECODES, flat-filling the tail from the last DC value.
   So a missing flush reads as a rendering artifact rather than as a broken file.
 
-## One routine per pipeline
+## Routines
+
+How a concrete routine is shaped and written.
+
+### One routine per pipeline
 
 A raster pipeline bakes its target format in, so a routine that draws into "whatever it is handed" is a schema, not one unit of work.
 Parametrize it; the registry holds one instance per value.
@@ -359,7 +367,40 @@ if (!self.is_ready())
 - **A key that cannot be a parameter keeps a map.** `sv::pathtrace_routine`'s permutations are scene data: unbounded, and discovered on the frame path.
   So it holds its own map and declines until the one a trace needs is built.
 - This replaced `sr::keyed_pipeline_cache`, whose acquire blocked because the build happened on the draw path.
-## Blit routine
+
+### Writing a concrete routine
+
+```cpp
+#include <shaped-graphics/routine/render_routine.hh>
+class my_routine : public sg::render_routine<my_routine>   // CRTP base; override the phases you need
+{
+public:
+    static void execute(sg::command_list& cmd, /* args */)  // try_acquire_exclusive(cmd), branch once, record
+    {
+        auto self = try_acquire_exclusive(cmd);
+        if (!self.is_ready())
+            return;                                 // pending or failed — the tick brings it up, not this
+        /* self->... is mutable, under the routine's lock */
+    }
+protected:
+    cc::shared_async<cc::unit> init(sg::routine_init_scope scope) override
+    { /* await shaders (slib) + pipelines; NOT under the lock — readiness publishes what this writes */ }
+private:
+    sg::binding_group_layout_handle _group_layout;   // plain members — the guard covers them during execute
+};
+// call site: my_routine::execute(cmd, args);   // reached by type — no handle, no registration
+// try_acquire(cmd) is the other entry point: -> a read-only scope, no lock, for a routine that only reads.
+// ctx.routines.tick() is what initializes; neither entry point does.
+```
+
+See the [shaped-graphics cheat sheet](../shaped-graphics/cheat-sheet.md) for the full framework surface
+(`acquire` / `acquire_exclusive` / `prewarm` / `evict`, the three init phases, `ctx.routines.clear()`).
+
+## Drawing
+
+Putting images, shapes and text on a target.
+
+### Blit routine
 
 Sample a source texture across an open raster scope's target with a fullscreen triangle — the "draw this
 texture onto that target" primitive, built on the pipeline cache (one pipeline per target format) + a
@@ -381,7 +422,7 @@ sr::blit_routine::prewarm(ctx);          // warm the compile/pipeline ahead of t
   their command list unsubmitted.
 - Its shaders are `blit.sgl`, in sr's packages — nothing separate to register.
 
-## Slug — shapes and text from their outlines ([docs/slug.md](docs/slug.md))
+### Slug — shapes and text from their outlines ([docs/slug.md](docs/slug.md))
 
 ```cpp
 #include <shaped-rendering/slug_shape.hh>     // + slug_atlas.hh, slug_routine.hh, slug_font.hh
@@ -445,7 +486,11 @@ sg::tlas_instance{.blas = blas, .instance_id = scene_id, .cull_mode = sg::instan
 - `impl::slug_reference_coverage(atlas, instance, em, em_per_pixel, weight_boost)` is the pixel shader on the CPU, for tests.
   `impl::slug_reference_contains(atlas, instance, em)` is `slug.contains`, the point test.
 
-## Box-filter mipmap routine
+## Image Processing
+
+Mipmaps, compression, display and reconstruction.
+
+### Box-filter mipmap routine
 
 Fills a texture's mip chain by averaging each level into the next — one compute dispatch per generated level.
 
@@ -465,7 +510,7 @@ sr::box_filter_mipmap_routine::prewarm(ctx, {.shape = sr::mipmap_variant::tex_2d
 // NOT for a format `sg::supports_typed_uav` refuses — an sRGB one above all; that is the raster routine below
 ```
 
-## Raster box-filter mipmap routine
+### Raster box-filter mipmap routine
 
 The same box filter through the raster pipeline — one rendering scope per generated level instead of one dispatch.
 
@@ -487,7 +532,7 @@ A box filter is the cheap separable default for "we uploaded the base level and 
 It is wrong in places: it ignores gamma, so averaging sRGB content darkens it, and it aliases where a Kaiser or Mitchell filter would not.
 Those belong in routines of their own rather than behind a flag here.
 
-## Block compression
+### Block compression
 
 BC1, BC3, BC4, BC5 and BC7 encoded on the GPU, a mip level per call; the target's format picks the encoder.
 
@@ -507,7 +552,7 @@ sr::bc_compress_routine::prewarm(ctx, family);                   // keyed by the
 // an sRGB source is encoded as the bytes it stores; BC4 and BC5 have no sRGB form, so their source must be linear
 ```
 
-## Display transform
+### Display transform
 
 Linear radiance to display values: an exposure, then a curve, then the sRGB encode — SGL module `display` (`shaders/modules/display.sgl`), `use display` from any pixel shader.
 
@@ -520,16 +565,23 @@ sr::exposure_for_average(average_luminance)   // -> f32 stops that show that mea
 sr::exposure_meter_routine::execute(cmd, image) // -> optional<buffer<vec2f>>: 256 partial sums of log2 luminance over a 64x64 grid of cells, each a linear mean, so noise meters as its mean; none while compiling
 sr::exposure_meter_routine::average_luminance(partials) // -> optional<f32>, 2^(mean log2); read the partials back with cmd.download.data_from_buffer
 
+// FLIP, the perceptual difference of two displayed images, as NVIDIA's reference computes it (flip_routine.hh):
+sr::flip_routine::execute(cmd, {.reference, .test, .encoded = true, .pixels_per_degree = 67.02f})  // -> optional<flip_result>{error r32f, row_sums}
+sr::flip_routine::mean(row_sums_read_back, width * height)  // -> f64, the mean error; 0 alike, 1 most different
+//   LDR alone: images as displayed, sRGB-encoded texels unless .encoded = false; flip_reference.py makes the test's expected values
+
 // opacity micromaps baked from a texture — needs sg::feature::opacity_micromap (micromap_bake_routine.hh):
 sr::micromap_bake_routine::execute(cmd, {.uvs, .indices, .opacity, .channel = 3, .cutoff = 0.5f})  // -> optional<micromap_bake>; none while compiling
 cmd.raytracing.build_micromap(bake.triangles)    // then blas_triangles{.micromap = it, .micromap_indices = bake.indices}
+sr::micromap_bake_routine::execute_to_host(cmd, input)  // -> optional<micromap_host_bake>{descriptors, states}: for an offline baker,
+                                                    //    no micromap feature needed; ctx.download.bytes_from_buffer(states) reads it
 //   4-state, one map a triangle, ~1 micro-triangle a texel (max_level caps it); opaque/transparent only where every
 //   texel a bilinear lookup blends agrees with the cutoff, so a 4-state trace decides exactly as its any-hit would
 //   .address_u/.address_v and .filter as the trace's sampler has them (default repeat, linear); .scale/.bias map the channel first
 sr::micromap_bake_routine::level_for(a, b, c, width, height, max_level)  // -> int, the level a triangle of those UVs gets
 ```
 
-## Reconstruction
+### Reconstruction
 
 One front that denoises, then upscales; the design is [docs/reconstruction.md](docs/reconstruction.md).
 
@@ -605,31 +657,3 @@ sr::mix_routine::prewarm(ctx, dst_format)                  // keyed by the desti
   The blit serves any renderable format, sRGB included, staging the rest in `rgba16_float`.
 - **`uv run dev.py example shaped-rendering/denoise-playground`** puts all of it on screen: a tiny path tracer, every
   knob live, a scale selector, and the raw image beside the reconstructed one.
-
-## Writing a concrete routine
-
-```cpp
-#include <shaped-graphics/routine/render_routine.hh>
-class my_routine : public sg::render_routine<my_routine>   // CRTP base; override the phases you need
-{
-public:
-    static void execute(sg::command_list& cmd, /* args */)  // try_acquire_exclusive(cmd), branch once, record
-    {
-        auto self = try_acquire_exclusive(cmd);
-        if (!self.is_ready())
-            return;                                 // pending or failed — the tick brings it up, not this
-        /* self->... is mutable, under the routine's lock */
-    }
-protected:
-    cc::shared_async<cc::unit> init(sg::routine_init_scope scope) override
-    { /* await shaders (slib) + pipelines; NOT under the lock — readiness publishes what this writes */ }
-private:
-    sg::binding_group_layout_handle _group_layout;   // plain members — the guard covers them during execute
-};
-// call site: my_routine::execute(cmd, args);   // reached by type — no handle, no registration
-// try_acquire(cmd) is the other entry point: -> a read-only scope, no lock, for a routine that only reads.
-// ctx.routines.tick() is what initializes; neither entry point does.
-```
-
-See the [shaped-graphics cheat sheet](../shaped-graphics/cheat-sheet.md) for the full framework surface
-(`acquire` / `acquire_exclusive` / `prewarm` / `evict`, the three init phases, `ctx.routines.clear()`).

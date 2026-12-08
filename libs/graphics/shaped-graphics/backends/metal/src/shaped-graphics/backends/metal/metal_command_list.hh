@@ -232,11 +232,14 @@ private:
     [[nodiscard]] bool raytracing_is_supported() const override;
     [[nodiscard]] blas_handle raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
                                                               accel_build_flags flags,
-                                                              int hit_record_stride) override;
-    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles) override;
+                                                              int hit_record_stride,
+                                                              allocation_info const& storage) override;
+    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles,
+                                                            allocation_info const& storage) override;
     [[nodiscard]] blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                           accel_build_flags flags,
-                                                          int hit_record_stride) override;
+                                                          int hit_record_stride,
+                                                          allocation_info const& storage) override;
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
@@ -394,13 +397,15 @@ private:
     [[nodiscard]] MTL::AccelerationStructure* build_accel_common(MTL4::AccelerationStructureDescriptor* descriptor,
                                                                  isize& out_size,
                                                                  isize& out_build_scratch,
-                                                                 isize& out_update_scratch);
+                                                                 isize& out_update_scratch,
+                                                                 allocation_info const& storage = {});
 
     /// The half a triangle BLAS and a procedural one share, once their geometry descriptors are built.
     [[nodiscard]] blas_handle build_blas_common(MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
                                                 cc::span<raw_buffer_handle const> input_buffers,
                                                 accel_build_flags flags,
-                                                int geometry_count);
+                                                int geometry_count,
+                                                allocation_info const& storage);
 
     /// A retain on an overflow download's staging buffer, or null for a reservation inside the ring.
     [[nodiscard]] static MTL::Buffer* retain_download_staging(metal_staging_ring::reservation const& staging);
