@@ -482,7 +482,8 @@ shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::com
             .first_index = pending ? u32(cube.first_index) : u32(q.aabbs.offset),
             .link_mask = ~0u,
             .shade_group = 0,
-            .emitter = 0xffffffffu}; // lights nothing until a trace's light table names it
+            .emitter = 0xffffffffu, // lights nothing until a trace's light table names it
+            .previous_base_vertex = pending ? u32(cube.base_vertex) : u32(q.primitives.offset)};
 }
 
 shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::command_list& cmd,
@@ -513,7 +514,8 @@ shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::com
                 .first_index = u32(geometry.first_index),
                 .link_mask = ~0u,
                 .shade_group = 0,
-                .emitter = 0xffffffffu}; // lights nothing until a trace's light table names it
+                .emitter = 0xffffffffu, // lights nothing until a trace's light table names it
+                .previous_base_vertex = u32(geometry.base_vertex)};
 
     _upload_parameters(cmd, r);
 
@@ -527,7 +529,8 @@ shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::com
             .first_index = u32(geometry.first_index),
             .link_mask = ~0u,
             .shade_group = 0,
-            .emitter = 0xffffffffu}; // lights nothing until a trace's light table names it
+            .emitter = 0xffffffffu, // lights nothing until a trace's light table names it
+            .previous_base_vertex = u32(geometry.base_vertex)};
 }
 
 shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::command_list& cmd,
@@ -552,7 +555,8 @@ shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::com
                 .first_index = 0,
                 .link_mask = ~0u,
                 .shade_group = 0,
-                .emitter = 0xffffffffu};
+                .emitter = 0xffffffffu,
+                .previous_base_vertex = mesh.previous_base_vertex};
 
     _upload_parameters(cmd, r);
     return {.param_buffer = u32(acquire_buffer(_param_pool.as_readonly_buffer())),
@@ -563,7 +567,8 @@ shaders::tracer::instance_record gpu_resource_manager::describe_instance(sg::com
             .first_index = 0,
             .link_mask = ~0u,
             .shade_group = 0,
-            .emitter = 0xffffffffu};
+            .emitter = 0xffffffffu,
+            .previous_base_vertex = mesh.previous_base_vertex};
 }
 
 bool gpu_resource_manager::attributes_resident(instance_id instance)
@@ -870,7 +875,9 @@ sv::frame_mesh const& gpu_resource_manager::acquire_frame_mesh(sg::command_list&
                                                                triangle_geometry const& geometry,
                                                                bool build_blas)
 {
-    auto* found = _frame_meshes.get_ptr(geometry.hash);
+    auto const moves = !geometry.previous_positions.empty();
+    auto const key = moves ? impl::combine_digests(geometry.hash, geometry.previous_hash) : geometry.hash;
+    auto* found = _frame_meshes.get_ptr(key);
     if (found == nullptr)
     {
         // Build input only where the context builds acceleration structures, which a raster-only device refuses;
@@ -886,18 +893,29 @@ sv::frame_mesh const& gpu_resource_manager::acquire_frame_mesh(sg::command_list&
             for (auto i = isize(0); i < geometry.positions.size(); ++i)
                 sequential.push_back(u32(i));
         auto const index_span = geometry.is_indexed() ? geometry.indices.span() : cc::span<u32 const>(sequential);
-        auto m = frame_mesh{.hash = geometry.hash,
-                            .vertices = _ctx->transient.create_buffer_from_data(cmd, geometry.positions.span(), usage),
+        // The previous positions stand behind the current ones in one buffer, so a record names both by one element.
+        auto both = cc::vector<tg::pos3f>();
+        if (moves)
+        {
+            both.reserve(2 * geometry.positions.size());
+            both.push_back_range(geometry.positions.span());
+            both.push_back_range(geometry.previous_positions.span());
+        }
+        auto const vertex_span = moves ? cc::span<tg::pos3f const>(both) : geometry.positions.span();
+        auto m = frame_mesh{.hash = key,
+                            .vertices = _ctx->transient.create_buffer_from_data(cmd, vertex_span, usage),
+                            .vertex_count = geometry.vertex_count(),
+                            .previous_base_vertex = moves ? u32(geometry.vertex_count()) : 0u,
                             .indices = _ctx->transient.create_buffer_from_data(cmd, index_span, usage),
                             .draw_indices = _ctx->transient.create_buffer_from_data(
                                 cmd, index_span, sg::buffer_usages(sg::buffer_usage::index_buffer)),
                             .triangle_count = geometry.triangle_count()};
-        found = &_frame_meshes.entry(geometry.hash).get_or_emplace(cc::move(m));
+        found = &_frame_meshes.entry(key).get_or_emplace(cc::move(m));
     }
 
     if (build_blas && found->blas == nullptr)
         found->blas = cmd.raytracing.build_blas({{.vertices = found->vertices.raw(),
-                                                  .vertex_count = found->vertices.element_count(),
+                                                  .vertex_count = found->vertex_count,
                                                   .indices = found->indices.raw(),
                                                   .index_count = found->indices.element_count()}});
     return *found;

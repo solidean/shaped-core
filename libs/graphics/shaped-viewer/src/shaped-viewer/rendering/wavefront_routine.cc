@@ -377,7 +377,7 @@ sg::routine_outcome wavefront_routine::execute(sg::command_list& cmd, wavefront_
         use(*self->_kernels.extend, second_group::bindless);
         cmd.compute.dispatch_groups_indirect(args, dispatch_round);
         mark(wavefront_stage::segment);
-        use(*self->_kernels.segment, second_group::none);
+        use(*self->_kernels.segment, second_group::bindless);
         cmd.compute.dispatch_groups_indirect(args, dispatch_round);
 
         mark(wavefront_stage::arguments);
