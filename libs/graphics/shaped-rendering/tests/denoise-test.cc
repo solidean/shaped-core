@@ -1374,3 +1374,58 @@ ASYNC_INVOCABLE_TEST("sr - dlss ray reconstruction denoises, and refuses a call 
         CHECK(pixels[0][0] == -7.0f);
     }
 }
+
+// A history may outlive the routine its stream was created by, and the routine's last close shuts NGX down.
+// The close must release that stream's feature first: one still alive at `Shutdown1` keeps NGX's reference to the
+// device, which NGX's library drops at process exit under the loader lock, and the process never exits.
+// The history dropped after the close then calls nothing of NGX's.
+ASYNC_INVOCABLE_TEST("sr - a dlss history outliving its routine is released by the routine's last close, before NGX "
+                     "shuts down",
+                     (sg::context_handle const& ctx_h),
+                     exclusive("slib-shader-library"),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx_h != nullptr);
+    sg::context& ctx = *ctx_h;
+
+    if (!sr::query_reconstruct_support(ctx).dlss_rr)
+        SKIP("no DLSS Ray Reconstruction here — the SDK is fetched on request, and it needs an RTX adapter on dx12");
+    co_await prewarm(ctx);
+
+    auto const image = [&] { return make_image(ctx); };
+    auto const color = image();
+    auto const output = image();
+    auto const guides = sr::reconstruct_guides{.albedo = image(),
+                                               .specular_albedo = image(),
+                                               .normal = image(),
+                                               .roughness = image(),
+                                               .depth = image(),
+                                               .motion = image()};
+    {
+        auto history = sr::reconstruct_history();
+        auto cmd = ctx.create_command_list();
+        upload(*cmd, color, noisy_halves(0.5f));
+        auto const out
+            = sr::dlss_rr_routine::execute(*cmd, {.color = color, .guides = guides, .output = output}, history);
+        ctx.submit_command_list(cc::move(cmd));
+        ctx.advance_epoch();
+        REQUIRE(out.status == sr::reconstruct_status::denoised);
+        auto const released = sr::impl::dlss_released_flag(history);
+        REQUIRE(released != nullptr);
+
+        // The routine's close waits for the epoch it was evicted in to retire.
+        sr::dlss_rr_routine::evict(ctx);
+        ctx.advance_epoch();
+        (void)co_await ctx.idle_completion();
+        ctx.advance_epoch();
+        (void)co_await ctx.idle_completion();
+
+        // Every context on this adapter shares one D3D12 device, so another may still hold NGX open, and then nothing shut down.
+        if (sr::impl::dlss_open_count(ctx) == 0)
+            CHECK(released->load()).context("the last close released the feature a history still held");
+    }
+    (void)co_await ctx.idle_completion();
+
+    // the routine back for the tests after this one
+    co_await prewarm(ctx);
+}

@@ -35,6 +35,10 @@ struct dlss_instance
 
     /// Set by that last close, after which a stream still holding the record must not call NGX.
     bool closed = false;
+    /// The streams created under it and not released yet, which the last close releases before it shuts NGX down:
+    /// a feature still alive at `Shutdown1` keeps NGX's reference to the device,
+    /// which NGX's library then drops at process exit under the loader lock, where the driver never returns.
+    cc::vector<dlss_stream*> live;
 };
 
 namespace
@@ -87,6 +91,12 @@ cc::mutex<ngx_state>& ngx()
 /// `NVSDK_NGX_D3D12_Init` for `device`; false when NGX would not start, which is logged.
 [[nodiscard]] bool init_locked(ID3D12Device* device)
 {
+    // An undocumented switch the driver's NGX core reads, which turns NGX's updater off.
+    // Without it, each init starts a dozen or more `nvngx_update.exe` that fetch newer feature libraries and outlive the process;
+    // the library beside the binary is the one used either way.
+    // Set through Win32 rather than the CRT, whose table another thread may be reading; a value the user set is kept.
+    if (GetEnvironmentVariableW(L"__NGX_DISABLE_UPDATER", nullptr, 0) == 0)
+        (void)SetEnvironmentVariableW(L"__NGX_DISABLE_UPDATER", L"1");
     auto const init = NVSDK_NGX_D3D12_Init_with_ProjectID(k_project_id, NVSDK_NGX_ENGINE_TYPE_CUSTOM, k_engine_version,
                                                           L".", device);
     if (NVSDK_NGX_FAILED(init))
@@ -251,6 +261,14 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance)
             if (--instance->opens > 0)
                 return;
 
+            // Every frame that evaluated them is done, the close waiting for its routine's last epoch to retire.
+            for (auto* const stream : instance->live)
+            {
+                (void)NVSDK_NGX_D3D12_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(stream->feature));
+                (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
+                stream->released->store(true);
+            }
+            instance->live.clear();
             (void)NVSDK_NGX_D3D12_DestroyParameters(instance->capabilities);
             instance->capabilities = nullptr;
             (void)NVSDK_NGX_D3D12_Shutdown1(instance->device);
@@ -321,11 +339,13 @@ dlss_stream* dlss_create_stream(sg::command_list& cmd,
                 return nullptr;
             }
 
-            return new dlss_stream{.feature = handle,
-                                   .params = params,
-                                   .instance = instance,
-                                   .quality = desc.quality,
-                                   .hdr = desc.hdr};
+            auto* const stream = new dlss_stream{.feature = handle,
+                                                 .params = params,
+                                                 .instance = instance,
+                                                 .quality = desc.quality,
+                                                 .hdr = desc.hdr};
+            instance->live.push_back(stream);
+            return stream;
         });
 }
 
@@ -337,14 +357,13 @@ void dlss_release_stream(dlss_stream* stream)
     ngx().lock(
         [&](ngx_state&)
         {
+            // The last close released it already, before it shut NGX down, and calling in now would be a call into a closed instance.
             if (stream->instance->closed)
-            {
-                // NGX is shut down for the device, so whatever the stream held went with it, and calling in now would
-                // be a call into a closed instance.
-                CC_LOG_ERROR("dlss: a denoise history outlived the DLSS routine it was built by; its stream is dropped "
-                             "without release");
                 return;
-            }
+            auto& live = stream->instance->live;
+            for (auto i = live.size() - 1; i >= 0; --i)
+                if (live[i] == stream)
+                    live.remove_at(i);
             (void)NVSDK_NGX_D3D12_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(stream->feature));
             (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
             stream->released->store(true);

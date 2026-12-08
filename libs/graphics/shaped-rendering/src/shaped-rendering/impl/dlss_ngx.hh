@@ -103,7 +103,7 @@ struct dlss_eval_desc
 /// the instance its replacement opened.
 [[nodiscard]] std::shared_ptr<dlss_instance> dlss_open(sg::context& ctx);
 
-/// Gives up one `dlss_open`; the last one shuts NGX down for the device.
+/// Gives up one `dlss_open`; the last one releases every stream still alive under it, then shuts NGX down for the device.
 ///
 /// **The GPU must be done with every stream of it**, so a caller registers this through `ctx.defer_until_retired`
 /// rather than calling it directly.
@@ -120,8 +120,7 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance);
 ///
 /// **The GPU must be done with it.** NGX frees device memory here, and a stream released while a frame that used it
 /// is still in flight is a use-after-free with no diagnostic — so it runs through `ctx.defer_until_retired`.
-/// A stream whose instance was already closed is a broken `sr::reconstruct_history` contract: that is logged as an error,
-/// and the struct is deleted without calling NGX.
+/// A stream whose instance was already closed was released by that close, so the struct is deleted without calling NGX.
 void dlss_release_stream(dlss_stream* stream);
 
 /// The flag `history`'s stream sets once it is released, null where it holds none, for a test to see when that happens.
