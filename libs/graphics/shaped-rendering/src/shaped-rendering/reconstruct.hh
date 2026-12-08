@@ -2,6 +2,7 @@
 
 #include <clean-core/common/flags.hh>
 #include <clean-core/container/fixed_array.hh>
+#include <clean-core/container/span.hh>
 #include <clean-core/string/string_view.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/texture.hh>
@@ -375,9 +376,8 @@ public:
     /// Dropping it hands member state to its deleter, and the GPU must be done with that state before it is released.
     /// The member arranges that, through `ctx.defer_until_retired`, so a caller may drop a history mid-frame.
     ///
-    /// **A history must still go before the context it was built on**, and a `dlss_rr` one before that member's routine.
-    /// Its stream is released under the NGX instance the routine opened, so one dropped after the routine closed that
-    /// instance is logged as an error, and its stream deleted without a call into NGX.
+    /// **A history must still go before the context it was built on.**
+    /// A `dlss_rr` one may outlive that member's routine: the routine's last close releases the feature it holds.
     ~reconstruct_history() = default;
 
     /// How many images a member may keep here.
@@ -589,6 +589,15 @@ public:
                                                      reconstruct_inputs const& in,
                                                      reconstruct_history& history,
                                                      reconstruct_settings const& settings);
+
+    /// Prepares what a call with each of `settings` at `output_extent` would need, so the call does not make it on the frame:
+    /// for every setting `dlss_rr` would run for, given `available_guides`, its feature at the input extent the setting traces at
+    /// (`dlss_rr_routine::prepare`, whose cost it has); nothing for any other member.
+    /// Ready once all of it is, and at once where there is nothing to prepare.
+    [[nodiscard]] static cc::shared_async<cc::unit> prepare(sg::context& ctx,
+                                                            cc::span<reconstruct_settings const> settings,
+                                                            tg::vec2i output_extent,
+                                                            reconstruct_guide_set available_guides);
 
 protected:
     cc::shared_async<cc::unit> init(sg::routine_init_scope scope) override;

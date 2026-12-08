@@ -31,6 +31,24 @@ dlss_rr_routine::~dlss_rr_routine()
     _ctx->defer_until_retired([instance = cc::move(_instance)] { impl::dlss_close(instance); });
 }
 
+cc::shared_async<cc::unit> dlss_rr_routine::prepare(sg::context& ctx, cc::span<dlss_feature_size const> sizes)
+{
+    if (sizes.empty() || !impl::dlss_is_available(ctx))
+        return cc::make_async_from_value(cc::unit{});
+    // Its own open, so the instance outlives the job even should the routine close meanwhile; the cache is the instance's either way.
+    return cc::make_async_scheduled(
+        [ctx = &ctx, owned = cc::vector<dlss_feature_size>::create_copy_of(sizes)]
+        {
+            auto const instance = impl::dlss_open(*ctx);
+            if (instance != nullptr)
+            {
+                impl::dlss_make_ahead(*ctx, instance, owned);
+                ctx->defer_until_retired([instance] { impl::dlss_close(instance); });
+            }
+            return cc::unit{};
+        });
+}
+
 cc::shared_async<cc::unit> dlss_rr_routine::init(sg::routine_init_scope scope)
 {
     _ctx = &scope.context();
@@ -92,27 +110,29 @@ reconstruct_outcome dlss_rr_routine::execute(sg::command_list& cmd,
 
     // `quality` and `hdr` are fixed at creation like the extents, so a change to either is a new stream too.
     auto const* const existing = static_cast<impl::dlss_stream const*>(history._member_state.get());
-    if (existing != nullptr && (existing->quality != options.quality || existing->hdr != options.hdr))
+    if (existing != nullptr && (existing->size.quality != options.quality || existing->size.hdr != options.hdr))
     {
         history._member_state = nullptr;
         history._frame = 0;
         restarted = true;
     }
 
+    // A stream taken from the cache carries its last user's history, so its first evaluation here resets it.
     if (history._member_state == nullptr)
     {
-        auto* const stream = impl::dlss_create_stream(
+        restarted = true;
+        auto* const stream = impl::dlss_take_stream(
             cmd, self->_instance,
             {.input_extent = input_extent, .output_extent = output_extent, .quality = options.quality, .hdr = options.hdr});
         if (stream == nullptr)
             return {.status = reconstruct_status::failed, .denoiser = denoise_method::dlss_rr, .restarted = restarted};
 
-        // Dropped while the caller is still recording — `_prepare` and the rebuild above both do it — so the release
-        // waits for the epoch current at the drop, and every frame that evaluated the stream has finished by then.
+        // Dropped while the caller is still recording — `_prepare` and the rebuild above both do it — so the stream
+        // goes back to the cache once the epoch current at the drop retired, and every frame that evaluated it has finished.
         auto* const ctx = &cmd.context();
         history._member_state = std::shared_ptr<void>(
             stream, [ctx](void* s)
-            { ctx->defer_until_retired([s] { impl::dlss_release_stream(static_cast<impl::dlss_stream*>(s)); }); });
+            { ctx->defer_until_retired([s] { impl::dlss_return_stream(static_cast<impl::dlss_stream*>(s)); }); });
     }
 
     // NGX takes the specular distance alone, in r, where sr's guide holds both lobes'.
@@ -167,6 +187,13 @@ struct sr::impl::reconstruct_history_access
         return history._member_state.get();
     }
 };
+
+void const* sr::impl::dlss_stream_of(sr::reconstruct_history const& history)
+{
+    if (history.denoiser() != sr::denoise_method::dlss_rr)
+        return nullptr;
+    return sr::impl::reconstruct_history_access::member_state(history);
+}
 
 std::shared_ptr<cc::atomic<bool> const> sr::impl::dlss_released_flag(sr::reconstruct_history const& history)
 {

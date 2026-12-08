@@ -547,6 +547,31 @@ tg::vec2f reconstruct_jitter(sg::context const& ctx,
     return fsr_upscale_routine::jitter(frame_index, input_extent, output_extent);
 }
 
+cc::shared_async<cc::unit> reconstruct_routine::prepare(sg::context& ctx,
+                                                        cc::span<reconstruct_settings const> settings,
+                                                        tg::vec2i output_extent,
+                                                        reconstruct_guide_set available_guides)
+{
+    auto sizes = cc::vector<dlss_feature_size>();
+    for (auto const& s : settings)
+    {
+        if (resolve_denoise_method(ctx, s, available_guides) != denoise_method::dlss_rr)
+            continue;
+        auto const options = dlss_rr_routine::options_for(s);
+        auto const size
+            = dlss_feature_size{.input_extent = reconstruct_input_extent(ctx, s, output_extent, available_guides),
+                                .output_extent = output_extent,
+                                .quality = options.quality,
+                                .hdr = options.hdr};
+        auto known = false;
+        for (auto const& k : sizes)
+            known = known || k == size;
+        if (!known)
+            sizes.push_back(size);
+    }
+    return dlss_rr_routine::prepare(ctx, sizes);
+}
+
 cc::shared_async<cc::unit> reconstruct_routine::init(sg::routine_init_scope scope)
 {
     // The front holds nothing of its own.

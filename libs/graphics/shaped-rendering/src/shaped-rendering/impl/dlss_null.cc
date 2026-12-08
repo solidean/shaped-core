@@ -29,14 +29,48 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance)
     (void)instance;
 }
 
-dlss_stream* dlss_create_stream(sg::command_list& cmd,
-                                std::shared_ptr<dlss_instance> const& instance,
-                                dlss_feature_desc const& desc)
+dlss_stream* dlss_take_stream(sg::command_list& cmd,
+                              std::shared_ptr<dlss_instance> const& instance,
+                              dlss_feature_size const& size)
 {
     (void)cmd;
     (void)instance;
-    (void)desc;
+    (void)size;
     return nullptr;
+}
+
+void dlss_return_stream(dlss_stream* stream)
+{
+    delete stream;
+}
+
+void dlss_make_ahead(sg::context& ctx,
+                     std::shared_ptr<dlss_instance> const& instance,
+                     cc::span<dlss_feature_size const> sizes)
+{
+    (void)ctx;
+    (void)instance;
+    (void)sizes;
+}
+
+bool dlss_is_cached(sg::context const& ctx, void const* stream)
+{
+    (void)ctx;
+    (void)stream;
+    return false;
+}
+
+void const* dlss_cached_stream(sg::context const& ctx, dlss_feature_size const& size)
+{
+    (void)ctx;
+    (void)size;
+    return nullptr;
+}
+
+int dlss_cached_count(sg::context const& ctx)
+{
+    (void)ctx;
+    return 0;
 }
 
 void dlss_release_stream(dlss_stream* stream)

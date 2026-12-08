@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/container/span.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/routine/render_routine.hh>
 #include <shaped-rendering/fwd.hh>
@@ -30,6 +31,22 @@ struct sr::dlss_options
     f32 exposure = 1.0f;
 };
 
+/// What one Ray Reconstruction feature is made for.
+///
+/// All of it is fixed when NGX makes one, which builds its networks for a pair of sizes, a preset and a color space.
+/// NGX rebuilds a feature's own resources whenever the render size changes, even within its dynamic range,
+/// so the input extent is part of what a feature is made for rather than a per-call value.
+struct sr::dlss_feature_size
+{
+    tg::vec2i input_extent = tg::vec2i(0, 0);
+    tg::vec2i output_extent = tg::vec2i(0, 0);
+    sr::denoise_quality quality = sr::denoise_quality::balanced;
+    /// As `dlss_options::hdr`.
+    bool hdr = true;
+
+    [[nodiscard]] bool operator==(dlss_feature_size const&) const = default;
+};
+
 /// NVIDIA DLSS Ray Reconstruction: a temporal denoiser that upscales as part of denoising.
 ///
 /// **Only where the SDK was fetched** — `extern/dlss/fetch-dlss.py`, which nothing runs for you — and only on dx12,
@@ -42,8 +59,11 @@ struct sr::dlss_options
 ///
 /// **Temporal, so it wants this frame's own samples** rather than a converging mean — see `sr::reconstruct_routine`, which
 /// picks between the two.
-/// Its per-stream feature lives in the caller's `sr::reconstruct_history`.
-/// A new extent, `quality` or `hdr` builds a new one, and a `reset` restarts the one it has.
+/// Its per-stream feature is borrowed by the caller's `sr::reconstruct_history` from a cache the routine keeps per `dlss_feature_size`.
+/// A new extent, `quality` or `hdr` hands the history's feature back and takes one for the new size, and a `reset` restarts the one it has.
+/// **A size nothing made a feature for yet is made inline, 30 to 90 ms of the recording thread's**; one made before is taken in under a millisecond.
+/// The cache keeps the features used for the most frames, so a window dragged through many sizes loses its passing ones first;
+/// `prepare` fills it ahead of the calls.
 class sr::dlss_rr_routine : public sg::render_routine<dlss_rr_routine>
 {
 public:
@@ -62,6 +82,13 @@ public:
 
     /// Whether this build and this device can run it, which is what `sr::query_reconstruct_support` reports.
     [[nodiscard]] static bool is_available(sg::context const& ctx);
+
+    /// Makes the features `sizes` names that the cache lacks, on a worker, so the calls needing them later take them instead of making them.
+    /// Ready once their initialization ran on the GPU, and at once where DLSS cannot run here.
+    /// **NGX runs one call at a time**, so a frame evaluating DLSS meanwhile waits for each feature being made, 30 to 90 ms:
+    /// call it where frames can afford that, at a loading screen or right after a resize.
+    /// What it makes stays cached while NGX is open for the device, which the routine keeps it from its init on.
+    [[nodiscard]] static cc::shared_async<cc::unit> prepare(sg::context& ctx, cc::span<dlss_feature_size const> sizes);
 
     /// Closes NGX for the device once the GPU is done with it, through `ctx.defer_until_retired`.
     ///

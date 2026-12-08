@@ -4,6 +4,7 @@
 #include <clean-core/common/utility.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/thread/async_coroutine.hh>
+#include <clean-core/thread/atomic.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics/all.hh>
@@ -1320,23 +1321,27 @@ ASYNC_INVOCABLE_TEST("sr - dlss ray reconstruction denoises, and refuses a call 
             {.format = sg::pixel_format::rgba32_float, .width = k_size * 2, .height = k_size * 2, .usage = image_usage});
         // Nothing is awaited since the first call, so the frame that evaluated the old feature may still be on the GPU
         // when this call drops it.
-        // This stream's own flag, which the other tests releasing streams meanwhile do not move.
+        auto const old = sr::impl::dlss_stream_of(history);
         auto const old_released = sr::impl::dlss_released_flag(history);
-        REQUIRE(old_released != nullptr);
+        REQUIRE(old != nullptr);
         auto cmd2 = ctx.create_command_list();
         auto const upscaled
             = sr::dlss_rr_routine::execute(*cmd2, {.color = color, .guides = guides, .output = wider}, history);
 
-        // The drop happened inside that execute, and a release never runs inline.
-        // Checked here and nowhere later: once the GPU may have finished, "not yet released" is a race.
-        CHECK(!old_released->load()).context("a dropped stream waits for the epoch it was dropped in");
+        // The drop happened inside that execute, and a stream goes back to the cache only once its epoch retired.
+        // Checked here and nowhere later: once the GPU may have finished, "not yet back" is a race.
+        CHECK((!sr::impl::dlss_is_cached(ctx, old) && !old_released->load()))
+            .context("a dropped stream waits for the epoch it was dropped in");
         ctx.submit_command_list(cc::move(cmd2));
         ctx.advance_epoch();
 
         CHECK(upscaled.restarted).context("the output extent moved, so the feature is rebuilt");
         CHECK(history.output_extent() == tg::vec2i(k_size * 2, k_size * 2));
         (void)co_await ctx.idle_completion();
-        CHECK(old_released->load());
+        ctx.advance_epoch();
+        (void)co_await ctx.idle_completion();
+        // back in the cache, or released from it where streams other tests handed back meanwhile filled it
+        CHECK((sr::impl::dlss_is_cached(ctx, old) || old_released->load())).context("the dropped stream is handed back");
 
         // `quality` is fixed at creation like the extents, so a new one is a new stream rather than a no-op.
         auto cmd3 = ctx.create_command_list();
@@ -1428,4 +1433,94 @@ ASYNC_INVOCABLE_TEST("sr - a dlss history outliving its routine is released by t
 
     // the routine back for the tests after this one
     co_await prewarm(ctx);
+}
+
+// Making a feature costs the recording thread 30 to 90 ms and taking one from the cache under a millisecond,
+// so a feature handed back is cached for its size and the next history of that size takes it,
+// and `prepare` makes one ahead into the cache the same way.
+ASYNC_INVOCABLE_TEST("sr - a dlss history takes a cached feature of its size instead of making one, and prepare makes "
+                     "one ahead",
+                     (sg::context_handle const& ctx_h),
+                     exclusive("slib-shader-library"),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx_h != nullptr);
+    sg::context& ctx = *ctx_h;
+
+    if (!sr::query_reconstruct_support(ctx).dlss_rr)
+        SKIP("no DLSS Ray Reconstruction here — the SDK is fetched on request, and it needs an RTX adapter on dx12");
+    co_await prewarm(ctx);
+
+    // Every context on this adapter shares one D3D12 device, and so one NGX instance and its cache, which other tests use too:
+    // each run of this test draws at a size of its own, which no other test makes a feature for.
+    static auto runs = cc::atomic<int>(0);
+    auto const own = tg::vec2i(k_size - 1 - runs.fetch_add(1), k_size - 1);
+    auto const image_of = [&](tg::vec2i extent)
+    {
+        return ctx.persistent.create_texture_2d(
+            {.format = sg::pixel_format::rgba32_float, .width = extent[0], .height = extent[1], .usage = image_usage});
+    };
+    auto const color = image_of(own);
+    auto const output = make_image(ctx);
+    auto const guides = sr::reconstruct_guides{.albedo = image_of(own),
+                                               .specular_albedo = image_of(own),
+                                               .normal = image_of(own),
+                                               .roughness = image_of(own),
+                                               .depth = image_of(own),
+                                               .motion = image_of(own)};
+    auto const run = [&](sr::reconstruct_history& history, sr::dlss_options const& options)
+    {
+        auto cmd = ctx.create_command_list();
+        auto const out
+            = sr::dlss_rr_routine::execute(*cmd, {.color = color, .guides = guides, .output = output}, history, options);
+        ctx.submit_command_list(cc::move(cmd));
+        ctx.advance_epoch();
+        return out;
+    };
+
+    auto first_stream = static_cast<void const*>(nullptr);
+    {
+        auto first = sr::reconstruct_history();
+        REQUIRE(run(first, {}).status == sr::reconstruct_status::denoised);
+        first_stream = sr::impl::dlss_stream_of(first);
+        REQUIRE(first_stream != nullptr);
+    }
+    // A dropped stream reaches the cache once its epoch retired.
+    (void)co_await ctx.idle_completion();
+    ctx.advance_epoch();
+    (void)co_await ctx.idle_completion();
+    CHECK(sr::impl::dlss_is_cached(ctx, first_stream));
+    {
+        auto second = sr::reconstruct_history();
+        auto const out = run(second, {});
+        CHECK(out.status == sr::reconstruct_status::denoised);
+        CHECK(out.restarted).context("a cached stream starts from no history");
+        CHECK(sr::impl::dlss_stream_of(second) == first_stream)
+            .context("the second history of the size takes the first one's feature");
+    }
+    (void)co_await ctx.idle_completion();
+    ctx.advance_epoch();
+    (void)co_await ctx.idle_completion();
+
+    // another quality, so a size no feature was made for yet
+    auto const best = sr::dlss_feature_size{.input_extent = own,
+                                            .output_extent = tg::vec2i(k_size, k_size),
+                                            .quality = sr::denoise_quality::best};
+    CHECK(sr::impl::dlss_cached_stream(ctx, best) == nullptr);
+    co_await cc::async_settled(sr::dlss_rr_routine::prepare(ctx, cc::span<sr::dlss_feature_size const>(&best, 1)));
+    auto const prepared = sr::impl::dlss_cached_stream(ctx, best);
+    CHECK(prepared != nullptr).context("prepare made the size into the cache");
+    {
+        auto third = sr::reconstruct_history();
+        CHECK(run(third, {.quality = sr::denoise_quality::best}).status == sr::reconstruct_status::denoised);
+        CHECK(sr::impl::dlss_stream_of(third) == prepared).context("the history takes the feature prepare made");
+    }
+    (void)co_await ctx.idle_completion();
+
+    // More sizes than the cache keeps: what is made past its capacity is released.
+    auto many = cc::vector<sr::dlss_feature_size>();
+    for (auto i = 1; i <= 10; ++i)
+        many.push_back({.input_extent = own - tg::vec2i(i, 0), .output_extent = tg::vec2i(k_size, k_size)});
+    co_await cc::async_settled(sr::dlss_rr_routine::prepare(ctx, many));
+    CHECK(sr::impl::dlss_cached_count(ctx) <= 8).context("the cache keeps 8 at most");
 }

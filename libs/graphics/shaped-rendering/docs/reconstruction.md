@@ -57,6 +57,15 @@ A caller who scaled by a ratio of their own would then trace at half resolution 
 The ratio itself comes from `reconstruct_settings::scale`.
 `reconstruct_settings::quality` separately picks the network NGX runs, so the two are independent knobs here and `scale` alone decides the extents.
 
+**`dlss_rr` keeps its features in a cache per size, because making one costs the recording thread 30 to 90 ms.**
+NGX makes a feature for one render size, output size, preset and color space.
+It also rebuilds a feature's resources whenever the render size changes, even within the range it reports as dynamic:
+measured on a laptop RTX 5070 (2026-12-08), a render size's first evaluate costs as much as making a feature does, so the render size stays part of what a feature is made for.
+A history borrows its feature from the routine's cache and hands it back when its size changes or it is dropped, so a size used before is taken in under a millisecond.
+The cache keeps 8 features, those used for the most frames, so a window dragged through many sizes loses the passing ones first.
+`sr::reconstruct_routine::prepare` makes features ahead on a worker, for a caller that knows the sizes it will switch between: its render scales, a new window size.
+NGX runs one call at a time, so a frame evaluating DLSS meanwhile waits for each feature being made.
+
 **Its jitter is the Halton sequence, and NGX's offset is the negation of sr's.**
 FSR and MetalFX each settled theirs by a comparison against a flipped run, and dlss-rr-jitter-test is that comparison for `dlss_rr`.
 On an RTX 5070 Ti (dx12, DLSS 310.9.1) the negated jitter scores 0.046, against 0.242 with sr's passed through.
@@ -428,7 +437,7 @@ Instead the front's `init` prewarms every supported member, so prewarming the fr
 It is move-only, since a copy would fork a history, and the caller holds one per stream.
 
 **It holds textures, plus one object of the member's own.**
-State that is not a texture — OIDN's network today, a vendor member's *feature handle* later — sits in a type-erased `std::shared_ptr<void>`, so `reconstruct.hh` names no member's type.
+State that is not a texture — OIDN's network, `dlss_rr`'s borrowed feature — sits in a type-erased `std::shared_ptr<void>`, so `reconstruct.hh` names no member's type.
 `_prepare` drops it with the textures whenever the member or the extent changes, and it may hold only what is safe to drop mid-frame, as sg resources are.
 
 **A temporal history is large.**

@@ -602,6 +602,7 @@ auto const settings = sr::reconstruct_settings{
 auto const traced = sr::reconstruct_input_extent(ctx, settings, out_extent, guides);  // -> tg::vec2i to trace; ALWAYS ask
 auto const jitter = sr::reconstruct_jitter(ctx, settings, out_extent, frame, guides); // -> one offset for EVERY sample; (0,0) when nothing upscales
 
+sr::reconstruct_routine::prepare(ctx, settings_list, out_extent, guides);  // -> shared_async<unit>; what those settings' calls would make on the frame, made ahead (dlss_rr's features)
 auto history = sr::reconstruct_history();                  // caller-owned, MOVE-ONLY, one per image stream
 auto const out = sr::reconstruct_routine::execute(cmd,     // -> sr::reconstruct_outcome
     {.color = noisy,                                       // linear HDR, TRACED extent; its alpha rides through unless upscaled
@@ -624,7 +625,8 @@ sr::required_guides(m) / sr::optional_guides(m)            // -> sr::reconstruct
 
 sr::atrous_denoise_routine::execute(cmd, inputs, history, {.iterations = 5, .luminance_sigma = 2.0f})  // the member, directly
 sr::svgf_denoise_routine::execute(cmd, inputs, history, {.max_history = 32.0f})  // temporal: FRESH samples, normal+depth+motion REQUIRED
-sr::dlss_rr_routine::execute(cmd, inputs, history, {.quality = sr::denoise_quality::best})  // NVIDIA Ray Reconstruction; temporal, UPSCALES; needs EVERY required guide; a new quality or hdr restarts the stream
+sr::dlss_rr_routine::execute(cmd, inputs, history, {.quality = sr::denoise_quality::best})  // NVIDIA Ray Reconstruction; temporal, UPSCALES; needs EVERY required guide; a new size, quality or hdr restarts the stream
+sr::dlss_rr_routine::prepare(ctx, sizes)               // -> shared_async<unit>; makes the sr::dlss_feature_size features the cache lacks, on a worker; a size never made costs a call 30-90 ms
 sr::dlss_rr_routine::is_available(ctx)                 // -> bool; SDK fetched (extern/dlss/fetch-dlss.py) + dx12 + RTX adapter. SR_HAS_DLSS
 sr::metalfx_rr_routine::execute(cmd, inputs, history)  // MetalFX's denoised scaler; temporal, UPSCALES; dlss_rr's guides + guides.world_to_view / view_to_clip
 sr::nrd_denoise_routine::execute(cmd, inputs, history)  // NRD/REBLUR; temporal, split-signal, NO upscaling; needs hit_distance + specular + BOTH albedos (de-modulation)
