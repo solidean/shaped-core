@@ -61,6 +61,8 @@ struct sr::dlss_feature_size
 /// picks between the two.
 /// Its per-stream feature is borrowed by the caller's `sr::reconstruct_history` from a cache the routine keeps per `dlss_feature_size`.
 /// A new extent, `quality` or `hdr` hands the history's feature back and takes one for the new size, and a `reset` restarts the one it has.
+/// A history takes back the features it used itself, while another takes only one no evaluation ran on:
+/// a reset leaves something of a feature's last stream, so no stream takes another's.
 /// **A size nothing made a feature for yet is made inline, 30 to 90 ms of the recording thread's**; one made before is taken in under a millisecond.
 /// The cache keeps the features used for the most frames, so a window dragged through many sizes loses its passing ones first;
 /// `prepare` fills it ahead of the calls.

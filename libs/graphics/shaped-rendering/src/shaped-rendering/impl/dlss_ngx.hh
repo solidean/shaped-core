@@ -41,6 +41,8 @@ struct dlss_stream
     void* params = nullptr;
     std::shared_ptr<dlss_instance> instance;
     dlss_feature_size size;
+    /// The `reconstruct_history` lineage that last held it, 0 while none has; only that one takes it back once it ran an evaluation.
+    u64 lineage = 0;
     /// How many evaluations it ran, which is what the cache keeps features by.
     u64 frames_used = 0;
     /// The instance's clock when it was last made, evaluated or handed back, which orders the barely used ones.
@@ -100,12 +102,15 @@ struct dlss_eval_desc
 /// The record itself lives on while a stream holds it, marked closed.
 void dlss_close(std::shared_ptr<dlss_instance> const& instance);
 
-/// A stream for `size`: one the instance's cache holds, or one made now, its initialization recorded onto `cmd`.
+/// A stream for `size` for the history of `lineage`: one the instance's cache holds, or one made now, its initialization recorded onto `cmd`.
+/// From the cache it takes one that history used itself, or one no evaluation ran on yet:
+/// a reset leaves something of a feature's last stream, about 1% of its first frame, measured, so no stream takes another's.
+/// What it hands out may carry the history's own past, so a caller resets it on its first evaluation.
 /// Null when it could not be made, which is logged on sr's domain.
-/// What it hands out carries a history of its own last use, so a caller resets it on its first evaluation.
 [[nodiscard]] dlss_stream* dlss_take_stream(sg::command_list& cmd,
                                             std::shared_ptr<dlss_instance> const& instance,
-                                            dlss_feature_size const& size);
+                                            dlss_feature_size const& size,
+                                            u64 lineage);
 
 /// Hands `stream` back to its instance's cache, which then releases the least used features past its capacity.
 /// **The GPU must be done with it**, as for `dlss_release_stream`; a stream whose instance was closed is deleted instead.

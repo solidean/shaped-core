@@ -31,11 +31,13 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance)
 
 dlss_stream* dlss_take_stream(sg::command_list& cmd,
                               std::shared_ptr<dlss_instance> const& instance,
-                              dlss_feature_size const& size)
+                              dlss_feature_size const& size,
+                              u64 lineage)
 {
     (void)cmd;
     (void)instance;
     (void)size;
+    (void)lineage;
     return nullptr;
 }
 
