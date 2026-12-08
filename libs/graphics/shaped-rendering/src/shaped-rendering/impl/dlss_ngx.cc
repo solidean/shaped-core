@@ -366,6 +366,14 @@ void release_locked(dlss_stream* stream)
         {
             auto* const stream = instance.cached[i];
             instance.cached.remove_at(i);
+            // A parameter map keeps every value an evaluation set, and evaluate sets some only where its call has them,
+            // the specular hit distance and its matrices: the stream gets a fresh one, or its last user's values ride into these calls.
+            NVSDK_NGX_Parameter* params = nullptr;
+            if (NVSDK_NGX_SUCCEED(NVSDK_NGX_D3D12_AllocateParameters(&params)) && params != nullptr)
+            {
+                (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
+                stream->params = params;
+            }
             return stream;
         }
     return nullptr;
