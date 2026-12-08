@@ -121,9 +121,13 @@ reconstruct_outcome dlss_rr_routine::execute(sg::command_list& cmd,
     if (history._member_state == nullptr)
     {
         restarted = true;
+        static auto lineages = cc::atomic<u64>(0);
+        if (history._lineage == 0)
+            history._lineage = lineages.fetch_add(1) + 1;
         auto* const stream = impl::dlss_take_stream(
             cmd, self->_instance,
-            {.input_extent = input_extent, .output_extent = output_extent, .quality = options.quality, .hdr = options.hdr});
+            {.input_extent = input_extent, .output_extent = output_extent, .quality = options.quality, .hdr = options.hdr},
+            history._lineage);
         if (stream == nullptr)
             return {.status = reconstruct_status::failed, .denoiser = denoise_method::dlss_rr, .restarted = restarted};
 

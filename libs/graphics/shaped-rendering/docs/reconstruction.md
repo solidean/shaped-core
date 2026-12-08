@@ -61,10 +61,12 @@ The ratio itself comes from `reconstruct_settings::scale`.
 NGX makes a feature for one render size, output size, preset and color space.
 It also rebuilds a feature's resources whenever the render size changes, even within the range it reports as dynamic:
 measured on a laptop RTX 5070 (2026-12-08), a render size's first evaluate costs as much as making a feature does, so the render size stays part of what a feature is made for.
-A history borrows its feature from the routine's cache and hands it back when its size changes or it is dropped, so a size used before is taken in under a millisecond.
+A history borrows its feature from the routine's cache and hands it back when its size changes or it is dropped, so a size it used before is taken back in under a millisecond.
+Another history takes only a feature no evaluation ran on yet, such as one `prepare` made: see the reset below.
 The cache keeps 8 features, those used for the most frames, so a window dragged through many sizes loses the passing ones first.
-**A feature taken from the cache is reset, not new**: NGX's reset leaves some of its state, and its first frame differed by about 1% from a new feature's on the same inputs,
+**A feature taken back is reset, not new**: NGX's reset leaves some of its state, and its first frame differed by about 1% from a new feature's on the same inputs,
 where two new features agreed exactly (2026-12-08).
+Within the stream that used it that is invisible, its history restarting anyway; across streams it made separate renders of one scene disagree, which is why no history takes another's.
 It gets a fresh parameter map besides, since evaluate sets some values only where a call has them, the specular hit distance among them.
 `sr::reconstruct_routine::prepare` makes features ahead on a worker, for a caller that knows the sizes it will switch between: its render scales, a new window size.
 NGX runs one call at a time, so a frame evaluating DLSS meanwhile waits for each feature being made.

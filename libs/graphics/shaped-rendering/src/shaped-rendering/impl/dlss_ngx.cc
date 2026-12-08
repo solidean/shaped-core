@@ -358,25 +358,37 @@ void release_locked(dlss_stream* stream)
     stream->released->store(true);
 }
 
-/// Takes a cached stream for `size` out of the cache, or null where it holds none, under `ngx()`'s lock.
-[[nodiscard]] dlss_stream* take_cached_locked(dlss_instance& instance, dlss_feature_size const& size)
+/// Takes a cached stream for `size` the history of `lineage` may have out of the cache, or null where it holds none, under `ngx()`'s lock:
+/// one that history used itself first, then one no evaluation ran on.
+[[nodiscard]] dlss_stream* take_cached_locked(dlss_instance& instance, dlss_feature_size const& size, u64 lineage)
 {
+    auto found = isize(-1);
     for (auto i = instance.cached.size() - 1; i >= 0; --i)
-        if (instance.cached[i]->size == size)
+    {
+        auto const* const c = instance.cached[i];
+        if (c->size != size)
+            continue;
+        if (c->lineage == lineage)
         {
-            auto* const stream = instance.cached[i];
-            instance.cached.remove_at(i);
-            // A parameter map keeps every value an evaluation set, and evaluate sets some only where its call has them,
-            // the specular hit distance and its matrices: the stream gets a fresh one, or its last user's values ride into these calls.
-            NVSDK_NGX_Parameter* params = nullptr;
-            if (NVSDK_NGX_SUCCEED(NVSDK_NGX_D3D12_AllocateParameters(&params)) && params != nullptr)
-            {
-                (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
-                stream->params = params;
-            }
-            return stream;
+            found = i;
+            break;
         }
-    return nullptr;
+        if (c->frames_used == 0 && found < 0)
+            found = i;
+    }
+    if (found < 0)
+        return nullptr;
+    auto* const stream = instance.cached[found];
+    instance.cached.remove_at(found);
+    // A parameter map keeps every value an evaluation set, and evaluate sets some only where its call has them,
+    // the specular hit distance and its matrices: the stream gets a fresh one, or its last user's values ride into these calls.
+    NVSDK_NGX_Parameter* params = nullptr;
+    if (NVSDK_NGX_SUCCEED(NVSDK_NGX_D3D12_AllocateParameters(&params)) && params != nullptr)
+    {
+        (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
+        stream->params = params;
+    }
+    return stream;
 }
 
 /// Releases the cached streams past the capacity: the barely used ones first, the oldest of them first,
@@ -407,14 +419,18 @@ void evict_locked(dlss_instance& instance)
 
 dlss_stream* dlss_take_stream(sg::command_list& cmd,
                               std::shared_ptr<dlss_instance> const& instance,
-                              dlss_feature_size const& size)
+                              dlss_feature_size const& size,
+                              u64 lineage)
 {
     if (instance == nullptr)
         return nullptr;
-    auto* const cached
-        = ngx().lock([&](ngx_state&) { return instance->closed ? nullptr : take_cached_locked(*instance, size); });
+    auto* const cached = ngx().lock(
+        [&](ngx_state&) { return instance->closed ? nullptr : take_cached_locked(*instance, size, lineage); });
     if (cached != nullptr)
+    {
+        cached->lineage = lineage;
         return cached;
+    }
 
     // No resources: creation reads none, and the scope is opened for the command list and the bind-state reset alone.
     // Opened before the lock, never inside it, as every native scope here is.
@@ -429,9 +445,11 @@ dlss_stream* dlss_take_stream(sg::command_list& cmd,
                 return nullptr;
             }
             // made ahead while the scope opened
-            if (auto* const made = take_cached_locked(*instance, size))
-                return made;
-            return make_stream_locked(native.list(), instance, size);
+            auto* const stream = take_cached_locked(*instance, size, lineage);
+            auto* const taken = stream != nullptr ? stream : make_stream_locked(native.list(), instance, size);
+            if (taken != nullptr)
+                taken->lineage = lineage;
+            return taken;
         });
 }
 
@@ -476,7 +494,7 @@ void dlss_make_ahead(sg::context& ctx,
         return;
     }
 
-    // A size a history holds a stream of is in use, so another of it would only wait in the cache.
+    // A size the cache holds a stream of no evaluation ran on needs no other; one a history used is that history's alone.
     auto const made = ngx().lock(
         [&](ngx_state&)
         {
@@ -486,8 +504,8 @@ void dlss_make_ahead(sg::context& ctx,
             for (auto const& size : sizes)
             {
                 auto known = false;
-                for (auto const* const s : instance->live)
-                    known = known || s->size == size;
+                for (auto const* const s : instance->cached)
+                    known = known || (s->size == size && s->frames_used == 0);
                 for (auto const* const s : out)
                     known = known || s->size == size;
                 if (known)

@@ -451,6 +451,10 @@ private:
     /// How many calls this history has seen since it was last built, which is what a temporal member ping-pongs on.
     u32 _frame = 0;
 
+    /// Which stream this is, across its rebuilds, for a member caching state between streams; 0 until a member names it.
+    /// `dlss_rr` hands a history back only the features it used itself, since another stream's leave a trace a reset does not clear.
+    u64 _lineage = 0;
+
     /// The images a member keeps from call to call — its history and its scratch — so a steady stream allocates nothing.
     /// Which slot holds what is the member's own business.
     cc::fixed_array<sg::texture_2d, state_slots> _state;

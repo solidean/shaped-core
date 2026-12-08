@@ -1478,25 +1478,31 @@ ASYNC_INVOCABLE_TEST("sr - a dlss history takes a cached feature of its size ins
         return out;
     };
 
-    auto first_stream = static_cast<void const*>(nullptr);
-    {
-        auto first = sr::reconstruct_history();
-        REQUIRE(run(first, {}).status == sr::reconstruct_status::denoised);
-        first_stream = sr::impl::dlss_stream_of(first);
-        REQUIRE(first_stream != nullptr);
-    }
-    // A dropped stream reaches the cache once its epoch retired.
+    auto first = sr::reconstruct_history();
+    REQUIRE(run(first, {}).status == sr::reconstruct_status::denoised);
+    auto const first_stream = sr::impl::dlss_stream_of(first);
+    REQUIRE(first_stream != nullptr);
+    // another quality hands the feature back, which reaches the cache once its epoch retired
+    REQUIRE(run(first, {.quality = sr::denoise_quality::fast}).status == sr::reconstruct_status::denoised);
+    auto const fast_stream = sr::impl::dlss_stream_of(first);
     (void)co_await ctx.idle_completion();
     ctx.advance_epoch();
     (void)co_await ctx.idle_completion();
     CHECK(sr::impl::dlss_is_cached(ctx, first_stream));
     {
-        auto second = sr::reconstruct_history();
-        auto const out = run(second, {});
+        auto const out = run(first, {});
         CHECK(out.status == sr::reconstruct_status::denoised);
-        CHECK(out.restarted).context("a cached stream starts from no history");
-        CHECK(sr::impl::dlss_stream_of(second) == first_stream)
-            .context("the second history of the size takes the first one's feature");
+        CHECK(out.restarted).context("a stream taken back starts from no history");
+        CHECK(sr::impl::dlss_stream_of(first) == first_stream).context("a history takes back the feature it used itself");
+    }
+    (void)co_await ctx.idle_completion();
+    ctx.advance_epoch();
+    (void)co_await ctx.idle_completion();
+    {
+        // A reset leaves something of a feature's last stream, so another history gets one no evaluation ran on.
+        auto second = sr::reconstruct_history();
+        CHECK(run(second, {.quality = sr::denoise_quality::fast}).status == sr::reconstruct_status::denoised);
+        CHECK(sr::impl::dlss_stream_of(second) != fast_stream).context("another history never takes a feature the first used");
     }
     (void)co_await ctx.idle_completion();
     ctx.advance_epoch();
