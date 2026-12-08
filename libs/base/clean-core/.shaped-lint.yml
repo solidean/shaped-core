@@ -175,6 +175,11 @@ rules:
     files: src/clean-core/thread/thread.cc
 
   - kind: allow-include
+    value: [<elf.h>, <link.h>, <unistd.h>]
+    reason: dl_iterate_phdr is Linux's list of loaded images, a build id is an ELF note, and the main program's path is /proc/self/exe's link
+    files: src/clean-core/platform/module_table.cc
+
+  - kind: allow-include
     value: [<pthread.h>, <unistd.h>]
     reason: gettid and pthread_threadid_np are the only routes to the OS's own thread id
     files: src/clean-core/thread/thread.cc

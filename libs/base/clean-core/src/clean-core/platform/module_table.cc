@@ -1,6 +1,7 @@
 #include "module_table.hh"
 
 #include <clean-core/common/profiling.hh>
+#include <clean-core/common/utility.hh>
 #include <clean-core/string/format.hh>
 
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -12,6 +13,11 @@
 #include <mach-o/dyld_images.h> // dyld_all_image_infos
 #include <mach-o/loader.h>      // the 64-bit header and its load commands
 #include <mach/mach.h>          // task_info(TASK_DYLD_INFO), which names dyld itself
+#endif
+#if defined(__linux__)
+#include <elf.h>    // NT_GNU_BUILD_ID
+#include <link.h>   // dl_iterate_phdr, ElfW
+#include <unistd.h> // readlink, for the main program, which the loader lists with no name
 #endif
 
 using namespace cc::primitive_defines;
@@ -83,6 +89,70 @@ struct mach_image_info
         cursor += command->cmdsize;
     }
     return info;
+}
+#elif defined(__linux__)
+constexpr bool has_module_enumeration = true;
+
+/// A loaded ELF image's GNU build id as lowercase hex, as `readelf -n` and debuginfod spell it, or "" without one.
+[[nodiscard]] cc::string elf_build_id(dl_phdr_info const& info)
+{
+    for (auto i = 0; i < int(info.dlpi_phnum); ++i)
+    {
+        auto const& segment = info.dlpi_phdr[i];
+        if (segment.p_type != PT_NOTE)
+            continue;
+        // a note's name and its descriptor are each padded to the segment's alignment, 4 or 8
+        auto const align = segment.p_align == 8 ? u64(8) : u64(4);
+        auto const pad = [align](u64 n) { return (n + align - 1) & ~(align - 1); };
+        auto at = u64(info.dlpi_addr + segment.p_vaddr);
+        auto const end = at + u64(segment.p_memsz);
+        while (at + sizeof(ElfW(Nhdr)) <= end)
+        {
+            auto const* const note = reinterpret_cast<ElfW(Nhdr) const*>(at);
+            auto const name = at + sizeof(ElfW(Nhdr));
+            auto const desc = name + pad(note->n_namesz);
+            auto const next = desc + pad(note->n_descsz);
+            if (next > end)
+                break;
+            if (note->n_type == NT_GNU_BUILD_ID && note->n_namesz == 4
+                && cc::string_view(reinterpret_cast<char const*>(name), 3) == "GNU")
+            {
+                auto id = cc::string();
+                for (auto k = u64(0); k < note->n_descsz; ++k)
+                    id.appendf("{:02x}", u32(reinterpret_cast<u8 const*>(desc)[k]));
+                return id;
+            }
+            at = next;
+        }
+    }
+    return {};
+}
+
+/// This process's executable, which the loader lists first and with an empty name.
+[[nodiscard]] cc::string self_executable_path()
+{
+    char buffer[4096];
+    auto const length = ::readlink("/proc/self/exe", buffer, sizeof(buffer));
+    return length > 0 ? cc::string(cc::string_view(buffer, isize(length))) : cc::string();
+}
+
+int add_elf_image(dl_phdr_info* info, size_t, void* modules)
+{
+    // the end of its last loaded segment, from the bias, which is what its DWARF addresses are relative to
+    auto extent = u64(0);
+    for (auto i = 0; i < int(info->dlpi_phnum); ++i)
+        if (info->dlpi_phdr[i].p_type == PT_LOAD)
+            extent = cc::max(extent, u64(info->dlpi_phdr[i].p_vaddr + info->dlpi_phdr[i].p_memsz));
+    if (extent == 0)
+        return 0;
+    auto const has_name = info->dlpi_name != nullptr && info->dlpi_name[0] != '\0';
+    static_cast<cc::vector<cc::loaded_module>*>(modules)->push_back({
+        .base = u64(info->dlpi_addr),
+        .size = extent,
+        .path = has_name ? cc::string(info->dlpi_name) : self_executable_path(),
+        .identity = elf_build_id(*info),
+    });
+    return 0;
 }
 #else
 constexpr bool has_module_enumeration = false;
@@ -188,6 +258,8 @@ cc::vector<cc::loaded_module> cc::enumerate_loaded_modules()
                 .identity = cc::move(info.identity),
             });
     }
+#elif defined(__linux__)
+    ::dl_iterate_phdr(&add_elf_image, &out);
 #endif
 
     return out;

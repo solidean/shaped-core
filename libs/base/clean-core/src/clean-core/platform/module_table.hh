@@ -19,8 +19,9 @@ namespace cc
 struct loaded_module;
 
 /// Every module mapped into this process, in no particular order.
-/// Empty where the platform cannot be asked, which `module_enumeration_available` reports up front: Windows and macOS can.
+/// Empty where the platform cannot be asked, which `module_enumeration_available` reports up front: Windows, macOS and Linux can.
 /// On macOS a module's size is its `__TEXT` segment, which holds every code address it has, and dyld itself is listed.
+/// On Linux a module's base is its load bias and its size the end of its last loaded segment, so an offset is the address its DWARF names.
 [[nodiscard]] cc::vector<cc::loaded_module> enumerate_loaded_modules();
 
 /// Whether this build can enumerate modules at all.
@@ -41,7 +42,8 @@ struct cc::loaded_module
     /// What identifies this exact build, in whatever form the platform's symbol servers key on.
     ///
     /// On Windows that is the PE `TimeDateStamp` and `SizeOfImage` concatenated as hex, the key a symbol server URL is built from.
-    /// On macOS it is the image's LC_UUID as `dwarfdump --uuid` prints it, what a dSYM is matched on; on ELF it would be the build id.
+    /// On macOS it is the image's LC_UUID as `dwarfdump --uuid` prints it, what a dSYM is matched on.
+    /// On Linux it is the GNU build id in hex, what debuginfod is keyed on.
     /// Empty when it could not be read, which means a consumer can locate the module but cannot prove it is the right
     /// build of it.
     cc::string identity;
