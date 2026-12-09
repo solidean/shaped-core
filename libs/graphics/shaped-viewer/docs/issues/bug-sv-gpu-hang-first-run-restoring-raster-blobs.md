@@ -19,3 +19,13 @@ That bug needs a blob restored in a process that first built a twin fresh, which
 
 The run's logs and its recording are in a consumer checkout's gitignored crash folder, `shaped-viewer-test-20261114-183029-failed/`.
 `sg.pipeline.cached_blob_used` says which creates restored; the first step is a run that logs each restored pipeline's key, to name the one that hangs.
+
+## Seen again, 2026-12-09, RX 9070 XT, driver 32.0.32029.2010
+
+Twice, both in a full `ship` gate with every test binary running side by side, the machine loaded by other builds:
+- once the run stalled until its 595 s deadline, with nothing failing before it;
+- once, the run after that, which restored the pipelines it had stored, the device was removed with DXGI_ERROR_DEVICE_HUNG 2.5 s into the dx12 hardware tests.
+DRED was on for those tests, yet the logs carry no breadcrumbs.
+Run alone right after, on a private store (`LOCALAPPDATA` pointed at an empty folder), a first run storing fresh pipelines and a second restoring them both passed, in 43 s and 22 s.
+So a first restore alone does not reproduce it here; what the gate adds, other GPU test binaries sharing the device at once, is the next suspect.
+
