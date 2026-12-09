@@ -87,6 +87,16 @@ constexpr sg::known_issue registry[] = {
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},
+    {.id = "warp-procedural-blas-update-keeps-old-boxes",
+     .symptom = "WARP from NuGet, 1.0.21 to 1.0.23, updates a procedural BLAS of two or more boxes wrong: its last box "
+                "stays where it was built, and its first is lost",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         // the system WARP reports its Windows version, 10.0 or 6.2, and is right
+         return ctx.backend() == sg::backend_kind::dx12 && ctx.metrics.adapter().is_software
+             && dx12_driver_at_most(ctx, {1, 0, 23, 0xffff});
+     }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "
                 "stale values",
