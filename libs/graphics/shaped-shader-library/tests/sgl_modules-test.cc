@@ -153,3 +153,41 @@ ASYNC_TEST("slib sgl modules - a module directory of no package is added by its 
     co_await cc::async_settled(node);
     CHECK(text_of(node) != "error");
 }
+
+ASYNC_TEST("slib sgl modules - a library reloading nothing reads its modules once, one reloading reads them as they are, "
+           "and a directory added joins them",
+           exclusive("slib-shader-library"))
+{
+    auto f = module_fixture();
+    auto const text_of_view = [&]
+    {
+        auto const modules = f.lib.read_modules();
+        for (auto i = isize(0); i < modules.paths.size(); ++i)
+            if (modules.paths[i].ends_with("view.sgl"))
+                return modules.texts[i];
+        return cc::string();
+    };
+    auto const first = text_of_view();
+    REQUIRE(first.contains("const scale = 2"));
+
+    // nothing reloads, so an edit is not read: what was read first is kept
+    auto edited = cc::string(k_view_v1);
+    edited.replace_all("const scale = 2", "const scale = 7");
+    f.fs->write("view.sgl", edited);
+    CHECK(text_of_view() == first);
+
+    // a directory added joins what is read
+    auto shared = std::make_shared<slib::memory_filesystem>();
+    shared->write("extra.sgl", "module extra\nconst one = 1\n");
+    f.lib.mount("shared", shared);
+    f.lib.add_module_dir("shared");
+    auto has_extra = false;
+    for (auto const& p : f.lib.read_modules().paths)
+        has_extra = has_extra || p.ends_with("extra.sgl");
+    CHECK(has_extra);
+
+    // once it reloads, every read is of the files as they are
+    f.lib.start_hot_reload({.unthreaded = true});
+    CHECK(text_of_view().contains("const scale = 7"));
+    co_return;
+}

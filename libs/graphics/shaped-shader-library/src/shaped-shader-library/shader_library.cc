@@ -253,6 +253,10 @@ void slib::shader_library::start_hot_reload(reload_config config)
     if (SLIB_FROZEN_SHADERS)
         return;
 
+    // from here on every compile reads the modules as they are now, so an edit lands
+    _reloading.store(true);
+    _modules_kept.lock([](cc::optional<module_library>& kept) { kept = cc::nullopt; });
+
     // start() forces unthreaded where the platform has no threads, so decide it here rather than let the
     // watcher believe it has a thread and sleep on whoever pumps it.
     bool const threaded = CC_HAS_THREADS && !config.unthreaded;
@@ -331,11 +335,14 @@ cc::vector<sg::shader_format> slib::shader_library::supported_formats(shader_lan
 void slib::shader_library::mount(cc::string_view virtual_dir, filesystem_handle fs)
 {
     _mounts.mount(virtual_dir, cc::move(fs));
+    // what it mounts may hold modules of a directory already read
+    _modules_kept.lock([](cc::optional<module_library>& kept) { kept = cc::nullopt; });
 }
 
 void slib::shader_library::add_module_dir(cc::string_view virtual_dir)
 {
     CC_ASSERT(_watcher == nullptr, "add every module directory before start_hot_reload");
+    _modules_kept.lock([](cc::optional<module_library>& kept) { kept = cc::nullopt; });
     auto normalized = impl::normalize_path(virtual_dir);
     CC_ASSERT(normalized.has_value(), "a module directory must not escape the root");
     for (auto const& known : _module_dirs)
@@ -374,6 +381,20 @@ cc::shared_async<cc::unit> slib::shader_library::prefetch_modules() const
 
 slib::module_library slib::shader_library::read_modules() const
 {
+    // While nothing reloads, the first read is kept, made once under the lock so compiles starting together wait for it rather than each reading every file.
+    if (!_reloading.load())
+        return _modules_kept.lock(
+            [&](cc::optional<module_library>& kept)
+            {
+                if (!kept.has_value())
+                    kept = read_modules_now();
+                return kept.value();
+            });
+    return read_modules_now();
+}
+
+slib::module_library slib::shader_library::read_modules_now() const
+{
     auto result = module_library();
     for (auto const& dir : _module_dirs)
         for (auto const& name : _mounts.list(dir))
@@ -405,6 +426,7 @@ void slib::shader_library::add_package(shader_package const& package, filesystem
     CC_ASSERT(!package.name.empty(), "a shader package must be named");
     CC_ASSERT(_watcher == nullptr, "add every package before start_hot_reload — the watcher walks the asset "
                                    "list from its own thread, so it must not grow underneath it");
+    _modules_kept.lock([](cc::optional<module_library>& kept) { kept = cc::nullopt; });
 
     for (auto const& existing : _packages)
         CC_ASSERT(existing.name != package.name, "this shader package was already added");
