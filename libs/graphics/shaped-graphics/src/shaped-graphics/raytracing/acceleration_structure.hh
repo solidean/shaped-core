@@ -294,7 +294,7 @@ void count_refit(blas const& blas);
 /// Weak, since a transient TLAS borrows its BLASes, and a BLAS gone can be refit no more.
 struct updatable_blas
 {
-    std::weak_ptr<blas const> blas;
+    std::weak_ptr<sg::blas const> blas;
     u64 refits = 0;
 };
 /// Records the BLASes of `tlas` built with `allow_update`, once each, which every trace of it reads besides the TLAS.
