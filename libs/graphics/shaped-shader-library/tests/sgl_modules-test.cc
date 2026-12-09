@@ -154,8 +154,8 @@ ASYNC_TEST("slib sgl modules - a module directory of no package is added by its 
     CHECK(text_of(node) != "error");
 }
 
-ASYNC_TEST("slib sgl modules - a library reloading nothing reads its modules once, one reloading reads them as they are, "
-           "and a directory added joins them",
+ASYNC_TEST("slib sgl modules - modules are read once while nothing reloads, as they are once it does, "
+           "and an added directory joins them",
            exclusive("slib-shader-library"))
 {
     auto f = module_fixture();
