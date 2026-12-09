@@ -12,6 +12,7 @@ namespace
 constexpr u32 vendor_amd = 0x1002;
 constexpr u32 vendor_nvidia = 0x10de;
 constexpr u32 vendor_intel = 0x8086;
+constexpr u32 vendor_microsoft = 0x1414;
 
 [[nodiscard]] bool is_hardware(sg::context const& ctx, u32 vendor)
 {
@@ -87,15 +88,14 @@ constexpr sg::known_issue registry[] = {
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},
-    {.id = "warp-procedural-blas-update-keeps-old-boxes",
-     .symptom = "WARP from NuGet, 1.0.21 to 1.0.23, updates a procedural BLAS of two or more boxes wrong: its last box "
-                "stays where it was built, and its first is lost",
+    {.id = "warp-procedural-refit-keeps-old-boxes",
+     .symptom = "WARP 1.0.21 refits a procedural BLAS in place and keeps some of its boxes where they were built",
      .affects =
          [](sg::context const& ctx)
      {
-         // the system WARP reports its Windows version, 10.0 or 6.2, and is right
-         return ctx.backend() == sg::backend_kind::dx12 && ctx.metrics.adapter().is_software
-             && dx12_driver_at_most(ctx, {1, 0, 23, 0xffff});
+         auto const& adapter = ctx.metrics.adapter();
+         return ctx.backend() == sg::backend_kind::dx12 && adapter.vendor_id == vendor_microsoft
+             && cc::string_view(adapter.driver_version).starts_with("1.0.21.0 ");
      }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "

@@ -35,3 +35,11 @@ On `relwithdebinfo-clang` the nexus watchdog stopped the binary after 90 s witho
 The one test still running was "slib - the viewer's tracer and the traced drawings lower on both writers, each past its validator".
 Its thread was inside SGL's flattener (`flatten_if`, `flatten_call`), still working rather than waiting.
 The machine was busy with other builds, and the next run of the whole binary passed in 16 s.
+
+## 2026-12-09: the signature sweep compiled the shader-rosetta companion too
+
+"sgl signature - DXIL's packer places every element of the repo's SGL as DXC does" collected every `.sgl` under `libs/`.
+So a machine with `dev.py companions init shader-rosetta` swept its 368 files as well, twice what CI sweeps.
+Measured on `relwithdebinfo-clang` beside other builds, the sweep took 70 s, 29.5 s of it in the companion; it now skips every `extern` directory, and took 11.7 s.
+The first file it meets pays the library's one-time check, 13.7 s for metal's `cube.sgl`, which compiles alone in 0.2 s.
+The binary still trips the 30 s no-progress watchdog on a machine at 93% load, with the viewer's tracer test running alone at 0.8 cores for 43 s.

@@ -138,7 +138,7 @@ ASYNC_INVOCABLE_TEST("sg - a refit of a procedural BLAS moves its boxes, and a r
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
     if (!ctx->supports(sg::feature::ray_query))
         SKIP("this device has no ray queries");
-    if (auto const* issue = sg::known_issue_affecting(*ctx, "warp-procedural-blas-update-keeps-old-boxes"))
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "warp-procedural-refit-keeps-old-boxes"))
         nx::skip_known_issue(issue->id, issue->symptom);
     auto const pipeline = co_await shaders::raytracing::trace_spheres_all.acquire_pipeline(*ctx);
     if (auto* const home = ctx->device_home())
