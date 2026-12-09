@@ -737,6 +737,7 @@ shaders::tracer::frame_constants make_frame_constants(view_data const& v,
         {
             anonymized.vertices = 0;
             anonymized.indices = 0;
+            anonymized.previous_base_vertex = 0; // where the mesh was moves the guides alone, never the image
         }
         h = cc::combine_hash(
             h, cc::make_hash_of_bytes(cc::span<shaders::tracer::instance_record const>(&anonymized, 1).as_bytes()));

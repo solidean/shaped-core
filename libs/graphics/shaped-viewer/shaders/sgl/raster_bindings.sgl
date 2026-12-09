@@ -66,6 +66,8 @@ struct varyings:
     /// the point in the mesh's own space, where the barycentrics are found: the corners are stored there, and it is near the origin
     object: float3
     world: float3
+    /// where the point was last frame, which its motion reprojects: `world` where the mesh neither moved nor deformed
+    previous_world: float3
 
 /// What a quadric's box hands the pixel stage: `varyings`, and which primitive of the batch the box bounds.
 ///

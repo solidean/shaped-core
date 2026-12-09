@@ -482,6 +482,9 @@ m.is_visible()                   // -> bool (flags.has(mesh_flag::visible)); on 
 sv::triangle_geometry            // { pinned_data<pos3f const> positions; pinned_data<u32 const> indices; hash128 hash; } — raw or indexed, one type
 sv::triangle_geometry::create_from_triangles(triangles)            // -> from a range of tg::triangle3f; the pin is reinterpreted onto the positions, never copied
 sv::triangle_geometry::create_from_indexed_triangles(pos, indices) // -> 3 indices per triangle, each < positions.size()
+geometry.with_previous_positions(previous)  // -> the same, having been at `previous` last frame, one per vertex: a deforming frame mesh's motion vectors
+                                 //   opt-in: without it the mesh counts as still; read for mesh_lifetime::frame alone, and no part of the hash, so it restarts nothing
+                                 //   place it without them once it rests, or it goes on reporting its last motion
 g.is_indexed() / g.is_empty() / g.vertex_count() / g.triangle_count()  // triangle_count follows the index buffer when there is one
 sv::triangle_data::from(g) / sv::indexed_triangle_data::from(g)    // -> the mesh_manager payload, same hash, sharing the pin (asserts on the wrong layout)
 sv::mesh_attribute               // { string name; attribute_format format; attribute_frequency frequency; pinned_data<byte const> data; hash128 hash; }
@@ -963,6 +966,8 @@ A layer with no lights falls back to `layer::fallback_light` — `sv::default_fa
   The per-frame offset a temporal upscaler reconstructs from is the other kind: a frame traced at the upscaler's extent takes one, and passes it as `.jitter` beside `.previous_jitter`.
 - **Samples restart automatically, the temporal history only by hand** — `view.camera_cut()`, or `view.restart_accumulation()`, which restarts both.
   Motion, deformation, meshes and lights coming and going and material edits all restart the mean and leave the history to follow them per pixel.
+- **The motion guide follows the camera, and a deforming frame mesh that says where it was** (`triangle_geometry::with_previous_positions`).
+  The hybrid, raster and wavefront write it; the megakernel's is the camera's alone, and so is a moved transform's in every one of them.
   A caller that replaces the scene outright calls `camera_cut`, which is the only way the viewer learns of it; the denoiser itself rebuilds only on a new extent or member.
   A capture's drained loads cut the history on the run's first frame only (`capture_session::drain_cuts_history`); later frames restart the means alone.
   `sr::reconstruct_history::restarts()` counts the calls that started cold, which is how a test sees a history survive.

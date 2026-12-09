@@ -201,8 +201,7 @@ fun vertex_at(vertex: uint, instance: uint, primitive: uint){bound} -> varyings:
     let inst = scene.instance(..bound.instances[instance as int])
     let object = reinterpret_as_float(bound.vertices.load3(vertex * 12u))
     let world = raster.to_world_point(inst, object)
-    let q = float4(..object, 1.0)
-    let previous_world = float3(dot(inst.previous_to_world_x, q), dot(inst.previous_to_world_y, q), dot(inst.previous_to_world_z, q))
+    let previous_world = raster.to_previous_world_point(inst, object)
     return {
         position = raster.project(scene.camera(..f.camera), world, f.near_plane, raster.jitter_shift(f.jitter, f.size))
         instance = instance
