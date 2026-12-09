@@ -16,10 +16,11 @@ using namespace cc::primitive_defines;
 
 namespace shaders = sg::test::sgl_shaders;
 
-// refit_blas against raytracing.sgl's inline traces, on every backend with ray queries.
+// refit_blas and compact_blas against raytracing.sgl's inline traces, on every backend with ray queries.
 //
 // One list traces the scene, refits its BLAS from vertices lifted by 2, builds the TLAS again and traces once more.
 // The first trace must see the BLAS as built and the second as refit, so the refit is ordered after the trace before it.
+// A compacted copy must trace as its source, and its source as before.
 
 namespace
 {
@@ -225,4 +226,116 @@ ASYNC_INVOCABLE_TEST("sg - a refit asserts on a BLAS it cannot update, and a tra
     ctx->drop_command_list(cc::move(cmd));
 
     co_await ctx->idle_completion();
+}
+
+namespace
+{
+/// Whether `ctx`'s backend writes a compacted size, which dx12 and vulkan do.
+[[nodiscard]] bool compacts(sg::context const& ctx)
+{
+    return ctx.backend() == sg::backend_kind::dx12 || ctx.backend() == sg::backend_kind::vulkan;
+}
+
+/// The square of the refit test, built with `flags` in a list of its own, submitted, and its compacted size landed.
+cc::shared_async<sg::blas_handle> built_square(sg::context_handle const& ctx,
+                                               sg::buffer<float> const& input,
+                                               sg::accel_build_flags flags)
+{
+    auto cmd = ctx->create_command_list();
+    auto const geometry = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&geometry, 1), flags);
+    REQUIRE(blas != nullptr);
+    ctx->submit_command_list(cc::move(cmd));
+    co_await ctx->idle_completion();
+    co_return blas;
+}
+} // namespace
+
+ASYNC_INVOCABLE_TEST("sg - a compacted BLAS traces as its source in no more memory, and its source traces on",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    if (!compacts(*ctx))
+        SKIP("this backend compacts nothing");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const source
+        = co_await built_square(ctx, input, sg::accel_build_flag::fast_trace | sg::accel_build_flag::allow_compaction);
+    auto const size = source->compacted_size_in_bytes();
+    REQUIRE(size.has_value());
+    CHECK(size.value() > 0);
+    CHECK(size.value() <= source->size_in_bytes());
+
+    auto cmd = ctx->create_command_list();
+    auto const copy = cmd->raytracing.compact_blas(*source);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->size_in_bytes() == size.value());
+    CHECK(copy->geometry_count() == source->geometry_count());
+    sg::tlas_instance const compacted[] = {{.blas = copy, .instance_id = 10}};
+    sg::tlas_instance const original[] = {{.blas = source, .instance_id = 10}};
+    auto const from_copy = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(compacted));
+    auto const from_source = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(original));
+    ctx->submit_command_list(cc::move(cmd));
+
+    co_await check_square_at(from_copy, 1.0f);
+    co_await check_square_at(from_source, 1.0f);
+    // a copy is compacted already
+    co_await ctx->idle_completion();
+    CHECK(!copy->compacted_size_in_bytes().has_value());
+}
+
+ASYNC_INVOCABLE_TEST("sg - a compacted BLAS built to be refit is refit as its source is", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    if (!compacts(*ctx))
+        SKIP("this backend compacts nothing");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    float const lifted[] = {0, 0, 2, 4, 0, 2, 0, 4, 2, 4, 0, 2, 4, 4, 2, 0, 4, 2};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const lifted_input
+        = ctx->persistent.create_buffer_from_data(lifted, sg::buffer_usage::accel_structure_build_input);
+    auto const source = co_await built_square(ctx, input, updatable | sg::accel_build_flag::allow_compaction);
+    REQUIRE(source->compacted_size_in_bytes().has_value());
+
+    auto cmd = ctx->create_command_list();
+    auto const copy = cmd->raytracing.compact_blas(*source);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->allows_update());
+    auto const refit = sg::blas_triangles{.vertices = lifted_input.raw(), .vertex_count = 6};
+    cmd->raytracing.refit_blas(*copy, cc::span<sg::blas_triangles const>(&refit, 1));
+    sg::tlas_instance const instances[] = {{.blas = copy, .instance_id = 10}};
+    auto const after = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
+    ctx->submit_command_list(cc::move(cmd));
+    co_await check_square_at(after, 3.0f);
+}
+
+ASYNC_INVOCABLE_TEST("sg - a BLAS built without allow_compaction reports no compacted size",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const blas = co_await built_square(ctx, input, sg::accel_build_flag::fast_trace);
+    CHECK(!blas->compacted_size_in_bytes().has_value());
 }

@@ -125,6 +125,13 @@ void record_layouts(blas const& blas, cc::span<Geometry const> geometries, accel
     impl::set_layouts(blas, cc::move(layouts));
 }
 
+/// Downloads the compacted size of `built`, where its build allows compaction and its backend compacts.
+void record_compacted_size(command_list& cmd, raw_buffer_handle size, blas const& built)
+{
+    if (size != nullptr)
+        impl::set_compacted_size(built, cmd.download.bytes_from_buffer(cc::move(size), 0, isize(sizeof(u64))));
+}
+
 /// The first field `refit` gives otherwise than `built`, which an update may not change; empty where none.
 [[maybe_unused]] cc::string_view first_difference(impl::geometry_layout const& refit, impl::geometry_layout const& built)
 {
@@ -217,6 +224,8 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         if (!micromaps.empty())
             impl::set_micromaps(*blas, cc::move(micromaps));
         record_layouts(*blas, geometries, flags);
+        if (flags.has(accel_build_flag::allow_compaction))
+            record_compacted_size(_cmd, _cmd.raytracing_write_compacted_size(*blas), *blas);
     }
     return blas;
 }
@@ -252,6 +261,8 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const>
             impl::set_software_region(*blas, impl::build_software_blas(*pool, geometries));
         impl::set_build_record(*blas, blas_geometry::aabbs, hit_record_stride);
         record_layouts(*blas, geometries, flags);
+        if (flags.has(accel_build_flag::allow_compaction))
+            record_compacted_size(_cmd, _cmd.raytracing_write_compacted_size(*blas), *blas);
     }
     return blas;
 }
@@ -268,6 +279,24 @@ void command_list_raytracing_scope::refit_blas(blas const& target, cc::span<blas
     check_refit(target, geometries, blas_geometry::aabbs);
     _cmd.raytracing_refit_blas_aabbs(target, geometries);
     impl::count_refit(target);
+}
+
+blas_handle command_list_raytracing_scope::compact_blas(blas const& source, allocation_info const& storage)
+{
+    CC_ASSERT(!source.is_expired(), "compact_blas: the BLAS is expired");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "compact_blas: a BLAS is persistent, and so is its storage");
+    CC_ASSERT(!source.build_flags().has(accel_build_flag::software_trace),
+              "compact_blas: a BLAS built with accel_build_flag::software_trace keeps no compacted form");
+    auto const size = source.compacted_size_in_bytes();
+    CC_ASSERT(size.has_value(), "compact_blas: the BLAS has no compacted size yet: its build allows no compaction, "
+                                "has not run, or its backend compacts nothing");
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= size.value(), "compact_blas: the storage placed for "
+                                                                               "it holds less than its compacted size");
+    _cmd._stats.add(stat::blas_builds);
+    auto copy = _cmd.raytracing_compact_blas(source, size.value(), storage);
+    if (copy != nullptr)
+        impl::copy_build_records(source, *copy);
+    return copy;
 }
 
 namespace
@@ -388,6 +417,17 @@ void command_list::raytracing_update_partitioned_tlas_indirect(partitioned_tlas 
 {
     CC_ASSERT(false, "a backend that reports sg::feature::partitioned_tlas overrides "
                      "raytracing_update_partitioned_tlas_indirect");
+}
+
+raw_buffer_handle command_list::raytracing_write_compacted_size(blas const&)
+{
+    return nullptr;
+}
+
+blas_handle command_list::raytracing_compact_blas(blas const&, isize, allocation_info const&)
+{
+    CC_ASSERT(false, "a backend that writes a compacted size overrides raytracing_compact_blas");
+    return nullptr;
 }
 
 cluster_set_handle command_list::raytracing_build_clusters(cc::span<cluster_triangles const>, accel_build_flags)
