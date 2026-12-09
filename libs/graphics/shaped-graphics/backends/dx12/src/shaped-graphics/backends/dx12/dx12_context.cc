@@ -3,6 +3,7 @@
 
 #include <clean-core/record/domain.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/exceptions.hh>
 
 namespace sg::backend::dx12
 {
@@ -26,8 +27,23 @@ void dx12_context::shutdown()
     // Externally synchronized: no create/submit/drop may run concurrently with shutdown.
     if (_queue && _epoch_fence)
     {
-        advance_epoch();
-        drain_at_shutdown();
+        // A lost device cannot close its epoch, Signal and the waits failing with the loss, which must not throw out of a destructor.
+        // Its fences all read as complete, so retiring the completed epochs releases what the drain would have.
+        auto closed = false;
+        if (!is_device_lost())
+        {
+            try
+            {
+                advance_epoch();
+                drain_at_shutdown();
+                closed = true;
+            }
+            catch (sg::device_lost_exception const&)
+            {
+            }
+        }
+        if (!closed)
+            retire_completed_epochs();
         // the final epoch's records are decoded while the download path still runs
         release_debug_windows();
     }
