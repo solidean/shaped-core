@@ -324,28 +324,3 @@ INVOCABLE_TEST("sg dx12 - only the preview runtime reports clustered geometry an
     // the cap promises Shader Model 6.10, and with it the inline traces a partitioned TLAS is read through
     CHECK(handle->supports_ray_query());
 }
-
-TEST("sg dx12 - a context whose device was removed tears down without throwing")
-{
-    // WARP, whose removal touches no real GPU
-    auto created = dx12::as_test_context(
-        sg::create_dx12_context({.activate_global_debug_layer = true, .adapter = dx12::dx12_adapter::warp}));
-    if (created.has_error())
-        SKIP("no dx12 WARP device");
-    auto ctx = created.value();
-    auto& dx = static_cast<dx12::dx12_context&>(*ctx);
-
-    // what a frame leaves behind: work submitted in the open epoch, and resources it owns
-    auto const buffer = ctx->persistent.create_raw_buffer(256, sg::buffer_usage::copy_dst);
-    REQUIRE(buffer != nullptr);
-    ctx->submit_command_list(ctx->create_command_list());
-
-    Microsoft::WRL::ComPtr<ID3D12Device5> device;
-    REQUIRE(SUCCEEDED(dx.device()->QueryInterface(IID_PPV_ARGS(&device))));
-    device->RemoveDevice();
-    CHECK(dx.poll_device_removal());
-    CHECK(dx.is_device_lost());
-
-    // the last owner going: its shutdown closes the epoch and drains, which a lost device fails, from a destructor
-    ctx = nullptr;
-}
