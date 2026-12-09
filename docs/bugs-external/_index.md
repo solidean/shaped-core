@@ -113,6 +113,7 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | [deno-wgpu-sample-mask-crash](deno-wgpu-sample-mask-crash/readme.md) | Deno 2.9.7's wgpu on vulkan, Intel Arc B580 | not filed, not worked around |
 | [warp-arm64-pac-fastfail](warp-arm64-pac-fastfail/readme.md) | WARP on Windows 11 arm64 | trigger not yet isolated, worked around in shaped-graphics |
 | [warp-raytracing-wrong-capture](warp-raytracing-wrong-capture/readme.md) | system WARP 10.0.26100.9711, x64 | gone in NuGet WARP 1.0.21, its test skipped on WARP in shaped-viewer |
+| [warp-procedural-refit-keeps-old-boxes](warp-procedural-refit-keeps-old-boxes/readme.md) | NuGet WARP 1.0.21, x64 | reproduced standalone, not yet filed, its one test skipped in shaped-graphics |
 | [libcxx-float-h-guard-vs-macos27-math-h](libcxx-float-h-guard-vs-macos27-math-h/readme.md) | Homebrew LLVM 22 libc++, macOS 27 SDK | fixed upstream in LLVM 23, worked around in the build |
 
 ## Retiring one
