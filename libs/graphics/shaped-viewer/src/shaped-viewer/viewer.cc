@@ -131,19 +131,30 @@ template <class T>
     co_await cc::async_settled(node);
 }
 
-/// Why a capture write failed, or empty when it succeeded — its result is move-only, so it is read where it settled.
-[[nodiscard]] cc::shared_async<cc::string> capture_failure(cc::shared_async<cc::result<cc::unit>> writing)
+/// One capture image's write, logging why it failed if it did; its result is move-only, so it is read where it settled.
+[[nodiscard]] cc::shared_async<cc::unit> logged_capture_write(cc::shared_async<cc::result<cc::unit>> writing)
 {
     co_await cc::async_settled(writing);
     auto const* const written = writing->try_value();
     if (written == nullptr)
-        co_return cc::string("the readback never landed");
-    co_return written->has_error() ? written->error().to_string() : cc::string();
+        CC_LOG_ERROR("capture: the readback never landed");
+    else if (written->has_error())
+        CC_LOG_ERROR("capture: {}", written->error().to_string());
 }
 
 /// How many capture images may be read back and encoded at once while the loop renders on.
 /// A 1080p frame holds about 14 MB between its readback and its encode, and a PNG at level 1 takes about 100 ms to encode.
 constexpr isize max_capture_writes_in_flight = 16;
+
+/// Drops the writes that have settled, waiting for none.
+void forget_settled(cc::vector<cc::shared_async<cc::unit>>& writes)
+{
+    auto pending = cc::vector<cc::shared_async<cc::unit>>();
+    for (auto& w : writes)
+        if (!w->is_ready())
+            pending.push_back(cc::move(w));
+    writes = cc::move(pending);
+}
 
 /// How many samples a capture's still hybrid frame packs.
 /// A sample of a 1080p frame costs about 2 ms on a laptop RTX 5070, so 16 keep a frame near a few dozen milliseconds of GPU work.
@@ -153,29 +164,6 @@ constexpr u32 capture_samples_per_frame = 16;
 /// iteration count: enough for its shadow and antialiasing histories to settle.
 constexpr i32 raster_capture_frames = 128;
 
-/// Waits for one capture write and logs why it failed, if it did.
-/// The longest a capture waits for one image's readback and encode before it gives the image up.
-/// An encode takes about 100 ms, so this is only ever reached by a readback that will not land, and waiting on would hang the run.
-constexpr int capture_write_timeout_ms = 30'000;
-
-void report_capture_write(sg::context& ctx, cc::shared_async<cc::string> const& writing)
-{
-    auto const may_block = ctx.execution() == sg::execution_model::may_block;
-    CC_ASSERT(may_block, "sv::viewer blocks its caller's thread every frame, and this context cannot block");
-    auto const settled = cc::try_async_blocking_get_for(writing, capture_write_timeout_ms);
-    if (!settled.has_value())
-    {
-        CC_LOG_ERROR("capture: an image was not read back and written within {} s; it is given up rather than waited "
-                     "for",
-                     capture_write_timeout_ms / 1000);
-        return;
-    }
-    auto const& failure = settled.value();
-    if (failure.has_error())
-        CC_LOG_ERROR("capture: {}", failure.error().underlying().to_string());
-    else if (!failure.value().empty())
-        CC_LOG_ERROR("capture: {}", failure.value());
-}
 } // namespace
 
 struct viewer::impl
@@ -207,9 +195,9 @@ struct viewer::impl
     /// The capture this run is taking, or null on an ordinary interactive run.
     cc::unique_ptr<sv::impl::capture_session> capture;
 
-    /// The capture's images still being read back and encoded, oldest first; each resolves to why it failed, or empty.
-    /// Drained before the run closes, since a tool reads the files once the process ends.
-    cc::vector<cc::shared_async<cc::string>> capture_writes;
+    /// The capture's images still being read back and encoded, which bound how many a sequence has in flight.
+    /// Never waited for: each is in the context's backlog too, which `sv::background_work` settles before anyone reads the files.
+    cc::vector<cc::shared_async<cc::unit>> capture_writes;
 
     /// Where a settled render's image lands in place of a file, or null on any other run; owned by `render_settled`.
     sv::impl::settled_landing* settled_landing = nullptr;
@@ -547,9 +535,6 @@ viewer::~viewer()
         // A loop that left through a break still holds a frame here, and its backbuffer and command list have to be
         // handed back before anything drains — so it presents, exactly as if end_frame had been reached.
         end_frame();
-
-        // A loop that left before its capture finished still owes the images it submitted.
-        drain_capture_writes();
 
         if (_impl->config.guest)
         {
@@ -1220,18 +1205,6 @@ cc::shared_async<cc::unit> viewer::finish()
         // A frame begin_frame opened and nothing ended is submitted first, so its backbuffer and list are handed back.
         co_await end_frame_async();
 
-        // A loop that left before its capture finished still owes the images it submitted.
-        for (auto const& writing : _impl->capture_writes)
-        {
-            co_await cc::async_settled(writing);
-            auto const* const failure = writing->try_value();
-            if (failure == nullptr)
-                CC_LOG_ERROR("capture: {}", writing->try_error()->underlying().to_string());
-            else if (!failure->empty())
-                CC_LOG_ERROR("capture: {}", *failure);
-        }
-        _impl->capture_writes.clear();
-
         if (_impl->config.guest)
         {
             // a guest waits for its own work only; the epochs are its host's to advance
@@ -1769,17 +1742,8 @@ void viewer::advance_capture(render_plan const& plan, bool traces_ran)
 
         auto const opts = babel::image::write_options{.jpg_quality = 88,
                                                       .png_compression_level = session.request().is_sequence() ? 1 : -1};
-        auto writing = capture_failure(sr::encode_capture_image_async(
-            readback, tg::vec2i(im.offscreen.width(), im.offscreen.height()), path, opts));
-        (void)cc::async_start(writing);
-        im.capture_writes.push_back(cc::move(writing));
-
-        // Bounded, so a GPU outpacing the encoders holds the loop back rather than queueing every frame's bytes.
-        while (im.capture_writes.size() > max_capture_writes_in_flight)
-        {
-            report_capture_write(*im.ctx, im.capture_writes[0]);
-            im.capture_writes.remove_at(0);
-        }
+        im.capture_writes.push_back(im.ctx->backlog.start(logged_capture_write(sr::encode_capture_image_async(
+            readback, tg::vec2i(im.offscreen.width(), im.offscreen.height()), path, opts))));
     };
 
     // A sequence writes every frame to its own path, settled or not, since a sequence with a hole cannot be encoded.
@@ -1788,6 +1752,11 @@ void viewer::advance_capture(render_plan const& plan, bool traces_ran)
     {
         if (session.writes_frame())
         {
+            // A GPU outpacing the encoders holds the frame back, rendering on until one lands, rather than queueing every frame's bytes.
+            forget_settled(im.capture_writes);
+            if (im.capture_writes.size() >= max_capture_writes_in_flight)
+                return;
+
             if (!settled)
             {
                 session.note_unsettled_frame();
@@ -1807,7 +1776,6 @@ void viewer::advance_capture(render_plan const& plan, bool traces_ran)
         if (session.unsettled_frames() > 0)
             CC_LOG_WARNING("capture: {} of the sequence's written frames ran out of time before they settled",
                            session.unsettled_frames());
-        drain_capture_writes();
         session.mark_done();
         request_close();
         return;
@@ -1836,17 +1804,8 @@ void viewer::advance_capture(render_plan const& plan, bool traces_ran)
                        session.request().output_path);
 
     write(path);
-    drain_capture_writes();
 
     session.mark_done();
     request_close();
-}
-
-void viewer::drain_capture_writes()
-{
-    auto& im = *_impl;
-    for (auto const& writing : im.capture_writes)
-        report_capture_write(*im.ctx, writing);
-    im.capture_writes.clear();
 }
 } // namespace sv
