@@ -2,7 +2,8 @@
 
 **Status:** reproduced standalone, not yet filed upstream.
 Its test is skipped on WARP 1.0.21 through sg's known issue `warp-procedural-refit-keeps-old-boxes`.
-**Affects:** WARP 1.0.21 from the `Microsoft.Direct3D.WARP` NuGet package, `d3d10warp.dll` on x64; CI's Windows Clang job and a local Windows 11 machine, December 2026.
+**Affects:** WARP from the `Microsoft.Direct3D.WARP` NuGet package, `d3d10warp.dll` on x64: 1.0.21, 1.0.23 and 1.65535.23-preview, the newest stable and preview.
+Seen on CI's Windows Clang job and a local Windows 11 machine, December 2026.
 The WARP that ships with Windows, 10.0.26100.10248, refits it right.
 **Found by:** sg's "a refit of a procedural BLAS moves its boxes, and a ray through where they were misses" in `refit-test.cc`, failing on the dx12 WARP and never-block drivers and nowhere else.
 
@@ -26,6 +27,17 @@ The same AABB buffer, the same geometry desc and the same flags give the right s
 In sg the refit of a triangle BLAS in place is right on the same WARP, as are the procedural refit on NVIDIA's dx12 and vulkan drivers.
 Moving the refit into its own command list after an idle changes nothing, so it is not an ordering of ours.
 
+## How many boxes it takes
+
+A variant of the repro measured one to four boxes, box k spanning x from 2k to 2k + 2, each refit in place:
+
+- **One box refits right.**
+- **With two or more, the last box stays where it was built and the first is lost**: no ray reaches box 0 even when the refit hands every box the place it was built at.
+- The boxes between refit right.
+
+That held on 1.0.21, 1.0.23 and 1.65535.23-preview alike, on the system D3D12 runtime and on the Agility SDK 1.621, and with the refit in the build's command list or after an idle.
+The system WARP and AMD's dx12 driver 32.0.21045.29003 were right in every row.
+
 ## Reproducing it
 
 ```raw
@@ -42,5 +54,6 @@ The one test skips on dx12 WARP whose driver version starts with `1.0.21.0`, the
 
 ## What to re-check
 
-- WARP 1.0.22 and 1.0.23 are on NuGet and were not tried; run this against each, and move `extern/warp`'s pin to one that is right.
+- 1.0.23 and 1.65535.23-preview still show it; 1.0.22 was not tried.
+  Run this against each newer WARP, and move `extern/warp`'s pin to the first that is right.
 - When the pin moves, the known issue keyed to `1.0.21.0` stops matching, so the test runs again on its own.
