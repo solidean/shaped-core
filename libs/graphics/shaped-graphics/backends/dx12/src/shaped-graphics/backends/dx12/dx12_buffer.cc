@@ -36,15 +36,11 @@ D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages 
     bool const needs_uav
         = usage.has(sg::buffer_usage::readwrite_buffer) || usage.has(sg::buffer_usage::accel_structure_storage);
     desc.Flags = needs_uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-#if SG_HAS_AGILITY
-    // The Agility runtime marks an acceleration structure's buffer with a flag of its own, which a micromap array must
+    // Enhanced barriers mark an acceleration structure's buffer with a flag of its own, which a micromap array must
     // carry beside the UAV flag, and so must a structure a refit reads and writes.
-    if (usage.has(sg::buffer_usage::accel_structure_storage)
-        && (marks_acceleration_structures() || (is_marked && runs_agility_runtime())))
+    // The debug layer refuses a refit without it once a barrier has named the structure, on the system runtime too.
+    if (usage.has(sg::buffer_usage::accel_structure_storage) && (marks_acceleration_structures() || is_marked))
         desc.Flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
-#else
-    (void)is_marked;
-#endif
     return desc;
 }
 
@@ -208,14 +204,12 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         D3D12_RESOURCE_STATES const initial_state = usage.has(sg::buffer_usage::accel_structure_storage)
                                                       ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
                                                       : D3D12_RESOURCE_STATE_COMMON;
-#if SG_HAS_AGILITY
         // The acceleration-structure flag survives only the creation calls of enhanced barriers, which take no state.
         auto const is_flagged_structure = (desc.Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) != 0;
         ComPtr<ID3D12Device10> device10;
         if (is_flagged_structure)
             if (HRESULT hr = _device.As(&device10); FAILED(hr) || device10 == nullptr)
-                return dx12_error(FAILED(hr) ? hr : E_NOINTERFACE, "the Agility runtime's device has no "
-                                                                   "ID3D12Device10");
+                return dx12_error(FAILED(hr) ? hr : E_NOINTERFACE, "the device has no ID3D12Device10");
         auto const desc1 = D3D12_RESOURCE_DESC1{.Dimension = desc.Dimension,
                                                 .Alignment = desc.Alignment,
                                                 .Width = desc.Width,
@@ -226,9 +220,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                                                 .SampleDesc = desc.SampleDesc,
                                                 .Layout = desc.Layout,
                                                 .Flags = desc.Flags};
-#else
-        auto const is_flagged_structure = false;
-#endif
         if (alloc.is_placed())
         {
             // Placed: sub-allocate into the caller's heap at the offset its allocator picked.
@@ -247,7 +238,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                 if (resource != nullptr)
                     CC_RECORD_ACCUM("sg.transient.reused", cc::rec::unit_count, 1);
             }
-#if SG_HAS_AGILITY
             if (resource == nullptr && is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreatePlacedResource2(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc1,
@@ -256,7 +246,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                     FAILED(hr))
                     return dx12_error(hr, "ID3D12Device10::CreatePlacedResource2 failed");
             }
-#endif
             if (resource == nullptr && !is_flagged_structure)
                 if (HRESULT hr = _device->CreatePlacedResource(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc,
                                                                initial_state, nullptr, IID_PPV_ARGS(&resource));
@@ -269,13 +258,10 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
             // Dedicated: a committed resource owns its own allocation, which counts into ctx.metrics.committed_memory().
             // The acceleration-structure flag changes no size, and the query takes no flag only the enhanced calls know.
             auto sized = desc;
-#if SG_HAS_AGILITY
             sized.Flags &= ~D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
-#endif
             committed_bytes = i64(_device->GetResourceAllocationInfo(0, 1, &sized).SizeInBytes);
             D3D12_HEAP_PROPERTIES heap = {};
             heap.Type = D3D12_HEAP_TYPE_DEFAULT; // GPU-resident: sg exposes no host-visible buffers.
-#if SG_HAS_AGILITY
             if (is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc1,
@@ -284,7 +270,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                     FAILED(hr))
                     return dx12_error(hr, "ID3D12Device10::CreateCommittedResource3 failed");
             }
-#endif
             if (!is_flagged_structure)
                 if (HRESULT hr = _device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, initial_state,
                                                                   nullptr, IID_PPV_ARGS(&resource));
