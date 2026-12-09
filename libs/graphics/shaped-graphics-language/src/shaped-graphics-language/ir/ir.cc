@@ -1,5 +1,6 @@
 #include "ir.hh"
 
+#include <clean-core/algorithm/sort.hh>
 #include <clean-core/string/format.hh>
 
 using namespace sgl;
@@ -414,18 +415,14 @@ cc::vector<sgl::ir::block_ref> sgl::ir::blocks_in_order(program const& p)
     auto order = cc::vector<block_ref>();
     for (auto i = isize(0); i < p.blocks.size(); ++i)
         order.push_back(block_ref(i));
-    // nearly sorted, since most blocks open in the order they were made
-    for (auto i = isize(1); i < order.size(); ++i)
-    {
-        auto const moved = order[i];
-        auto at = i;
-        while (at > 0 && p.blocks[isize(order[at - 1])].first > p.blocks[isize(moved)].first)
-        {
-            order[at] = order[at - 1];
-            --at;
-        }
-        order[at] = moved;
-    }
+    // blocks opening at one instruction keep the order they were made in
+    cc::sort(order,
+             [&](block_ref a, block_ref b)
+             {
+                 auto const fa = p.blocks[isize(a)].first;
+                 auto const fb = p.blocks[isize(b)].first;
+                 return fa != fb ? fa < fb : isize(a) < isize(b);
+             });
     return order;
 }
 
