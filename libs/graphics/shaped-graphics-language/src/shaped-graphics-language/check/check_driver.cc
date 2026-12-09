@@ -107,17 +107,46 @@ void checker::run(resume_point from)
     prepare_target_layouts();
     // CHK-562: a call of a callable is flattened at its table's place in the section
     order_callables();
+    // A compile of some entry points builds those alone, and every ray-tracing stage where it builds one: a pipeline's
+    // recursion depth and a payload's access are judged over all of them.
+    // One expecting a diagnostic is built all the same, since its expectation is judged of every compile (CHK-403).
+    auto const is_ray_tracing = [](stage s)
+    {
+        return s == stage::raygen || s == stage::miss || s == stage::closest_hit || s == stage::any_hit
+            || s == stage::intersection || s == stage::callable;
+    };
+    auto const stage_of = [&](isize i)
+    {
+        auto const& s = out.symbols[i];
+        return s.kind == symbol_kind::function && s.info >= 0 ? out.functions[s.info].entry_stage : stage::none;
+    };
+    auto const is_named = [&](isize i)
+    { return built_entry_points.values().any([&](cc::string_view n) { return n == out.symbols[i].name; }); };
+    auto builds_ray_tracing = false;
+    for (auto i = from.symbols; i < out.symbols.size(); ++i)
+        builds_ray_tracing = builds_ray_tracing || (is_named(i) && is_ray_tracing(stage_of(i)));
+    auto const is_expecting = [&](isize i)
+    {
+        return out.entry_expectations.values().any([&](entry_expectation const& x)
+                                                   { return x.function == symbol_id(i); });
+    };
+    auto const is_built = [&](isize i)
+    {
+        return built_entry_points.empty() || is_named(i) || (builds_ray_tracing && is_ray_tracing(stage_of(i)))
+            || is_expecting(i);
+    };
     // CHK-350: the entry points are the program's; a module the program uses is a library, whose own are not built
     for (auto i = from.symbols; i < out.symbols.size(); ++i)
         if (out.symbols[i].kind == symbol_kind::function && out.symbols[i].state == symbol_state::checked
-            && (is_prelude_file(out.symbols[i].file) || out.symbols[i].file == program_file()))
+            && (is_prelude_file(out.symbols[i].file) || (out.symbols[i].file == program_file() && is_built(i))))
             flatten_entry_point(symbol_id(i));
     flatten_metal_traversals();
     for (auto i = from.tests; i < out.tests.size(); ++i)
         flatten_test(i32(i));
     place_layout_bindings(from.symbols);
-    // after flattening, which finds what a body's calls need (CHK-322)
-    report_unused_requires();
+    // after flattening, which finds what a body's calls need (CHK-322); an entry point left unbuilt finds nothing
+    if (built_entry_points.empty())
+        report_unused_requires();
     judge_footprint_pins();
     judge_trace_graphs();
     judge_callables();

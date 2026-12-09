@@ -336,6 +336,8 @@ namespace sgl
 /// Total: every failure is the error of the result, as text that is meant to be read.
 /// A diagnostic is one line, `cube.sgl:12:5: error: unknown-name: foo`, and an error of any phase means there is no text.
 /// An error judged of another entry point's inlined body is that one's alone, and fails only its compile (CHK-402).
+/// Only the entry points the request names are built, every ray-tracing stage where one is, so a sibling's warnings
+/// never reach this compile; `compile_all_to_text` writes each entry point the same text.
 /// An entry point the source does not hold, and one whose stage is not `request.stage`, are errors that name what the source does hold.
 /// Warnings alone do not fail, and come back as the text's `warnings`; a failure's error holds the errors alone.
 ///
