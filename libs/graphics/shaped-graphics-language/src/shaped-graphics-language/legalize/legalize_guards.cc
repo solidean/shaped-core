@@ -1748,7 +1748,8 @@ struct guarder
 
     /// `s` as `let x = (0 where the flag is set, else the call)` where `s` binds the result of a call that writes memory,
     /// a number scalar's; `none` for any other statement.
-    flat_stmt_id masked_binding(flat_stmt const& s)
+    /// `s` is a copy, since the statements this adds may move `out.e.stmts`, where the caller's statement lies.
+    flat_stmt_id masked_binding(flat_stmt const s)
     {
         auto const* const let = s.node.try_as<flat_let>();
         if (let == nullptr || !is_known(out.e, let->value))
