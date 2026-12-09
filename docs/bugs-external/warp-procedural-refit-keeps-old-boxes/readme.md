@@ -2,7 +2,8 @@
 
 **Status:** reproduced standalone, not yet filed upstream.
 Its test is skipped on WARP 1.0.21 through sg's known issue `warp-procedural-refit-keeps-old-boxes`.
-**Affects:** WARP from the `Microsoft.Direct3D.WARP` NuGet package, `d3d10warp.dll` on x64: 1.0.21, 1.0.23 and 1.65535.23-preview, the newest stable and preview; CI's Windows Clang job and a local Windows 11 machine, December 2026.
+**Affects:** WARP from the `Microsoft.Direct3D.WARP` NuGet package, `d3d10warp.dll` on x64: 1.0.21, 1.0.23 and 1.65535.23-preview, the newest stable and preview.
+Seen on CI's Windows Clang job and a local Windows 11 machine, December 2026.
 The WARP that ships with Windows, 10.0.26100.10248, refits it right.
 **Found by:** sg's "a refit of a procedural BLAS moves its boxes, and a ray through where they were misses" in `refit-test.cc`, failing on the dx12 WARP and never-block drivers and nowhere else.
 
