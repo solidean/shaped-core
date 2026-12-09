@@ -1239,6 +1239,10 @@ ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace
 cmd.raytracing.refit_blas(blas, span<blas_triangles|blas_aabbs const>)  // in place, handle kept, ~2.5 µs CPU; built with allow_update, no software_trace;
                                                    //   the build's layout (counts, stride, formats, flags, micromap) asserted, index contents not;
                                                    //   a tlas built before it asserts when traced: build_tlas again; webgpu rebuilds into its region
+blas->compacted_size_in_bytes()                    // -> optional<isize>: built with allow_compaction, once the build ran and its size downloaded
+                                                   //   (an epoch or so); empty before, and always on metal and webgpu
+cmd.raytracing.compact_blas(blas, storage = {})    // -> blas_handle: a new BLAS of that size, the source untouched: swap it in, drop the source;
+                                                   //   keeps geometries, flags, stride, micromaps (refit still works); no software_trace
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;
 //   metal bakes it (geometry g's offset = g*stride), dx12/vulkan take the multiplier per TraceRay and ignore it
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)

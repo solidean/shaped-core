@@ -112,7 +112,7 @@ The BLAS keeps the finest level: a trace sees true geometry, and raster and trac
   A draw must learn which instance it is: the first-instance value, which dx12 exposes only from shader model 6.8, or a root constant through the command signature.
   Which one sg standardizes on is sg's design.
 - **Refit** — [feat-sg-acceleration-structure-refit](../../../shaped-graphics/docs/issues/.closed/2026/12/feat-sg-acceleration-structure-refit.md).
-- **Compaction** — [feat-sg-acceleration-structure-compaction](../../../shaped-graphics/docs/issues/feat-sg-acceleration-structure-compaction.md).
+- **Compaction** — [feat-sg-acceleration-structure-compaction](../../../shaped-graphics/docs/issues/.closed/2026/12/feat-sg-acceleration-structure-compaction.md).
   The TLAS keeps its per-frame rebuild; refit is for deforming meshes, compaction for memory.
 
 ## The thin G-buffer

@@ -1,4 +1,5 @@
 #include <clean-core/common/assertf.hh>
+#include <clean-core/common/utility.hh> // cc::memcpy
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/impl/software_trace.hh>
@@ -139,6 +140,32 @@ void impl::set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps
 {
     // Only ever called on a structure nobody else holds yet, and never on one created const.
     const_cast<sg::blas&>(blas)._micromaps = cc::move(micromaps);
+}
+
+void impl::set_compacted_size(blas const& blas, bytes_future size)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    const_cast<sg::blas&>(blas)._compacted_size = cc::move(size);
+}
+
+void impl::copy_build_records(blas const& source, blas const& copy)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    auto& to = const_cast<sg::blas&>(copy);
+    to._geometry = source._geometry;
+    to._hit_record_stride = source._hit_record_stride;
+    to._micromaps = source._micromaps;
+    to._layouts = source._layouts;
+}
+
+cc::optional<isize> blas::compacted_size_in_bytes() const
+{
+    auto const bytes = _compacted_size.try_get_bytes();
+    if (!bytes.has_value() || bytes.value().size() < isize(sizeof(u64)))
+        return {};
+    auto size = u64(0);
+    cc::memcpy(&size, bytes.value().data(), sizeof(u64));
+    return isize(size);
 }
 
 void impl::set_software_region(blas const& blas, software_region region)
