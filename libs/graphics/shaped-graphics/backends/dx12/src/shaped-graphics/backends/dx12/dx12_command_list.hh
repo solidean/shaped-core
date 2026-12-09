@@ -363,6 +363,10 @@ protected:
                                                               sg::allocation_info const& storage) override;
     void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<sg::blas_triangles const> geometries) override;
     void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<sg::blas_aabbs const> geometries) override;
+    [[nodiscard]] sg::raw_buffer_handle raytracing_write_compacted_size(sg::blas const& built) override;
+    [[nodiscard]] sg::blas_handle raytracing_compact_blas(sg::blas const& source,
+                                                          isize size_in_bytes,
+                                                          sg::allocation_info const& storage) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_tlas(cc::span<sg::tlas_instance const> instances,
                                                         sg::accel_build_flags flags,
                                                         sg::lifetime_scope scope) override;

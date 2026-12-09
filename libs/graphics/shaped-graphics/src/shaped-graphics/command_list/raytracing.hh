@@ -71,6 +71,17 @@ public:
     /// The procedural form: the same boxes, by count and stride, at new places.
     void refit_blas(blas const& target, cc::span<blas_aabbs const> geometries);
 
+    /// Copies `source` into a new BLAS of `source.compacted_size_in_bytes()`, which must have a value, so its build
+    /// allowed compaction and has run.
+    /// **`source` is left as it was**: a caller swaps the copy in where it named `source`, and drops `source`, whose
+    /// storage is released once no TLAS holds it.
+    /// The copy traces as `source` does, its geometries, flags, stride and micromaps alike, and a build with
+    /// `allow_update` may still be refit.
+    /// `storage` places it as build_blas's places a build, sized by the compacted size alone.
+    /// `source` must not have been built with `software_trace`, whose walk keeps no compacted form.
+    /// Throws sg::allocation_exception if the copy cannot be allocated.
+    [[nodiscard]] blas_handle compact_blas(blas const& source, allocation_info const& storage = {});
+
     /// Build a TLAS over `instances`.
     /// Each instance's `blas` must be non-null and already built, and the TLAS holds every referenced blas_handle alive.
     /// `instance_id` / `hit_group_offset` are 24-bit, and assert on overflow.

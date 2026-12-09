@@ -65,8 +65,8 @@ Flags select trade-offs the driver bakes into the structure; they cannot be chan
 
 - **fast-trace vs fast-build** — optimize traversal speed (default) or build speed.
 - **allow-update** — permit a later *refit*, `refit_blas`: new positions under the same topology, see [Refitting a BLAS](#refitting-a-blas). Must be set at build time.
-- **allow-compaction** (BLAS only) — enable copying the built structure into a smaller buffer.
-  Metal needs no opt-in for this and ignores the flag: `copyAndCompactAccelerationStructure` works on any built structure, where DXR and Vulkan want it declared at build.
+- **allow-compaction** (BLAS only) — permit a later compacted copy, `compact_blas`, see [Compacting a BLAS](#compacting-a-blas).
+  Metal needs no opt-in for this: `copyAndCompactAccelerationStructure` works on any built structure, where DXR and Vulkan want it declared at build.
   That is Metal asking for less ceremony rather than offering less capability.
 - **minimize-memory** (TLAS only) — smaller scratch/result at some build cost.
 
@@ -134,6 +134,19 @@ A build declares [`accel_write`](../../src/shaped-graphics/barrier/resource_acce
 A later trace declares `accel_read` on the `raytracing` stage, and the [barriers](barriers.md) system turns those into the right GPU barriers.
 **A trace also declares `accel_read` on every BLAS of its TLAS built with `allow_update`**, which a refit may write, so a refit waits for the traces before it.
 A refit declares `accel_read` and `accel_write` on the BLAS it updates.
+
+### Compacting a BLAS
+
+**`cmd.raytracing.compact_blas(blas, storage)` copies a BLAS into the least storage it fits**, which a build cannot know before it has run.
+- **The BLAS was built with `allow_compaction`**, which makes its build write its compacted size, which `blas->compacted_size_in_bytes()` then reports.
+  That size reaches the host as a download, once the build's list has run: until then, and where the backend compacts nothing, it is empty.
+- **The copy is a new BLAS**: the caller places it, sized by that size alone, swaps it in where it named the source, and drops the source.
+  It keeps the source's geometries, flags, stride and micromaps, so one built with `allow_update` is still refit.
+- **`software_trace` keeps no compacted form**, so such a BLAS is never compacted.
+- **dx12 and vulkan compact**: dx12 marks a compacted build's storage as a structure, since the Agility runtime lets the size's query read no other.
+  vulkan asks the size through a query pool of its own, released once its epoch retires.
+  metal and webgpu report no size, so a caller never compacts there.
+  metal's native compaction is [feat-sg-metal-acceleration-structure-compaction](../issues/feat-sg-metal-acceleration-structure-compaction.md).
 
 ## Opacity micromaps
 
@@ -318,7 +331,7 @@ Placed allocations, which a future transient variant would want, are not impleme
 
 **Today:** the single-shot build path, on all four backends, webgpu's as the polyfill above.
 `sg::blas` / `sg::tlas` with `blas_handle` / `tlas_handle`, plus the input vocabulary: `blas_triangles`, `blas_aabbs`, `tlas_instance`, `accel_build_flags`, `instance_cull_mode`, `index_format`.
-On the `cmd.raytracing` scope: `build_blas` and `refit_blas` for triangles and procedural AABBs, `build_tlas`, and `is_supported()`.
+On the `cmd.raytracing` scope: `build_blas` and `refit_blas` for triangles and procedural AABBs, `compact_blas`, `build_tlas`, and `is_supported()`.
 **dx12** is the reference realization — prebuild-sized result plus transient scratch, `BuildRaytracingAccelerationStructure`, gated on `D3D12_RAYTRACING_TIER` — and it runs on WARP.
 **metal** builds on the compute encoder, as above, and reports `is_supported() == true` on every device above its Metal 4 floor.
 **vulkan** builds through `VK_KHR_acceleration_structure`.
@@ -331,7 +344,7 @@ See [raytracing-pipeline](raytracing-pipeline.md), which also says which feature
 
 **Deferred** (see [epic-sg-acceleration-structure-gaps](../issues/epic-sg-acceleration-structure-gaps.md) and [epic-sg-raytracing-pipeline-gaps](../issues/epic-sg-raytracing-pipeline-gaps.md)):
 
-- **compaction**, and refitting a TLAS;
+- metal's **compaction**, and refitting a TLAS;
 - the shader table's own storage abstraction — it is backed by a plain readable buffer today, and [types.hh](../../src/shaped-graphics/types.hh) rules an SBT out of `buffer_usage` deliberately;
 - **local root signatures** — a record stores only a 32-byte shader identifier today, under one global root signature.
 

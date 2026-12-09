@@ -8,13 +8,11 @@ refs:
 # Acceleration structures: what is still open
 
 See [concepts/acceleration-structures.md](../concepts/acceleration-structures.md).
-A BLAS is placed and refit in place (`refit_blas`) on every backend; what is open is compaction, refitting a TLAS, and the refit's own gaps below.
+A BLAS is placed and refit in place (`refit_blas`) on every backend, and compacted (`compact_blas`) on dx12 and vulkan.
+What is open is metal's compaction, refitting a TLAS, and the refit's own gaps below.
 
-**Metal implements compaction natively, and sg exposes none of it.**
-Recorded here so the eventual surface is designed against three APIs rather than two.
-
-- `MTL4::ComputeCommandEncoder` carries `copyAndCompactAccelerationStructure` and `writeCompactedAccelerationStructureSize`.
-- Its `refitAccelerationStructure` also refits into a separate structure, as DXR and Vulkan do; sg refits in place alone.
+- [feat-sg-metal-acceleration-structure-compaction](feat-sg-metal-acceleration-structure-compaction.md): metal compacts natively, and sg's metal backend reports no compacted size yet.
+- Metal's `refitAccelerationStructure` also refits into a separate structure, as DXR and Vulkan do; sg refits in place alone.
 
 The refit's open pieces:
 

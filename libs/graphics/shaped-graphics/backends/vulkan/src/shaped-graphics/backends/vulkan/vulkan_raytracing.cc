@@ -396,6 +396,103 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_triangles(cc::span<sg
                                          int(geometries.size()));
 }
 
+sg::raw_buffer_handle vulkan_command_list::raytracing_write_compacted_size(sg::blas const& built)
+{
+    CC_ASSERT(dynamic_cast<vulkan_blas const*>(&built) != nullptr, "the BLAS is not a vulkan blas");
+    auto const& blas = static_cast<vulkan_blas const&>(built);
+    auto const& rt = _ctx._raytracing_functions;
+
+    // Vulkan reports a compacted size through a query alone, so a pool of one, released once this epoch retires.
+    auto const pool_info = VkQueryPoolCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+        .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+        .queryCount = 1,
+    };
+    VkQueryPool pool = VK_NULL_HANDLE;
+    [[maybe_unused]] VkResult const r = vkCreateQueryPool(_ctx._device, &pool_info, nullptr, &pool);
+    CC_ASSERT(r == VK_SUCCESS, "vkCreateQueryPool failed");
+    auto expiring = vulkan_expiring_resource();
+    expiring.finalizers.push_back([device = _ctx._device, pool] { vkDestroyQueryPool(device, pool, nullptr); });
+    _ctx.schedule_deferred_deletion(cc::move(expiring));
+
+    auto const size_raw
+        = _ctx.transient.create_raw_buffer(isize(sizeof(u64)), sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst);
+    auto const size = std::dynamic_pointer_cast<vulkan_buffer const>(size_raw);
+    CC_ASSERT(size != nullptr, "the compacted size's buffer is not a vulkan buffer");
+
+    // the query reads the structure the build just wrote, so it is ordered after it
+    track_buffer_access(*blas._vulkan_storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    track_buffer_access(*size, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    flush_barriers();
+    vkCmdResetQueryPool(_buffer, pool, 0, 1);
+    rt.cmd_write_properties(_buffer, 1, &blas._accel, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, pool, 0);
+    vkCmdCopyQueryPoolResults(_buffer, pool, 0, 1, size->_buffer, 0, VkDeviceSize(sizeof(u64)),
+                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+
+    // every stage before the readback, as finalize_queries_before_close orders its copy for AMD's driver
+    auto const after_query_copy = VkMemoryBarrier2{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
+    };
+    auto const dependency = VkDependencyInfo{
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &after_query_copy,
+    };
+    vkCmdPipelineBarrier2(_buffer, &dependency);
+    return size_raw;
+}
+
+sg::blas_handle vulkan_command_list::raytracing_compact_blas(sg::blas const& source,
+                                                             isize size_in_bytes,
+                                                             sg::allocation_info const& storage)
+{
+    CC_ASSERT(dynamic_cast<vulkan_blas const*>(&source) != nullptr, "compact_blas: the BLAS is not a vulkan blas");
+    auto const& from = static_cast<vulkan_blas const&>(source);
+    auto const& rt = _ctx._raytracing_functions;
+
+    auto const result_raw
+        = _ctx.persistent.create_raw_buffer(size_in_bytes, sg::buffer_usage::accel_structure_storage, storage);
+    auto const result = std::dynamic_pointer_cast<vulkan_buffer const>(result_raw);
+    CC_ASSERT(result != nullptr, "acceleration-structure storage is not a vulkan buffer");
+    auto const create_info = VkAccelerationStructureCreateInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+        .buffer = result->_buffer,
+        .offset = 0,
+        .size = VkDeviceSize(size_in_bytes),
+        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+    };
+    VkAccelerationStructureKHR accel = VK_NULL_HANDLE;
+    [[maybe_unused]] VkResult const r = rt.create_acceleration_structure(_ctx._device, &create_info, nullptr, &accel);
+    CC_ASSERT(r == VK_SUCCESS, "vkCreateAccelerationStructureKHR failed");
+    auto const address_info = VkAccelerationStructureDeviceAddressInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+        .accelerationStructure = accel,
+    };
+    VkDeviceAddress const address = rt.get_device_address(_ctx._device, &address_info);
+
+    track_buffer_access(*from._vulkan_storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    track_buffer_access(*result, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    flush_barriers();
+    auto const copy_info = VkCopyAccelerationStructureInfoKHR{
+        .sType = VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR,
+        .src = from._accel,
+        .dst = accel,
+        .mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR,
+    };
+    rt.cmd_copy_acceleration_structure(_buffer, &copy_info);
+
+    auto const flags = source.build_flags();
+    if (!flags.has(sg::accel_build_flag::allow_update))
+        freeze(result_raw);
+    return std::make_shared<vulkan_blas>(_ctx, result, accel, address, size_in_bytes,
+                                         source.build_scratch_size_in_bytes(), source.update_scratch_size_in_bytes(),
+                                         flags, source.geometry_count());
+}
+
 sg::micromap_handle vulkan_command_list::raytracing_build_micromap(sg::micromap_triangles const& triangles,
                                                                    sg::allocation_info const& storage)
 {
