@@ -31,7 +31,7 @@ One workflow per platform/compiler, so each gets its own status badge in the
 | [ci-windows-clang.yml](../../.github/workflows/ci-windows-clang.yml)  | `windows-latest` | `relwithdebinfo-clang`, `--toolset 22` (assert clang-cl 22) |
 | [ci-windows-msvc.yml](../../.github/workflows/ci-windows-msvc.yml)    | `windows-2025`   | `relwithdebinfo-msvc`, and `v2-avx-msvc` (`SC_X64_LEVEL=v2-avx`) as a second job, `--toolset 14.44` (VS 2022) |
 | [ci-windows-msvc-vs2026.yml](../../.github/workflows/ci-windows-msvc-vs2026.yml) | `windows-2025-vs2026` | `relwithdebinfo-msvc`, `--toolset 14.52` (VS 2026) |
-| [ci-windows-arm-msvc.yml](../../.github/workflows/ci-windows-arm-msvc.yml) | `windows-11-arm` | `relwithdebinfo-arm64-windows-msvc`, `--toolset 14.44` (VS 2022, native arm64) |
+| [ci-windows-arm-msvc.yml](../../.github/workflows/ci-windows-arm-msvc.yml) | `windows-11-arm` | `relwithdebinfo-arm64-windows-msvc`, `--toolset 14.52` (VS 2026, native arm64) |
 | [ci-linux-arm-clang.yml](../../.github/workflows/ci-linux-arm-clang.yml) | `ubuntu-26.04-arm` | `relwithdebinfo-arm64-linux-clang`, `--toolset 21` (native arm64) |
 | [ci-macos-clang.yml](../../.github/workflows/ci-macos-clang.yml)      | `macos-latest`   | `macos-arm-llvm-relwithdebinfo`, `--toolset 22` (assert the `llvm@22` formula) |
 | [ci-wasm-emscripten.yml](../../.github/workflows/ci-wasm-emscripten.yml) | `ubuntu-26.04`   | `emscripten-relwithdebinfo`                                 |
@@ -132,7 +132,8 @@ Per-platform specifics:
   `--toolset 22` stays as the assertion that the formula is the version we think it is.
 - **WASM** uses the official `emscripten-core/setup-emsdk` action, pinned to the Emscripten version `tools/emsdk.version` names (read into `EMSCRIPTEN_VERSION`), with the emsdk cached across runs.
   `dev.py` gets `--emsdk-path "$EMSDK"` on doctor, build and test; tests run under Node.
-- **Windows ARM** (`windows-11-arm`, native arm64) uses VS 2022's MSVC pinned with `--toolset 14.44`, like the x64 job.
+- **Windows ARM** (`windows-11-arm`, native arm64) uses VS 2026's MSVC pinned with `--toolset 14.52`.
+  VS 2022's 14.44 miscompiles arm64 uint-to-float conversions at `/O2` ([the repro](../bugs-external/msvc-arm64-unsigned-to-float-comparison-wrong/readme.md)).
   The `arm64-windows-msvc-*` preset sets the CMake architecture and host toolset to arm64, and `dev.py` threads the preset's arch into the vcvars `-arch`, so `cl` targets arm64 rather than x64.
   The checked-in `diag-launcher.exe` is x64 and runs under the image's x64 emulation.
 - **Linux ARM** (`ubuntu-26.04-arm`, native arm64) is the x64 Linux clang job's twin on arm: preinstalled clang, `--toolset 21`, no toolchain-install step.

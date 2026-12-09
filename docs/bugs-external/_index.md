@@ -60,6 +60,7 @@ Where the repro will not reduce, the entry still lands with what was ruled out, 
 | bug | component | status |
 |---|---|---|
 | [msvc-const-ref-through-type-erased-call](msvc-const-ref-through-type-erased-call/readme.md) | MSVC `cl` 19.51 at `/O2` | filed upstream, quarantined in `function_ref-test.cc` |
+| [msvc-arm64-unsigned-to-float-comparison-wrong](msvc-arm64-unsigned-to-float-comparison-wrong/readme.md) | MSVC `cl` 19.44 arm64 at `/O2` | reproduced standalone, not filed, fixed in 19.52, which CI's arm64 job builds with |
 | [msvc-coroutine-await-in-aggregate-init-crash](msvc-coroutine-await-in-aggregate-init-crash/readme.md) | MSVC `cl` 19.29 to 19.51 | not filed, compiles on the 19.52 preview, held off by the `co-await-in-initializer` lint rule |
 | [vulkan-concurrent-device-lifecycle-deadlock](vulkan-concurrent-device-lifecycle-deadlock/readme.md) | NVIDIA Vulkan driver 591.86 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512) with its cross-API form, fixed from R615 per NVIDIA, not reproduced on 621.47, worked around in shaped-graphics |
 | [nvidia-raytracing-device-lifecycle-cross-api-deadlock](nvidia-raytracing-device-lifecycle-cross-api-deadlock/readme.md) | NVIDIA driver 591.86 and 610.88, Vulkan and D3D12 | [filed as NVIDIA 7188512](https://developer.nvidia.com/bugs/7188512), fixed from R615 per NVIDIA, not reproduced on 621.47, worked around in shaped-graphics |
