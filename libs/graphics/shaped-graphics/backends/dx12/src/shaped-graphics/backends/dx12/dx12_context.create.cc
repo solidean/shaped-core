@@ -655,6 +655,8 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     ComPtr<ID3D12CommandQueue> queue;
     if (HRESULT hr = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)); FAILED(hr))
         return dx12_error(hr, "ID3D12Device::CreateCommandQueue failed");
+    // Named for DRED, whose breadcrumbs name the queue a list ran on.
+    set_dx12_debug_name(queue.Get(), "sg direct");
 
     // Epoch system fences, both timelines on the direct queue.
     // The epoch fence gates resource reclamation; the submission fence tracks per-command-list completion.

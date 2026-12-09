@@ -909,6 +909,7 @@ cc::result<cc::unit> dx12_upload_async_system::initialize(isize window_bytes)
     copy_queue_desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
     if (HRESULT hr = _ctx._device->CreateCommandQueue(&copy_queue_desc, IID_PPV_ARGS(&_copy_queue)); FAILED(hr))
         return dx12_error(hr, "ID3D12Device::CreateCommandQueue (async upload copy) failed");
+    set_dx12_debug_name(_copy_queue.Get(), "sg upload copy");
 
     // UPLOAD heap, GENERIC_READ: the copy queue reads staged bytes from here via CopyBufferRegion.
     // Three windows back-to-back in one committed buffer, addressed by (window index % 3) * window_bytes.
