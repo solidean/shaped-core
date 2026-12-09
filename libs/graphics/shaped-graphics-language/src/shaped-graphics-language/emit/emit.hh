@@ -275,6 +275,9 @@ struct sgl::emit::emitted_text
     /// SGL's own SPIR-V holds a table `float3_table_workaround` decides how to write, which the compile then consulted
     /// (EMIT-307).
     bool holds_float3_table = false;
+    /// SGL's own DXIL traces a ray query, after which `ray_query_load_workaround` decides how a branch's loads are
+    /// written, so the compile consulted it.
+    bool traces_ray_query = false;
     cc::vector<error> errors;
 
     [[nodiscard]] bool has_text() const { return errors.empty(); }
@@ -295,7 +298,8 @@ struct sgl::emit::emitted_text
             && declares_acceleration_addresses == rhs.declares_acceleration_addresses
             && reads_acceleration_addresses == rhs.reads_acceleration_addresses
             && acceleration_addresses_global == rhs.acceleration_addresses_global
-            && holds_float3_table == rhs.holds_float3_table && ast::impl::is_equal(errors, rhs.errors);
+            && holds_float3_table == rhs.holds_float3_table && traces_ray_query == rhs.traces_ray_query
+            && ast::impl::is_equal(errors, rhs.errors);
     }
 };
 

@@ -530,6 +530,9 @@ public:
             return !adapter.is_software && adapter.vendor_id == 0x10de && adapter.release.has_value()
                 && adapter.release.value() > sg::driver_release{.major = 610, .minor = 88};
         }
+        case sg::feature::ray_query_load_workaround:
+            // SGL's SPIR-V keeps such a branch as written: the hang is AMD's dx12 driver's
+            return false;
         }
         return false;
     }

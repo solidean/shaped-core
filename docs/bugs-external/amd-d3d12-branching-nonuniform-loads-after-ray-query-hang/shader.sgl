@@ -1,0 +1,148 @@
+// A renderer's reads of a hit triangle's vertices at a ray query's hit:
+// a record names a page of vertices of one of three formats and its indices, and each reader branches on the format
+// around a load through a nonuniform index into one array of raw buffers.
+
+/// A record of a mesh table, the members the vertex reads use.
+struct instance:
+    /// slots of `table.buffers`: the page's vertices and its indices
+    vertices: uint
+    indices: uint
+    first_vertex: uint
+    first_index: uint
+    /// the page's grid: 0 for full vertices (48 bytes), above it for compact (12) or packed (24)
+    grid_origin: float3
+    grid_step: float
+    /// 1 for packed vertices
+    packed: uint
+    /// 1 for 16-bit indices
+    short_indices: uint
+    pad0: uint
+    pad1: uint
+
+binding table:
+    require binding_arrays
+    require ray_query
+    world: acceleration_structure[.triangles]
+    buffers: bytes[8192]
+    records: buffer[instance]
+    results: mut buffer[uint]
+    count: uint
+    /// how wide the grid of instances is, in meters, which the rays fall on
+    extent: float
+
+/// A vertex's byte stride and its members' offsets, as full vertices lay them out.
+const vertex_stride = 48u
+const normal_offset = 12u
+const color_offset = 24u
+const material_offset = 36u
+const uv_offset = 40u
+
+/// A signed 16-bit number in the low half of `bits`, as a float.
+fun signed_half(bits: uint) -> float:
+    let v = (bits & 65535u) as int
+    return (if v >= 32768 => v - 65536 else v) as float
+
+test signed_half(65535u) == -1.0
+test signed_half(32767u) == 32767.0
+test signed_half(32768u) == -32768.0
+
+/// A signed byte in the low byte of `bits`, as a snorm in [-1, 1].
+fun signed_byte(bits: uint) -> float:
+    let v = (bits & 255u) as int
+    return max(((if v >= 128 => v - 256 else v) as float) / 127.0, -1.0)
+
+/// A color in RGB9E5, three 9-bit mantissas under a shared exponent biased by 15.
+fun of_rgb9e5(bits: uint) -> float3:
+    let scale = exp2(((bits >> 27u) as float) - 24.0)
+    return float3((bits & 511u) as float, ((bits >> 9u) & 511u) as float, ((bits >> 18u) & 511u) as float) * scale
+
+/// A compact vertex's position from its first two words, on the grid of `origin` and `step`.
+fun compact_position(x: uint, y: uint, origin: float3, step: float) -> float3:
+    return origin + float3(signed_half(x), signed_half(x >> 16u), signed_half(y)) * step
+
+/// A compact vertex's unit normal, unfolded from the octahedron in the high half of its second word.
+fun compact_normal(y: uint) -> float3:
+    let ox = signed_byte(y >> 16u)
+    let oy = signed_byte(y >> 24u)
+    let oz = 1.0 - abs(ox) - abs(oy)
+    let t = max(-oz, 0.0)
+    return normalize(float3(if ox >= 0.0 => ox - t else ox + t, if oy >= 0.0 => oy - t else oy + t, oz))
+
+/// A compact vertex's uv, the weights in the low half of its third word.
+fun compact_uv(z: uint) -> float2:
+    return float2(((z & 255u) as float) / 255.0, (((z >> 8u) & 255u) as float) / 255.0)
+
+/// The three indices from element `first` of 16-bit indices held in the words `low` and `high`, read where the element's word starts.
+fun short_triple(first: uint, low: uint, high: uint) -> uint3:
+    return if (first & 1u) == 0u => uint3(low & 65535u, low >> 16u, high & 65535u) else uint3(low >> 16u, high & 65535u, high >> 16u)
+
+test short_triple(0u, 131073u, 262147u).x == 1u and short_triple(0u, 131073u, 262147u).y == 2u and short_triple(0u, 131073u, 262147u).z == 3u
+test short_triple(1u, 131073u, 262147u).x == 2u and short_triple(1u, 131073u, 262147u).y == 3u and short_triple(1u, 131073u, 262147u).z == 4u
+
+/// The corners of triangle `primitive` of a mesh whose indices start at `first_index` of the buffer `indices`,
+/// 16 bits each where `narrow`, as a compact mesh's are, else 32.
+fun corners_in(indices: uint, first_index: uint, first_vertex: uint, primitive: int, narrow: bool){table} -> uint3:
+    let first = first_index + (primitive as uint) * 3u
+    let word = (first * 2u / 4u) * 4u
+    let local = if narrow => short_triple(first, table.buffers[nonuniform indices].load(word), table.buffers[nonuniform indices].load(word + 4u)) else table.buffers[nonuniform indices].load3(first * 4u)
+    return local + uint3(first_vertex, first_vertex, first_vertex)
+
+fun vertex_float3(slot: uint, vertex: uint, offset: uint){table} -> float3:
+    return reinterpret_as_float(table.buffers[nonuniform slot].load3(vertex * vertex_stride + offset))
+
+fun vertex_uv(slot: uint, vertex: uint){table} -> float2:
+    return reinterpret_as_float(table.buffers[nonuniform slot].load2(vertex * vertex_stride + uv_offset))
+
+/// The position of vertex `vertex` of the page of the instance `record`, whichever its format: each reader loads only its field.
+fun vertex_position(record: instance, vertex: uint){table} -> float3:
+    if record.packed > 0u => return compact_position(table.buffers[nonuniform record.vertices].load(vertex * 24u), table.buffers[nonuniform record.vertices].load(vertex * 24u + 4u), record.grid_origin, record.grid_step)
+    if record.grid_step > 0.0 => return compact_position(table.buffers[nonuniform record.vertices].load(vertex * 12u), table.buffers[nonuniform record.vertices].load(vertex * 12u + 4u), record.grid_origin, record.grid_step)
+    return vertex_float3(record.vertices, vertex, 0u)
+
+/// Its normal, as vertex_position reads.
+fun vertex_normal(record: instance, vertex: uint){table} -> float3:
+    if record.packed > 0u => return compact_normal(table.buffers[nonuniform record.vertices].load(vertex * 24u + 4u))
+    if record.grid_step > 0.0 => return compact_normal(table.buffers[nonuniform record.vertices].load(vertex * 12u + 4u))
+    return vertex_float3(record.vertices, vertex, normal_offset)
+
+/// Its color, white where it is compact, as vertex_position reads.
+fun vertex_color(record: instance, vertex: uint){table} -> float3:
+    if record.packed > 0u => return of_rgb9e5(table.buffers[nonuniform record.vertices].load(vertex * 24u + 8u))
+    if record.grid_step > 0.0 => return float3(1.0, 1.0, 1.0)
+    return vertex_float3(record.vertices, vertex, color_offset)
+
+/// Its material word, as vertex_position reads.
+fun vertex_word(record: instance, vertex: uint){table} -> uint:
+    if record.packed > 0u => return table.buffers[nonuniform record.vertices].load(vertex * 24u + 12u)
+    if record.grid_step > 0.0 => return table.buffers[nonuniform record.vertices].load(vertex * 12u + 8u) >> 16u
+    return table.buffers[nonuniform record.vertices].load(vertex * vertex_stride + material_offset)
+
+/// Its uv, as vertex_position reads.
+fun vertex_uv_of(record: instance, vertex: uint){table} -> float2:
+    if record.packed > 0u => return reinterpret_as_float(table.buffers[nonuniform record.vertices].load2(vertex * 24u + 16u))
+    if record.grid_step > 0.0 => return compact_uv(table.buffers[nonuniform record.vertices].load(vertex * 12u + 8u))
+    return vertex_uv(record.vertices, vertex)
+
+
+/// The reads of a hit's triangle, folded into a word.
+fun read_all(instance_id: int, primitive: int){table} -> uint:
+    let record = table.records[instance_id]
+    let corners = corners_in(record.indices, record.first_index, record.first_vertex, primitive, record.short_indices > 0u)
+    let c = vertex_color(record, corners.x) + vertex_color(record, corners.y) + vertex_color(record, corners.z)
+    return reinterpret_as_uint(c.x + c.y + c.z)
+
+@compute(64) fun main(@thread_id id: int3){table}:
+    let i = id.x as uint
+    if i >= table.count => return
+    let mut h = i * 2654435761u
+    h = h * 747796405u + 2891336453u
+    let x = ((h >> 8u) as float) / 16777216.0 * table.extent
+    h = h * 747796405u + 2891336453u
+    let z = ((h >> 8u) as float) / 16777216.0 * table.extent
+    // no trace: the instance and the triangle a hash picks
+    h = h * 747796405u + 2891336453u
+    let instance_id = (h >> 8u) % (table.records.length as uint)
+    h = h * 747796405u + 2891336453u
+    let primitive = (h >> 8u) % 256u
+    let hit = table.world.trace(ray(origin = pos3(x, 10.0, z), direction = vec3(0.0, -1.0, 0.0), t_min = 0.0, t_max = 100.0), c => hit_decision.accept)
+    table.results[i as int] = if hit.is_hit => read_all(instance_id as int, primitive as int) else 0xFFFFFFFFu

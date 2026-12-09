@@ -12,6 +12,19 @@ enum class sgl::ir::discard_form : sgl::u8
     conditional,
 };
 
+/// Which loads `flatten_branches` may run whichever way their branch goes.
+enum class sgl::ir::load_speculation : sgl::u8
+{
+    /// None: a load keeps its branch.
+    none,
+    /// In a program that traces a ray query, a load of a buffer the shader cannot write, reached through a nonuniform
+    /// element of a binding array, which D3D12 reads past the buffer's end as zeros.
+    /// DXIL's where the device reports `ray_query_load_workaround`: AMD's D3D12 driver loses the device on such loads in
+    /// branches that lanes take apart after a ray query.
+    /// See docs/bugs-external/amd-d3d12-branching-nonuniform-loads-after-ray-query-hang.
+    nonuniform_after_ray_query,
+};
+
 /// Which lanes of a vector `load_used_parts` reads apart.
 enum class sgl::ir::lane_reads : sgl::u8
 {
@@ -83,9 +96,11 @@ void hoist_common_values(program& p);
 /// edge; a phi of a pointer or a handle keeps its branch, since logical addressing selects neither.
 /// `conditional` folds an arm with no other side whose one effect is a `discard` too, into a discard that takes the
 /// branch's condition as its operand: DXIL's `dx.op.discard(i1 %c)` (EMIT-296).
-void flatten_branches(program& p, control_flow flow, discard_form discards);
+/// `loads` names the loads a side may hold and still run whichever way the branch would have gone; a side holding one
+/// may hold more operations besides.
+void flatten_branches(program& p, control_flow flow, discard_form discards, load_speculation loads = load_speculation::none);
 
-/// `flatten_branches` for DXIL, `unstructured` and `conditional`.
+/// `flatten_branches` for DXIL, `unstructured`, `conditional` and `nonuniform_after_ray_query`.
 void flatten_branches(program& p);
 
 /// Gathers the phis a `construct` reads lane by lane back into one phi of the vector, where each way in hands over the

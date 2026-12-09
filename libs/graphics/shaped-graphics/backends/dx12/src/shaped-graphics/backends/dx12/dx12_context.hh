@@ -372,6 +372,9 @@ public:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !_withhold_binding_arrays && !metrics.adapter().is_software
                 && (metrics.adapter().vendor_id == 0x8086 || metrics.adapter().vendor_id == 0x1002);
+        case sg::feature::ray_query_load_workaround:
+            // docs/bugs-external/amd-d3d12-branching-nonuniform-loads-after-ray-query-hang
+            return !metrics.adapter().is_software && metrics.adapter().vendor_id == 0x1002;
         case sg::feature::nonuniform_length_workaround:
         case sg::feature::float3_table_workaround:
             // a vulkan driver's alone

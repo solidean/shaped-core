@@ -802,6 +802,11 @@ sgl::emit::emitted_text sgl::emit::emit_entry_point(check::checked_module const&
         {
             result.text = ir::dump(program);
             is_native = true;
+            // a ray query in SGL's own DXIL is what `ray_query_load_workaround` decides how to write after
+            if (is_dxil)
+                for (auto const& i : program.instructions)
+                    if (i.code == ir::op::ray_query_trace)
+                        result.traces_ray_query = true;
             // EMIT-272: SGL's own SPIR-V declares the address block once a trace reads it, so it reads what it declares
             if (!is_dxil)
             {

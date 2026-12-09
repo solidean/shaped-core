@@ -96,7 +96,10 @@ cc::optional<cc::string> sgl::ir::compile_dxil(emit::impl::plan const& plan, pro
     assert_whole(p, flow, "remove_unused");
     // EMIT-296: a discard a branch alone guards is DXIL's one conditional discard, as DXC writes `clip`, where nothing
     // costly follows it; judged here, since no pass after this one adds or moves an operation across a discard
-    flatten_branches(p, flow, discard_form::conditional);
+    auto const loads = plan.compiled_for.device_features.has(check::feature::ray_query_load_workaround)
+                         ? load_speculation::nonuniform_after_ray_query
+                         : load_speculation::none;
+    flatten_branches(p, flow, discard_form::conditional, loads);
     assert_whole(p, flow, "flatten_branches");
     chain_sums(p);
     assert_whole(p, flow, "chain_sums");

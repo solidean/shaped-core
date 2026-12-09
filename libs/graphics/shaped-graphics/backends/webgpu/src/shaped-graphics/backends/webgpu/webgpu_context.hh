@@ -197,6 +197,7 @@ public:
         case sg::feature::nonuniform_atomic_workaround:
         case sg::feature::nonuniform_length_workaround:
         case sg::feature::float3_table_workaround:
+        case sg::feature::ray_query_load_workaround:
         // WebGPU keeps no level above `.fast`, where folding the round trip is allowed
         case sg::feature::float_round_trip_workaround:
         // texture-formats-tier2 reads and writes none of the six, and WebGPU samples them as unfilterable-float alone

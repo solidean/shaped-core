@@ -106,6 +106,9 @@ enum class sgl::check::feature : sgl::u8
     /// lanes followed by a scalar otherwise than an index reads it, so SGL's SPIR-V writes such a table a row at a time
     /// (EMIT-307).
     float3_table_workaround,
+    /// No program names it: the device's dx12 driver loses the device on loads at a `nonuniform` index in branches lanes
+    /// take apart after a ray query, so SGL's DXIL reads such a load beside the branch rather than in it.
+    ray_query_load_workaround,
 };
 
 CC_FLAG_ENUM_INDEXED(sgl::check, feature, u64);
@@ -158,6 +161,7 @@ inline constexpr cc::string_view k_feature_names[] = {
     "early_depth_test",               //
     "clip_distances",                 //
     "float3_table_workaround",        //
+    "ray_query_load_workaround",      //
 };
 inline constexpr isize k_feature_count = isize(sizeof(k_feature_names) / sizeof(k_feature_names[0]));
 
