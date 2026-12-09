@@ -123,6 +123,8 @@ ctx.supports(sg::feature::ray_query)               // bool — THE capability qu
                                                    //     narrower one, so SGL writes it where it cannot at .precise; EMIT-282)
                                                    //   | float3_table_workaround (no capability: NVIDIA's vulkan after 610.88 misplaces a whole
                                                    //     write of float3-then-scalar rows, so SGL's SPIR-V stores such a table a row at a time; EMIT-307)
+                                                   //   | ray_query_load_workaround (no capability: AMD's dx12 hangs on nonuniform loads in branches
+                                                   //     lanes take apart after a ray query, so SGL's DXIL reads them beside the branch)
                                                    //     SGL's @view_index; dx12's ViewInstancingTier, vulkan's multiview,
                                                    //     false on metal (amplification not wired yet) and webgpu)
                                                    //   | vertex_pipeline_stores (a vertex, geometry or tessellation stage writes

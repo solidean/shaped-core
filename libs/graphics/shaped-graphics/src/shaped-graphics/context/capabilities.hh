@@ -346,6 +346,12 @@ enum class sg::feature
     /// vulkan sets it on NVIDIA hardware after release 610.88; every other device keeps the table's initializer.
     /// See docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced.
     float3_table_workaround,
+
+    /// Not a capability: this device's dx12 driver loses the device on loads at a non-uniform index that sit in branches
+    /// lanes take apart after a ray query, so SGL's DXIL reads such a load unconditionally beside the branch.
+    /// dx12 sets it on AMD hardware; every other device keeps the branch as written.
+    /// See docs/bugs-external/amd-d3d12-branching-nonuniform-loads-after-ray-query-hang.
+    ray_query_load_workaround,
 };
 
 CC_FLAG_ENUM_INDEXED(sg, feature, cc::u64);
@@ -413,8 +419,9 @@ inline constexpr feature k_all_features[] = {
     feature::early_depth_test,
     feature::clip_distances,
     feature::float3_table_workaround,
+    feature::ray_query_load_workaround,
 };
-static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::float3_table_workaround) + 1,
+static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::ray_query_load_workaround) + 1,
               "k_all_features lists every feature");
 
 /// The enumerator's name, `ray_query`, which is also what SGL's `require` spells it as.
@@ -534,6 +541,8 @@ static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize
         return "clip_distances";
     case feature::float3_table_workaround:
         return "float3_table_workaround";
+    case feature::ray_query_load_workaround:
+        return "ray_query_load_workaround";
     }
     return "";
 }

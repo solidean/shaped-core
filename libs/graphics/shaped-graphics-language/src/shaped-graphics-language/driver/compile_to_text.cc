@@ -575,6 +575,9 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
     // EMIT-307: an entry point whose SPIR-V holds a table of rows with a float3 before a scalar consults how to write it
     if (emitted.holds_float3_table)
         consulted.set(check::feature::float3_table_workaround);
+    // an entry point whose DXIL traces a ray query consults how to write the loads its branches hold after it
+    if (emitted.traces_ray_query)
+        consulted.set(check::feature::ray_query_load_workaround);
     for (auto i = isize(0); i < check::k_feature_count; ++i)
         if (auto const f = check::feature(i); consulted.has(f))
         {

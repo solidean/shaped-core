@@ -628,6 +628,7 @@ if(SC_BUILD_TESTS)
         tests/ir/optimize-ir-test.cc
         tests/ir/passes-ir-test.cc
         tests/ir/ray-query-flags-ir-test.cc
+        tests/ir/ray-query-loads-ir-test.cc
         tests/ir/recompute-ir-test.cc
         tests/ir/signature-ir-test.cc
         tests/ir/sweep-ir-test.cc
