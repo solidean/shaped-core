@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument("--vulkan-sdk")
     parser.add_argument("--adapter", default="Radeon(TM) Graphics")
     parser.add_argument("--seconds", default="60")
-    options = parser.parse_args()
+    options, extra = parser.parse_known_args()
 
     if sys.platform != "win32":
         print("D3D12 only runs on Windows")
@@ -71,7 +71,7 @@ def main() -> int:
         for name in ("cs.dxil", "vs.dxil", "ps.dxil", "rq.dxil", "add.spv", "draw-vert.spv", "draw-frag.spv", "rq-comp.spv"):
             shutil.copy(HERE / name, work / name)
 
-        command = [str(exe), "--adapter", options.adapter, "--seconds", options.seconds]
+        command = [str(exe), "--adapter", options.adapter, "--seconds", options.seconds] + extra
         if options.agility:
             directory = str(Path(options.agility).resolve()) + "\\"
             command += ["--agility", directory, "--agility-version", options.agility_version]

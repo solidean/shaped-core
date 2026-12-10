@@ -33,6 +33,14 @@ The stalls seen beside it until 2026-12-10 were other bugs, of a run with a sing
 The viewer blocked that worker on a capture write it had to encode, and the tests' frame loops held it while declined frames waited on builds it had to run.
 The restored-pipeline hypothesis this issue began with is not needed to explain either.
 
+## Where it hangs
+
+Measured on 2026-12-10 with the workaround reverted, the same seed and DRED on: it faulted in runs 16, 1 and 17 of three hunts.
+Only two contexts were live at the fault: one a test made early and still held, and the hardware fixture's, made after three others were destroyed.
+The fixture's heaps sat at their addresses: its CBV/SRV/UAV heap at 0x1_010E_0000 and its sampler heap at 0x1_028E_6000, both reused.
+The work that never completed was its own: once a wavefront tracer's indirect dispatch, twice a draw in its first lists.
+So no kernel of ours is the culprit, and no allocation of ours lies at or 4 GiB below the address.
+
 ## Workaround
 
 Every test that makes a dx12 context of its own holds `nx::config::exclusive("capture-environment")`, as the hardware driver does, so none makes its queue while the driver runs.
@@ -40,5 +48,6 @@ That does not stop one made just before the driver's.
 
 ## Left
 
-- A standalone repro in docs/bugs-external/, from the 4 GiB entry's harness: a second direct queue, then work on the first.
+- A standalone repro in docs/bugs-external/: the 4 GiB entry's harness, contexts churned beside steady ones, runs clean so far; DXR is what it lacks.
+- Radeon GPU Detective names the faulting shader and descriptor where DRED stops, and is the next tool to try.
 - Whether it is the driver's or ours, and whether sg should give every context of a device one direct queue.
