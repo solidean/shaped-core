@@ -102,8 +102,8 @@ struct active_upload
     // once the scheduler reaches it in family order — see drop_job.
     bool dropped = false;
 
-    // Done and let go, its slot left in place until the list is compacted: erasing from the front of thousands of jobs,
-    // one a finish, made a burst of uploads quadratic. Only pack_until_stalled's loop ever sees one.
+    // Done and let go, its slot left in place until compact_active drops it.
+    // Only pack_until_stalled's loop ever sees one.
     bool retired = false;
 };
 
@@ -897,11 +897,11 @@ private:
 
     dx12_upload_async_system& _sys;
 
-    cc::vector<dx12_async_upload_job> _pending;           // received since the last cycle, resolved in admit_pending
+    cc::vector<dx12_async_upload_job> _pending; // received since the last cycle, resolved in admit_pending
     cc::vector<active_upload> _active;
-    isize _retired = 0; // how many of `_active` are retired, awaiting compact_active
-    cc::vector<isize> _candidate_of;      // the index in `_active` of each candidate of a pick
-    cc::map<u64, bool> _families_seen;    // the families a pick's candidates met, each head's first                    // resolved and mid-pack, until the last chunk is recorded
+    isize _retired = 0;                // how many of `_active` are retired, awaiting compact_active
+    cc::vector<isize> _candidate_of;   // the index in `_active` of each candidate of a pick
+    cc::map<u64, bool> _families_seen; // the families a pick's candidates met, each head's first                    // resolved and mid-pack, until the last chunk is recorded
     cc::vector<sg::impl::transfer_candidate> _candidates; // rebuilt per pick; a member only to reuse its storage
     cc::vector<pending_settle> _pending_settles;
 
