@@ -493,6 +493,16 @@ sg::blas_handle dx12_command_list::raytracing_compact_blas(sg::blas const& sourc
         list4->CopyRaytracingAccelerationStructure(result->gpu_virtual_address(), from->gpu_virtual_address(),
                                                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
     }
+    // Intel's dx12 driver orders the copy before what traces or refits it only through a legacy UAV barrier, never an
+    // enhanced one: docs/bugs-external/intel-d3d12-enhanced-barrier-after-acceleration-structure-copy-ignored
+    if (auto const& adapter = _ctx.metrics.adapter(); adapter.vendor_id == 0x8086 && !adapter.is_software)
+    {
+        auto const uav = D3D12_RESOURCE_BARRIER{
+            .Type = D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            .UAV = {.pResource = result->_resource.Get()},
+        };
+        _list->ResourceBarrier(1, &uav);
+    }
     if (!flags.has(sg::accel_build_flag::allow_update))
         freeze(result);
 
