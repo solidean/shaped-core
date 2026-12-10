@@ -105,6 +105,14 @@ struct cc::async_backlog
     /// List them upstream first: work a node tracks into a later backlog before it resolves is then never missed.
     [[nodiscard]] static shared_async<unit> settled(cc::span<async_backlog const* const> backlogs);
 
+    /// An async resolving once any tracked node pending now settles: what a caller that found work not ready awaits before asking again.
+    ///
+    /// Resolved at once where nothing is pending, or where nothing can be scheduled on this thread to watch what is.
+    /// Callers share one node until it resolves, and work started after it was made does not wake it.
+    /// It watches through nodes it tracks here, so settled() covers them, and which hold what they watch until it settles.
+    /// It never fails.
+    [[nodiscard]] shared_async<unit> next_settled();
+
     /// How many tracked nodes have started and not yet settled.
     /// Racy on live work, for diagnostics and tests rather than control flow.
     [[nodiscard]] isize outstanding_count() const;

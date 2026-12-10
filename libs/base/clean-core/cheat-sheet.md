@@ -1130,6 +1130,8 @@ auto n = backlog.start(compile(desc));                   // async_start + track:
 backlog.track(promise);                                  // already running / a manual node an actor will push
 co_await cc::async_settled(backlog.settled());           // pinned at the CALL; resolved if nothing pending; rounds; never fails
 cc::async_backlog::settled(span_of_backlog_ptrs);        // several at once — list UPSTREAM first (compile before its store)
+co_await cc::async_settled(backlog.next_settled());      // ANY node pending now settles; resolved if none; shared until it fires
+                                                         //   what a caller that found work not ready awaits before asking again
 backlog.outstanding_count();                             // started + unsettled; racy, diagnostics/tests
 backlog.tracked_count();                                 // entries held, live or not; tracking compacts, so bounded without settling
 cc::async_abandoned_work();                                // process-wide: async_all's members left running on a failure, a torn-down parked node's running deps
