@@ -635,6 +635,8 @@ ctx.routines.tick({.budget_secs = 0.002})  // -> sg::routine_tick_result {initia
 co_await ctx.routines.idle_completion()    // -> the same, summed; ticks until nothing is pending, parking between ticks until a
                                            //    phase settles — never spins a never_block context. Unbounded: a test / tool /
                                            //    loading screen, never a frame path
+co_await ctx.routines.progress()           // -> a running phase or work on ctx.backlog settles; ready where only a tick moves
+                                           //    anything. What a frame a routine DECLINED paces on, so it neither spins nor blocks
 
 #include <shaped-graphics/routine/routine_registry.hh>   // (via context.hh) — the ctx.routines scope; type-keyed access is private to the CRTP
 ctx.routines.clear()                       // void     — waits out ctx.backlog, then drops all (VRAM pressure / context switch); runs automatically on shutdown

@@ -110,7 +110,7 @@ bool render_routine_base::advance_init(routine_registry& registry, context& ctx,
 
             s.in_flight_is_once = !s.once_done;
             auto scope = routine_init_scope(s.run);
-            s.in_flight = cc::async_start(s.in_flight_is_once ? init_once(scope) : init(scope));
+            s.in_flight = registry._phases.start(s.in_flight_is_once ? init_once(scope) : init(scope));
             return false;
         });
 }
