@@ -199,8 +199,8 @@ ASYNC_INVOCABLE_TEST("sv - a megakernel layer under a noise target stops each pi
 // and the denoiser itself, and spends the budget frame by frame.
 // The run must end near its budget however much a perfect image would take, and write every frame.
 ASYNC_INVOCABLE_TEST("sv - a sequence under a time budget renders every frame within it",
-               (sg::context_handle const& ctx_h),
-               nx::config::thorough_only)
+                     (sg::context_handle const& ctx_h),
+                     nx::config::thorough_only)
 {
     auto& ctx = *ctx_h;
     if (!sv_test::can_run(ctx) || !ctx.supports(sg::feature::raytracing_pipeline))

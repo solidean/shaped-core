@@ -487,7 +487,7 @@ ASYNC_INVOCABLE_TEST("sv - a capture waits for every frame that holds it", (sg::
 // the start time, then one step of 1 / fps per frame, never a wall-clock instant in between.
 // A stride writes only some frames, and still renders every one, so the history a temporal denoiser sees is the same.
 ASYNC_INVOCABLE_TEST("sv - a sequence capture steps the frame clock and writes every stride-th frame",
-               (sg::context_handle const& ctx_h))
+                     (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
 
