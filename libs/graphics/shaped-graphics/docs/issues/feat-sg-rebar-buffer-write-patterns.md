@@ -20,6 +20,10 @@ What is known to be slow (AMD's and NVIDIA's guidance, MJP's measurements):
 - Many small writes scattered over the buffer: each pays a bus transaction, and strides over 128 bytes can run 2x slower than writes to a system-memory upload heap.
 - Writes that are not whole, aligned 64-byte lines, which leave write-combining buffers partially filled.
 
+tests/buffer/rebar_buffer-benchmark.cc measures them, on an RTX 5070 Laptop GPU at Gen4 x8 with the GPU busy:
+a whole 64 MiB write runs at 10.9 GB/s, and 16 bytes every 256 at 1.7 GB/s of bytes written, against 19 GB/s into system memory.
+An idle laptop GPU parks its link at Gen1, where a whole write falls to 1.4 GB/s; a game keeps it busy, a loading screen may not.
+
 A debug-build counter of writes per buffer per epoch, warning past a threshold of small writes, is one shape; measure what a threshold should be first.
 
 Also open on dx12: PIX may move a GPU upload heap to system memory unless the heap carries `D3D12_HEAP_FLAG_TOOLS_USE_MANUAL_WRITE_TRACKING`,

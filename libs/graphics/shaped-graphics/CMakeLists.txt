@@ -515,6 +515,7 @@ if(SC_BUILD_TESTS)
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
             tests/raytracing/blas-cost-benchmark.cc
+            tests/buffer/rebar_buffer-benchmark.cc
         )
         sc_add_shader_package(
             TARGET     shaped-graphics-test
