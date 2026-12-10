@@ -41,6 +41,9 @@ The fixture's heaps sat at their addresses: its CBV/SRV/UAV heap at 0x1_010E_000
 The work that never completed was its own: once a wavefront tracer's indirect dispatch, twice a draw in its first lists.
 So no kernel of ours is the culprit, and no allocation of ours lies at or 4 GiB below the address.
 
+The dx12 tests alone, with the two tests that make a dx12 context of their own early, ran 40 times without a fault, with the workaround reverted.
+So the trigger needs something the full run has beyond them, the Vulkan contexts the leading suspect, as in the 4 GiB entry.
+
 ## Workaround
 
 Every test that makes a dx12 context of its own holds `nx::config::exclusive("capture-environment")`, as the hardware driver does, so none makes its queue while the driver runs.
@@ -49,5 +52,6 @@ That does not stop one made just before the driver's.
 ## Left
 
 - A standalone repro in docs/bugs-external/: the 4 GiB entry's harness, contexts churned beside steady ones, runs clean so far; DXR is what it lacks.
-- Radeon GPU Detective names the faulting shader and descriptor where DRED stops, and is the next tool to try.
+- Radeon GPU Detective names the faulting shader and descriptor where DRED stops, but its panel blocks AMD's vkCreateDevice in this process,
+  so the full run hangs under it; the dx12 tests alone run under it, and never fault.
 - Whether it is the driver's or ours, and whether sg should give every context of a device one direct queue.
