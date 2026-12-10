@@ -99,17 +99,19 @@ TEST("sgl emit - a one-value constructor and a scalar beside a vector are each t
     // HLSL's constructor wants every component, so one value is a cast
     CHECK(hlsl.contains("const float2 mid = (float2)0.5;\n"));
     CHECK(hlsl.contains("const int2 masked = (id & 3) >> 1;\n"));
-    CHECK(hlsl.contains("const float2 r = v % 0.5;\n"));
+    // LEGAL-75 writes a float `%` out a lane at a time before any target sees it, the scalar read in each lane, and
+    // only the lane read is left
+    CHECK(hlsl.contains("const float lane = a_1 - b * trunc(a_1 / b);\n"));
     CHECK(hlsl.contains("const int2 s = sign(id);\n"));
     auto const wgsl = text_of(k_vectors, target::wgsl);
     CHECK(wgsl.contains(" = vec2f(0.5);\n"));
     // WGSL takes no scalar beside a vector for a bit operator or a shift
     CHECK(wgsl.contains("let masked: vec2i = (id & vec2i(3)) >> vec2u(vec2i(1));\n"));
-    CHECK(wgsl.contains("let r: vec2f = v % 0.5;\n"));
+    CHECK(wgsl.contains("let lane: f32 = a_1 - b * trunc(a_1 / b);\n"));
     auto const msl = text_of(k_vectors, target::msl);
     CHECK(msl.contains(" = float2(0.5);\n"));
-    // MSL's fmod takes no scalar beside a vector, and it has no sign of an integer
-    CHECK(msl.contains("const float2 r = fmod(v, float2(0.5));\n"));
+    // MSL has no `%` of floats, and LEGAL-75 leaves none; it has no sign of an integer either
+    CHECK(msl.contains("const float lane = a_1 - b * trunc(a_1 / b);\n"));
     CHECK(msl.contains("const int2 s = clamp(id, int2(-1), int2(1));\n"));
 }
 

@@ -22,7 +22,7 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   At `.fast` a target may assume no NaN or infinity arises, ignore the sign of zero, reassociate, contract into a fused multiply-add, divide through a reciprocal and flush denormals.
   Wherever it may contract, it may also keep a half's result at a float's precision rather than round it to a half (EVAL-96), as a fused multiply-add keeps its product unrounded.
   `.specials` keeps NaNs, infinities and signed zeros, `.precise` keeps the order of evaluation as well, and `.ieee` keeps denormals too.
-  At every level a builtin is as precise as its target states.
+  At every level a builtin is as precise as its target states, and a float `%` departs from its meaning as EVAL-83 says, whatever the target's own remainder.
   Folding constants is EVAL-153's.
 * **EVAL-153** A fold of a float operation whose operands are constants gives a value its float level lets a target give ([why](why/evaluation.md#eval-153)).
   A form is a lower bound on precision: a fold may be more precise than a target, never less.
@@ -76,7 +76,13 @@ A listing here is the dump of a flat tree, shortened: a label is `$name`, and a 
   A conversion that has a 64-bit side converts the value exactly where the other side holds it: an `int` sign-extends, a `uint` zero-extends, and a `long` to an `int` keeps its low 32 bits.
   A double to a float rounds once; a float to a double is exact.
 * **EVAL-83** An integer `/` truncates toward zero, and `%` is what it leaves, with the sign of its left operand: `-7 / 2` is `-3` and `-7 % 3` is `-1`.
-  A float `%` is `a - b * trunc(a / b)`, with the sign of `a` the same way.
+  A float `%` is the remainder `a - b * trunc(a / b)` leaves in exact arithmetic, which a float always holds, with the sign of `a` the same way, a zero's included: `-7.0 % 7.0` is -0.0.
+  It is a NaN where `b` is zero, `a` is infinite or either is a NaN, and `a` itself where only `b` is infinite.
+  On a GPU it is EMIT-309's form at its level, which licenses that form's departures.
+  At `.fast` and `.specials` those are the formula's own steps, each rounded: a division the target may round by 2.5 ULP truncates to a quotient at most one away while `|a / b|` is below 2^22.
+  So there the remainder is up to a whole `b` away, `b` itself among them, and a rounding of `a` more.
+  At `.precise` it is exact while `|a / b|` is below 2^22 and `|b|` is at least 2^-102, where no step is a denormal the level may flush.
+  Past 2^22 neither keeps a value, and at `.ieee` it is exact.
 * **EVAL-86** `&`, `|`, `^` and `~` work on the 32 bits of an `int` or a `uint`, componentwise over their vectors.
   A shift uses the low five bits of its count, `x << 33` of a count computed as 33 is `x << 1`, and `>>` is arithmetic for an `int` and logical for a `uint`.
   `<<` of a `uint` keeps the low 32 bits of the shifted value, and `<<` of an `int` is `x` times 2 to the count, which has no value where an `int` does not hold it (EVAL-150).

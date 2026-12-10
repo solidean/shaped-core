@@ -12,7 +12,12 @@ rules:
   - kind: allow-include
     value: <cstdlib>
     reason: std::system runs spirv-val over each module the SPIR-V route writes; clean-core runs no process yet
-    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc, tests/legalize/power-forms-test.cc]
+    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc, tests/legalize/power-forms-test.cc, tests/legalize/remainder-forms-test.cc]
+
+  - kind: allow-include
+    value: <cmath>
+    reason: std::fmod is the exact remainder EMIT-309's forms are tested against, computed apart from SGL; clean-core has no fmod, nextafter or ldexp
+    files: tests/legalize/remainder-forms-test.cc
 
   - kind: allow-include
     value: [<xmmintrin.h>, <intrin.h>]

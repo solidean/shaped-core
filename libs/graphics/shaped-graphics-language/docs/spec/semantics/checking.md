@@ -291,7 +291,7 @@ fun f(x: float) -> float:
   `radians(d)` and `degrees(r)` of a `float` or a plain float vector convert an angle by it.
   `log10(x)` of a `float`, a `half` or a vector of either is `log2(x)` times the value of its type nearest log10(2), on every target ([why](why/checking.md#chk-405)).
   `mod(a, b)` is the remainder that floors, `a - b * floor(a / b)`, as GLSL's does, with `b` a scalar or of `a`'s type.
-  The float `%` truncates instead, as HLSL's and MSL's `fmod` do (CHK-313).
+  The float `%` truncates instead, as C's `fmod` does (CHK-313, EVAL-83).
 * **CHK-353** `@option` on a file-scope `const` makes it an **option**: a value the host sets for each compile, whose written value is its default ([why](why/checking.md#chk-353)).
   An option is a `bool`, a scalar or an enum case, an image format among them; one of another type is `unsupported-yet`.
   A value for a `float` option is written as its literal is, an integer among them, and the option holds the float nearest it.
