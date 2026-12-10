@@ -2,8 +2,8 @@
 created: 2026-12-10
 refs:
   - file: libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_upload_async.cc
-claimed-by: Claude (for Philip)
-claimed-at: 2026-12-10T20:11Z
+closed: 2026-12-10
+resolution: fixed
 ---
 
 # sg dx12: every async upload whose destination a pending list used takes a copy window to itself
@@ -22,3 +22,12 @@ So a burst of uploads into buffers every frame uses, shared geometry pages above
   and jobs share a window while every one of them was reserved after the highest token the window waits on.
   A burst reserved in one frame then fills whole windows again.
 - Held by a test that queues many uploads into a resource a pending list used, and counts the windows they take.
+
+## Fixed
+
+- **The rule**: each job records `reserved_after`, and a window waits on a pending token no higher than the lowest `reserved_after` it holds;
+  a job owing a readback keeps the strict rules.
+  Held by "uploads into a buffer a pending list used share a copy window and land after it", which stalls at 4 of 17 jobs under the old rule.
+- **A second cause, found measuring the fix**: a pick's scan stopped early in an async window alone, and a window is streaming-primary
+  whenever streaming is owed bandwidth, with no streaming job active or not; with none active, the pick is the first eligible async head again.
+- An application's start of thousands of texture-level uploads, a 2 s freeze before, froze its frames for 0.3 s at most after both.

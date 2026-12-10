@@ -915,6 +915,9 @@ public:
     std::atomic<int> _open_command_lists = 0; // must reach 0 before advance — lists cannot span epochs
     // cc::mutex's value ctor is explicit, so the type is named rather than left to `= {…}`.
     cc::mutex<sg::submission_token> _next_submission = cc::mutex<sg::submission_token>(sg::submission_token::first);
+    // The last token submitted, published under _next_submission once its list is executed and signaled:
+    // that list's waits on async uploads were fixed before, so no value reserved after reading it is among them.
+    std::atomic<u64> _last_submitted_token = 0;
 
     // Hands each open command list a dense access-tracking slot, a backend helper for concurrent recording.
     // Acquired at create, released at submit/drop.

@@ -53,6 +53,9 @@ struct sg::backend::dx12::dx12_async_upload_job
     /// Its place in the order the scheduler takes jobs in, taken with its value and after its wait token, as one step
     /// against every other upload: a job whose token names a list then comes after every job that list waits on.
     u64 sequence = 0;
+    /// The last direct-queue token submitted when its value was reserved, read after `wait_token`, so never below it:
+    /// no list up to it waits on this job's value, which may then share a window waiting on any of them.
+    u64 reserved_after = 0;
     // Reverse cross-queue sync vs a pending readback of the same resource, async or streaming.
     // The copy waits on the download completion fence for this value, so it never overwrites bytes a read still owes.
     dx12_group_value download_wait_value;
@@ -227,6 +230,9 @@ public:
     // A pending set_window_bytes request; the actor compares it to _window_bytes each process cycle and rebuilds staging when they differ.
     // Written by any thread, read by the actor.
     std::atomic<isize> _desired_window_bytes = 0;
+
+    // How many jobs the actor has finished packing, every chunk recorded; what a test reads to see packing go on.
+    std::atomic<i64> _jobs_finished = 0;
 
     // Which job fills the open window next, and how windows are shared between the async and streaming flavors.
     // Actor-thread state like the window bookkeeping around it, so it needs no lock.

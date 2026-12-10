@@ -51,7 +51,7 @@ A command list submitted *before* the upload that uses the buffer must finish be
 **Reverse — the copy also waits on a pending readback.**
 An async or streaming *download* of the same resource runs on the download's own transfer queue, so the submission-fence wait does not cover it.
 The upload reads the resource's pending download values, async and streaming, when recorded, and the window holding the copy **waits on that resource's download timeline** before executing.
-A job with that wait still pending counts as risky under the scheduling rules below, exactly like one whose token is.
+A job with that wait still pending keeps the strict scheduling rules below.
 
 Both waits point strictly **backward in the CPU submission order**, so *per operation* the dependency graph is acyclic — no deadlock — and the timeline is easy to reason about.
 Multiple async uploads to the **same** buffer compose correctly.
@@ -59,25 +59,29 @@ They are processed in order, their copies stay in order on the transfer queue, a
 That is an *ordering family* rather than a global order: jobs sharing a destination keep their submission order, and jobs that do not are free to overtake each other.
 So an upload blocked behind a slow command list is filled around instead of stalling every later copy behind it.
 
-**Two scheduling rules keep that acyclic at the window level.**
+**Scheduling rules keep that acyclic at the window level.**
 The reverse wait is issued once per *window*, on the max token over its copies, hoisted ahead of the window's execute.
 So a window must never *both* signal a completion `V` *and* carry a reverse wait that transitively depends on `V`.
 The hoisted wait would then sit ahead of the very copy whose signal it needs, closing a cycle.
 
-- A job whose reverse token is still pending on the direct queue **may not join a window that has already finished an upload**.
-- Once such a job *is* in the open window, **no other job may join it**, so no other job's completion can land beside its wait.
+**A list waits only on upload values reserved before it was submitted**: it folds them in before it takes its token.
+So each job records the last token submitted when its value was reserved, `reserved_after`, read after its own wait token and so never below it,
+and a window may wait on a still-pending token **no higher than the lowest `reserved_after` of the jobs it holds**.
+A job joins only while that stays true with its own token and `reserved_after` counted in.
+A burst of uploads made after the lists they wait on therefore shares windows, however long those lists run.
 
-A job's own completion is safe beside its own wait: the token was read before the value was reserved, so nothing that token names can depend on that value.
-Each window's reverse wait then points only at prior, already-submitted windows or at already-complete tokens.
+A pending **readback** wait has no such order to lean on, so a job owing one keeps two strict rules:
+
+- it **may not join a window that has already finished an upload**;
+- once it *is* in the open window, **no other job may join it**, so no other job's completion can land beside its wait.
 
 **A third keeps it acyclic across windows: a job's wait token, its sequence and its completion value are taken in that order, as one step against every other upload.**
 The scheduler takes async jobs in sequence order, so a job whose token names a list comes after every job that list waits on, whichever thread enqueued them.
 Sequenced in the order jobs reached the actor instead, a job enqueued from another thread could overtake one a list already waits on,
 its window's wait then sitting on the copy queue ahead of the very copy the list needs: each queue waiting on the other, a GPU stuck for good.
 
-The second rule is what makes the pair hold **independent of the order jobs are packed in**.
-While staging was strictly submission-ordered the first rule alone covered both directions, because the job that finishes was necessarily staged first.
-Out-of-order selection removed that guarantee, and needed the rule made explicit rather than inherited from the order.
+Both hold **independent of the order jobs are packed in**: the bound counts every job a window holds, whichever was packed first,
+and a job owing a readback has its window to itself.
 
 Over-waiting on a higher (monotonic) value is always safe, and neither stamp is ever reset — a stale value only ever yields a cheap already-satisfied wait.
 A command list's access tracking reads these stamps at submit, which is how it orders itself against the transfers of the resources it touches — see [barriers](barriers.md).
@@ -165,8 +169,8 @@ Not invariants — v1 shortcuts:
   Submit then stamps the reverse one with the list's token.
   The forward wait is one `_queue->Wait(group->fence, value)` per distinct timeline at command-list submit.
   The reverse wait is `_copy_queue->Wait(_submission_fence, ...)`, issued before a window's copies.
-  `stage_job` in [`dx12_upload_async.cc`](../../backends/dx12/src/shaped-graphics/backends/dx12/dx12_upload_async.cc) enforces the window-level acyclicity rule.
-  Once the open window has finished an upload, it closes that window before staging a job whose reverse token is still pending.
+  `candidate_for` in [`dx12_upload_async.cc`](../../backends/dx12/src/shaped-graphics/backends/dx12/dx12_upload_async.cc) enforces the window-level acyclicity rule,
+  against the open window's highest pending token and lowest `reserved_after`, which `note_joined` keeps.
   So a window never both signals a completion and waits on a token that depends on it.
 - **Async texture copies assume the texture is already in the COMMON layout** — the copy queue can't run layout barriers.
   A freshly-created texture qualifies.

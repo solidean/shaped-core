@@ -1227,6 +1227,7 @@ sg::submission_token dx12_context::submit_dx12_command_list(std::unique_ptr<dx12
             sg::submission_token const t = next;
             next = sg::submission_token(u64(next) + 1);
             HRESULT const sig = _queue->Signal(_submission_fence.Get(), u64(t));
+            _last_submitted_token.store(u64(t), std::memory_order_release);
 
             // Under this lock and past ExecuteCommandLists, so a list that finds a resource frozen is recorded after
             // this one is in the queue's order, and every write the freeze closes runs before it.
