@@ -509,8 +509,10 @@ is a **work-stealing** scheduler that runs graphs on real threads.
 Each worker owns a lock-free **Chase-Lev deque** ([`impl/chase_lev_deque.hh`](../../src/clean-core/thread/impl/chase_lev_deque.hh)) and pushes/pops its own bottom end LIFO.
 Freshly spawned children therefore stay hot, and the common path takes no cross-thread sync at all.
 Idle workers steal from the top of a *randomly chosen* sibling's deque, which is the only place threads meet.
-A shared, mutex-guarded injection queue takes work from foreign threads.
+A shared, mutex-guarded injection queue takes work from foreign threads, oldest first.
 It is deliberately not lock-free: only genuinely foreign submits reach it — a worker waking a node enqueues locally — so it is cold by construction.
+**A busy worker still reaches it**: every `injection_every` picks it takes injected work ahead of its own deque, while the queue holds any.
+Without that a pool its own work keeps busy never runs what another thread woke, an I/O completion or an actor's reply, for as long as it stays busy.
 
 ```cpp
 cc::async_thread_pool pool(cc::recommended_worker_count());

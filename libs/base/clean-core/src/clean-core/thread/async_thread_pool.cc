@@ -153,9 +153,29 @@ void cc::async_thread_pool::submit(async_node_ptr node)
     // Only genuinely foreign threads reach submit(), since a worker waking a node routes through enqueue via async_scheduler::current_or_null.
     // So the PUSH side is cold by construction and a lock-free rewrite would buy nothing.
     // Its POP side is not cold — that is what _injection_hint exists for; see the member.
-    _injection.lock([&](cc::vector<async_node_ptr>& q) { q.push_back(cc::move(node)); });
+    _injection.lock([&](injection_queue& q) { q.push(cc::move(node)); });
     _injection_hint.fetch_add(1, cc::memory_order_relaxed);
     wake_one();
+}
+
+cc::async_node_ptr cc::async_thread_pool::injection_queue::take_oldest()
+{
+    if (head >= nodes.size())
+        return nullptr;
+    auto n = cc::move(nodes[head]);
+    ++head;
+    if (head == nodes.size())
+    {
+        nodes.clear();
+        head = 0;
+    }
+    // what was taken is moved-from husks; shed them once they are most of it, so the queue stays as long as what it holds
+    else if (head >= 64 && head * 2 >= nodes.size())
+    {
+        nodes.remove_at_range({.offset = 0, .size = head});
+        head = 0;
+    }
+    return n;
 }
 
 void cc::async_thread_pool::push_local(worker& w, async_node_ptr node)
@@ -187,6 +207,24 @@ void cc::async_thread_pool::wake_one()
 
 cc::async_node_ptr cc::async_thread_pool::try_get_work(worker& w, bool authoritative)
 {
+    auto const poll_injection = [&]() -> async_node_ptr
+    {
+        auto n = _injection.lock([](injection_queue& q) { return q.take_oldest(); });
+        if (n)
+            _injection_hint.fetch_sub(1, cc::memory_order_relaxed);
+        return n;
+    };
+
+    // 0. every injection_every picks, the injection queue first while it holds anything, so a busy pool still reaches foreign wake-ups.
+    //    The hint keeps it to an L1 read while nothing was injected.
+    if (++w.picks_since_injection >= injection_every)
+    {
+        w.picks_since_injection = 0;
+        if (_injection_hint.load(cc::memory_order_relaxed) > 0)
+            if (auto n = poll_injection())
+                return n;
+    }
+
     // 1. our own deque, LIFO (hot: freshly spawned children), uncontended in the common case.
     async_node_base* raw = nullptr;
     if (w.deque.try_take(raw))
@@ -220,20 +258,6 @@ cc::async_node_ptr cc::async_thread_pool::try_get_work(worker& w, bool authorita
     //    Taking that mutex on every scan is what made N idle workers contend on it, so it sits behind the hint,
     //    and off the authoritative path behind the poller token too.
     //    See the members for why the two filters differ.
-    auto const poll_injection = [&]() -> async_node_ptr
-    {
-        auto n = _injection.lock(
-            [](cc::vector<async_node_ptr>& q) -> async_node_ptr
-            {
-                if (q.empty())
-                    return nullptr;
-                return q.pop_back();
-            });
-        if (n)
-            _injection_hint.fetch_sub(1, cc::memory_order_relaxed);
-        return n;
-    };
-
     if (authoritative)
         return poll_injection();
 
@@ -496,7 +520,7 @@ void cc::async_thread_pool::drain_slot_to_injection(worker& w)
     bool any = false;
     while (w.deque.try_take(raw))
     {
-        _injection.lock([&](cc::vector<async_node_ptr>& q) { q.push_back(async_node_ptr::adopt(raw)); });
+        _injection.lock([&](injection_queue& q) { q.push(async_node_ptr::adopt(raw)); });
         _injection_hint.fetch_add(1, cc::memory_order_relaxed);
         any = true;
     }

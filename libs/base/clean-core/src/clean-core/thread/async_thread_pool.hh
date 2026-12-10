@@ -150,7 +150,25 @@ private:
 
         // The broadcast sequence this slot last joined, so a thread joins each job once; only its own thread touches it.
         u64 last_broadcast = 0;
+
+        // How many picks since this worker last looked at the injection queue ahead of its own deque; see try_get_work.
+        u32 picks_since_injection = 0;
     };
+
+    /// Foreign submits, taken oldest first: the vector from `head` on, compacted as it is taken from.
+    struct injection_queue
+    {
+        cc::vector<async_node_ptr> nodes;
+        isize head = 0;
+
+        void push(async_node_ptr node) { nodes.push_back(cc::move(node)); }
+        [[nodiscard]] async_node_ptr take_oldest();
+    };
+
+    /// How many picks a busy worker makes from its own deque and its peers' at most before it takes injected work first.
+    /// Without it a pool kept busy by its own work never reaches what foreign threads woke: an asset read's continuation,
+    /// an actor's reply, which then wait for as long as the pool stays busy.
+    static constexpr u32 injection_every = 32;
 
     void worker_main(worker& w);
 
@@ -189,7 +207,7 @@ private:
     // Thieves scan the whole vector: an unclaimed slot is simply an empty deque.
     cc::vector<cc::unique_ptr<worker>> _workers; // unique_ptr: stable addresses for deque/thread + stealing
     int _thread_count = 0;
-    cc::mutex<cc::vector<async_node_ptr>> _injection;
+    cc::mutex<injection_queue> _injection;
 
     // The injection fast path, and the asymmetry it exists for: the queue is cold on the PUSH side, since only
     // foreign threads submit, but its POP side sat on every idle worker's every scan.
