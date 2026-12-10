@@ -1,4 +1,5 @@
 // dx12_upload_async_system: the copy actor behind dx12_upload_async.hh — window packing, submission, and the staging memcpy.
+#include <clean-core/container/map.hh>
 // The shape and the two fences are on the class doc there.
 // Source bytes are read only during the memcpy into staging, so a job and its pin die as soon as it is fully staged — on the actor thread, off the submission path.
 // Why the acyclicity guard is required: libs/graphics/shaped-graphics/docs/concepts/upload.async.md.
@@ -100,6 +101,10 @@ struct active_upload
     // A skipped job queued behind earlier jobs of its family: it copies nothing and only folds its completion value
     // once the scheduler reaches it in family order — see drop_job.
     bool dropped = false;
+
+    // Done and let go, its slot left in place until the list is compacted: erasing from the front of thousands of jobs,
+    // one a finish, made a burst of uploads quadratic. Only pack_until_stalled's loop ever sees one.
+    bool retired = false;
 };
 
 /// The async-upload copy actor: one thread that packs jobs into staging windows and submits copy work.
@@ -494,16 +499,38 @@ private:
     void pack_until_stalled()
     {
         reap_cancelled();
-        while (!_active.empty())
+        while (_active.size() > _retired)
         {
+            if (_retired >= 32 && _retired * 2 >= _active.size())
+                compact_active();
             ensure_open_window();
 
+            // In an async window the pick is the first eligible async head in submission order, so the candidates stop there:
+            // everything before it is in, so every family's order is seen whole, and the scheduler's answer is the full list's.
+            // Built in full, a pick for every chunk over thousands of queued jobs made a burst of uploads quadratic.
             _candidates.clear();
+            _candidate_of.clear();
+            _families_seen.clear();
             auto const completed = _sys._ctx._submission_fence->GetCompletedValue();
-            for (auto const& a : _active)
-                _candidates.push_back(candidate_for(a, completed));
+            auto const async_window = _sys._scheduler.window_primary() == sg::impl::transfer_flavor::async;
+            for (isize i = 0; i < _active.size(); ++i)
+            {
+                auto const& a = _active[i];
+                if (a.retired)
+                    continue;
+                auto const c = candidate_for(a, completed);
+                _candidates.push_back(c);
+                _candidate_of.push_back(i);
+                auto head = _families_seen.entry(a.family);
+                auto const is_head = !head.exists();
+                if (is_head)
+                    head.emplace(true);
+                if (async_window && is_head && c.eligible && c.flavor == sg::impl::transfer_flavor::async)
+                    break;
+            }
 
-            auto const pick = _sys._scheduler.pick_next(_candidates);
+            auto const picked = _sys._scheduler.pick_next(_candidates);
+            auto const pick = picked.has_value() ? cc::optional<isize>(_candidate_of[picked.value()]) : cc::nullopt;
             if (!pick.has_value())
             {
                 // Nothing fits THIS window.
@@ -525,7 +552,7 @@ private:
             {
                 // Its turn in family order: everything ahead of it is packed, so its value may now join the window.
                 fold_dropped_completion(_active[index].job);
-                _active.remove_at(index);
+                retire(index);
                 continue;
             }
             if (_active[index].packer == nullptr && !pull_next_chunk(index))
@@ -553,6 +580,7 @@ private:
                 submit_window();
         }
 
+        compact_active();
         // On a pristine window every job whose source can answer is eligible, so the loop only ends once each of
         // them is staged.
         // What may legitimately remain is a job waiting on a source — its own, or that of an earlier job in its
@@ -658,7 +686,23 @@ private:
         if (a.job.drain != nullptr && a.job.completion.is_pending())
             _pending_drains.push_back({.completion = a.job.completion, .drain = a.job.drain});
 
-        _active.remove_at(index); // releases the pins + keepalive, on the actor thread
+        retire(index); // releases the pins + keepalive, on the actor thread
+    }
+
+    // Lets go of the job at `index` in place; compact_active drops its slot.
+    void retire(isize index)
+    {
+        _active[index] = active_upload();
+        _active[index].retired = true;
+        ++_retired;
+    }
+
+    void compact_active()
+    {
+        if (_retired == 0)
+            return;
+        _active.remove_all_where([](active_upload const& a) { return a.retired; });
+        _retired = 0;
     }
 
     // Fails a job whose source gave up.
@@ -667,7 +711,7 @@ private:
     {
         auto& a = _active[index];
         cancel_stream(a.job);
-        _active.remove_at(index);
+        retire(index);
     }
 
     // Writes one chunk of `a` into the open window and records its copy.
@@ -854,7 +898,10 @@ private:
     dx12_upload_async_system& _sys;
 
     cc::vector<dx12_async_upload_job> _pending;           // received since the last cycle, resolved in admit_pending
-    cc::vector<active_upload> _active;                    // resolved and mid-pack, until the last chunk is recorded
+    cc::vector<active_upload> _active;
+    isize _retired = 0; // how many of `_active` are retired, awaiting compact_active
+    cc::vector<isize> _candidate_of;      // the index in `_active` of each candidate of a pick
+    cc::map<u64, bool> _families_seen;    // the families a pick's candidates met, each head's first                    // resolved and mid-pack, until the last chunk is recorded
     cc::vector<sg::impl::transfer_candidate> _candidates; // rebuilt per pick; a member only to reuse its storage
     cc::vector<pending_settle> _pending_settles;
 
