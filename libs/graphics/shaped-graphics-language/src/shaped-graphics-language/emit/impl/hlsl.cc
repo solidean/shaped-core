@@ -194,14 +194,16 @@ public:
     void write_local(cc::string& out, local_declaration const& local) const override
     {
         auto const order = matrix_qualifier(local.type);
+        // EMIT-308: DXC stores a `const row_major` local's columns where its rows belong
+        auto const is_const = !local.is_mut && order != "row_major ";
         if (local.value.empty() && local.is_zeroed)
             out.appendf("{}{} {}{} = ({}{})0;", order, local.type, local.name, local.dimensions, local.type,
                         local.dimensions);
         else if (local.value.empty())
             out.appendf("{}{} {}{};", order, local.type, local.name, local.dimensions);
         else
-            out.appendf("{}{}{} {}{} = {};", local.is_mut ? "" : "const ", order, local.type, local.name,
-                        local.dimensions, local.value);
+            out.appendf("{}{}{} {}{} = {};", is_const ? "const " : "", order, local.type, local.name, local.dimensions,
+                        local.value);
     }
 
     void write_eval(cc::string& out, cc::string_view value) const override { out.appendf("{};", value); }
