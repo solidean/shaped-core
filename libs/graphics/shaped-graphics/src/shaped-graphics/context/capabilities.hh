@@ -352,6 +352,12 @@ enum class sg::feature
     /// dx12 sets it on AMD hardware; every other device keeps the branch as written.
     /// See docs/bugs-external/amd-d3d12-branching-nonuniform-loads-after-ray-query-hang.
     ray_query_load_workaround,
+
+    /// A TLAS build may take instances a shader wrote, `accel.tlas_instance` records, beside those the host lists
+    /// (`gpu_tlas_instances`), and a `blas_table` hands out the addresses they name.
+    /// dx12 and vulkan grant it wherever they trace natively, since both read the same 64-byte instance record;
+    /// metal and webgpu have none.
+    gpu_written_tlas,
 };
 
 CC_FLAG_ENUM_INDEXED(sg, feature, cc::u64);
@@ -420,8 +426,9 @@ inline constexpr feature k_all_features[] = {
     feature::clip_distances,
     feature::float3_table_workaround,
     feature::ray_query_load_workaround,
+    feature::gpu_written_tlas,
 };
-static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::ray_query_load_workaround) + 1,
+static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::gpu_written_tlas) + 1,
               "k_all_features lists every feature");
 
 /// The enumerator's name, `ray_query`, which is also what SGL's `require` spells it as.
@@ -543,6 +550,8 @@ static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize
         return "float3_table_workaround";
     case feature::ray_query_load_workaround:
         return "ray_query_load_workaround";
+    case feature::gpu_written_tlas:
+        return "gpu_written_tlas";
     }
     return "";
 }

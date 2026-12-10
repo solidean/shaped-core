@@ -831,7 +831,7 @@ protected:
         partitioned_tlas_description const& desc);
 
     /// The GPU address a record names `blas` by, which only a blas_table hands out.
-    /// Only a backend that reports `sg::feature::partitioned_tlas` overrides it.
+    /// Only a backend that reports `sg::feature::partitioned_tlas` or `gpu_written_tlas` overrides it.
     [[nodiscard]] virtual u64 blas_address_of(blas const& blas) const;
 
     /// The GPU address a record names `buffer` by, which only a buffer_table hands out.

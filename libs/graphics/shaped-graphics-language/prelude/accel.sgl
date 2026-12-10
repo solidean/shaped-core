@@ -114,6 +114,30 @@ struct ptlas_write:
         partition: uint = global_partition
         aabb: float[6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
+/// One instance of a TLAS a build takes beside the host's, D3D12's and Vulkan's 64-byte record alike.
+/// Built by name, `accel.tlas_instance(blas = b, transform = t)`, every field but `blas` having a default.
+/// A `blas` of zero, `accel.no_blas()`, is an instance no ray meets.
+/// `instance_id` and `hit_group_offset` take 24 bits, `mask` and `flags` 8.
+@target_layout
+struct tlas_instance:
+    const if target_api == .vulkan:
+        transform: affine3 = identity_rows()
+        @bits(24) instance_id: uint = 0u
+        @bits(8) mask: uint = 0xffu
+        @bits(24) hit_group_offset: uint = 0u
+        @bits(8) flags: uint = 0u
+        blas: blas_ref
+    else if target_api == .dx12:
+        transform: affine3 = identity_rows()
+        @bits(24) instance_id: uint = 0u
+        @bits(8) mask: uint = 0xffu
+        @bits(24) hit_group_offset: uint = 0u
+        @bits(8) flags: uint = 0u
+        blas: blas_ref
+
+/// No BLAS at all: what a `tlas_instance` no ray meets names.
+fun no_blas() -> blas_ref => blas_ref(uint2(0u, 0u))
+
 /// No transform at all: the rows of the identity.
 @internal
 fun identity_rows() -> affine3 => affine3.from_rows(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0))
@@ -132,14 +156,16 @@ struct ptlas_translation:
 /// The partition an instance stands in when it belongs to none, which no translation moves.
 const global_partition: uint = 0xffff'ffff
 
-/// `ptlas_write.flags`: triangles of either facing are hit, whatever the ray's culling.
+/// `ptlas_write.flags` and `tlas_instance.flags`: triangles of either facing are hit, whatever the ray's culling.
 const cull_disable: uint = 0x1
-/// `ptlas_write.flags`: a counter-clockwise triangle faces front.
+/// `ptlas_write.flags` and `tlas_instance.flags`: a counter-clockwise triangle faces front.
 const front_counterclockwise: uint = 0x2
-/// `ptlas_write.flags`: every geometry of the instance is opaque, and no any-hit runs.
+/// `ptlas_write.flags` and `tlas_instance.flags`: every geometry of the instance is opaque, and no any-hit runs.
 const force_opaque: uint = 0x4
-/// `ptlas_write.flags`: every geometry of the instance is non-opaque, and any-hit runs for each.
+/// `ptlas_write.flags` and `tlas_instance.flags`: every geometry of the instance is non-opaque, and any-hit runs for each.
 const force_non_opaque: uint = 0x8
+/// `tlas_instance.flags`: its BLAS's opacity micromaps decide nothing, every triangle taking its geometry's own opacity.
+const disable_micromaps: uint = 0x20
 
 /// `ptlas_write.flags`: the instance is bounded by its `aabb`, rather than its BLAS's own box placed by its transform.
 /// The one flag whose value the two APIs disagree on.

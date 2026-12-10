@@ -374,6 +374,15 @@ protected:
     // This default builds a held TLAS from them, which is right for a backend that keeps no transient structures.
     [[nodiscard]] virtual tlas_handle raytracing_build_transient_tlas(cc::span<tlas_instance_ref const> instances,
                                                                       accel_build_flags flags);
+    // Reached only where the context reports sg::feature::gpu_written_tlas, after the scope validated `written`, whose
+    // count is above 0: the TLAS takes the host's instances, then the records, and holds every BLAS of their tables.
+    [[nodiscard]] virtual tlas_handle raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                                    gpu_tlas_instances const& written,
+                                                                    accel_build_flags flags,
+                                                                    lifetime_scope scope);
+    [[nodiscard]] virtual tlas_handle raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                              gpu_tlas_instances const& written,
+                                                                              accel_build_flags flags);
     // Reached only where the context reports sg::feature::partitioned_tlas, after the scope validated `ops`.
     // `is_first` says the structure has no contents yet; `released` are the blases no slot holds any more, which the
     // list keeps until it has run.

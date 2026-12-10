@@ -278,6 +278,60 @@ ASYNC_INVOCABLE_TEST("sg - a partitioned tlas updates from records a compute pas
         {{.instance_id = 10, .slot = 0, .x = 4, .z = 0}, {.instance_id = 20, .slot = 1, .x = 4, .z = 2}}, "translated");
 }
 
+ASYNC_INVOCABLE_TEST("sg - a tlas takes instances a compute pass wrote after the host's, held or borrowed alike",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::gpu_written_tlas))
+        SKIP("this device builds no tlas from GPU-written instances");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    auto const write_instances = co_await shaders::ptlas_records::write_tlas_instances.acquire_pipeline(*ctx);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto build = ctx->create_command_list();
+    auto const triangles = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto const blas = build->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+    ctx->submit_command_list(cc::move(build));
+    sg::blas_handle const listed[] = {blas};
+    auto const table = ctx->persistent.create_blas_table(listed);
+    sg::blas_table_handle const tables[] = {table};
+
+    auto const records = ctx->persistent.create_buffer<sg::gpu_tlas_instance>(
+        2, sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::ptlas_records::instance_records>();
+    auto const group = ctx->persistent.create_binding_group(
+        layout,
+        shaders::ptlas_records::instance_records{.blases = table->view(), .instances = records.as_readwrite_buffer()});
+    auto const written = sg::gpu_tlas_instances{.records = records.raw(), .count = 2, .tables = tables};
+
+    // instance 0 is the host's, id 10 at z = 0; the pass writes instance 1, id 20, and instance 2, which names no BLAS
+    auto const expected = cc::vector<placed>{{.instance_id = 10, .slot = 0, .x = 0, .z = 0},
+                                             {.instance_id = 20, .slot = 1, .x = 4, .z = 2}};
+    // the pass places its instance by a constant affine3, which DXC stores transposed from a `const` local (EMIT-308)
+    sg::tlas_instance const host[] = {{.blas = blas, .instance_id = 10}};
+    auto held = ctx->create_command_list();
+    held->compute.bind_pipeline(*write_instances);
+    held->compute.bind_group(0, *group);
+    held->compute.dispatch_threads(2);
+    auto const world = held->raytracing.build_tlas(host, written);
+    ctx->submit_command_list(cc::move(held));
+    CHECK(world->instance_count() == 3);
+    co_await trace_and_check(ctx, pipeline, world, expected, "held");
+
+    auto borrowed = ctx->create_command_list();
+    borrowed->compute.bind_pipeline(*write_instances);
+    borrowed->compute.bind_group(0, *group);
+    borrowed->compute.dispatch_threads(2);
+    sg::tlas_instance_ref const host_refs[] = {host[0].borrowed()};
+    auto const transient = borrowed->raytracing.build_transient_tlas(host_refs, written);
+    ctx->submit_command_list(cc::move(borrowed));
+    CHECK(transient->scope() == sg::lifetime_scope::transient);
+    co_await trace_and_check(ctx, pipeline, transient, expected, "borrowed");
+}
+
 ASYNC_INVOCABLE_TEST("sg - a cluster BLAS traces as a blas does, through a tlas and a partitioned tlas",
                      (sg::context_handle const& ctx))
 {

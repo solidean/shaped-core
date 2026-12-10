@@ -599,29 +599,44 @@ namespace
         }
     }
 
-    // each group's twins: the first of each group, and every other its group holds
+    // each group's twins: the first of each group, and every other its group holds, found through a hash of what
+    // `is_same` compares; groups are disjoint, so at most one lead is the same as an instruction
     auto lead_of = cc::vector<u32>::create_filled(p.instructions.size(), 0xffffffffu);
     auto leads = cc::vector<u32>();
+    auto size = isize(64);
+    while (size < p.instructions.size() * 2)
+        size *= 2;
+    auto const wrap = size - 1;
+    auto table = cc::vector<u32>::create_filled(size, 0xffffffffu);
+    auto const hash_of = [&](instruction const& inst)
+    {
+        auto hash = u32(inst.code) * 0x9e3779b1u + u32(inst.type) * 0x85ebca6bu + (u32(inst.sub) << 16)
+                  + (u32(inst.aux) << 8) + u32(inst.guarantee) + inst.count;
+        for (auto const o : p.operands_of(inst))
+            hash = (hash ^ o) * 0x01000193u;
+        return hash;
+    };
     for (auto i = isize(0); i < p.instructions.size(); ++i)
     {
         auto const& inst = p.instructions[i];
         if ((inst.code != op::access_chain && !is_invariant[i]) || block_of[i] == 0xffffffffu
             || !g.is_reached[block_of[i]])
             continue;
-        auto found = false;
-        for (auto const l : leads)
-            if (is_same(p.instructions[l], inst))
-            {
-                lead_of[i] = l;
-                found = true;
-                break;
-            }
-        if (!found)
+        auto slot = isize(hash_of(inst)) & wrap;
+        while (table[slot] != 0xffffffffu && !is_same(p.instructions[table[slot]], inst))
+            slot = (slot + 1) & wrap;
+        if (table[slot] == 0xffffffffu)
         {
+            table[slot] = u32(i);
             leads.push_back(u32(i));
-            lead_of[i] = u32(i);
         }
+        lead_of[i] = table[slot];
     }
+    // each group's members, its lead first, in the order of the tables
+    auto members = cc::vector<cc::vector<u32>>::create_defaulted(p.instructions.size());
+    for (auto i = isize(0); i < p.instructions.size(); ++i)
+        if (lead_of[i] != 0xffffffffu)
+            members[lead_of[i]].push_back(u32(i));
 
     // a group's blocks' common dominator, where every operand is already there; -1 where it has no twin to share
     // A twin already in that block dominates the rest, so it stays where it stands and the others read it.
@@ -630,17 +645,13 @@ namespace
     auto any = false;
     for (auto const l : leads)
     {
-        auto common = block_of[l];
-        auto twins = 0;
-        for (auto i = isize(0); i < p.instructions.size(); ++i)
-            if (lead_of[i] == l && u32(i) != l)
-            {
-                ++twins;
-                while (!tree.dominates(common, block_of[i]))
-                    common = tree.immediate(common);
-            }
-        if (twins == 0)
+        auto const& group = members[l];
+        if (group.size() < 2)
             continue;
+        auto common = block_of[l];
+        for (auto const i : group)
+            while (!tree.dominates(common, block_of[i]))
+                common = tree.immediate(common);
         auto available = true;
         for (auto const o : p.operands_of(p.instructions[l]))
             if (is_operation(value_ref(o)) && !tree.dominates(block_of[index_of(value_ref(o))], common))
@@ -648,11 +659,11 @@ namespace
         if (!available)
             continue;
         keeper[l] = l;
-        for (auto i = isize(0); i < p.instructions.size(); ++i)
-            if (lead_of[i] == l && block_of[i] == common)
+        for (auto const i : group)
+            if (block_of[i] == common)
             {
                 // the first in the block, which every other in it follows
-                keeper[l] = u32(i);
+                keeper[l] = i;
                 break;
             }
         target[l] = keeper[l] == l && block_of[l] != common ? i32(common) : -2;
