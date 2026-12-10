@@ -16,7 +16,7 @@
 #include <atomic>
 
 /// A GPU-resident buffer of immutable shape — size and usage are fixed at creation, like a span over mutable GPU memory.
-/// Contents change through command lists, and there is no host-visible mapping, so transfers go through them too.
+/// Contents change through command lists and transfers; only a rebar_buffer adds a mapping the CPU writes through.
 /// Size 0 is a valid empty buffer, and the resource is held via `raw_buffer_handle`.
 ///
 /// Abstract: a backend subclasses it and owns the GPU resource, reading and setting the shape metadata below directly.

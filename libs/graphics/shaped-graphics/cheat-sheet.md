@@ -722,6 +722,19 @@ buf.as_vertex_buffer() / (range)           // -> vertex_buffer_view (stride = si
 buf.as_index_buffer() / (range)            // -> index_buffer_view  (only buffer<u16>/buffer<u32>; width follows T; range in indices)
 ```
 
+### rebar_buffer<T> — device memory the CPU writes in place  (needs sg::feature::rebar)
+
+```cpp
+#include <shaped-graphics/resource/rebar_buffer.hh>
+ctx.supports(sg::feature::rebar)                         // Resizable BAR, a D3D12 GPU upload heap, or unified memory; never the 256 MiB window
+ctx.persistent.create_rebar_buffer<T>(count, usage)      // -> sg::rebar_buffer<T>, dedicated, mapped for its life; contents start undefined
+rb.write(element_offset, span)                           // ONE memcpy into the mapping — the whole CPU surface: no read, no pointer
+//   NO SYNC: write before the submit of a list that reads the range; never over a range an in-flight epoch reads (slice per epoch)
+//   write-combined: assemble in CPU memory, then large sequential writes; a CPU read is many times slower than a write
+rb.as_buffer()                                           // -> sg::buffer<T> const& — every view factory: as_readonly_buffer, as_vertex_buffer, …
+rb.raw() / rb.element_count() / rb.size_in_bytes()
+```
+
 ### pixel_format — texel formats  (restrictive; all backends have an equivalent)
 
 ```cpp

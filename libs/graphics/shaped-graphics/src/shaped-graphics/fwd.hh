@@ -262,6 +262,9 @@ struct raw_tlas_view;                   // erased acceleration-structure-view pa
 struct tlas_view;                       // the typed acceleration-structure view (see resource/views.hh)
 template <class T>
 class buffer; // a typed buffer facade (see resource/buffer.hh)
+template <class T>
+class rebar_buffer; // a buffer<T> in device memory the CPU writes through a lasting mapping (see resource/rebar_buffer.hh)
+struct rebar_allocation; // what a backend hands back for one: the buffer and its mapping
 
 // Render-target / depth-stencil views (see resource/views.hh) — a texture bound as a color / depth-stencil target.
 // Not shader-facing; they do not erase to raw_view.

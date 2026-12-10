@@ -371,6 +371,8 @@ public:
         case sg::feature::gpu_written_tlas:
             // a TLAS build reads its D3D12_RAYTRACING_INSTANCE_DESCs from a buffer, whoever wrote them
             return supports_raytracing();
+        case sg::feature::rebar:
+            return _gpu_upload_heap;
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !_withhold_binding_arrays && !metrics.adapter().is_software
@@ -405,10 +407,15 @@ public:
 
     [[nodiscard]] cc::result<std::unique_ptr<dx12_command_list>> create_dx12_command_list();
     /// `is_marked` is buffer_resource_desc's: storage a refit will read and write is marked as a structure.
+    /// `heap_type` is a dedicated buffer's alone; a placed one lives in its heap's.
     [[nodiscard]] cc::result<dx12_buffer_handle> create_dx12_buffer(isize size_in_bytes,
                                                                     sg::buffer_usages usage,
                                                                     sg::allocation_info const& alloc,
-                                                                    bool is_marked = false);
+                                                                    bool is_marked = false,
+                                                                    D3D12_HEAP_TYPE heap_type = D3D12_HEAP_TYPE_DEFAULT);
+
+    /// A committed buffer in a GPU upload heap, mapped for its whole life; only where `_gpu_upload_heap` holds.
+    [[nodiscard]] cc::result<sg::rebar_allocation> create_dx12_rebar_buffer(isize size_in_bytes, sg::buffer_usages usage);
     /// Persistent acceleration-structure storage created marked, as `ctx.persistent.create_raw_buffer` would otherwise.
     [[nodiscard]] sg::raw_buffer_handle create_marked_structure_storage(isize size_in_bytes,
                                                                         sg::allocation_info const& alloc);
@@ -503,6 +510,12 @@ public:
     {
         return note_device_loss_on_error(
             cc::result<sg::raw_buffer_handle>(create_dx12_buffer(size_in_bytes, usage, alloc)), "create_raw_buffer");
+    }
+
+    [[nodiscard]] cc::result<sg::rebar_allocation> try_create_rebar_buffer(isize size_in_bytes,
+                                                                           sg::buffer_usages usage) override
+    {
+        return note_device_loss_on_error(create_dx12_rebar_buffer(size_in_bytes, usage), "create_rebar_buffer");
     }
 
     [[nodiscard]] cc::result<sg::raw_texture_handle> try_create_raw_texture(sg::texture_description const& desc,
@@ -855,6 +868,7 @@ public:
     bool _vertex_layer_output = false;         // D3D12_OPTIONS, cached at creation
     bool _view_instancing = false;             // D3D12_OPTIONS3's ViewInstancingTier, cached at creation
     bool _mesh_shader = false;                 // D3D12_OPTIONS7's MeshShaderTier, cached at creation
+    bool _gpu_upload_heap = false;             // D3D12_OPTIONS16's GPUUploadHeapSupported, from the Agility SDK
 
     // Where debug-layer messages go; empty means stderr.
     // See set_message_callback.

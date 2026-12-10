@@ -110,9 +110,11 @@ isize vulkan_context::vk_buffer_alignment(sg::buffer_usages usage, VkDeviceSize 
 cc::result<vulkan_buffer_handle> vulkan_context::create_vulkan_buffer(isize size_in_bytes,
                                                                       sg::buffer_usages usage,
                                                                       sg::allocation_info const& alloc,
-                                                                      VkBufferUsageFlags extra_usage)
+                                                                      VkBufferUsageFlags extra_usage,
+                                                                      u32 memory_type)
 {
     CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
+    CC_ASSERT(memory_type == UINT32_MAX || !alloc.is_placed(), "a placed buffer lives in its heap's memory type");
     if (usage.has(sg::buffer_usage::accel_structure_build_input))
         warm_up_builder();
 
@@ -174,11 +176,14 @@ cc::result<vulkan_buffer_handle> vulkan_context::create_vulkan_buffer(isize size
                                       alloc.scope));
         }
 
-        u32 const type = find_memory_type(u32(req.memoryTypeBits), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        auto type = find_memory_type(u32(req.memoryTypeBits), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (memory_type != UINT32_MAX)
+            type = (u32(req.memoryTypeBits) & (1u << memory_type)) != 0 ? memory_type : UINT32_MAX;
         if (type == UINT32_MAX)
         {
             vkDestroyBuffer(_device, buffer, nullptr);
-            return cc::error("no device-local memory type for buffer");
+            return cc::error(memory_type == UINT32_MAX ? "no device-local memory type for buffer"
+                                                       : "the buffer's usage rules out the memory type asked for");
         }
 
         // The device-address flag is required on any allocation backing a buffer whose address is taken, which is
@@ -209,5 +214,22 @@ cc::result<vulkan_buffer_handle> vulkan_context::create_vulkan_buffer(isize size
 
     return vulkan_buffer_handle(register_if_transient(
         std::make_shared<vulkan_buffer>(*this, current_epoch(), size_in_bytes, usage, buffer, memory), alloc.scope));
+}
+
+cc::result<sg::rebar_allocation> vulkan_context::create_vulkan_rebar_buffer(isize size_in_bytes, sg::buffer_usages usage)
+{
+    CC_ASSERT(_rebar_memory_type != UINT32_MAX, "a rebar buffer needs a host-visible type on the device-local heap");
+    auto created = create_vulkan_buffer(size_in_bytes, usage, sg::allocation_info{}, 0, _rebar_memory_type);
+    if (!created.has_value())
+        return cc::error(cc::move(created).error());
+    auto out = sg::rebar_allocation{.buffer = created.value()};
+    if (created.value()->_memory == VK_NULL_HANDLE)
+        return out;
+    // Host-coherent, so a write needs no flush; freeing the memory unmaps it.
+    void* mapped = nullptr;
+    if (VkResult const r = vkMapMemory(_device, created.value()->_memory, 0, VK_WHOLE_SIZE, 0, &mapped); r != VK_SUCCESS)
+        return vulkan_error(r, "vkMapMemory (rebar buffer) failed");
+    out.mapped = static_cast<byte*>(mapped);
+    return out;
 }
 } // namespace sg::backend::vulkan

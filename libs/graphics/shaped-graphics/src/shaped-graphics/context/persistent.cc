@@ -46,6 +46,19 @@ raw_buffer_handle context_persistent_scope::create_raw_buffer_from_pin(cc::pinne
     return buffer;
 }
 
+rebar_allocation context_persistent_scope::create_rebar_allocation(isize size_in_bytes, buffer_usages usage)
+{
+    CC_ASSERT(_ctx.supports(feature::rebar), "create_rebar_buffer: this context has no sg::feature::rebar");
+    CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
+    _ctx._stats.add(stat::buffers_created);
+    auto r = _ctx.try_create_rebar_buffer(size_in_bytes, usage);
+    if (r.has_value())
+        return cc::move(r.value());
+    if (_ctx.is_device_lost())
+        throw device_lost_exception(_ctx.device_loss_reason());
+    throw allocation_exception("rebar buffer allocation failed", size_in_bytes, r.error());
+}
+
 // textures
 
 raw_texture_handle context_persistent_scope::create_raw_texture(texture_description const& desc,

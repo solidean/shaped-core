@@ -700,6 +700,11 @@ cc::result<gpu_memory_usage> context::query_gpu_memory() const
     return cc::error("this backend does not report GPU memory");
 }
 
+cc::result<rebar_allocation> context::try_create_rebar_buffer(isize, buffer_usages)
+{
+    return cc::error("this context has no sg::feature::rebar");
+}
+
 cc::result<partitioned_tlas_handle> context::try_create_partitioned_tlas(partitioned_tlas_description const&)
 {
     return cc::error("this context has no sg::feature::partitioned_tlas");

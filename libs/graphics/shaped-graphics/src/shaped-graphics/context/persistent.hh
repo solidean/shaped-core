@@ -8,6 +8,7 @@
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/memory/allocation_info.hh>
 #include <shaped-graphics/resource/buffer.hh>               // typed buffer<T> wrapper (returned by create_buffer below)
+#include <shaped-graphics/resource/rebar_buffer.hh>         // returned by create_rebar_buffer below
 #include <shaped-graphics/resource/texture_descriptions.hh> // shape-specific descriptions + the typed factories below
 #include <shaped-graphics/types.hh>
 
@@ -75,6 +76,17 @@ public:
     [[nodiscard]] buffer<T> create_buffer_from_pod(T const& value, buffer_usages usage, allocation_info const& alloc = {})
     {
         return create_buffer_from_data(cc::span<T const>(&value, 1), usage, alloc);
+    }
+
+    /// A buffer of `element_count` elements of `T` in device memory the CPU writes through a mapping (see rebar_buffer.hh).
+    /// Requires `sg::feature::rebar`; `element_count` must be >= 0, and 0 is a valid empty buffer.
+    /// Dedicated always, since it takes no allocation_info, and its contents start undefined.
+    /// Throws sg::allocation_exception on allocation failure, running out of CPU-visible device memory included.
+    template <class T>
+    [[nodiscard]] rebar_buffer<T> create_rebar_buffer(isize element_count, buffer_usages usage)
+    {
+        auto allocation = create_rebar_allocation(element_count * isize(sizeof(T)), usage);
+        return rebar_buffer<T>(buffer<T>::from_raw(cc::move(allocation.buffer)), allocation.mapped);
     }
 
     // textures
@@ -272,6 +284,9 @@ private:
     [[nodiscard]] raw_buffer_handle create_raw_buffer_from_pin(cc::pinned_data<byte const> bytes,
                                                                buffer_usages usage,
                                                                allocation_info const& alloc);
+
+    // The untyped core create_rebar_buffer wraps.
+    [[nodiscard]] rebar_allocation create_rebar_allocation(isize size_in_bytes, buffer_usages usage);
 
     [[nodiscard]] cc::result<binding_group_handle> try_create_binding_group(binding_group_layout_handle layout,
                                                                             cc::span<named_view const> views,

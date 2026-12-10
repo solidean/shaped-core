@@ -762,6 +762,17 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     auto const clusters_and_ptlas = false;
 #endif
 
+    // Only the Agility SDK's runtime answers the query, and only where the whole of VRAM is CPU-visible.
+#if SG_HAS_AGILITY
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
+    auto const gpu_upload_heap
+        = runs_agility_runtime()
+       && SUCCEEDED(check_feature_support(device.Get(), D3D12_FEATURE_D3D12_OPTIONS16, &options16, sizeof(options16)))
+       && options16.GPUUploadHeapSupported;
+#else
+    auto const gpu_upload_heap = false;
+#endif
+
     auto ctx = std::make_shared<dx12_context>();
     ctx->set_adapter_info(describe_adapter(adapter.Get()));
     log_adapter(ctx->metrics.adapter());
@@ -788,6 +799,7 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     ctx->_shader_execution_reordering = shader_execution_reordering;
     ctx->_opacity_micromap = opacity_micromap;
     ctx->_clusters_and_ptlas = clusters_and_ptlas;
+    ctx->_gpu_upload_heap = gpu_upload_heap;
     if (opacity_micromap)
         mark_acceleration_structures();
     ctx->_vertex_layer_output = vertex_layer_output;

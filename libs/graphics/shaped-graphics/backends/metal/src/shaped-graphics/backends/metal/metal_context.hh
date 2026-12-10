@@ -131,9 +131,11 @@ public:
     [[nodiscard]] bool draws_geometry_mesh_route() const override { return true; }
 
     /// The backend-typed buffer create, which the sg::context virtual forwards to.
+    /// `options` are a dedicated buffer's alone; a placed one takes k_buffer_options, as its heap was sized for.
     [[nodiscard]] cc::result<metal_buffer_handle> create_metal_buffer(isize size_in_bytes,
                                                                       sg::buffer_usages usage,
-                                                                      sg::allocation_info const& alloc);
+                                                                      sg::allocation_info const& alloc,
+                                                                      MTL::ResourceOptions options = k_buffer_options);
 
     [[nodiscard]] cc::result<metal_texture_handle> create_metal_texture(sg::texture_description const& desc,
                                                                         sg::allocation_info const& alloc);
@@ -346,6 +348,7 @@ private:
     [[nodiscard]] cc::result<raw_buffer_handle> try_create_raw_buffer(isize size_in_bytes,
                                                                       buffer_usages usage,
                                                                       allocation_info const& alloc) override;
+    [[nodiscard]] cc::result<rebar_allocation> try_create_rebar_buffer(isize size_in_bytes, buffer_usages usage) override;
     [[nodiscard]] cc::result<raw_texture_handle> try_create_raw_texture(texture_description const& desc,
                                                                         allocation_info const& alloc) override;
     [[nodiscard]] cc::result<memory_heap_handle> try_create_memory_heap(isize size_in_bytes,

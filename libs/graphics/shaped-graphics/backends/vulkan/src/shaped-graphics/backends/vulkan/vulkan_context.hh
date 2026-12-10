@@ -202,6 +202,7 @@ public:
         _debug_messenger(debug_messenger)
     {
         vkGetPhysicalDeviceMemoryProperties(_physical_device, &_memory_properties);
+        _rebar_memory_type = find_rebar_memory_type();
 
         auto features = VkPhysicalDeviceFeatures{};
         vkGetPhysicalDeviceFeatures(_physical_device, &features);
@@ -516,6 +517,8 @@ public:
         case sg::feature::gpu_written_tlas:
             // a TLAS build reads its VkAccelerationStructureInstanceKHRs from a buffer, whoever wrote them
             return is_raytracing_supported();
+        case sg::feature::rebar:
+            return _rebar_memory_type != UINT32_MAX;
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !metrics.adapter().is_software
@@ -644,10 +647,16 @@ public:
     /// The one caller is the ray-tracing shader table, whose buffer must carry SHADER_BINDING_TABLE_BIT_KHR — a bit
     /// sg::buffer_usage deliberately does not model, since the table is its own abstraction rather than a buffer kind
     /// (see the note in shaped-graphics/types.hh).
+    /// `memory_type` overrides the device-local type a dedicated buffer would get; a placed one lives in its heap's.
     [[nodiscard]] cc::result<vulkan_buffer_handle> create_vulkan_buffer(isize size_in_bytes,
                                                                         sg::buffer_usages usage,
                                                                         sg::allocation_info const& alloc,
-                                                                        VkBufferUsageFlags extra_usage = 0);
+                                                                        VkBufferUsageFlags extra_usage = 0,
+                                                                        u32 memory_type = UINT32_MAX);
+
+    /// A dedicated buffer in `_rebar_memory_type`, mapped for its whole life; only where that type exists.
+    [[nodiscard]] cc::result<sg::rebar_allocation> create_vulkan_rebar_buffer(isize size_in_bytes,
+                                                                              sg::buffer_usages usage);
     [[nodiscard]] cc::result<vulkan_texture_handle> create_vulkan_texture(sg::texture_description const& desc,
                                                                           sg::allocation_info const& alloc);
     /// An sg texture over an image someone else created, such as an XR runtime's swapchain image.
@@ -687,6 +696,12 @@ public:
                                                                           sg::allocation_info const& alloc) override
     {
         return cc::result<sg::raw_buffer_handle>(create_vulkan_buffer(size_in_bytes, usage, alloc));
+    }
+
+    [[nodiscard]] cc::result<sg::rebar_allocation> try_create_rebar_buffer(isize size_in_bytes,
+                                                                           sg::buffer_usages usage) override
+    {
+        return create_vulkan_rebar_buffer(size_in_bytes, usage);
     }
 
     [[nodiscard]] cc::result<sg::raw_texture_handle> try_create_raw_texture(sg::texture_description const& desc,
@@ -1016,6 +1031,11 @@ public:
     // Returns UINT32_MAX if none matches.
     [[nodiscard]] u32 find_memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const;
 
+    // Index of the host-visible, host-coherent type on the largest device-local heap, or UINT32_MAX where there is none.
+    // That heap is VRAM, or the memory an integrated GPU shares: a host-visible type on a smaller one is the 256 MiB
+    // window of a discrete GPU without Resizable BAR, which sg::feature::rebar leaves out.
+    [[nodiscard]] u32 find_rebar_memory_type() const;
+
     // If `r` is VK_ERROR_DEVICE_LOST, records the sticky loss reason and returns true; `what` labels the failing op.
     // Call after any VkResult on the device timeline (submit, semaphore wait), then raise sg::device_lost_exception at the public boundary.
     // See sg::context::is_device_lost for the sticky-loss surface this feeds.
@@ -1206,6 +1226,7 @@ public:
     // The device's memory types, read once at construction: they never change, and a staging ring allocates far too
     // often to re-query them per allocation.
     VkPhysicalDeviceMemoryProperties _memory_properties = {};
+    u32 _rebar_memory_type = UINT32_MAX; // find_rebar_memory_type, at construction
     VkDevice _device = VK_NULL_HANDLE;
     VkQueue _queue = VK_NULL_HANDLE; // owned by the device, not destroyed
     u32 _queue_family_index = 0;

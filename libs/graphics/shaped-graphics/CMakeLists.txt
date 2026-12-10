@@ -125,6 +125,7 @@ target_sources(shaped-graphics
     src/shaped-graphics/raytracing/impl/software_trace.hh
     src/shaped-graphics/resource/raw_buffer.hh
     src/shaped-graphics/resource/buffer.hh
+    src/shaped-graphics/resource/rebar_buffer.hh
     src/shaped-graphics/resource/pixel_format.hh
     src/shaped-graphics/raster/primitive_topology.hh
     src/shaped-graphics/raster/rasterization_state.hh
@@ -339,6 +340,7 @@ if(SC_BUILD_TESTS)
             tests/context/native-debug-info-test.cc
             tests/context/gpu-selector-test.cc
             tests/buffer/buffer-test.cc
+            tests/buffer/rebar_buffer-test.cc
             tests/texture/texture-create-test.cc
             tests/texture/texture-feature-test.cc
             tests/command_list/command_list-test.cc

@@ -175,8 +175,10 @@ sg::raw_buffer_handle dx12_context::create_marked_structure_storage(isize size_i
 cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_bytes,
                                                                 sg::buffer_usages usage,
                                                                 sg::allocation_info const& alloc,
-                                                                bool is_marked)
+                                                                bool is_marked,
+                                                                D3D12_HEAP_TYPE heap_type)
 {
+    CC_ASSERT(heap_type == D3D12_HEAP_TYPE_DEFAULT || !alloc.is_placed(), "a placed buffer lives in its heap's type");
     // sg tracks no VRAM usage of its own — only the budgets you SET, never the bytes you took — so these are the
     // first numbers that say how much a program actually allocated.
     CC_RECORD_ACCUM("sg.buffer.bytes_allocated", cc::rec::unit_bytes, size_in_bytes);
@@ -261,7 +263,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
             sized.Flags &= ~D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
             committed_bytes = i64(_device->GetResourceAllocationInfo(0, 1, &sized).SizeInBytes);
             D3D12_HEAP_PROPERTIES heap = {};
-            heap.Type = D3D12_HEAP_TYPE_DEFAULT; // GPU-resident: sg exposes no host-visible buffers.
+            heap.Type = heap_type;
             if (is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc1,
@@ -293,5 +295,29 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         _transient_expiring.lock([&](cc::vector<std::weak_ptr<sg::raw_buffer const>>& v) { v.push_back(buffer); });
 
     return dx12_buffer_handle(cc::move(buffer));
+}
+
+cc::result<sg::rebar_allocation> dx12_context::create_dx12_rebar_buffer(isize size_in_bytes, sg::buffer_usages usage)
+{
+#if SG_HAS_AGILITY
+    CC_ASSERT(_gpu_upload_heap, "a rebar buffer needs a GPU upload heap");
+    auto created = create_dx12_buffer(size_in_bytes, usage, sg::allocation_info{}, false, D3D12_HEAP_TYPE_GPU_UPLOAD);
+    if (!created.has_value())
+        return cc::error(cc::move(created).error());
+    auto out = sg::rebar_allocation{.buffer = created.value()};
+    if (created.value()->_resource == nullptr)
+        return out;
+    // An empty read range: the CPU never reads it, and the mapping lasts until the resource is released.
+    auto const no_reads = D3D12_RANGE{.Begin = 0, .End = 0};
+    void* mapped = nullptr;
+    if (HRESULT hr = created.value()->_resource->Map(0, &no_reads, &mapped); FAILED(hr))
+        return dx12_error(hr, "ID3D12Resource::Map (rebar buffer) failed");
+    out.mapped = static_cast<byte*>(mapped);
+    return out;
+#else
+    (void)size_in_bytes;
+    (void)usage;
+    return cc::error("a rebar buffer needs the Agility SDK's GPU upload heap");
+#endif
 }
 } // namespace sg::backend::dx12

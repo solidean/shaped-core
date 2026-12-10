@@ -29,7 +29,8 @@ namespace
 {
 namespace dx12 = sg::backend::dx12;
 
-// The invocables whose dx12 path needs the Agility SDK: Shader Model 6.9, shader execution reordering or opacity micromaps.
+// The invocables whose dx12 path needs the Agility SDK: Shader Model 6.9, shader execution reordering, opacity micromaps
+// or GPU upload heaps.
 // On the system runtime each skips or takes its fallback, so one missing from here has no Intel run of that path.
 constexpr char const* k_agility_tests[] = {
     "sg - a hit object and a regrouped trace through SGL's binary trace what DXC's trace",
@@ -38,6 +39,7 @@ constexpr char const* k_agility_tests[] = {
     "sg - an SGL raygen that reorders its invocations traces what it would have traced",
     "sg - an SGL trace that reorders by its hit traces what it would have traced",
     "sg - an SGL hit object says what its closest hit is then handed",
+    "sg - a rebar buffer's writes are what the GPU reads",
 };
 
 constexpr char const* k_agility_alias = "sg dx12 agility runtime";

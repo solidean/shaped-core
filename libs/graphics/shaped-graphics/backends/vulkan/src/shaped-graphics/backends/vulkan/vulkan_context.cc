@@ -111,6 +111,39 @@ u32 vulkan_context::find_memory_type(u32 type_bits, VkMemoryPropertyFlags proper
     return UINT32_MAX;
 }
 
+u32 vulkan_context::find_rebar_memory_type() const
+{
+    auto largest = UINT32_MAX;
+    for (u32 i = 0; i < _memory_properties.memoryHeapCount; ++i)
+    {
+        auto const& heap = _memory_properties.memoryHeaps[i];
+        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0
+            && (largest == UINT32_MAX || heap.size > _memory_properties.memoryHeaps[largest].size))
+            largest = i;
+    }
+    if (largest == UINT32_MAX)
+        return UINT32_MAX;
+
+    VkMemoryPropertyFlags const wanted = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                                       | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    // AMD's device-coherent types are uncached on the GPU as well, and invalid without their extension.
+    VkMemoryPropertyFlags const refused
+        = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
+    auto cached = UINT32_MAX;
+    for (u32 i = 0; i < _memory_properties.memoryTypeCount; ++i)
+    {
+        auto const& type = _memory_properties.memoryTypes[i];
+        if (type.heapIndex != largest || (type.propertyFlags & wanted) != wanted || (type.propertyFlags & refused) != 0)
+            continue;
+        // the CPU only writes, which a write-combined type does best
+        if ((type.propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) == 0)
+            return i;
+        if (cached == UINT32_MAX)
+            cached = i;
+    }
+    return cached;
+}
+
 bool vulkan_context::note_device_lost_if_lost(VkResult r, char const* what)
 {
     if (r != VK_ERROR_DEVICE_LOST)

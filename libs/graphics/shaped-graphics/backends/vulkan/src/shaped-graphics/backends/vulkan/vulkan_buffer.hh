@@ -24,7 +24,7 @@ namespace sg::backend::vulkan
 } // namespace sg::backend::vulkan
 
 /// Vulkan implementation of sg::raw_buffer.
-/// Holds the VkBuffer and its backing device-local VkDeviceMemory — sg exposes no host-visible buffers.
+/// Holds the VkBuffer and its backing device-local VkDeviceMemory, which only a rebar buffer's maps.
 /// Both are VK_NULL_HANDLE for an empty (size 0) buffer.
 class sg::backend::vulkan::vulkan_buffer final : public sg::raw_buffer
 {

@@ -358,6 +358,14 @@ enum class sg::feature
     /// dx12 and vulkan grant it wherever they trace natively, since both read the same 64-byte instance record;
     /// metal and webgpu have none.
     gpu_written_tlas,
+
+    /// A buffer may live in device memory the CPU writes through a mapping: `ctx.persistent.create_rebar_buffer`.
+    /// Only where all of the device's memory is CPU-visible: Resizable BAR on a discrete GPU, or memory the CPU shares.
+    /// The 256 MiB window a discrete GPU without Resizable BAR maps does not count, being too small and the driver's too.
+    /// D3D12 grants it with `GPUUploadHeapSupported`, which only the Agility SDK's runtime answers.
+    /// Vulkan grants it where a host-visible, host-coherent type lies on the largest device-local heap.
+    /// Metal grants it on unified memory, and WebGPU has none.
+    rebar,
 };
 
 CC_FLAG_ENUM_INDEXED(sg, feature, cc::u64);
@@ -427,8 +435,9 @@ inline constexpr feature k_all_features[] = {
     feature::float3_table_workaround,
     feature::ray_query_load_workaround,
     feature::gpu_written_tlas,
+    feature::rebar,
 };
-static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::gpu_written_tlas) + 1,
+static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize(feature::rebar) + 1,
               "k_all_features lists every feature");
 
 /// The enumerator's name, `ray_query`, which is also what SGL's `require` spells it as.
@@ -552,6 +561,8 @@ static_assert(isize(sizeof(k_all_features) / sizeof(k_all_features[0])) == isize
         return "ray_query_load_workaround";
     case feature::gpu_written_tlas:
         return "gpu_written_tlas";
+    case feature::rebar:
+        return "rebar";
     }
     return "";
 }

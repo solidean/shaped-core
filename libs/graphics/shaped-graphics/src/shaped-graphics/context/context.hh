@@ -825,6 +825,11 @@ protected:
     [[nodiscard]] virtual cc::result<memory_heap_handle> try_create_memory_heap(isize size_in_bytes,
                                                                                 memory_heap_contents contents) = 0;
 
+    /// Allocates a dedicated persistent buffer in device memory the CPU writes through a lasting mapping, reached through ctx.persistent.create_rebar_buffer.
+    /// Size must be >= 0, and an empty buffer has a null mapping.
+    /// Only a backend that reports `sg::feature::rebar` overrides it.
+    [[nodiscard]] virtual cc::result<rebar_allocation> try_create_rebar_buffer(isize size_in_bytes, buffer_usages usage);
+
     /// Allocates an empty partitioned_tlas, reached through ctx.persistent.create_partitioned_tlas.
     /// Only a backend that reports `sg::feature::partitioned_tlas` overrides it.
     [[nodiscard]] virtual cc::result<partitioned_tlas_handle> try_create_partitioned_tlas(

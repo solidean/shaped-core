@@ -49,6 +49,7 @@
 #include <shaped-graphics/resource/pixel_format.hh>
 #include <shaped-graphics/resource/raw_buffer.hh>
 #include <shaped-graphics/resource/raw_texture.hh>
+#include <shaped-graphics/resource/rebar_buffer.hh>
 #include <shaped-graphics/resource/texture.hh>
 #include <shaped-graphics/resource/views.hh>
 #include <shaped-graphics/routine/reload_generation.hh>

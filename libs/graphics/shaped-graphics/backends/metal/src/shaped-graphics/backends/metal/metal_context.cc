@@ -187,6 +187,9 @@ bool metal_context::supports(sg::feature f) const
     case sg::feature::gpu_written_tlas:
         // Metal's indirect instance descriptors are a record of their own, which `accel` declares no form of yet
         return false;
+    case sg::feature::rebar:
+        // a shared buffer on unified memory is the GPU's own memory, which the CPU writes in place
+        return _device->hasUnifiedMemory();
     case sg::feature::vertex_pipeline_stores:
         // a vertex function writes a device buffer on every Apple GPU
         return true;
@@ -977,9 +980,23 @@ cc::result<sg::raw_buffer_handle> metal_context::try_create_raw_buffer(isize siz
     return cc::result<sg::raw_buffer_handle>(create_metal_buffer(size_in_bytes, usage, alloc));
 }
 
+cc::result<sg::rebar_allocation> metal_context::try_create_rebar_buffer(isize size_in_bytes, buffer_usages usage)
+{
+    CC_ASSERT(_device->hasUnifiedMemory(), "a rebar buffer needs unified memory");
+    // Shared rather than private, the one storage mode the CPU reaches; untracked like every sg buffer.
+    auto created = create_metal_buffer(size_in_bytes, usage, sg::allocation_info{},
+                                       MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
+    if (!created.has_value())
+        return cc::error(cc::move(created).error());
+    auto* const buffer = created.value()->buffer();
+    return sg::rebar_allocation{.buffer = created.value(),
+                                .mapped = buffer == nullptr ? nullptr : static_cast<byte*>(buffer->contents())};
+}
+
 cc::result<metal_buffer_handle> metal_context::create_metal_buffer(isize size_in_bytes,
                                                                    sg::buffer_usages usage,
-                                                                   sg::allocation_info const& alloc)
+                                                                   sg::allocation_info const& alloc,
+                                                                   MTL::ResourceOptions options)
 {
     CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
 
@@ -1003,7 +1020,7 @@ cc::result<metal_buffer_handle> metal_context::create_metal_buffer(isize size_in
         }
         else
         {
-            buffer = _device->newBuffer(NS::UInteger(size_in_bytes), k_buffer_options);
+            buffer = _device->newBuffer(NS::UInteger(size_in_bytes), options);
             if (buffer == nullptr)
                 return cc::error("the metal device refused a buffer allocation");
         }
