@@ -69,6 +69,9 @@ struct async_frames::state
     cc::string id;
     viewer_config config;
 
+    /// The caller's capture, taken in place of the environment's; inactive when the environment decides.
+    sr::capture_request capture;
+
     /// The context the viewer draws on: the caller's from the start, or the acquired one once the viewer is up.
     sg::context* ctx = nullptr;
 
@@ -156,6 +159,14 @@ async_frames interactive_async(sg::context& ctx, cc::string_view id, viewer_conf
     return async_frames(cc::move(s));
 }
 
+async_frames interactive_async(sg::context& ctx, cc::string_view id, viewer_config config, sr::capture_request capture)
+{
+    CC_ASSERT(capture.active && !capture.output_path.empty(), "an explicit capture must be active and name its output");
+    auto frames = interactive_async(ctx, id, cc::move(config));
+    frames._state->capture = cc::move(capture);
+    return frames;
+}
+
 async_frames::async_frames(cc::unique_ptr<state> s) : _state(cc::move(s))
 {
 }
@@ -232,7 +243,11 @@ cc::shared_async<frame*> async_frames::advance(state& s)
             s.frame_limit = node_frames;
         }
 #endif
-        auto req = apply_environment_capture(s.config);
+        auto req = cc::move(s.capture);
+        if (req.active)
+            apply_capture_config(s.config, req);
+        else
+            req = apply_environment_capture(s.config);
 
         // Brought up on the context acquired above, which `acquire_viewer_context` now hands back too.
         auto created = s.ctx != nullptr ? viewer::try_create(*s.ctx, s.id, cc::move(s.config))

@@ -687,8 +687,10 @@ ASYNC_INVOCABLE_TEST("sv - a hybrid layer accumulates to a capture's target, for
         camera.projection.vertical_fov = tg::angle_d::make_from_degree(45.0);
 
         auto const start = cc::current_time_steady_secs();
-        for (auto f : sv::interactive(ctx, "sv-test/hybrid-capture"))
+        auto loop = sv::interactive_async(ctx, "sv-test/hybrid-capture");
+        while (auto* const next = co_await loop.next())
         {
+            auto& f = *next;
             auto view = f.window().view();
             view.camera(camera);
             f.register_capture("front", [](sv::capture_context const&) {});
@@ -750,8 +752,10 @@ cc::shared_async<f32> captured_floor(sg::context& ctx, cc::optional<sv::mesh> ve
     auto camera = sv::camera{.position = tg::pos3d(0, 0, -3.4)};
     camera.projection.vertical_fov = tg::angle_d::make_from_degree(45.0);
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/hybrid-veil"))
+    auto loop = sv::interactive_async(ctx, "sv-test/hybrid-veil");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(camera);
         f.register_capture("front", [](sv::capture_context const&) {});

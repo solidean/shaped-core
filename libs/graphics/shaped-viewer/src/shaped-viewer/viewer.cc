@@ -131,6 +131,14 @@ template <class T>
     co_await cc::async_settled(node);
 }
 
+/// What a declined frame paces on: the frames in flight, then a routine or a build moving.
+/// A loop waiting for a pipeline then gives its thread to the work that builds it, rather than declining frame after frame.
+[[nodiscard]] cc::shared_async<cc::unit> declined_pacing(cc::shared_async<cc::unit> throttle, sg::context& ctx)
+{
+    co_await cc::async_settled(throttle);
+    co_await cc::async_settled(ctx.routines.progress());
+}
+
 /// One capture image's write, logging why it failed if it did; its result is move-only, so it is read where it settled.
 [[nodiscard]] cc::shared_async<cc::unit> logged_capture_write(cc::shared_async<cc::result<cc::unit>> writing)
 {
@@ -244,6 +252,10 @@ struct viewer::impl
     // What the last submitted frame leaves to wait on: the epochs in flight falling back to the swapchain's depth.
     // end_frame and a frame_scope block on it before returning; end_frame_async hands it to its caller to await.
     cc::shared_async<cc::unit> throttle;
+
+    // Whether the last frame was declined, so end_frame_async paces it on a routine or a build moving rather than drawing
+    // another frame that declines again.
+    bool frame_declined = false;
 
     // A guest's recent submissions, oldest first: its throttle and its finish wait on these rather than on epochs.
     cc::vector<sg::submission_token> guest_submissions;
@@ -1175,6 +1187,7 @@ void viewer::end_frame()
     // Dropping the frame afterwards is what makes "is a frame open" a question the stored frame itself answers.
     _impl->current_frame.present();
     _impl->current_frame = frame{};
+    _impl->frame_declined = false;
 
     // Closed LAST, so the present is inside the frame it belongs to rather than after it.
     if (_impl->frame_scope_open)
@@ -1193,6 +1206,8 @@ cc::shared_async<cc::unit> viewer::end_frame_async()
         CC_RECORD_SCOPE_END("sv.frame");
         _impl->frame_scope_open = false;
     }
+    if (cc::exchange(_impl->frame_declined, false))
+        return declined_pacing(take_throttle(), *_impl->ctx);
     return take_throttle();
 }
 
@@ -1549,6 +1564,7 @@ void viewer::finish_frame(frame& f)
         // what a capture actually needs: a frame where any pass declined is one that would be saved incomplete.
         // A frame with no trace and nothing declined has nothing to be wrong about.
         traces_ran = recorded == sg::routine_outcome::executed;
+        im.frame_declined = recorded == sg::routine_outcome::declined;
 
         // After the traces, so the depth read back is the one this frame wrote.
         read_back_pick(def, plan);

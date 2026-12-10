@@ -198,7 +198,7 @@ ASYNC_INVOCABLE_TEST("sv - a megakernel layer under a noise target stops each pi
 // A final render: a sequence under a time budget, its layer left `automatic`, so the render picks the tracer, the noise target
 // and the denoiser itself, and spends the budget frame by frame.
 // The run must end near its budget however much a perfect image would take, and write every frame.
-INVOCABLE_TEST("sv - a sequence under a time budget renders every frame within it",
+ASYNC_INVOCABLE_TEST("sv - a sequence under a time budget renders every frame within it",
                (sg::context_handle const& ctx_h),
                nx::config::thorough_only)
 {
@@ -223,8 +223,10 @@ INVOCABLE_TEST("sv - a sequence under a time budget renders every frame within i
     auto const box = sv_test::as_lit_meshes(sv_test::make_cornell_box(), 15.0f);
     auto const start = cc::current_time_steady_secs();
     auto drawn = 0;
-    for (auto f : sv::interactive(ctx, "sv-test/final-render", {}, request))
+    auto loop = sv::interactive_async(ctx, "sv-test/final-render", {}, request);
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         // the camera turns a little each frame, so the frames differ and the history has motion to follow
         auto view = f.window().view();
         auto camera = sv_test::cornell_camera();

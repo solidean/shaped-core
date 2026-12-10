@@ -1127,6 +1127,9 @@ sv::interactive_async([ctx,] "id", cfg)  // -> sv::async_frames owning its viewe
                                  //     clears the shell's loading overlay; under node: headless, 300 frames, as a smoke run
                                  //   the frame is good until the next next(); a loop left by break finishes its viewer in the background
                                  //     on a context that never blocks (sv::background_work covers it), in the destructor elsewhere
+sv::interactive_async(ctx, "id", cfg, req)  // the same, taking this capture: what an ASYNC_TEST captures in, since interactive's
+                                 //   loop blocks the worker it runs on and starves the builds its frames wait for
+                                 //   a frame a routine declined paces on ctx.routines.progress(), so the loop gives its thread up
 sv::render_settled([ctx,] "id", {.size, .samples, .timeout_seconds}, [&](sv::frame& f) { ... })
                                  // -> cc::result<sv::settled_image>: the loop inside one call, the capture handed back as rgba bytes
                                  //   the same body draws the same image here and in a window; .settled is false where time ran out

@@ -159,8 +159,10 @@ cc::shared_async<cc::unit> capture_box(sg::context& ctx,
     auto const lit = sv_test::as_lit_meshes(box, 4.0f);
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : sv::interactive(ctx, "sv-test/denoise-capture"))
+    auto loop = sv::interactive_async(ctx, "sv-test/denoise-capture");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         // Close enough that the box fills the frame: the roughness is judged only where it is not black.
         view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 2.0});
@@ -534,8 +536,10 @@ ASYNC_INVOCABLE_TEST("sv - a capture settles mid-crossfade", (sg::context_handle
     auto const lit = sv_test::as_lit_meshes(box, 4.0f);
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : sv::interactive(ctx, "sv-test/crossfade"))
+    auto loop = sv::interactive_async(ctx, "sv-test/crossfade");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
         f.register_capture("front", [](sv::capture_context const&) {});

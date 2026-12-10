@@ -147,8 +147,10 @@ ASYNC_INVOCABLE_TEST("sv - a capture writes a complete image and ends the loop",
     // An ASYNC_TEST that co_awaits readiness is what replaces all of it.
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : sv::interactive(ctx, "sv-test/capture"))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
 
@@ -260,8 +262,10 @@ ASYNC_INVOCABLE_TEST("sv - a wavefront capture settles at its samples per pixel 
 
     auto highest = u32(0);
     auto const loop_start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/capture-samples", {}, request))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture-samples", {}, request);
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
 
@@ -297,7 +301,7 @@ ASYNC_INVOCABLE_TEST("sv - a wavefront capture settles at its samples per pixel 
 // thing standing between a renamed callback and a plausible, wrong reference image: the default view, written under
 // the old name's filename, refreshed into the repository by a sweep that reported success.
 // The capture protocol is process environment, which is why the drivers in dx12-entry.cc carry capture-environment.
-INVOCABLE_TEST("sv - a capture nothing registered fails without writing", (sg::context_handle const& ctx_h))
+ASYNC_INVOCABLE_TEST("sv - a capture nothing registered fails without writing", (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
 
@@ -325,8 +329,10 @@ INVOCABLE_TEST("sv - a capture nothing registered fails without writing", (sg::c
     nx::expect_error("nothing registered the capture no-such-capture; this frame registered: front", nx::exactly(1));
 
     auto frames = 0;
-    for (auto f : sv::interactive(ctx, "sv-test/capture-missing"))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture-missing");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         f.window().view().add_scene();
         f.register_capture("front", [](sv::capture_context const&) {});
 
@@ -400,8 +406,10 @@ ASYNC_INVOCABLE_TEST("sv - a capture that times out writes beside the requested 
     // So the loop guard is a deadline on compile latency rather than a frame count.
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : sv::interactive(ctx, "sv-test/capture-timeout", {}, request))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture-timeout", {}, request);
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
         view.add_scene().add_mesh(mesh);
@@ -441,7 +449,7 @@ ASYNC_INVOCABLE_TEST("sv - a capture that times out writes beside the requested 
 // A view with nothing traced settles on its first frame, so the hold is the only thing that can keep this run going.
 // That is the Sponza example's situation: its scene is not there until its own load lands, and an unheld capture
 // converged on the empty sky instead.
-INVOCABLE_TEST("sv - a capture waits for every frame that holds it", (sg::context_handle const& ctx_h))
+ASYNC_INVOCABLE_TEST("sv - a capture waits for every frame that holds it", (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
 
@@ -455,8 +463,10 @@ INVOCABLE_TEST("sv - a capture waits for every frame that holds it", (sg::contex
                                              .timeout_seconds = 120.0};
 
     auto frames = 0;
-    for (auto f : sv::interactive(ctx, "sv-test/capture-hold", {}, request))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture-hold", {}, request);
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         (void)f.window().view();
 
         ++frames;
@@ -476,7 +486,7 @@ INVOCABLE_TEST("sv - a capture waits for every frame that holds it", (sg::contex
 // The body animating off `frame::seconds` is the whole of what a video needs, so the clock it sees is the contract:
 // the start time, then one step of 1 / fps per frame, never a wall-clock instant in between.
 // A stride writes only some frames, and still renders every one, so the history a temporal denoiser sees is the same.
-INVOCABLE_TEST("sv - a sequence capture steps the frame clock and writes every stride-th frame",
+ASYNC_INVOCABLE_TEST("sv - a sequence capture steps the frame clock and writes every stride-th frame",
                (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
@@ -496,8 +506,10 @@ INVOCABLE_TEST("sv - a sequence capture steps the frame clock and writes every s
                                              .stride = 2};
 
     auto seen = cc::vector<double>();
-    for (auto f : sv::interactive(ctx, "sv-test/capture-sequence", {}, request))
+    auto loop = sv::interactive_async(ctx, "sv-test/capture-sequence", {}, request);
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         // a view with nothing traced settles on its first frame, so each frame here is one sequence frame, unheld
         (void)f.window().view();
         seen.push_back(f.seconds());
@@ -873,8 +885,9 @@ ASYNC_INVOCABLE_TEST("sv - a settled render hands back the image a capture of th
     // WARP traces in software, so few samples, and a timeout no hardware run comes near
     auto const request
         = sr::capture_request{.active = true, .output_path = path, .size = size, .accumulate = 4, .timeout_seconds = 120.0};
-    for (auto f : sv::interactive(ctx, "sv-test/settled", {}, request))
-        body(f);
+    auto loop = sv::interactive_async(ctx, "sv-test/settled", {}, request);
+    while (auto* const next = co_await loop.next())
+        body(*next);
     co_await cc::async_settled(sv::background_work(ctx));
 
     auto const rendering

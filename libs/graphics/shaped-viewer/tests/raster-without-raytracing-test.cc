@@ -91,8 +91,10 @@ ASYNC_TEST("sv dx12 - a raster layer draws on a device without ray tracing",
 
     auto const before = ctx.metrics.stats();
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-without-raytracing"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-without-raytracing");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(cornell_camera());
         f.register_capture("front", [](sv::capture_context const&) {});

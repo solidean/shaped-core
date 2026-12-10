@@ -973,8 +973,10 @@ ASYNC_INVOCABLE_TEST("sv - a raster layer's capture finishes on its first drawn 
     // Shader compiles are what the first frame waits on, never accumulation: a traced layer at the cap would run for
     // thousands of frames, past the timeout.
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-capture"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-capture");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(camera);
         f.register_capture("front", [](sv::capture_context const&) {});

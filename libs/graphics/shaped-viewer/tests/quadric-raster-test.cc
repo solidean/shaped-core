@@ -53,8 +53,10 @@ cc::shared_async<babel::image::image> capture(sg::context& ctx,
 
         cam.projection.aspect_ratio = 1.0;
         auto const loop_start = cc::current_time_steady_secs();
-        for (auto f : sv::interactive(ctx, "sv-test/quadric-raster"))
+        auto loop = sv::interactive_async(ctx, "sv-test/quadric-raster");
+        while (auto* const next = co_await loop.next())
         {
+            auto& f = *next;
             f.register_capture("front", [](sv::capture_context const&) {});
             auto view = f.window().view();
             view.camera(cam);

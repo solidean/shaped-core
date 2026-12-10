@@ -137,8 +137,10 @@ namespace
     auto const mesh = sv_test::as_mesh("cornell box", box.positions, box.materials);
 
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-bound"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-bound");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(cornell_camera());
         f.register_capture("front", [](sv::capture_context const&) {});
@@ -230,7 +232,6 @@ namespace
 // The quad's texture is pure green over a white material, so a sample that read white, or the texture of another slot, shows.
 // On the pulled path, which is what the web draws.
 ASYNC_TEST("sv raster_bound - a textured material samples its texture through its own group",
-           nx::config::exclusive("capture-environment"),
            nx::config::thorough_only)
 {
     if (!sv_test::shared_env().has_compiler)
@@ -252,8 +253,10 @@ ASYNC_TEST("sv raster_bound - a textured material samples its texture through it
 
     auto const quad = make_textured_quad(tg::vec4f(0, 1, 0, 1));
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-bound-textured"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-bound-textured");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         auto cam = sv::camera{.position = tg::pos3d(0, 0, -3)};
         cam.projection.vertical_fov = tg::angle_d::make_from_degree(40.0);

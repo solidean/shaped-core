@@ -55,8 +55,10 @@ cc::shared_async<f32> captured_middle(sg::context& ctx,
     auto const lim = cc::scoped_environment_variable(sr::capture_timeout_env_var, "60");
 
     auto const quad = black_quad(ctx);
-    for (auto f : sv::interactive(ctx, "sv-test/bloom-view"))
+    auto loop = sv::interactive_async(ctx, "sv-test/bloom-view");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(sv::camera::looking_at(tg::pos3d(0, 0, -3), tg::pos3d(0, 0, 0)));
         f.register_capture("front", [](sv::capture_context const&) {});
