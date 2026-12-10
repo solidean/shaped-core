@@ -5,27 +5,40 @@ refs:
   - test: "sv agreement - the comparison tells the Cornell box's direct light from its full transport"
   - file: libs/graphics/shaped-graphics/src/shaped-graphics/context/pipeline_cache.cc
   - issue: perf-sg-raster-pipelines-never-persist
+  - file: libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_runtime.cc
+  - file: libs/graphics/shaped-viewer/tests/raster-bound-test.cc
 ---
 
-# One shaped-viewer run hung the GPU on the first run that restored raster pipelines from the persistent tier
+# The GPU faults while a second direct queue shares the hardware tests' dx12 device
 
-Seen once (2026-11-14, RTX 4090, driver 32.0.16.1088), in the first `--no-server` run after raster pipelines gained the persistent tier, which restored the blobs the run before it had stored.
-Two tests ran about 120 s each, from 37 s and from 156 s, with nothing recorded on the CPU between 30 s and 150 s.
-At 281 s the device was removed with DXGI_ERROR_DEVICE_HUNG, right after a hybrid stream's guides read back non-finite at frame 0.
-Seven runs since, with the same store and the same blobs restored (134 per run), all passed in 46–52 s.
+Seen on an RTX 4090 (2026-11-14) and an RX 9070 XT with driver 32.0.32029.2010 (2026-12-09); measured on the latter.
+The device is removed with DXGI_ERROR_DEVICE_HUNG.
+DRED names a draw or a dispatch on queue `sg direct` that never completed, and a page fault at GPU VA 0x200000000, every time.
+No allocation of ours, live or freed, holds that address: DRED names none, and no buffer was ever placed over it.
+It may be the [4 GiB descriptor heap read](../../../../../docs/bugs-external/amd-d3d12-agility-descriptor-heap-read-4gib-high/readme.md) on this GPU.
+That would be the lowest heap, read 4 GiB too high.
+Unlike there, the system runtime is not known to avoid it.
 
-Hypothesis, not verified: a restored pipeline ran another pipeline's code, as the static-sampler bug does on this driver (docs/bugs-external/d3d12-cached-pso-static-sampler-mixup).
-That bug needs a blob restored in a process that first built a twin fresh, which fits a first run restoring fresh blobs.
+## What triggers it
 
-The run's logs and its recording are in a consumer checkout's gitignored crash folder, `shaped-viewer-test-20261114-183029-failed/`.
-`sg.pipeline.cached_blob_used` says which creates restored; the first step is a run that logs each restored pipeline's key, to name the one that hangs.
+Every context of a process shares one device (`dx12_runtime.cc`), and each creates a direct queue of its own on it.
+With `--seed 8412659765227083293`, the fault came only in runs where another direct queue was created on the device before the hardware tests' own:
+- several runs, while a test made its own dx12 context beside the hardware driver;
+- one run of 76, with those tests kept apart and a spare direct queue created ahead of each context's own;
+- none in 90 runs with neither.
+Keeping the other context alive changed nothing, and neither did turning off the BVH builder's warm-up.
+Few faults back this, so the second queue is the leading suspect rather than an established trigger.
 
-## Seen again, 2026-12-09, RX 9070 XT, driver 32.0.32029.2010
+The stalls seen beside it until 2026-12-10 were other bugs, of a run with a single compute worker.
+The viewer blocked that worker on a capture write it had to encode, and the tests' frame loops held it while declined frames waited on builds it had to run.
+The restored-pipeline hypothesis this issue began with is not needed to explain either.
 
-Twice, both in a full `ship` gate with every test binary running side by side, the machine loaded by other builds:
-- once the run stalled until its 595 s deadline, with nothing failing before it;
-- once, the run after that, which restored the pipelines it had stored, the device was removed with DXGI_ERROR_DEVICE_HUNG 2.5 s into the dx12 hardware tests.
-DRED was on for those tests, yet the logs carry no breadcrumbs.
-Run alone right after, on a private store (`LOCALAPPDATA` pointed at an empty folder), a first run storing fresh pipelines and a second restoring them both passed, in 43 s and 22 s.
-So a first restore alone does not reproduce it here; what the gate adds, other GPU test binaries sharing the device at once, is the next suspect.
+## Workaround
 
+Every test that makes a dx12 context of its own holds `nx::config::exclusive("capture-environment")`, as the hardware driver does, so none makes its queue while the driver runs.
+That does not stop one made just before the driver's.
+
+## Left
+
+- A standalone repro in docs/bugs-external/, from the 4 GiB entry's harness: a second direct queue, then work on the first.
+- Whether it is the driver's or ours, and whether sg should give every context of a device one direct queue.

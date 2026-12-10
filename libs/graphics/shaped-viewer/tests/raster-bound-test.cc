@@ -45,7 +45,9 @@ using namespace cc::primitive_defines;
 }
 } // namespace
 
-TEST("sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound")
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
+TEST("sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound",
+     nx::config::exclusive("capture-environment"))
 {
     auto created = create_webgpu_like_context();
     if (created.has_error())
@@ -232,6 +234,7 @@ namespace
 // The quad's texture is pure green over a white material, so a sample that read white, or the texture of another slot, shows.
 // On the pulled path, which is what the web draws.
 ASYNC_TEST("sv raster_bound - a textured material samples its texture through its own group",
+           nx::config::exclusive("capture-environment"),
            nx::config::thorough_only)
 {
     if (!sv_test::shared_env().has_compiler)

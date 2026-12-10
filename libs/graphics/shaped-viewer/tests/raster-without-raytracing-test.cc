@@ -133,7 +133,9 @@ ASYNC_TEST("sv dx12 - a raster layer draws on a device without ray tracing",
 // Beside it, a traced layer on the same device: it cannot be drawn, so it is declined, and it says so exactly once.
 //
 // The raster view converging is what shows the renderer was up and reached both layers; a few frames more show the error is not repeated.
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
 ASYNC_TEST("sv dx12 - a traced layer on a device without ray tracing is declined, and says so once",
+           nx::config::exclusive("capture-environment"),
            nx::config::thorough_only)
 {
     if (!sv_test::shared_env().has_compiler)
