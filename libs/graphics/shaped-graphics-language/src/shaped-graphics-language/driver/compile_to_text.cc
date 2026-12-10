@@ -617,11 +617,41 @@ cc::result<sgl::emitted_source, cc::string> sgl::compile_to_text(text_request co
 {
     // EVAL-153: no host thread's float environment changes what a fold or a run computes
     sgl::ieee_float_scope const float_scope;
-    // CHK-426: an inlined body reads the target and the device as this compile's
-    auto const front = driver::impl::run_front_end(request.source, request.source_name, request.library, request.options,
-                                                   emit::compile_target_of(request.target, request.device_features));
+    // CHK-426: an inlined body reads the target and the device as this compile's.
+    // Only the entry points this compile writes are built, since every other one would be built and dropped; a run of
+    // the source's tests judges every entry point's expectations, so it builds them all.
+    auto built = cc::vector<cc::string_view>();
+    if (!request.run_tests)
+        for (auto const name :
+             {request.entry_point, request.polyfill_vertex, request.polyfill_task, request.polyfill_control})
+            if (!name.empty())
+                built.push_back(name);
+    auto const check_source = [&](cc::span<cc::string_view const> entry_points)
+    {
+        return driver::impl::run_front_end(request.source, request.source_name, request.library, request.options,
+                                           emit::compile_target_of(request.target, request.device_features),
+                                           entry_points);
+    };
+    auto front = check_source(built);
     if (!front.errors.empty())
         return cc::error(front.errors);
+    // an entry point the source does not hold is reported by a check of the whole source, which names those it holds
+    auto const holds = [&](check::checked_module const& checked)
+    {
+        for (auto const& e : checked.entry_points)
+            if (e.name == request.entry_point)
+                return true;
+        for (auto i = isize(0); i < checked.internal_entry_points.size(); ++i)
+            if (checked.internal_entry_points[i].name == request.entry_point)
+                return true;
+        return false;
+    };
+    if (!built.empty() && !holds(front.module))
+    {
+        front = check_source({});
+        if (!front.errors.empty())
+            return cc::error(front.errors);
+    }
     auto const& m = front.module;
 
     if (request.run_tests)

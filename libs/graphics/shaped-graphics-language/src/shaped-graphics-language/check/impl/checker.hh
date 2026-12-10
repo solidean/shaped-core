@@ -453,6 +453,8 @@ struct checker
     /// What this compile writes for, which the flattener substitutes for `target_api`, `target_language` and `has`
     /// (CHK-426).
     compile_target compiled_target;
+    /// The program's entry points to build, by name; empty builds every one (`check`).
+    cc::span<cc::string_view const> built_entry_points;
 
     /// A statement of a body in a target's own text that stands where one may (CHK-427).
     struct text_statement
