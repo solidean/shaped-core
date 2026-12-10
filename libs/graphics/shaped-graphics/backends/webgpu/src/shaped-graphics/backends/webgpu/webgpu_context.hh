@@ -213,6 +213,9 @@ public:
         case sg::feature::clustered_geometry:
             // the polyfill builds no structure from clusters
             return false;
+        case sg::feature::gpu_written_tlas:
+            // the polyfill's structures are its own, which read no native instance record
+            return false;
         case sg::feature::vertex_pipeline_stores:
             // a vertex stage binds no writable storage on any WebGPU device
             return false;

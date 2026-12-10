@@ -372,9 +372,18 @@ protected:
                                                         sg::lifetime_scope scope) override;
     [[nodiscard]] sg::tlas_handle raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
                                                                   sg::accel_build_flags flags) override;
-    // Both builds above: `Instance` holds its BLAS or borrows it, and a borrowed one is not kept.
+    [[nodiscard]] sg::tlas_handle raytracing_build_written_tlas(cc::span<sg::tlas_instance const> instances,
+                                                                sg::gpu_tlas_instances const& written,
+                                                                sg::accel_build_flags flags,
+                                                                sg::lifetime_scope scope) override;
+    [[nodiscard]] sg::tlas_handle raytracing_build_written_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                          sg::gpu_tlas_instances const& written,
+                                                                          sg::accel_build_flags flags) override;
+    // Every build above: `Instance` holds its BLAS or borrows it, and a borrowed one is not kept.
+    // `written` is null, or the records a shader wrote, copied after the host's instances.
     template <class Instance>
     [[nodiscard]] sg::tlas_handle build_tlas_of(cc::span<Instance const> instances,
+                                                sg::gpu_tlas_instances const* written,
                                                 sg::accel_build_flags flags,
                                                 sg::lifetime_scope scope);
     void raytracing_update_partitioned_tlas(sg::partitioned_tlas const& ptlas,

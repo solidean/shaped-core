@@ -9,6 +9,7 @@
 #include <shaped-graphics/backends/dx12/dx12_acceleration_structure.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/context/impl/device_lifecycle.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 #include <type_traits>
 
@@ -493,6 +494,16 @@ sg::blas_handle dx12_command_list::raytracing_compact_blas(sg::blas const& sourc
         list4->CopyRaytracingAccelerationStructure(result->gpu_virtual_address(), from->gpu_virtual_address(),
                                                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
     }
+    // Intel's dx12 driver orders the copy before what traces or refits it only through a legacy UAV barrier, never an
+    // enhanced one: docs/bugs-external/intel-d3d12-enhanced-barrier-after-acceleration-structure-copy-ignored
+    if (auto const& adapter = _ctx.metrics.adapter(); adapter.vendor_id == 0x8086 && !adapter.is_software)
+    {
+        auto const uav = D3D12_RESOURCE_BARRIER{
+            .Type = D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            .UAV = {.pResource = result->_resource.Get()},
+        };
+        _list->ResourceBarrier(1, &uav);
+    }
     if (!flags.has(sg::accel_build_flag::allow_update))
         freeze(result);
 
@@ -537,23 +548,47 @@ sg::tlas_handle dx12_command_list::raytracing_build_tlas(cc::span<sg::tlas_insta
                                                          sg::accel_build_flags flags,
                                                          sg::lifetime_scope scope)
 {
-    return build_tlas_of(instances, flags, scope);
+    return build_tlas_of(instances, nullptr, flags, scope);
 }
 
 sg::tlas_handle dx12_command_list::raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
                                                                    sg::accel_build_flags flags)
 {
-    return build_tlas_of(instances, flags, sg::lifetime_scope::transient);
+    return build_tlas_of(instances, nullptr, flags, sg::lifetime_scope::transient);
 }
+
+sg::tlas_handle dx12_command_list::raytracing_build_written_tlas(cc::span<sg::tlas_instance const> instances,
+                                                                 sg::gpu_tlas_instances const& written,
+                                                                 sg::accel_build_flags flags,
+                                                                 sg::lifetime_scope scope)
+{
+    return build_tlas_of(instances, &written, flags, scope);
+}
+
+sg::tlas_handle dx12_command_list::raytracing_build_written_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                           sg::gpu_tlas_instances const& written,
+                                                                           sg::accel_build_flags flags)
+{
+    return build_tlas_of(instances, &written, flags, sg::lifetime_scope::transient);
+}
+
+// SGL's `accel.tlas_instance` is this record, as Vulkan's VkAccelerationStructureInstanceKHR is.
+static_assert(sizeof(sg::gpu_tlas_instance) == sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
+#if SG_HAS_AGILITY
+static_assert(D3D12_RAYTRACING_INSTANCE_FLAG_DISABLE_OMMS == 0x20, "accel.disable_micromaps names this flag");
+#endif
 
 template <class Instance>
 sg::tlas_handle dx12_command_list::build_tlas_of(cc::span<Instance const> instances,
+                                                 sg::gpu_tlas_instances const* written,
                                                  sg::accel_build_flags flags,
                                                  sg::lifetime_scope scope)
 {
     CC_ASSERT(_ctx.supports_raytracing(), "ray tracing is not supported on this device (check "
                                           "cmd.raytracing.is_supported())");
-    CC_ASSERT(!instances.empty(), "build_tlas needs at least one instance");
+    auto const written_count = written == nullptr ? isize(0) : isize(written->count);
+    CC_ASSERT(!instances.empty() || written_count > 0, "build_tlas needs at least one instance");
+    auto const instance_count = instances.size() + written_count;
 
     // QueryInterface OUTSIDE the assert — the out-param is a side effect (see build_blas_common).
     ComPtr<ID3D12Device5> device5;
@@ -623,23 +658,46 @@ sg::tlas_handle dx12_command_list::build_tlas_of(cc::span<Instance const> instan
         instance_descs.push_back(d);
     }
 
-    // Upload the packed descs into a transient build-input buffer (copy_dst so the inline upload can write it).
-    auto const instance_bytes = isize(instances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
+    // The written records may name any BLAS of their tables, each held and read as a host instance's is.
+    if (written != nullptr)
+        for (auto const& table : written->tables)
+            for (auto const& blas : table->blases())
+                if (sg::impl::first_take(*blas, build))
+                {
+                    auto const* const dx_blas = dynamic_cast<dx12_blas const*>(blas.get());
+                    CC_ASSERT(dx_blas != nullptr, "a table's blas is not a dx12 blas");
+                    referenced_blases.push_back(blas);
+                    if (!dx_blas->_dx12_storage->is_frozen())
+                        referenced_storage.push_back(dx_blas->_dx12_storage);
+                }
+
+    // Upload the packed descs into a transient build-input buffer (copy_dst so the inline upload can write it), and
+    // copy the written records after them.
+    auto const desc_size = isize(sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
     auto const instance_raw = _ctx.transient.create_raw_buffer(
-        instance_bytes, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+        instance_count * desc_size, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
     auto const instance_buf = std::dynamic_pointer_cast<dx12_buffer const>(instance_raw);
     CC_ASSERT(instance_buf != nullptr, "instance buffer is not a dx12 buffer");
 
-    track_buffer_access(instance_buf, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
-    flush_barriers();
-    _ctx._upload_inline.upload_buffer(*this, *instance_buf,
-                                      cc::as_bytes(cc::span<D3D12_RAYTRACING_INSTANCE_DESC const>(instance_descs)), 0);
+    if (!instance_descs.empty())
+    {
+        track_buffer_access(instance_buf, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+        flush_barriers();
+        _ctx._upload_inline.upload_buffer(
+            *this, *instance_buf, cc::as_bytes(cc::span<D3D12_RAYTRACING_INSTANCE_DESC const>(instance_descs)), 0);
+    }
+    if (written_count > 0)
+    {
+        copy_buffer_region(written->records, instance_raw, written->offset_in_bytes, instances.size() * desc_size,
+                           written_count * desc_size);
+        keep_bound(written->records);
+    }
 
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
     inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
     inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     inputs.Flags = to_dxr_build_flags(flags);
-    inputs.NumDescs = UINT(instances.size());
+    inputs.NumDescs = UINT(instance_count);
     inputs.InstanceDescs = instance_buf->gpu_virtual_address();
 
     D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO prebuild = {};
@@ -683,7 +741,7 @@ sg::tlas_handle dx12_command_list::build_tlas_of(cc::span<Instance const> instan
 
     auto tlas = std::make_shared<dx12_tlas>(
         result, isize(prebuild.ResultDataMaxSizeInBytes), isize(prebuild.ScratchDataSizeInBytes),
-        isize(prebuild.UpdateScratchDataSizeInBytes), flags, int(instances.size()), cc::move(referenced_blases));
+        isize(prebuild.UpdateScratchDataSizeInBytes), flags, int(instance_count), cc::move(referenced_blases));
     if (scope == sg::lifetime_scope::transient)
     {
         sg::impl::set_scope(*tlas, scope);

@@ -184,6 +184,9 @@ bool metal_context::supports(sg::feature f) const
     case sg::feature::clustered_geometry:
         // Metal 4 builds no acceleration structure from clusters
         return false;
+    case sg::feature::gpu_written_tlas:
+        // Metal's indirect instance descriptors are a record of their own, which `accel` declares no form of yet
+        return false;
     case sg::feature::vertex_pipeline_stores:
         // a vertex function writes a device buffer on every Apple GPU
         return true;

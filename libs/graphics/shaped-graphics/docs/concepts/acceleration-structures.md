@@ -201,6 +201,19 @@ Only a package's own HLSL still reads the descriptor, where a partitioned tlas w
   SGL's `@target_layout` is why: its fields stand in another order on dx12 and on vulkan.
 - **No check follows the records**, so `hit_record_checks` stops checking a partitioned tlas from its first such update, and logs that once.
 
+### A tlas of instances a compute pass wrote
+
+**`cmd.raytracing.build_tlas(instances, written)` builds a plain tlas over the host's instances, then the records a shader wrote**, one structure.
+It is what a renderer needs whose instances multiply on the GPU, a placement each, where a partitioned tlas is not to be had.
+- **The records are `accel.tlas_instance`**, D3D12's and Vulkan's 64-byte instance record, which the two lay out alike.
+  `sg::gpu_tlas_instance` sizes a buffer of them, opaque since only a shader fills one.
+- **The host's instance k is instance k, and record j is instance `instances.size() + j`**: sg copies the records after the host's into the build's input.
+- **The count is the host's**, since a D3D12 build takes its instance count on the CPU.
+  A pass that writes fewer leaves the rest naming no BLAS, `accel.no_blas()`, which no ray meets.
+- **A record names a BLAS of a `blas_table`**, as an update's does, and the tlas holds every BLAS of `written.tables`.
+- **No check follows the records**, so under `hit_record_checks` such a tlas is not checked, and `software_trace` is refused.
+- **Requires `sg::feature::gpu_written_tlas`**, which dx12 and vulkan grant wherever they trace natively; metal and webgpu have none.
+
 ## Clustered geometry
 
 **A cluster BLAS is built from clusters rather than from triangles**: up to 256 triangles over up to 256 vertices each.

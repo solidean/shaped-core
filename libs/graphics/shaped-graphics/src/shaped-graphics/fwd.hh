@@ -147,6 +147,8 @@ struct gpu_blas_ref;                 // value type — SGL's accel.blas_ref, a B
 struct gpu_ptlas_write;              // value type — SGL's accel.ptlas_write, opaque on the host
 struct gpu_ptlas_update;             // value type — SGL's accel.ptlas_update
 struct gpu_ptlas_translation;        // value type — SGL's accel.ptlas_translation
+struct gpu_tlas_instance;            // value type — SGL's accel.tlas_instance, opaque on the host
+struct gpu_tlas_instances;           // value type — instances a shader wrote, which a TLAS build takes after the host's
 struct indirect_records;             // value type — one kind of record a compute pass wrote, and its count
 struct ptlas_indirect_operations;    // value type — one GPU-written update of a partitioned_tlas
 class cluster_set;                   // immutable clusters one build made (see raytracing/clusters.hh)

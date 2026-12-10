@@ -7,6 +7,7 @@
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/memory/allocation_info.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 /// Ray-tracing recording facade for a command list, reached as `cmd.raytracing`: build acceleration structures and trace rays.
 /// A build sizes the result from a prebuild query and allocates it, or a BLAS's goes where the caller placed it,
@@ -104,6 +105,23 @@ public:
     /// borrowing safe, since a BLAS dropped in this epoch is released only once the epoch retires.
     /// metal and webgpu, which keep no transient structures, take a reference to each BLAS after all.
     [[nodiscard]] tlas_handle build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                   accel_build_flags flags = accel_build_flag::fast_trace);
+
+    /// Build a TLAS over `instances`, then the instances a compute pass wrote (`written`), as one structure:
+    /// instance k of the host's is k, and record j of `written` is `instances.size() + j`.
+    /// What sizes the structure is the count of both, so a pass may write fewer records and leave the rest inactive.
+    /// The TLAS holds every BLAS of `written.tables`, which every record must name one of, and the host's as build_tlas does.
+    /// No hit-record check can follow the records, so under `context::hit_record_checks` such a TLAS is not checked.
+    /// `flags` must not hold `software_trace`, whose walk reads its instances on the host.
+    /// Requires `sg::feature::gpu_written_tlas`; a `written.count` of 0 is build_tlas itself.
+    [[nodiscard]] tlas_handle build_tlas(cc::span<tlas_instance const> instances,
+                                         gpu_tlas_instances const& written,
+                                         accel_build_flags flags = accel_build_flag::fast_trace,
+                                         lifetime_scope scope = lifetime_scope::persistent);
+
+    /// build_transient_tlas with the instances a compute pass wrote after the host's, as that build_tlas takes them.
+    [[nodiscard]] tlas_handle build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                   gpu_tlas_instances const& written,
                                                    accel_build_flags flags = accel_build_flag::fast_trace);
 
     /// Applies `ops` to `ptlas` in place, rebuilding only the partitions they touch; its first update builds it.

@@ -127,6 +127,7 @@ ctx.supports(sg::feature::ray_query)               // bool — THE capability qu
                                                    //     lanes take apart after a ray query, so SGL's DXIL reads them beside the branch)
                                                    //     SGL's @view_index; dx12's ViewInstancingTier, vulkan's multiview,
                                                    //     false on metal (amplification not wired yet) and webgpu)
+                                                   //   | gpu_written_tlas (build_tlas takes accel.tlas_instance records a shader wrote; dx12, vulkan)
                                                    //   | vertex_pipeline_stores (a vertex, geometry or tessellation stage writes
                                                    //     storage, which SGL's print and assert there need; vulkan's
                                                    //     vertexPipelineStoresAndAtomics, true on dx12 and metal, false on webgpu)
@@ -1250,6 +1251,11 @@ cmd.raytracing.compact_blas(blas, storage = {})    // -> blas_handle: a new BLAS
 cmd.raytracing.build_tlas(span<tlas_instance const>,  flags=fast_trace)  // -> tlas_handle  (each blas must be built first)
 cmd.raytracing.build_tlas(instances, flags, lifetime_scope::transient)  // a TLAS rebuilt every frame: storage from ctx.transient, expires with its epoch (dx12, vulkan); tlas->scope()
 cmd.raytracing.build_transient_tlas(span<tlas_instance_ref const>, flags=fast_trace)  // the same, its blases BORROWED: each alive through the call only; no refcount per blas (inst.borrowed())
+cmd.raytracing.build_tlas(instances, gpu_tlas_instances{records, offset, count, tables}, flags, scope)
+                                                   // + `count` accel.tlas_instance records a shader wrote, after the host's:
+                                                   //   record j is instance instances.size() + j; one naming no BLAS is inactive;
+                                                   //   holds every blas of `tables`; records need copy_src; unchecked by hit_record_checks;
+                                                   //   needs sg::feature::gpu_written_tlas (dx12, vulkan). build_transient_tlas takes it too
 cmd.raytracing.build_micromap(micromap_triangles, allocation_info storage={})  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
 ctx.micromap_build_sizes_for(micromap_triangles)  // -> micromap_build_sizes{storage_in_bytes, build_scratch_in_bytes}; sizes a placement as for a blas
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,
@@ -1263,7 +1269,8 @@ cmd.raytracing.update(ptlas, {.writes, .updates, .clears, .translations})
                                                    // by address, which SGL writes on both routes; a package's own HLSL sees
                                                    // the null structure
 ctx.persistent.create_blas_table(span<blas_handle const>)
-                                                   // -> blas_table_handle: holds them; table->view() binds as buffer[accel.blas_ref]
+                                                   // -> blas_table_handle: holds them; table->view() binds as buffer[accel.blas_ref];
+                                                   //    needs partitioned_tlas or gpu_written_tlas
 cmd.raytracing.update_indirect(ptlas, {.writes, .updates, .translations, .tables})
                                                    // records a shader wrote (SGL's `use accel`), each indirect_records
                                                    // {records, offset, max_count, count, count_offset}; sg copies each u32 count

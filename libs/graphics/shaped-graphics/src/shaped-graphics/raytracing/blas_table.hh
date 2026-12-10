@@ -39,6 +39,13 @@ struct sg::gpu_ptlas_translation
     float translation[3] = {0, 0, 0};
 };
 
+/// SGL's `accel.tlas_instance`: one instance of a TLAS, D3D12's and Vulkan's 64-byte record, which they lay out alike.
+/// Opaque here, since only a shader fills one.
+struct alignas(16) sg::gpu_tlas_instance
+{
+    byte bytes[64] = {};
+};
+
 /// SGL's `accel.buffer_ref`: a buffer's GPU address, which only a `buffer_table` hands out.
 struct sg::gpu_buffer_ref
 {
@@ -59,6 +66,7 @@ static_assert(sizeof(sg::gpu_clas_triangles) == 80);
 static_assert(sizeof(sg::gpu_ptlas_write) == 112);
 static_assert(sizeof(sg::gpu_ptlas_update) == 16);
 static_assert(sizeof(sg::gpu_ptlas_translation) == 16);
+static_assert(sizeof(sg::gpu_tlas_instance) == 64);
 
 /// A fixed list of BLASes, held, and a buffer of their addresses a shader binds as `buffer[accel.blas_ref]`.
 /// A shader copies `table[k]` into a record, so an address on the GPU is always one sg handed out.
@@ -132,5 +140,19 @@ struct sg::ptlas_indirect_operations
     indirect_records translations;
     /// Every table a record of the partitioned TLAS may name after this update, including the instances earlier
     /// updates wrote: the structure holds these, and lets go of the tables an earlier update named.
+    cc::span<blas_table_handle const> tables = {};
+};
+
+/// `count` instances a compute pass wrote as `accel.tlas_instance` records, from `offset_in_bytes` of `records`,
+/// strided by `sizeof(gpu_tlas_instance)`, which a TLAS build takes after the instances the host lists.
+/// The count is the host's, so a pass writing fewer leaves the rest inactive, a record whose `blas` is zero.
+/// `records` needs `buffer_usage::copy_src`, since the build copies them beside the host's.
+/// Every BLAS a record names must be one of `tables`, which the TLAS then holds; sg cannot see one that is not.
+/// A `count` of 0 is no records.
+struct sg::gpu_tlas_instances
+{
+    raw_buffer_handle records = nullptr;
+    isize offset_in_bytes = 0;
+    int count = 0;
     cc::span<blas_table_handle const> tables = {};
 };

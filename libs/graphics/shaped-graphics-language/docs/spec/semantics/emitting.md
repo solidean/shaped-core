@@ -444,6 +444,10 @@ binding affine:
   So `total += i` in a loop over `i` is `total = min(total + i, int(2147483647));`, while `total += 5`, `total += data[i]`, `total += i & 3` and `total += abs(i)` stay as they are.
   A vector, a float, an assignment outside every loop and any other operation are written as they were.
   HLSL for vulkan, WGSL, MSL and both native routes write the sum as it is.
+* **EMIT-308** A workaround for a DXC bug, to retire once DXC stores a `const row_major` local as its rows.
+  The bug's entry is [dxc-const-row-major-local-stored-transposed](../../../../../../docs/bugs-external/dxc-const-row-major-local-stored-transposed/readme.md).
+  HLSL declares a local `affine3`, the one `row_major` type (EMIT-43), without `const`, however SGL declared it.
+  Every other local keeps its `const`.
 * **EMIT-126** A maths builtin is the target's function of its name, with these exceptions.
   `inverse_sqrt` is `rsqrt` in HLSL and MSL and `inverseSqrt` in WGSL; `fract` is `frac` in HLSL; `round` is `rint` in MSL, whose `round` is ties-away.
   `ddx` and `ddy` are coarse (EVAL-144): `ddx_coarse` and `ddy_coarse` in HLSL and `dpdxCoarse` and `dpdyCoarse` in WGSL, since the plain names leave coarse or fine to the implementation.
