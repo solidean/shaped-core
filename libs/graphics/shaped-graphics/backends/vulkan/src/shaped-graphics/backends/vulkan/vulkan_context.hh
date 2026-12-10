@@ -513,6 +513,9 @@ public:
             return _partitioned_tlas;
         case sg::feature::clustered_geometry:
             return _clusters.has_value();
+        case sg::feature::gpu_written_tlas:
+            // a TLAS build reads its VkAccelerationStructureInstanceKHRs from a buffer, whoever wrote them
+            return is_raytracing_supported();
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !metrics.adapter().is_software

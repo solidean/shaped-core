@@ -27,6 +27,18 @@ binding records:
     let at = records.counts[1].add(1u)
     records.translations[at] = accel.ptlas_translation(partition = 0u, translation = [4.0, 0.0, 0.0])
 
+binding instance_records:
+    blases: buffer[accel.blas_ref]
+    instances: mut buffer[accel.tlas_instance]
+
+// A TLAS's instances after the host's: id 20 at x + 4, z = 2, then one naming no BLAS, which no ray meets.
+@compute fun write_tlas_instances(@thread_id id: int3){instance_records}:
+    if id.x >= 2 => return
+    let placed = affine3.from_rows(float4(1.0, 0.0, 0.0, 4.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 2.0))
+    let mut blas = instance_records.blases[0]
+    if id.x == 1 => blas = accel.no_blas()
+    instance_records.instances[id.x as uint] = accel.tlas_instance(blas = blas, transform = placed, instance_id = 20u)
+
 binding cluster_records:
     buffers: buffer[accel.buffer_ref]
     clusters: mut buffer[accel.clas_triangles]

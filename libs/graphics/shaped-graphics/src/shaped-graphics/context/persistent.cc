@@ -118,8 +118,8 @@ partitioned_tlas_handle context_persistent_scope::create_partitioned_tlas(partit
 
 blas_table_handle context_persistent_scope::create_blas_table(cc::span<blas_handle const> blases)
 {
-    CC_ASSERT(_ctx.supports(feature::partitioned_tlas), "create_blas_table: this context has no "
-                                                        "sg::feature::partitioned_tlas");
+    CC_ASSERT(_ctx.supports(feature::partitioned_tlas) || _ctx.supports(feature::gpu_written_tlas),
+              "create_blas_table: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
     CC_ASSERT(!blases.empty(), "create_blas_table: a table lists at least one blas");
     auto addresses = cc::vector<gpu_blas_ref>();
     for (auto const& blas : blases)

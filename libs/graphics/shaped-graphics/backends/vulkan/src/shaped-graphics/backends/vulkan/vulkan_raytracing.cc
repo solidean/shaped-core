@@ -23,6 +23,7 @@
 #include <shaped-graphics/backends/vulkan/vulkan_raytracing_shader_table.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_texture.hh>
 #include <shaped-graphics/barrier/access_inference.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 #include <type_traits>
 
@@ -723,23 +724,45 @@ sg::tlas_handle vulkan_command_list::raytracing_build_tlas(cc::span<sg::tlas_ins
                                                            sg::accel_build_flags flags,
                                                            sg::lifetime_scope scope)
 {
-    return build_tlas_of(instances, flags, scope);
+    return build_tlas_of(instances, nullptr, flags, scope);
 }
 
 sg::tlas_handle vulkan_command_list::raytracing_build_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
                                                                      sg::accel_build_flags flags)
 {
-    return build_tlas_of(instances, flags, sg::lifetime_scope::transient);
+    return build_tlas_of(instances, nullptr, flags, sg::lifetime_scope::transient);
 }
+
+sg::tlas_handle vulkan_command_list::raytracing_build_written_tlas(cc::span<sg::tlas_instance const> instances,
+                                                                   sg::gpu_tlas_instances const& written,
+                                                                   sg::accel_build_flags flags,
+                                                                   sg::lifetime_scope scope)
+{
+    return build_tlas_of(instances, &written, flags, scope);
+}
+
+sg::tlas_handle vulkan_command_list::raytracing_build_written_transient_tlas(cc::span<sg::tlas_instance_ref const> instances,
+                                                                             sg::gpu_tlas_instances const& written,
+                                                                             sg::accel_build_flags flags)
+{
+    return build_tlas_of(instances, &written, flags, sg::lifetime_scope::transient);
+}
+
+// SGL's `accel.tlas_instance` is this record, as D3D12's D3D12_RAYTRACING_INSTANCE_DESC is.
+static_assert(sizeof(sg::gpu_tlas_instance) == sizeof(VkAccelerationStructureInstanceKHR));
+static_assert(VK_GEOMETRY_INSTANCE_DISABLE_OPACITY_MICROMAPS_EXT == 0x20, "accel.disable_micromaps names this flag");
 
 template <class Instance>
 sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> instances,
+                                                   sg::gpu_tlas_instances const* written,
                                                    sg::accel_build_flags flags,
                                                    sg::lifetime_scope scope)
 {
     CC_ASSERT(_ctx.is_raytracing_supported(), "ray tracing is not supported on this device (check "
                                               "cmd.raytracing.is_supported())");
-    CC_ASSERT(!instances.empty(), "build_tlas needs at least one instance");
+    auto const written_count = written == nullptr ? isize(0) : isize(written->count);
+    CC_ASSERT(!instances.empty() || written_count > 0, "build_tlas needs at least one instance");
+    auto const instance_count = instances.size() + written_count;
 
     // VkAccelerationStructureInstanceKHR and D3D12_RAYTRACING_INSTANCE_DESC are the same 64-byte record by design, so
     // this packing is the dx12 one with the flag names changed.
@@ -801,16 +824,37 @@ sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> inst
         instance_descs.push_back(d);
     }
 
-    // The packed instances go into a transient build-input buffer, written by the inline upload path.
-    auto const instance_bytes = isize(instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+    // The written records may name any BLAS of their tables, each held and read as a host instance's is.
+    if (written != nullptr)
+        for (auto const& table : written->tables)
+            for (auto const& blas : table->blases())
+                if (sg::impl::first_take(*blas, build))
+                {
+                    auto const* const vk_blas = dynamic_cast<vulkan_blas const*>(blas.get());
+                    CC_ASSERT(vk_blas != nullptr, "a table's blas is not a vulkan blas");
+                    referenced_blases.push_back(blas);
+                    if (!vk_blas->_vulkan_storage->is_frozen())
+                        referenced_storage.push_back(vk_blas->_vulkan_storage);
+                }
+
+    // The packed instances go into a transient build-input buffer, written by the inline upload path, and the written
+    // records are copied after them.
+    auto const desc_size = isize(sizeof(VkAccelerationStructureInstanceKHR));
     auto const instance_raw = _ctx.transient.create_raw_buffer(
-        instance_bytes, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+        instance_count * desc_size, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
     auto const instance_buf = std::dynamic_pointer_cast<vulkan_buffer const>(instance_raw);
     CC_ASSERT(instance_buf != nullptr, "instance buffer is not a vulkan buffer");
 
     // The ordinary inline-upload seam, which tracks and flushes the copy_write itself.
-    upload_bytes_to_buffer(instance_raw,
-                           cc::as_bytes(cc::span<VkAccelerationStructureInstanceKHR const>(instance_descs)), 0);
+    if (!instance_descs.empty())
+        upload_bytes_to_buffer(instance_raw,
+                               cc::as_bytes(cc::span<VkAccelerationStructureInstanceKHR const>(instance_descs)), 0);
+    if (written_count > 0)
+    {
+        copy_buffer_region(written->records, instance_raw, written->offset_in_bytes, instances.size() * desc_size,
+                           written_count * desc_size);
+        keep_bound(written->records);
+    }
 
     auto const geometry = VkAccelerationStructureGeometryKHR{
         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
@@ -819,7 +863,7 @@ sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> inst
                                    .arrayOfPointers = VK_FALSE,
                                    .data = {.deviceAddress = instance_buf->_device_address}}},
     };
-    u32 const primitive_count = u32(instances.size());
+    u32 const primitive_count = u32(instance_count);
     auto const range = VkAccelerationStructureBuildRangeInfoKHR{.primitiveCount = primitive_count};
 
     auto built = build_acceleration_structure(
@@ -835,7 +879,7 @@ sg::tlas_handle vulkan_command_list::build_tlas_of(cc::span<Instance const> inst
 
     auto tlas = std::make_shared<vulkan_tlas>(_ctx, built.result, built.accel, built.address, built.size_in_bytes,
                                               built.build_scratch_size_in_bytes, built.update_scratch_size_in_bytes,
-                                              flags, int(instances.size()), cc::move(referenced_blases));
+                                              flags, int(instance_count), cc::move(referenced_blases));
     if (scope == sg::lifetime_scope::transient)
     {
         sg::impl::set_scope(*tlas, scope);

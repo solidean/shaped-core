@@ -391,6 +391,112 @@ tlas_handle command_list_raytracing_scope::build_transient_tlas(cc::span<tlas_in
     return tlas;
 }
 
+namespace
+{
+/// Checks the records a compute pass wrote, which the build then copies beside the host's instances.
+void validate_written([[maybe_unused]] command_list const& cmd,
+                      [[maybe_unused]] gpu_tlas_instances const& written,
+                      [[maybe_unused]] accel_build_flags flags)
+{
+    CC_ASSERT(cmd.context().supports(feature::gpu_written_tlas), "build_tlas: this context has no "
+                                                                 "sg::feature::gpu_written_tlas");
+    CC_ASSERT(!flags.has(accel_build_flag::software_trace), "build_tlas: a TLAS of GPU-written instances takes no "
+                                                            "software_trace, whose walk reads them on the host");
+    CC_ASSERTF(written.count > 0, "build_tlas: {} written instances", written.count);
+    CC_ASSERT(written.records != nullptr, "build_tlas: the written instances have no records buffer");
+    CC_ASSERTF(written.offset_in_bytes >= 0 && written.offset_in_bytes % 16 == 0,
+               "build_tlas: the written instances start at {}, which is no multiple of 16", written.offset_in_bytes);
+    CC_ASSERTF(written.offset_in_bytes + isize(written.count) * isize(sizeof(gpu_tlas_instance))
+                   <= written.records->size_in_bytes(),
+               "build_tlas: {} written instances from {} overrun their buffer of {}", written.count,
+               written.offset_in_bytes, written.records->size_in_bytes());
+    CC_ASSERT(written.records->usage().has(buffer_usage::copy_src), "build_tlas: the written instances' buffer needs "
+                                                                    "buffer_usage::copy_src");
+    CC_ASSERT(!written.tables.empty(), "build_tlas: written instances name the BLASes of at least one table");
+    for ([[maybe_unused]] auto const& table : written.tables)
+        CC_ASSERT(table != nullptr, "build_tlas: a table of the written instances is null");
+}
+
+/// What a TLAS of written instances records beyond record_built: the BLASes a refit may change under it, of its tables.
+void record_written(tlas const& built, gpu_tlas_instances const& written)
+{
+    auto refittable = cc::vector<blas const*>();
+    for (auto const& u : impl::updatable_blases_of(built))
+        if (auto const blas = u.blas.lock(); blas != nullptr)
+            refittable.push_back(blas.get());
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+            if (blas->allows_update())
+                refittable.push_back(blas.get());
+    if (refittable.empty())
+        return;
+    cc::sort_and_dedup(refittable);
+    auto updatable = cc::vector<impl::updatable_blas>();
+    updatable.reserve(refittable.size());
+    for (auto const* const blas : refittable)
+        updatable.push_back({.blas = blas->weak_from_this(), .refits = impl::refits_of(*blas)});
+    impl::set_updatable_blases(built, cc::move(updatable));
+}
+} // namespace
+
+tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances,
+                                                      gpu_tlas_instances const& written,
+                                                      accel_build_flags flags,
+                                                      lifetime_scope scope)
+{
+    if (written.count == 0)
+        return build_tlas(instances, flags, scope);
+    validate_written(_cmd, written, flags);
+    _cmd._stats.add(stat::tlas_builds);
+    check_instances(_cmd, instances, false);
+    auto tlas = _cmd.raytracing_build_written_tlas(instances, written, flags, scope);
+    if (tlas != nullptr)
+    {
+        // what the records name is the GPU's to know, so no hit-record check follows the structure
+        record_built(_cmd, *tlas, instances, nullptr);
+        impl::clear_instance_records(*tlas);
+        record_written(*tlas, written);
+    }
+    return tlas;
+}
+
+tlas_handle command_list_raytracing_scope::build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                gpu_tlas_instances const& written,
+                                                                accel_build_flags flags)
+{
+    if (written.count == 0)
+        return build_transient_tlas(instances, flags);
+    validate_written(_cmd, written, flags);
+    _cmd._stats.add(stat::tlas_builds);
+    check_instances(_cmd, instances, false);
+    auto tlas = _cmd.raytracing_build_written_transient_tlas(instances, written, flags);
+    if (tlas != nullptr)
+    {
+        record_built(_cmd, *tlas, instances, nullptr);
+        impl::clear_instance_records(*tlas);
+        record_written(*tlas, written);
+    }
+    return tlas;
+}
+
+tlas_handle command_list::raytracing_build_written_tlas(cc::span<tlas_instance const>,
+                                                        gpu_tlas_instances const&,
+                                                        accel_build_flags,
+                                                        lifetime_scope)
+{
+    CC_ASSERT(false, "a backend that reports sg::feature::gpu_written_tlas overrides raytracing_build_written_tlas");
+    return nullptr;
+}
+
+tlas_handle command_list::raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const>,
+                                                                  gpu_tlas_instances const&,
+                                                                  accel_build_flags)
+{
+    CC_ASSERT(false, "a backend that reports sg::feature::gpu_written_tlas overrides "
+                     "raytracing_build_written_transient_tlas");
+    return nullptr;
+}
+
 tlas_handle command_list::raytracing_build_transient_tlas(cc::span<tlas_instance_ref const> instances,
                                                           accel_build_flags flags)
 {

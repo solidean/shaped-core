@@ -761,7 +761,7 @@ blas_build_sizes context::query_blas_build_sizes(cc::span<blas_aabbs const>, acc
 
 u64 context::blas_address_of(blas const&) const
 {
-    CC_ASSERT(false, "blas_address_of: this context has no sg::feature::partitioned_tlas");
+    CC_ASSERT(false, "blas_address_of: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
     return 0;
 }
 

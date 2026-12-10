@@ -368,6 +368,9 @@ public:
         case sg::feature::clustered_geometry:
             // the preview runtime's, reported with the partitioned tlas under one cap
             return _clusters_and_ptlas;
+        case sg::feature::gpu_written_tlas:
+            // a TLAS build reads its D3D12_RAYTRACING_INSTANCE_DESCs from a buffer, whoever wrote them
+            return supports_raytracing();
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !_withhold_binding_arrays && !metrics.adapter().is_software
