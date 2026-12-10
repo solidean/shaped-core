@@ -2,6 +2,8 @@
 created: 2026-12-10
 refs:
   - file: libs/graphics/shaped-graphics/backends/dx12/src/shaped-graphics/backends/dx12/dx12_upload_async.cc
+claimed-by: Claude (for Philip)
+claimed-at: 2026-12-10T20:11Z
 ---
 
 # sg dx12: every async upload whose destination a pending list used takes a copy window to itself
