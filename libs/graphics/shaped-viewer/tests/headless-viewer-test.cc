@@ -66,27 +66,33 @@ ASYNC_INVOCABLE_TEST("sv - headless viewer runs a frame loop with no window", (s
     // An ASYNC_TEST that co_awaits readiness is what replaces all of it.
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        CHECK(f.viewport_size() == size);
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
+        {
+            CHECK(f.viewport_size() == size);
 
-        auto view = f.window().view();
-        view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
+            auto view = f.window().view();
+            view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
 
-        auto scene = view.add_scene();
-        scene.add_mesh(lit.enclosure);
-        scene.add_mesh(lit.lamp);
+            auto scene = view.add_scene();
+            scene.add_mesh(lit.enclosure);
+            scene.add_mesh(lit.lamp);
 
-        accumulated = view.accumulated_samples();
-        pending_at_end = f.pending_resource_work();
+            accumulated = view.accumulated_samples();
+            pending_at_end = f.pending_resource_work();
 
-        // A headless loop is ended by the body alone: nothing polls, so there is no close button and no quit.
-        // Eight frames that TRACED, rather than eight frames: see the note above the deadline.
-        ++frames_drawn;
-        if (accumulated > 0 && frames_drawn >= 8)
-            viewer.request_close();
-        REQUIRE(cc::current_time_steady_secs() - loop_start < 60.0);
+            // A headless loop is ended by the body alone: nothing polls, so there is no close button and no quit.
+            // Eight frames that TRACED, rather than eight frames: see the note above the deadline.
+            ++frames_drawn;
+            if (accumulated > 0 && frames_drawn >= 8)
+                viewer.request_close();
+            REQUIRE(cc::current_time_steady_secs() - loop_start < 60.0);
+        }
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
 
     CHECK(frames_drawn >= 8);
     co_await cc::async_settled(sv::background_work(ctx));
@@ -543,28 +549,34 @@ ASYNC_INVOCABLE_TEST("sv - light ids are scoped like view ids, and a duplicate i
     REQUIRE(v_r.has_value());
     auto viewer = cc::move(v_r.value());
 
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        auto scene = f.window().view().add_scene();
-        auto const unscoped = scene.add_point_light("bulb", tg::pos3f(0, 2, 0)).id();
-
-        auto scoped = sv::light_id();
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
         {
-            auto const scope = f.scoped_id(0);
-            scoped = scene.add_point_light("bulb", tg::pos3f(1, 2, 0)).id();
+            auto scene = f.window().view().add_scene();
+            auto const unscoped = scene.add_point_light("bulb", tg::pos3f(0, 2, 0)).id();
+
+            auto scoped = sv::light_id();
+            {
+                auto const scope = f.scoped_id(0);
+                scoped = scene.add_point_light("bulb", tg::pos3f(1, 2, 0)).id();
+            }
+
+            CHECK(unscoped == sv::light_id::from_string("bulb"));
+            CHECK(scoped != unscoped);
+
+            // Asserted before anything is appended, so the layer keeps the two lights it already had.
+            CHECK_ASSERTS(scene.add_point_light("bulb", tg::pos3f(0, 3, 0)));
+
+            // A second layer is a second namespace: the same id there is not a duplicate.
+            CHECK(f.window().view().add_scene().add_point_light("bulb", tg::pos3f(0, 2, 0)).id() == unscoped);
+
+            viewer.request_close();
         }
-
-        CHECK(unscoped == sv::light_id::from_string("bulb"));
-        CHECK(scoped != unscoped);
-
-        // Asserted before anything is appended, so the layer keeps the two lights it already had.
-        CHECK_ASSERTS(scene.add_point_light("bulb", tg::pos3f(0, 3, 0)));
-
-        // A second layer is a second namespace: the same id there is not a duplicate.
-        CHECK(f.window().view().add_scene().add_point_light("bulb", tg::pos3f(0, 2, 0)).id() == unscoped);
-
-        viewer.request_close();
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
 
     co_await cc::async_settled(sv::background_work(ctx));
 }
@@ -710,7 +722,7 @@ INVOCABLE_TEST("sv - a viewer closes no profiling scope it did not open", (sg::c
 // The case the sweep exists for is a loop paced slowly enough that the GPU is never behind — a real display's vsync,
 // or a frame limiter — and no test reaches it yet.
 // issue: debt-sv-pump-sweep-untested
-INVOCABLE_TEST("sv - a frame loop lands its streamed payloads", (sg::context_handle const& ctx_h))
+ASYNC_INVOCABLE_TEST("sv - a frame loop lands its streamed payloads", (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
 
@@ -731,20 +743,26 @@ INVOCABLE_TEST("sv - a frame loop lands its streamed payloads", (sg::context_han
 
     auto resident = false;
     auto frames = 0;
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        f.window().view().add_scene().add_mesh(mesh);
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
+        {
+            f.window().view().add_scene().add_mesh(mesh);
 
-        // Residency is the whole question, so the loop ends on it rather than on a frame count.
-        resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
-        if (resident)
-            viewer.request_close();
+            // Residency is the whole question, so the loop ends on it rather than on a frame count.
+            resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
+            if (resident)
+                viewer.request_close();
 
-        // Generous, because a trace declines until its material permutations have compiled — and still finite, since
-        // the failure this pins is a loop that would otherwise run for the life of the process.
-        ++frames;
-        REQUIRE(frames < 600);
+            // Generous, because a trace declines until its material permutations have compiled — and still finite, since
+            // the failure this pins is a loop that would otherwise run for the life of the process.
+            ++frames;
+            REQUIRE(frames < 600);
+        }
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
 
     CHECK(resident).context(cc::format("the payloads were still in flight after {} frames", frames));
 }
@@ -759,8 +777,8 @@ INVOCABLE_TEST("sv - a frame loop lands its streamed payloads", (sg::context_han
 // This does NOT pin the sweep either, for the reason on the test above — every frame submits a command list and
 // advances an epoch whether or not anything traced, so the wait behaves the same.
 // Throttling the stream to 0.001 and streaming 2048 triangles does not change that.
-INVOCABLE_TEST("sv - a frame loop with nothing to trace still lands its streamed payloads",
-               (sg::context_handle const& ctx_h))
+ASYNC_INVOCABLE_TEST("sv - a frame loop with nothing to trace still lands its streamed payloads",
+                     (sg::context_handle const& ctx_h))
 {
     auto& ctx = *ctx_h;
 
@@ -781,20 +799,26 @@ INVOCABLE_TEST("sv - a frame loop with nothing to trace still lands its streamed
     auto streamed_at_peak = isize(0);
     auto resident = false;
     auto frames = 0;
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        if (frames == 0)
-            f.window().view().add_scene().add_mesh(mesh);
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
+        {
+            if (frames == 0)
+                f.window().view().add_scene().add_mesh(mesh);
 
-        streamed_at_peak = cc::max(streamed_at_peak, f.streaming_resources());
+            streamed_at_peak = cc::max(streamed_at_peak, f.streaming_resources());
 
-        resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
-        if (resident)
-            viewer.request_close();
+            resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
+            if (resident)
+                viewer.request_close();
 
-        ++frames;
-        REQUIRE(frames < 600);
+            ++frames;
+            REQUIRE(frames < 600);
+        }
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
 
     // Without this the test would pass on a viewer that never streamed anything at all, which is the way a test of
     // "it drains" quietly stops testing anything.
@@ -817,27 +841,33 @@ ASYNC_INVOCABLE_TEST("sv - frame imgui opens one imgui frame per frame and ends 
 
         auto frames = 0;
         auto first_frame_count = 0;
-        for (auto f : viewer.frames())
+        while (viewer.is_running())
         {
-            REQUIRE(f.imgui());
-            // a second call joins the imgui frame the first opened rather than starting another
-            REQUIRE(f.imgui());
-            if (frames == 0)
-                first_frame_count = ImGui::GetFrameCount();
-            CHECK(ImGui::GetFrameCount() == first_frame_count + frames);
-            CHECK(ImGui::GetIO().DisplaySize.x == 160.0f);
+            auto& f = viewer.begin_frame();
+            if (f.is_open())
+            {
+                REQUIRE(f.imgui());
+                // a second call joins the imgui frame the first opened rather than starting another
+                REQUIRE(f.imgui());
+                if (frames == 0)
+                    first_frame_count = ImGui::GetFrameCount();
+                CHECK(ImGui::GetFrameCount() == first_frame_count + frames);
+                CHECK(ImGui::GetIO().DisplaySize.x == 160.0f);
 
-            ImGui::Begin("options");
-            ImGui::Text("frame %d", frames);
-            ImGui::End();
+                ImGui::Begin("options");
+                ImGui::Text("frame %d", frames);
+                ImGui::End();
 
-            // nothing feeds a headless viewer input, so imgui never wants any
-            CHECK(!f.imgui_wants_keyboard());
-            CHECK(!f.imgui_wants_mouse());
+                // nothing feeds a headless viewer input, so imgui never wants any
+                CHECK(!f.imgui_wants_keyboard());
+                CHECK(!f.imgui_wants_mouse());
 
-            if (++frames == 4)
-                viewer.request_close();
+                if (++frames == 4)
+                    viewer.request_close();
+            }
+            co_await viewer.end_frame_async();
         }
+        co_await viewer.finish();
         CHECK(frames == 4);
         CHECK(ImGui::GetCurrentContext() != nullptr);
         co_await cc::async_settled(sv::background_work(ctx));

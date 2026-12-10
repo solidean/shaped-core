@@ -160,28 +160,34 @@ ASYNC_TEST("sv dx12 - a traced layer on a device without ray tracing is declined
     auto traced_samples = u32(0);
     auto traced_converged = false;
     auto const start = cc::current_time_steady_secs();
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        auto columns = f.window().view().layout_columns();
-        auto const place = [&](sv::view_ref view, sv::render_mode mode)
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
         {
-            view.camera(cornell_camera());
-            auto scene = view.add_scene();
-            scene.add_mesh(mesh);
-            scene.add_rect_light("key", tg::pos3f(0, 0.99f, 0), tg::vec3f(0.35f, 0, 0), tg::vec3f(0, 0, 0.35f)).nits(40);
-            scene.settings({.mode = mode});
-        };
-        auto rastered = columns.add_view("rastered");
-        auto traced = columns.add_view("traced");
-        place(rastered, sv::render_mode::raster);
-        place(traced, sv::render_mode::megakernel);
+            auto columns = f.window().view().layout_columns();
+            auto const place = [&](sv::view_ref view, sv::render_mode mode)
+            {
+                view.camera(cornell_camera());
+                auto scene = view.add_scene();
+                scene.add_mesh(mesh);
+                scene.add_rect_light("key", tg::pos3f(0, 0.99f, 0), tg::vec3f(0.35f, 0, 0), tg::vec3f(0, 0, 0.35f)).nits(40);
+                scene.settings({.mode = mode});
+            };
+            auto rastered = columns.add_view("rastered");
+            auto traced = columns.add_view("traced");
+            place(rastered, sv::render_mode::raster);
+            place(traced, sv::render_mode::megakernel);
 
-        traced_samples = cc::max(traced_samples, traced.accumulated_samples());
-        traced_converged = traced_converged || traced.is_accumulation_converged();
-        if (rastered.is_accumulation_converged() && ++frames_after_converged > 3)
-            viewer.request_close();
-        REQUIRE(cc::current_time_steady_secs() - start < 35.0);
+            traced_samples = cc::max(traced_samples, traced.accumulated_samples());
+            traced_converged = traced_converged || traced.is_accumulation_converged();
+            if (rastered.is_accumulation_converged() && ++frames_after_converged > 3)
+                viewer.request_close();
+            REQUIRE(cc::current_time_steady_secs() - start < 35.0);
+        }
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
     co_await cc::async_settled(sv::background_work(ctx));
 
     CHECK(traced_samples == 0);

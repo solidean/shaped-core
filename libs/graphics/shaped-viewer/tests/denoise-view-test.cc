@@ -74,55 +74,61 @@ ASYNC_INVOCABLE_TEST("sv - denoising a layer never restarts its accumulation", (
     // whose only evidence is a stack, where this reports which phase it was in and what was still streaming.
     auto const loop_start = cc::current_time_steady_secs();
 
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        auto view = f.window().view();
-        view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
-
-        auto scene = view.add_scene();
-        scene.add_mesh(lit.enclosure);
-        scene.add_mesh(lit.lamp);
-        // The loop may run one more body after the close request; it then keeps the last phase's setting.
-        auto const method = phase < phase_methods.size() ? phase_methods[phase] : phase_methods.back();
-        scene.settings({.samples_per_pixel = 1, .reconstruct = {.denoiser = method}});
-
-        auto const accumulated = view.accumulated_samples();
-        // Bounded: a loop that never converges runs thousands of frames, and the first few hundred say what went wrong.
-        if (history.size() < 2000)
-            history += cc::format(" {}:{}", phase, accumulated);
-        if (accumulated < last_accumulated && never_dropped)
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
         {
-            never_dropped = false;
-            first_drop = cc::format("from {} to {} in phase {}", last_accumulated, accumulated, phase);
-        }
-        last_accumulated = accumulated;
+            auto view = f.window().view();
+            view.initial_orbit({.target = tg::pos3d(0, 0, 0), .distance = 6.0});
 
-        // Nothing counts until the box has streamed in: its landing restarts the accumulation, and legitimately, since the
-        // image stops being a picture of the placeholder — which is a restart this test is not about.
-        // The first resident frame still reads the placeholder's count, since the count lags a frame or more, so it waits too.
-        auto const resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
-        auto const counting = resident && was_resident;
-        was_resident = resident;
-        if (!counting)
-        {
-            last_accumulated = 0;
-            phase_start = 0;
+            auto scene = view.add_scene();
+            scene.add_mesh(lit.enclosure);
+            scene.add_mesh(lit.lamp);
+            // The loop may run one more body after the close request; it then keeps the last phase's setting.
+            auto const method = phase < phase_methods.size() ? phase_methods[phase] : phase_methods.back();
+            scene.settings({.samples_per_pixel = 1, .reconstruct = {.denoiser = method}});
+
+            auto const accumulated = view.accumulated_samples();
+            // Bounded: a loop that never converges runs thousands of frames, and the first few hundred say what went wrong.
             if (history.size() < 2000)
-                history += " (streaming)";
-        }
+                history += cc::format(" {}:{}", phase, accumulated);
+            if (accumulated < last_accumulated && never_dropped)
+            {
+                never_dropped = false;
+                first_drop = cc::format("from {} to {} in phase {}", last_accumulated, accumulated, phase);
+            }
+            last_accumulated = accumulated;
 
-        // A phase advances on samples that landed, not on frames: before the first trace lands nothing is being tested.
-        else if (accumulated >= phase_start + samples_per_phase)
-        {
-            ++phase;
-            phase_start = accumulated;
-            if (phase == phase_methods.size())
-                viewer.request_close();
+            // Nothing counts until the box has streamed in: its landing restarts the accumulation, and legitimately, since the
+            // image stops being a picture of the placeholder — which is a restart this test is not about.
+            // The first resident frame still reads the placeholder's count, since the count lags a frame or more, so it waits too.
+            auto const resident = f.streaming_resources() == 0 && f.pending_resource_work() == 0;
+            auto const counting = resident && was_resident;
+            was_resident = resident;
+            if (!counting)
+            {
+                last_accumulated = 0;
+                phase_start = 0;
+                if (history.size() < 2000)
+                    history += " (streaming)";
+            }
+
+            // A phase advances on samples that landed, not on frames: before the first trace lands nothing is being tested.
+            else if (accumulated >= phase_start + samples_per_phase)
+            {
+                ++phase;
+                phase_start = accumulated;
+                if (phase == phase_methods.size())
+                    viewer.request_close();
+            }
+            REQUIRE(cc::current_time_steady_secs() - loop_start < 110.0)
+                .context(cc::format("phase {}, accumulated {}, streaming {}, pending {}; frames (phase:count):{}",
+                                    phase, accumulated, f.streaming_resources(), f.pending_resource_work(), history));
         }
-        REQUIRE(cc::current_time_steady_secs() - loop_start < 110.0)
-            .context(cc::format("phase {}, accumulated {}, streaming {}, pending {}; frames (phase:count):{}", phase,
-                                accumulated, f.streaming_resources(), f.pending_resource_work(), history));
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
 
     co_await cc::async_settled(sv::background_work(ctx));
 
