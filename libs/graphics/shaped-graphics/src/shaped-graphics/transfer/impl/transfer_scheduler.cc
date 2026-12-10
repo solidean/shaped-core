@@ -1,4 +1,3 @@
-#include <clean-core/algorithm/sort.hh>
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh>
 #include <shaped-graphics/transfer/impl/transfer_scheduler.hh>
@@ -53,21 +52,21 @@ cc::optional<isize> transfer_scheduler::pick_next(cc::span<transfer_candidate co
     transfer_flavor const other
         = _window_primary == transfer_flavor::async ? transfer_flavor::streaming : transfer_flavor::async;
 
-    // Each family's head, the job of it submitted first, found by sorting once rather than by comparing every pair:
-    // pairwise, a pick of thousands of queued jobs took long enough to stall every list waiting on a copy.
+    // Each family's head, the job of it submitted first, found in one pass: a pick runs for every chunk packed,
+    // so anything above linear in the queue makes a burst of thousands of jobs quadratic or worse.
     // An INELIGIBLE head still blocks its family, which is what keeps same-destination transfers composing.
-    _by_family.clear_resize_to_uninitialized(candidates.size());
+    _head_of_family.clear();
     for (isize i = 0; i < candidates.size(); ++i)
-        _by_family[i] = i;
-    cc::sort(_by_family,
-             [&](isize a, isize b)
-             {
-                 return candidates[a].family != candidates[b].family ? candidates[a].family < candidates[b].family
-                                                                     : candidates[a].sequence < candidates[b].sequence;
-             });
+    {
+        auto e = _head_of_family.entry(candidates[i].family);
+        if (!e.exists())
+            e.emplace(i);
+        else if (candidates[i].sequence < candidates[e.value()].sequence)
+            e.value() = i;
+    }
     _heads.clear_resize_to_filled(candidates.size(), false);
-    for (isize k = 0; k < _by_family.size(); ++k)
-        _heads[_by_family[k]] = k == 0 || candidates[_by_family[k]].family != candidates[_by_family[k - 1]].family;
+    for (auto [family, head] : _head_of_family)
+        _heads[head] = true;
 
     if (auto const primary = pick_of_flavor(candidates, _heads, _window_primary); primary.has_value())
         return primary;

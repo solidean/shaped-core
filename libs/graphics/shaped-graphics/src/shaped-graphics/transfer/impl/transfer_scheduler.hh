@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/container/map.hh>
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
@@ -98,7 +99,7 @@ private:
 
     /// Scratch for pick_next's family heads, kept to reuse its storage: a burst at a world's start queues thousands of jobs,
     /// and a pick runs for every chunk packed.
-    mutable cc::vector<isize> _by_family;
+    mutable cc::map<u64, isize> _head_of_family;
     mutable cc::vector<bool> _heads;
 
     float _stream_ratio = 0.1f;

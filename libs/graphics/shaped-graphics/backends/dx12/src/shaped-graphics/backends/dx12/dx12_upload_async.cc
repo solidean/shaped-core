@@ -463,7 +463,8 @@ private:
     // nothing that token names can depend on that value.
     // Under the old strictly-FIFO staging the first rule alone covered both cases; it stops sufficing once jobs
     // interleave, because the pending-wait job can now be packed BEFORE the one that finishes.
-    [[nodiscard]] sg::impl::transfer_candidate candidate_for(active_upload const& a) const
+    // `completed` is the submission fence's completed value, read once per pick rather than once per job.
+    [[nodiscard]] sg::impl::transfer_candidate candidate_for(active_upload const& a, u64 completed) const
     {
         sg::impl::transfer_candidate c;
         c.family = a.family;
@@ -479,8 +480,7 @@ private:
         if (a.stalled) // its source has nothing right now; fill the window with other work rather than spin
             c.eligible = false;
 
-        bool const pending_wait = u64(a.job.wait_token) > _sys._ctx._submission_fence->GetCompletedValue()
-                               || !a.job.download_wait_value.has_reached();
+        bool const pending_wait = u64(a.job.wait_token) > completed || !a.job.download_wait_value.has_reached();
         if (pending_wait && !_open_finished.empty())
             c.eligible = false;
         if (_open_risky_job.has_value() && _open_risky_job.value() != a.sequence)
@@ -499,8 +499,9 @@ private:
             ensure_open_window();
 
             _candidates.clear();
+            auto const completed = _sys._ctx._submission_fence->GetCompletedValue();
             for (auto const& a : _active)
-                _candidates.push_back(candidate_for(a));
+                _candidates.push_back(candidate_for(a, completed));
 
             auto const pick = _sys._scheduler.pick_next(_candidates);
             if (!pick.has_value())
