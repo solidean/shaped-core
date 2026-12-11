@@ -41,26 +41,28 @@ void sgl::ir::chain_sums(program& p)
             sums.clear();
             leaves.clear();
             pending.clear();
+            // left operand first, so leaves that tie below keep the order the source adds them in
             pending.push_back(root);
             while (!pending.empty())
             {
-                auto const at = pending.back();
+                auto const v = value_ref(pending.back());
                 pending.pop_back();
-                sums.push_back(at);
-                is_taken[at] = true;
-                auto const operands = p.operands_of(p.instructions[at]);
-                for (auto k = isize(0); k < 2; ++k)
+                auto const is_here
+                    = is_operation(v) && index_of(v) >= block.first && index_of(v) < block.first + block.count;
+                // a sum only joins the root's own guarantee: one of another scope keeps its operands and order
+                auto const joins = index_of(v) == root && is_operation(v)
+                                || (is_here && uses[index_of(v)] == 1 && is_sum(p.instructions[index_of(v)])
+                                    && p.instructions[index_of(v)].guarantee == p.instructions[root].guarantee);
+                if (!joins)
                 {
-                    auto const v = value_ref(operands[k]);
-                    auto const is_here
-                        = is_operation(v) && index_of(v) >= block.first && index_of(v) < block.first + block.count;
-                    // a sum only joins the root's own guarantee: one of another scope keeps its operands and order
-                    if (is_here && uses[index_of(v)] == 1 && is_sum(p.instructions[index_of(v)])
-                        && p.instructions[index_of(v)].guarantee == p.instructions[root].guarantee)
-                        pending.push_back(index_of(v));
-                    else
-                        leaves.push_back({.value = u32(v), .position = is_here ? index_of(v) - block.first + 1 : 0u});
+                    leaves.push_back({.value = u32(v), .position = is_here ? index_of(v) - block.first + 1 : 0u});
+                    continue;
                 }
+                sums.push_back(index_of(v));
+                is_taken[index_of(v)] = true;
+                auto const operands = p.operands_of(p.instructions[index_of(v)]);
+                pending.push_back(operands[1]);
+                pending.push_back(operands[0]);
             }
             if (sums.size() < 2)
                 continue;

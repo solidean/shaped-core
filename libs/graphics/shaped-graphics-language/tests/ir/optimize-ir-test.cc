@@ -1079,6 +1079,35 @@ TEST("sgl ir chain_sums - a total meets each product alone, and each addition ke
     CHECK(b.p.instructions[index_of(outer)].statement == 2);
 }
 
+TEST("sgl ir chain_sums - a block split ahead of a sum does not turn its order around")
+{
+    // `x + x + y` rounds once where `y + x + x` rounds twice, so a loop elsewhere must not pick between them
+    auto const order_of = [](bool is_split)
+    {
+        auto b = program_builder();
+        b.blocks(is_split ? 2 : 1);
+        b.open(0);
+        auto const x = unknown(b);
+        auto const y = unknown(b);
+        if (is_split)
+        {
+            b.branch(1);
+            b.open(1);
+        }
+        auto const inner = b.add(op::fadd, b.float_type, {u32(x), u32(x)});
+        auto const outer = b.add(op::fadd, b.float_type, {u32(inner), u32(y)});
+        b.keep(outer);
+        b.finish();
+        chain_sums(b.p);
+        require_whole(b.p, control_flow::structured);
+        auto const in = b.p.operands_of(b.p.instructions[index_of(inner)]);
+        auto const out = b.p.operands_of(b.p.instructions[index_of(outer)]);
+        return in[0] == u32(x) && in[1] == u32(x) && out[0] == u32(inner) && out[1] == u32(y);
+    };
+    CHECK(order_of(false));
+    CHECK(order_of(true));
+}
+
 TEST("sgl ir chain_sums - a guarantee above fast holds a sum where it stands")
 {
     auto b = program_builder();
