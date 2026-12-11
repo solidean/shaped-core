@@ -3,6 +3,7 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/macros.hh> // CC_OS_WINDOWS
 #include <clean-core/common/profiling.hh>
+#include <clean-core/common/time.hh>
 #include <clean-core/common/utility.hh> // cc::move
 #include <clean-core/platform/win32_sanitized.hh>
 #include <clean-core/record/log.hh>
@@ -657,16 +658,23 @@ void window_system::poll_events()
     // Last frame's events die here, which is the lifetime events() documents.
     _events.clear();
 
-    // Every event carries the density its positions were converted at, the window's as of that point in the stream.
+    // SDL times its events in nanoseconds on its own clock; read beside the steady clock once, that offset carries every event over to it.
+    auto const steady_less_sdl = cc::current_time_steady_secs() - double(SDL_GetTicksNS()) * 1e-9;
+    auto event_secs = 0.0;
+
+    // Every event carries the density its positions were converted at, the window's as of that point in the stream, and when it happened.
     auto const push = [&](window* w, auto&& payload)
     {
-        _events.push_back(
-            {.window = w, .pixel_density = density_of(w), .payload = cc::forward<decltype(payload)>(payload)});
+        _events.push_back({.window = w,
+                           .pixel_density = density_of(w),
+                           .time_secs = event_secs,
+                           .payload = cc::forward<decltype(payload)>(payload)});
     };
 
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
+        event_secs = event.common.timestamp != 0 ? steady_less_sdl + double(event.common.timestamp) * 1e-9 : 0.0;
         switch (event.type)
         {
         case SDL_EVENT_KEY_DOWN:

@@ -482,6 +482,11 @@ struct sr::input_event
     /// Divide by it, not by window::pixel_density, to get logical units — the window's own changes mid-poll when it moves to another display.
     float pixel_density = 1.0f;
 
+    /// When the OS reported it, on clean-core's steady clock (cc::current_time_steady_secs), so it compares with the caller's own readings:
+    /// how long an input waited before a frame took it, and how long until the frame answering it was shown.
+    /// 0 for an event the backend could not time.
+    double time_secs = 0.0;
+
     /// What happened, as one of the nine event payloads.
     ///
     /// Visiting it is the way to consume an event: each handler receives its payload named and typed, with no probe first.
