@@ -10,6 +10,7 @@
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/backends/dx12/dx12_debug_layer.hh>
 #include <shaped-graphics/backends/dx12/dx12_dred.hh>
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>
 #include <shaped-graphics/context/gpu_selector.hh>
@@ -364,14 +365,26 @@ void log_debug_layer_message(dx12_message_severity severity, char const* descrip
 // So the oldest context without a listener ON THE SAME DEVICE is the one that logs, which makes it once per device.
 cc::mutex<cc::vector<dx12_context const*>> g_registered_contexts;
 
+// Whether a message is the debug layer's false error about the refit this thread records of a compacted BLAS.
+// The id alone does not say: every invalid acceleration-structure build shares it.
+[[nodiscard]] bool is_compacted_refit_false_error(D3D12_MESSAGE_ID id, cc::string_view description)
+{
+    return compacted_refit_scope::is_open() && id == D3D12_MESSAGE_ID_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INVALID
+        && description.contains("pDesc->DestAccelerationStructureData + SizeInBytes")
+        && description.contains("exceeds end of the virtual address range");
+}
+
 // Validation messages, handed to the context's listener or logged at the debug layer's own severity when it has none.
 // Registered on the device's info queue when the debug layer is active, and runs on whatever thread the runtime raises the message from.
 void CALLBACK dx12_message_callback(D3D12_MESSAGE_CATEGORY /*category*/,
                                     D3D12_MESSAGE_SEVERITY severity,
-                                    D3D12_MESSAGE_ID /*id*/,
+                                    D3D12_MESSAGE_ID id,
                                     LPCSTR description,
                                     void* context)
 {
+    if (is_compacted_refit_false_error(id, description))
+        return;
+
     auto const level = to_sg_severity(severity);
     auto* const ctx = static_cast<dx12_context*>(context);
     if (ctx != nullptr && ctx->_message_callback.is_valid())

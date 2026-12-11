@@ -8,6 +8,8 @@
 #include <clean-core/container/vector.hh>
 #include <shaped-graphics/backends/dx12/dx12_acceleration_structure.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/backends/dx12/dx12_debug_layer.hh>
+#include <shaped-graphics/backends/dx12/dx12_runtime.hh>
 #include <shaped-graphics/context/impl/device_lifecycle.hh>
 #include <shaped-graphics/raytracing/blas_table.hh>
 
@@ -429,6 +431,9 @@ void dx12_command_list::refit_blas_common(sg::blas const& target,
     build_desc.ScratchAccelerationStructureData = scratch->gpu_virtual_address();
     build_desc.Inputs = inputs;
     {
+        // the Agility SDK's debug layer measures the update rightly, so nothing is hidden from it
+        auto const layer_guard
+            = compacted_refit_scope(static_cast<dx12_blas const&>(target)._is_compacted && !runs_agility_runtime());
         sg::impl::raytracing_driver_hold const driver_guard;
         list4->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
     }
@@ -508,7 +513,8 @@ sg::blas_handle dx12_command_list::raytracing_compact_blas(sg::blas const& sourc
         freeze(result);
 
     return std::make_shared<dx12_blas>(result, size_in_bytes, source.build_scratch_size_in_bytes(),
-                                       source.update_scratch_size_in_bytes(), flags, source.geometry_count());
+                                       source.update_scratch_size_in_bytes(), flags, source.geometry_count(),
+                                       /*is_compacted=*/true);
 }
 
 void dx12_command_list::raytracing_refit_blas_triangles(sg::blas const& target,

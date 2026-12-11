@@ -236,13 +236,39 @@ namespace
     return ctx.backend() == sg::backend_kind::dx12 || ctx.backend() == sg::backend_kind::vulkan;
 }
 
-/// The square of the refit test, built with `flags` in a list of its own, submitted, and its compacted size landed.
+constexpr int triangles_aside = 1000;
+constexpr int crowded_vertex_count = 6 + 3 * triangles_aside;
+
+/// The refit test's square at height `z`, and a thousand small triangles far from every ray.
+/// Two triangles alone compact to their build's size on NVIDIA, and then a refit of the copy says nothing about its size.
+cc::vector<float> crowded_square(float z)
+{
+    auto out = cc::vector<float>();
+    auto const add = [&](float x, float y)
+    {
+        out.push_back(x);
+        out.push_back(y);
+        out.push_back(z);
+    };
+    add(0, 0), add(4, 0), add(0, 4);
+    add(4, 0), add(4, 4), add(0, 4);
+    for (auto i = 0; i < triangles_aside; ++i)
+    {
+        auto const x = 100.0f + float(i % 32);
+        auto const y = 100.0f + float(i / 32);
+        add(x, y), add(x + 0.5f, y), add(x, y + 0.5f);
+    }
+    return out;
+}
+
+/// `vertex_count` vertices of triangles, built with `flags` in a list of its own, submitted, and its compacted size landed.
 cc::shared_async<sg::blas_handle> built_square(sg::context_handle const& ctx,
                                                sg::buffer<float> const& input,
-                                               sg::accel_build_flags flags)
+                                               sg::accel_build_flags flags,
+                                               int vertex_count = 6)
 {
     auto cmd = ctx->create_command_list();
-    auto const geometry = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto const geometry = sg::blas_triangles{.vertices = input.raw(), .vertex_count = vertex_count};
     auto blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&geometry, 1), flags);
     REQUIRE(blas != nullptr);
     ctx->submit_command_list(cc::move(cmd));
@@ -305,19 +331,19 @@ ASYNC_INVOCABLE_TEST("sg - a compacted BLAS built to be refit is refit as its so
     if (auto* const home = ctx->device_home())
         co_await cc::async_resume_on(*home);
 
-    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
-    float const lifted[] = {0, 0, 2, 4, 0, 2, 0, 4, 2, 4, 0, 2, 4, 4, 2, 0, 4, 2};
-    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto const input
+        = ctx->persistent.create_buffer_from_data(crowded_square(0.0f), sg::buffer_usage::accel_structure_build_input);
     auto const lifted_input
-        = ctx->persistent.create_buffer_from_data(lifted, sg::buffer_usage::accel_structure_build_input);
-    auto const source = co_await built_square(ctx, input, updatable | sg::accel_build_flag::allow_compaction);
+        = ctx->persistent.create_buffer_from_data(crowded_square(2.0f), sg::buffer_usage::accel_structure_build_input);
+    auto const source
+        = co_await built_square(ctx, input, updatable | sg::accel_build_flag::allow_compaction, crowded_vertex_count);
     REQUIRE(source->compacted_size_in_bytes().has_value());
 
     auto cmd = ctx->create_command_list();
     auto const copy = cmd->raytracing.compact_blas(*source);
     REQUIRE(copy != nullptr);
     CHECK(copy->allows_update());
-    auto const refit = sg::blas_triangles{.vertices = lifted_input.raw(), .vertex_count = 6};
+    auto const refit = sg::blas_triangles{.vertices = lifted_input.raw(), .vertex_count = crowded_vertex_count};
     cmd->raytracing.refit_blas(*copy, cc::span<sg::blas_triangles const>(&refit, 1));
     sg::tlas_instance const instances[] = {{.blas = copy, .instance_id = 10}};
     auto const after = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
