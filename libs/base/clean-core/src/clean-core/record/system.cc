@@ -190,6 +190,9 @@ bool drain_thread(processing& p, thread_state& ts)
 
         ts.consume_cursor = next;
         ts.consume_offset = 0;
+        // The head moves past the chunk before its reference goes, so whoever walks the queue from the head with the
+        // consumer excluded meets only chunks the queue still holds: one recycled could be refilled under the walk.
+        ts.queue_head.store(next, cc::memory_order_release);
         c->release_ref(); // the producer's reference travelled with the chunk; this is where it ends
     }
 }

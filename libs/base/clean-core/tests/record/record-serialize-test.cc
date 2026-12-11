@@ -469,6 +469,57 @@ REC_TEST("record/crash - an installed sink takes the dump the path would have ta
     cc::rec::install_crash_dump({.path = path, .arena_bytes = 2 << 20});
 }
 
+REC_TEST("record/crash - a quiescent dump reads no chunk the pool hands out again while it writes")
+{
+    rec_fixture const fixture(deterministic_config());
+
+    // Marks are a bare header, 24 bytes; each value below is 32.
+    // Several chunks of marks, drained: the consumer is done with the sealed ones, and nothing else holds them.
+    for (auto i = 0; i < 12'000; ++i)
+        CC_RECORD_MARK("before-the-dump");
+    cc::rec::flush_blocking();
+
+    // While the dump writes, this thread keeps recording, as live threads do while a watchdog dumps a hung run:
+    // its burst rotates through whatever chunks the pool has ready.
+    struct recording_sink final : cc::rec::dump_sink
+    {
+        cc::vector<byte> bytes;
+        bool burst = false;
+        bool write(cc::span<byte const> chunk) override
+        {
+            if (!burst)
+            {
+                burst = true;
+                for (auto i = 0; i < 12'000; ++i)
+                    CC_RECORD("during-the-dump", u64(9));
+            }
+            for (auto const b : chunk)
+                bytes.push_back(b);
+            return true;
+        }
+    };
+
+    auto const path = cc::temp_file_path("cc-record-dump-recycled", ".ccrec");
+    cc::rec::install_crash_dump({.path = path, .arena_bytes = 4 << 20});
+
+    auto sink = recording_sink();
+    REQUIRE(cc::rec::write_dump(sink, cc::rec::dump_mode::quiescent).has_value());
+    REQUIRE(sink.burst);
+    {
+        auto created = cc::file_write_stream_adapter::create(path);
+        REQUIRE(created.has_value());
+        cc::write_stream out = created.value();
+        REQUIRE(out.write(cc::span<byte const>(sink.bytes)).has_value());
+        REQUIRE(out.flush().has_value());
+    }
+
+    // What the dump took a snapshot of is what it wrote: none of the burst, which began after it.
+    auto loaded = cc::rec::load_recording(path);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded.value().events().count("during-the-dump") == 0);
+    CHECK(cc::remove_file(path));
+}
+
 REC_TEST("record/crash - the dump sees events no listener ever drained")
 {
     rec_fixture const fixture(deterministic_config());

@@ -29,8 +29,8 @@ struct cc::rec::impl::thread_state
 
     // the SPSC chunk queue
 public:
-    /// The thread's first chunk.
-    /// Written once by the producer, read by the consumer to find where to start.
+    /// The oldest chunk the queue still holds: the producer stores its first, and the consumer moves it past each it is done with.
+    /// Walking from it with the consumer excluded meets only chunks nothing can recycle meanwhile.
     cc::atomic<rec::chunk*> queue_head = nullptr;
 
     /// The chunk the producer is currently filling.
