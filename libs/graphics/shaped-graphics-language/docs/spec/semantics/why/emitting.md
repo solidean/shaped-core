@@ -763,3 +763,20 @@ Mesa marks a decorated `OpFConvert` exact all the same, and `spirv-val` takes it
 DXC's text has no such decoration, and its pack and unpack cost RDNA 3 one instruction more than a conversion that rounds: a price `.precise` pays, on the drivers that need it alone.
 Intel's vulkan driver folds that pack and unpack instead, and rounds the cast pair, so the spelling is the device's, as CHK-561's is.
 Intel's dx12 and NVIDIA's vulkan fold the cast pair too; neither has a spelling here yet, so neither grants the feature.
+
+## EMIT-309
+
+A target's own remainder is not one operation but a driver's choice, measured on an Intel Arc B580, an NVIDIA RTX 5080 and an AMD Radeon in 2026-12.
+On dx12 DXC writes DXIL's `frem` for both `%` and `fmod`, and Arc computes it as DXC's own `fmod` formula.
+NVIDIA computes it as the textbook form, which gives `b` itself where the quotient rounds up to an integer, and AMD exactly but for quotients past 2^24.
+On vulkan, DXC writes `OpFRem` for both, and every driver computed it bit for bit as the textbook form.
+No GPU divides exactly, D3D allowing 2.5 ULP, so none of those is exact, and the same shader wrapped a pattern's coordinate a whole period away on one card and not on another.
+
+Written out, every target computes what its level licenses, the same on every card.
+The textbook form was the fastest form on every card, so it is `.fast`'s; the two selects of `.specials` cost about one ns a thousand remainders on Arc.
+The corrected quotient was exact on all three cards and both APIs while `|a / b|` was below 2^24, their divisions being nearly exact.
+The rule claims 2^22 alone, where a division of the 2.5 ULP D3D and Vulkan allow still truncates to a quotient at most one away.
+Correcting `q` and computing `r` again matters, since adding `y` to a negative `r` loses bits where `q` was too small.
+It costs about 6 ns a thousand remainders more than the textbook form on Arc, 1.5 on NVIDIA and 140 on AMD.
+`.ieee`'s long division is exact for every pair, large quotients and denormals included, even on NVIDIA's vulkan driver, which keeps no denormal, since its steps are integer ones.
+Where the corrected quotient holds, `.ieee` costs no more than `.precise`.

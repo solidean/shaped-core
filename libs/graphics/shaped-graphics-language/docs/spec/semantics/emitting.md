@@ -519,7 +519,21 @@ binding affine:
   The meaning is EMIT-117's either way: DXIL's discard of a condition is its discard of `true` behind a branch on it, and the invocation goes on as a helper after both.
 * **EMIT-289** `@early_depth_test` (CHK-564) is `[earlydepthstencil]` in HLSL and `[[early_fragment_tests]]` on MSL's fragment function, and WGSL writes nothing (CHK-567).
   A native route states it as DXC compiles the attribute: the `ForceEarlyDepthStencil` shader flag on DXIL, and `OpExecutionMode EarlyFragmentTests` on SPIR-V.
-* **EMIT-124** A float `%` is `fmod(a, b)` in MSL, which has no `%` of floats; HLSL's and WGSL's `%` of floats already mean EVAL-83's remainder.
+* **EMIT-124** A float `%` LEGAL-75 leaves is `fmod(a, b)` in MSL, which has no `%` of floats, and `%` in HLSL and WGSL: the target's own remainder, which EVAL-83 licenses at `.fast` alone.
+* **EMIT-309** A float `%` is written out at each float guarantee in one of four forms, on every target and both native routes alike ([why](why/emitting.md#emit-309)).
+  `.fast` writes the textbook form, `a - b * trunc(a / b)`, each operation as its level marks any, so a target may fuse or approximate it.
+  `.specials` writes it too, with two selects after: a zero result is `a * 0.0`, a zero of `a`'s sign, and an infinite `b` beside a finite `a` gives `a`.
+  `.precise` writes the corrected quotient: with `x = |a|`, `y = |b|` and `q = trunc(x / y)`, `r` is `(x - hi) - lo`.
+  Where `y` is past 2^64 both are first scaled by 2^-64, and `r` back by 2^64, so no step overflows.
+  `hi + lo` is `q * y` exactly, Dekker's product of the two, each operand split at 4097.
+  Where `r` is negative `q` is one less, and where `r` is `y` or more one more, and `r` is computed again from it.
+  The result is `r` with `a`'s sign bit, or `a` itself where `x` is below `y`, an infinite `b` beside a finite `a` among them.
+  It is exact where `|a / b|` is below 2^22 and no partial product is a denormal, as `.precise` marks every operation exact and uncontracted (EMIT-281).
+  There a division of 2.5 ULP truncates to a quotient at most one away, which the one correction mends.
+  `.ieee` writes what is exact for every pair: a NaN where EVAL-83 has one, and `a` where `|a|` is below `|b|`.
+  Where `|b|` is at least 2^-102 and `|a / b|` below 2^22 it is `.precise`'s corrected quotient.
+  Everywhere else it divides the mantissas in integers, the implicit bit of a normal's and none of a denormal's, 8 bits of the exponents' difference a step.
+  What remains is built as a float, a denormal included, with `a`'s sign.
 * **EMIT-263** A signed integer `%` is `a - (a / b) * b` wherever it becomes SPIR-V, since Vulkan leaves `OpSRem` undefined for a negative operand and defines `OpSDiv`.
   The native route writes those three operations, and HLSL for vulkan calls the helper `sgl_srem<T>`; every other target's `%` already means EVAL-83's remainder.
 * **EMIT-52** Every other builtin function is a call of the target's function of that name, and `mix` is `lerp` in HLSL, with a scalar `t` or a vector one alike.

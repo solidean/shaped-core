@@ -517,7 +517,7 @@ constexpr cc::string_view k_hpos4 = "hpos4";
 
 /// Whether IEEE 754 fixes the result of `record` to the bit (EVAL-153): `+`, `-`, `*`, `/`, a negation, `sqrt`, `fma`,
 /// `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign`, a conversion and a construction.
-/// A float `%` is not: it is `a - b * trunc(a / b)` (EVAL-83), which rounds the quotient, where fmod is exact.
+/// A float `%` is not, though its evaluator is exact (EVAL-83): a level below `.ieee` licenses EMIT-309's departures.
 /// F1 (LEGAL-58) folds such a call of literals at every level, and LEGAL-74 reads it as a constant at `.ieee`.
 [[nodiscard]] bool is_ieee_fixed(registry const& r, function_record const& record);
 

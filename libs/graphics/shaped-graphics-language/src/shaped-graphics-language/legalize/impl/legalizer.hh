@@ -84,6 +84,13 @@ void expand_print(flat_builder& out,
 /// rewritten in place; `body` as it is.
 [[nodiscard]] stmt_list lower_constant_powers(flat_builder& out, stmt_list const& body);
 
+/// LEGAL-75, right after LEGAL-74: whether `e` holds a `%` of floats or halves.
+[[nodiscard]] bool has_float_remainders(checked_module const& m, flat_entry_point const& e);
+
+/// LEGAL-75: each such `%` of `out.e` as a block that binds its operands and leaves with EMIT-309's form.
+/// The form is its float guarantee's, written lane by lane, a half computed as a float.
+[[nodiscard]] stmt_list lower_float_remainders(flat_builder& out, stmt_list const& body);
+
 /// What ends the invocation of the entry point's stage where an `assert` failed or a guard tripped, appended to `into`.
 /// A stage that returns nothing returns, a pixel stage discards, and a stage with a result returns one that culls what
 /// it is part of; nothing for a stage it does not know how to end.
