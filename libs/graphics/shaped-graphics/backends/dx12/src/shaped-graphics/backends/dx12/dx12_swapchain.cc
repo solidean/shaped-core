@@ -4,6 +4,7 @@
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/profiling.hh>
+#include <clean-core/common/time.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics/backends/dx12/dx12_command_list.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
@@ -256,17 +257,30 @@ cc::optional<sg::present_statistics> dx12_swapchain::try_present_statistics()
         return cc::nullopt;
     auto const blank = u64(stats.SyncRefreshCount);
     auto const qpc = i64(stats.SyncQPCTime.QuadPart);
+    auto frequency = LARGE_INTEGER{};
+    QueryPerformanceFrequency(&frequency);
+    auto const per_second = double(frequency.QuadPart);
     if (_sync_qpc != 0 && blank > _sync_blank && qpc > _sync_qpc)
-    {
-        auto frequency = LARGE_INTEGER{};
-        QueryPerformanceFrequency(&frequency);
-        _refresh_period_secs = double(qpc - _sync_qpc) / double(frequency.QuadPart) / double(blank - _sync_blank);
-    }
+        _refresh_period_secs = double(qpc - _sync_qpc) / per_second / double(blank - _sync_blank);
     _sync_blank = blank;
     _sync_qpc = qpc;
+
+    // the blank the present was shown at lies the blanks between it and the one DXGI timed before that one;
+    // the performance counter turned into the steady clock by reading both at once, rather than trusting they share a zero
+    auto shown_secs = 0.0;
+    auto const behind = blank >= u64(stats.PresentRefreshCount) ? blank - u64(stats.PresentRefreshCount) : u64(0);
+    if (behind == 0 || _refresh_period_secs > 0.0)
+    {
+        auto now_qpc = LARGE_INTEGER{};
+        QueryPerformanceCounter(&now_qpc);
+        auto const now_secs = cc::current_time_steady_secs();
+        auto const synced_secs = now_secs - double(now_qpc.QuadPart - qpc) / per_second;
+        shown_secs = synced_secs - double(behind) * _refresh_period_secs;
+    }
     return sg::present_statistics{.queued_present = queued,
                                   .shown_present = stats.PresentCount,
                                   .shown_blank = stats.PresentRefreshCount,
+                                  .shown_secs = shown_secs,
                                   .refresh_period_secs = _refresh_period_secs};
 }
 

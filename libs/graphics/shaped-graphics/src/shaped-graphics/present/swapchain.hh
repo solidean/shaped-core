@@ -75,6 +75,9 @@ struct sg::present_statistics
     /// The number of the latest present the display has shown, at most `queued_present`, and the vertical blank it was shown at.
     u64 shown_present = 0;
     u64 shown_blank = 0;
+    /// When `shown_present` reached the display, the start of the blank it was shown at, on clean-core's steady clock
+    /// (cc::current_time_steady_secs), so it compares with the caller's own readings; 0 where the engine reports no time for it.
+    double shown_secs = 0.0;
     /// The display's refresh period in seconds, measured between blanks the engine reported; 0 until two reports measured it.
     double refresh_period_secs = 0.0;
 };
