@@ -80,7 +80,13 @@ cc::result<isize> context_transient_scope::reserve(bump_state& s,
         return isize(-1);
     auto const offset = cc::int_round_up_to_multiple(s.head, reqs.alignment_in_bytes);
     if (offset + reqs.size_in_bytes > s.budget)
-        return isize(-1); // over budget: dedicated fallback
+    {
+        // over budget: dedicated fallback, which a caller sizing its budget by what its epochs take reads back
+        _ctx._stats.add(contents == memory_heap_contents::buffers ? stat::transient_buffer_overflow_bytes
+                                                                  : stat::transient_texture_overflow_bytes,
+                        reqs.size_in_bytes);
+        return isize(-1);
+    }
     s.head = offset + reqs.size_in_bytes;
     return offset;
 }

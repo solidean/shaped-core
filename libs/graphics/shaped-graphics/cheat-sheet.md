@@ -210,6 +210,7 @@ ctx.persistent.create_memory_heap(size, contents=buffers)  // -> memory_heap_han
 heap->memory_requirements_for_texture(desc)        // -> memory_requirements  (.placeable false: create it dedicated); + acquire_allocation_for_texture(desc, offset)
 ctx.transient.create_raw_buffer(size, usage)       // -> raw_buffer_handle  per-epoch scratch (bump-reset heap); expires at advance_epoch (+ try_ twin)
 ctx.transient.set_budget(size)                     // void — transient BUFFER heap budget; the next advance_epoch drops the heap, never waits; default 128 MiB
+//   what fell past it: ctx.metrics.stats()[sg::stat::transient_buffer_overflow_bytes] (and _texture_), each a dedicated allocation; grow the budget until none
 ctx.transient.set_texture_budget(size)             // void — the same for the transient TEXTURE heap; default 256 MiB (a placed transient texture starts undefined)
 sg::context_transient_scope::default_budget_bytes  // isize — that 128 MiB default, e.g. for a test putting it back
 ctx.transient.create_binding_group(layout, views)  // -> binding_group_handle  transient (ring-allocated) group; expires with its epoch (+ try_ twin)

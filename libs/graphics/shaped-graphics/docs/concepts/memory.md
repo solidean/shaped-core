@@ -83,6 +83,9 @@ A texture falls back to a dedicated allocation where it cannot be placed:
 - **The epoch's window is full.**
 
 Each fallback over the window counts as `sg.transient.committed`.
+Its bytes count as `sg::stat::transient_buffer_overflow_bytes` or `transient_texture_overflow_bytes` in `ctx.metrics.stats()`,
+which an application reads to grow its budget (`set_budget`, `set_texture_budget`) until none of its epochs falls past it;
+a fallback because the backend places none or cannot place this one is no overflow and counts in neither.
 
 **On dx12 a placed transient resource is made once for each place it lands**, not once an epoch.
 Once its epoch retires it goes to a pool, keyed by heap, offset and description, and a later create landing on the same key takes it instead of a new `ID3D12Resource`.

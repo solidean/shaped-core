@@ -46,6 +46,8 @@
     X(binding_groups_created, count, "binding groups created, and every staging-group snapshot minted")     \
     X(buffers_created, count, "buffers created, persistent or transient")                                   \
     X(textures_created, count, "textures created, persistent or transient")                                 \
+    X(transient_buffer_overflow_bytes, bytes, "transient buffers past their epoch's window, each allocated alone") \
+    X(transient_texture_overflow_bytes, bytes, "transient textures past their epoch's window, each allocated alone") \
     X(gpu_wait_nanoseconds, nanoseconds, "time blocked on the GPU in the context's waits, which vary per backend")
 
 /// One monotone total a context counts: it only ever grows, so two readings subtract into "what happened between".

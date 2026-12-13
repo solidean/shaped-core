@@ -220,6 +220,48 @@ ASYNC_INVOCABLE_TEST("sg - transient budget change applies at the next epoch", (
     }
 }
 
+// What falls past the epoch's window is counted by its bytes, which an application grows its budget by; what fits counts nothing.
+// A backend that cannot place such a buffer allocates it alone by design, which is no overflow.
+ASYNC_INVOCABLE_TEST("sg - transient buffers past the budget count as overflow, and those within it do not", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    constexpr auto size = isize(128) * 1024;
+    auto const usage = sg::buffer_usage::readwrite_buffer;
+    auto const placeable = ctx->persistent.create_memory_heap(isize(4) * 1024 * 1024)->memory_requirements_for_buffer(size, usage).placeable;
+
+    ctx->transient.set_budget(isize(256) * 1024);
+    // The context is shared with every later test under this driver, so the default goes back even past a failed REQUIRE.
+    CC_DEFER
+    {
+        ctx->transient.set_budget(sg::context_transient_scope::default_budget_bytes);
+        if (!ctx->is_device_lost()) // a lost device throws, and this runs in the unwind of that very throw
+            ctx->advance_epoch();
+    };
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+
+    auto const overflow = [&] { return ctx->metrics.stats()[sg::stat::transient_buffer_overflow_bytes]; };
+    auto before = overflow();
+    {
+        // three of them in one epoch cannot all fit a window of two
+        auto const a = ctx->transient.create_raw_buffer(size, usage);
+        auto const b = ctx->transient.create_raw_buffer(size, usage);
+        auto const c = ctx->transient.create_raw_buffer(size, usage);
+        if (placeable)
+            CHECK(overflow() - before >= size);
+        else
+            CHECK(overflow() == before);
+    }
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+
+    before = overflow();
+    {
+        auto const fits = ctx->transient.create_raw_buffer(size / 2, usage);
+        CHECK(overflow() == before);
+    }
+}
+
 // The setter is repeatable and touches no GPU state, so the last value before an advance wins.
 // The old API asserted on a second call, or after first use — this pins the new, forgiving contract.
 ASYNC_INVOCABLE_TEST("sg - transient budget setter is repeatable before an advance", (sg::context_handle const& ctx))
