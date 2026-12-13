@@ -21,9 +21,11 @@ public:
               isize build_scratch_size_in_bytes,
               isize update_scratch_size_in_bytes,
               sg::accel_build_flags build_flags,
-              int geometry_count)
+              int geometry_count,
+              bool is_compacted = false)
       : sg::blas(size_in_bytes, build_scratch_size_in_bytes, update_scratch_size_in_bytes, build_flags, geometry_count),
         _address(storage->gpu_virtual_address()),
+        _is_compacted(is_compacted),
         _dx12_storage(cc::move(storage))
     {
     }
@@ -32,6 +34,9 @@ public:
 
     /// The structure's location: its storage's GPU virtual address, which never changes, read once here.
     D3D12_GPU_VIRTUAL_ADDRESS const _address;
+
+    /// Whether this is a compacted copy, whose storage may be smaller than a build of its geometry asks for.
+    bool const _is_compacted;
 
     /// The storage buffer, whose GPU virtual address is the structure's location.
     dx12_buffer_handle _dx12_storage;
