@@ -18,35 +18,35 @@
 // The enum, the name table and the cc::rec bridge are all generated from this list, so they cannot drift apart.
 // The bridge needs the name as a literal at each site, which is why this is a macro rather than a table.
 // A comment cannot sit on one of its lines, since line splicing runs first, so what a stat counts is its last argument.
-#define SG_IMPL_STATS(X)                                                                                    \
-    X(draws, count, "every draw a submitted list recorded, indexed or not")                                 \
-    X(dispatches, count, "every compute dispatch a submitted list recorded")                                \
-    X(ray_dispatches, count, "every ray dispatch a submitted list recorded")                                \
-    X(blas_builds, count, "every bottom-level acceleration structure a submitted list built")               \
-    X(tlas_builds, count, "every top-level acceleration structure a submitted list built")                  \
-    X(command_lists_submitted, count, "every list submitted, the ones sg submits on its own included")      \
-    X(queue_waits, count, "cross-queue waits a submitted list's queue made on transfers before running it") \
-    X(epochs_advanced, count, "every advance_epoch")                                                        \
-    X(buffer_barriers, count, "one per buffer barrier record the backend emitted")                          \
-    X(texture_barriers, count, "one per texture barrier record the backend emitted, per subresource range") \
-    X(texture_transitions, count, "the texture barriers that also changed the layout")                      \
-    X(global_barriers, count, "barriers naming stages and no resource")                                     \
-    X(barrier_calls, count, "one per API call that submitted a batch of barriers")                          \
-    X(render_pass_splits, count, "a rendering scope ended and reopened mid-scope, whatever forced it")      \
-    X(array_element_tracks, count, "array elements fed to the tracker, declared or covered whole")          \
-    X(bytes_uploaded_inline, bytes, "cmd.upload bytes, counted on the list")                                \
-    X(bytes_uploaded_async, bytes, "async upload bytes, at enqueue")                                        \
-    X(bytes_uploaded_stream, bytes, "stream upload bytes, at enqueue, or per chunk for a buffer source")    \
-    X(bytes_downloaded_inline, bytes, "cmd.download bytes, counted on the list")                            \
-    X(bytes_downloaded_async, bytes, "async download bytes, at enqueue")                                    \
-    X(bytes_downloaded_stream, bytes, "stream download bytes, at enqueue")                                  \
-    X(bytes_inline_overflow, bytes, "inline bytes that missed their ring and got a one-off allocation")     \
-    X(async_layout_fixups, count, "async transfers that had to submit a texture transition of their own")   \
-    X(pipelines_created, count, "pipelines built by ctx.uncached, which a cache hit never reaches")         \
-    X(binding_groups_created, count, "binding groups created, and every staging-group snapshot minted")     \
-    X(buffers_created, count, "buffers created, persistent or transient")                                   \
-    X(textures_created, count, "textures created, persistent or transient")                                 \
-    X(transient_buffer_overflow_bytes, bytes, "transient buffers past their epoch's window, each allocated alone") \
+#define SG_IMPL_STATS(X)                                                                                             \
+    X(draws, count, "every draw a submitted list recorded, indexed or not")                                          \
+    X(dispatches, count, "every compute dispatch a submitted list recorded")                                         \
+    X(ray_dispatches, count, "every ray dispatch a submitted list recorded")                                         \
+    X(blas_builds, count, "every bottom-level acceleration structure a submitted list built")                        \
+    X(tlas_builds, count, "every top-level acceleration structure a submitted list built")                           \
+    X(command_lists_submitted, count, "every list submitted, the ones sg submits on its own included")               \
+    X(queue_waits, count, "cross-queue waits a submitted list's queue made on transfers before running it")          \
+    X(epochs_advanced, count, "every advance_epoch")                                                                 \
+    X(buffer_barriers, count, "one per buffer barrier record the backend emitted")                                   \
+    X(texture_barriers, count, "one per texture barrier record the backend emitted, per subresource range")          \
+    X(texture_transitions, count, "the texture barriers that also changed the layout")                               \
+    X(global_barriers, count, "barriers naming stages and no resource")                                              \
+    X(barrier_calls, count, "one per API call that submitted a batch of barriers")                                   \
+    X(render_pass_splits, count, "a rendering scope ended and reopened mid-scope, whatever forced it")               \
+    X(array_element_tracks, count, "array elements fed to the tracker, declared or covered whole")                   \
+    X(bytes_uploaded_inline, bytes, "cmd.upload bytes, counted on the list")                                         \
+    X(bytes_uploaded_async, bytes, "async upload bytes, at enqueue")                                                 \
+    X(bytes_uploaded_stream, bytes, "stream upload bytes, at enqueue, or per chunk for a buffer source")             \
+    X(bytes_downloaded_inline, bytes, "cmd.download bytes, counted on the list")                                     \
+    X(bytes_downloaded_async, bytes, "async download bytes, at enqueue")                                             \
+    X(bytes_downloaded_stream, bytes, "stream download bytes, at enqueue")                                           \
+    X(bytes_inline_overflow, bytes, "inline bytes that missed their ring and got a one-off allocation")              \
+    X(async_layout_fixups, count, "async transfers that had to submit a texture transition of their own")            \
+    X(pipelines_created, count, "pipelines built by ctx.uncached, which a cache hit never reaches")                  \
+    X(binding_groups_created, count, "binding groups created, and every staging-group snapshot minted")              \
+    X(buffers_created, count, "buffers created, persistent or transient")                                            \
+    X(textures_created, count, "textures created, persistent or transient")                                          \
+    X(transient_buffer_overflow_bytes, bytes, "transient buffers past their epoch's window, each allocated alone")   \
     X(transient_texture_overflow_bytes, bytes, "transient textures past their epoch's window, each allocated alone") \
     X(gpu_wait_nanoseconds, nanoseconds, "time blocked on the GPU in the context's waits, which vary per backend")
 

@@ -222,12 +222,14 @@ ASYNC_INVOCABLE_TEST("sg - transient budget change applies at the next epoch", (
 
 // What falls past the epoch's window is counted by its bytes, which an application grows its budget by; what fits counts nothing.
 // A backend that cannot place such a buffer allocates it alone by design, which is no overflow.
-ASYNC_INVOCABLE_TEST("sg - transient buffers past the budget count as overflow, and those within it do not", (sg::context_handle const& ctx))
+ASYNC_INVOCABLE_TEST("sg - transient buffers past the budget count as overflow, and those within it do not",
+                     (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);
     constexpr auto size = isize(128) * 1024;
     auto const usage = sg::buffer_usage::readwrite_buffer;
-    auto const placeable = ctx->persistent.create_memory_heap(isize(4) * 1024 * 1024)->memory_requirements_for_buffer(size, usage).placeable;
+    auto const placeable
+        = ctx->persistent.create_memory_heap(isize(4) * 1024 * 1024)->memory_requirements_for_buffer(size, usage).placeable;
 
     ctx->transient.set_budget(isize(256) * 1024);
     // The context is shared with every later test under this driver, so the default goes back even past a failed REQUIRE.
