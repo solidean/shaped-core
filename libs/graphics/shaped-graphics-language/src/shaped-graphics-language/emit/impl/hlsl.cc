@@ -246,6 +246,9 @@ public:
         // EMIT-130: DXIL takes a conservative depth only from a pixel stage whose position is interpolated at the centroid
         if (!_is_vulkan && member.is_position && writes_conservative_depth(p))
             out += "noperspective centroid ";
+        // EMIT-310: `precise` keeps what the position is computed from exact, in DXIL and in SPIR-V alike
+        if (member.is_invariant)
+            out += "precise ";
         auto const has_location = owner != nullptr && member.location >= 0 && owner->role != struct_role::render_targets;
         if (_is_vulkan && has_location)
             out.appendf("[[vk::location({})]] ", member.location);

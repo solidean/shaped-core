@@ -63,6 +63,8 @@ struct planned_member
     cc::string source_name;
     check::type_id type = check::type_id::none;
     bool is_position = false;
+    /// `@invariant` on the position, which each target states its own way (EMIT-310).
+    bool is_invariant = false;
     /// `@layer`, which the target names by an attribute of its own and no location (CHK-419).
     bool is_layer = false;
     /// `@viewport_index`, likewise (CHK-534).

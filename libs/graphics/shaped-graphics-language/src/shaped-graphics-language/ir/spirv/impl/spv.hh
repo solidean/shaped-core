@@ -309,6 +309,7 @@ enum decoration : u32
     Patch = 15,
     Centroid = 16,
     Sample = 17,
+    Invariant = 18,
     Coherent = 23,
     NonWritable = 24,
     NonReadable = 25,

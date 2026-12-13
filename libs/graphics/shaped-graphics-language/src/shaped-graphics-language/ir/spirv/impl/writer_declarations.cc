@@ -514,6 +514,9 @@ void writer::write_stage_elements()
             }
         if (e.system == built_in::none && e.location >= 0)
             emit(_annotations, spv::Decorate, {id, spv::Location, u32(e.location)});
+        // EMIT-310: the position a stage hands the rasterizer, computed alike in every pipeline
+        if (e.is_invariant && space == spv::Output)
+            emit(_annotations, spv::Decorate, {id, spv::Invariant});
         if (space == spv::Input && _p.stage == check::stage::pixel)
         {
             if (e.system == built_in::none)

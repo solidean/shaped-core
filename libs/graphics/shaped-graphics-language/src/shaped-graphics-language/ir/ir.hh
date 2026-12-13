@@ -768,6 +768,9 @@ struct sgl::ir::stage_element
     interpolation interpolate = interpolation::none;
     /// -1 for a system element.
     i32 location = -1;
+    /// The position, computed alike in every pipeline (CHK-581): `keep_invariant_positions` keeps what it is computed from
+    /// exact, and SPIR-V decorates it `Invariant`.
+    bool is_invariant = false;
     /// Per control point, per vertex or per primitive; 0 for one value.
     u32 array_size = 0;
     /// HLSL's semantic, which a DXIL signature names it by, parted from its number: `SGL` and 10.

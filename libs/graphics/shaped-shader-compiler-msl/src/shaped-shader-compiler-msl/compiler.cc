@@ -44,6 +44,8 @@ using namespace cc::primitive_defines;
     // Metal defaults to fast math, which folds NaNs, infinities and signed zeros away and reassociates sums.
     // SGL's text states its entry point's own mode in a pragma, which wins over this (EMIT-262).
     args.push_back("-fmetal-math-mode=safe");
+    // SGL's `@invariant` positions are `[[invariant]]`, which holds only where invariance is preserved (EMIT-310)
+    args.push_back("-fpreserve-invariance");
 
     if (!options.language_version.empty())
         args.push_back(cc::format("-std={}", options.language_version));

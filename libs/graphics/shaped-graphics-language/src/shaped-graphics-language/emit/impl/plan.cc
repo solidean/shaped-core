@@ -413,6 +413,7 @@ struct planner
                 .source_name = member.name,
                 .type = member.type,
                 .is_position = has_locations && member.is_position,
+                .is_invariant = has_locations && member.is_position && member.is_invariant,
                 .is_layer = has_locations && member.is_layer,
                 .is_viewport_index = has_locations && member.is_viewport_index,
                 .is_clip_distances = has_locations && member.is_clip_distances,

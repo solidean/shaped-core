@@ -179,6 +179,14 @@ const light_kind_sun: i32 = 2;
   A mesh stage's is that array per vertex, `float[N][V]` for `V` vertices, and a lane written is `[vertex][lane]`.
   MSL writes the field `float planes [[clip_distance]] [N];`, filled a lane at a time, in a mesh stage's vertex too.
   WGSL writes `@builtin(clip_distances) planes: array<f32, N>` behind `enable clip_distances;`.
+* **EMIT-310** An `@invariant` position (CHK-581) is written so that no target reorders or contracts what it is computed from.
+  HLSL writes the member `precise float4 position : SV_Position`, and DXC keeps every operation that reaches it exact, in DXIL and in SPIR-V alike.
+  WGSL writes `@builtin(position) @invariant`, and MSL `[[position, invariant]]`.
+  MSL's holds only where the library is compiled preserving invariance: `-fpreserve-invariance`, or `MTLCompileOptions::preserveInvariance`.
+  sg's metal backend and the MSL compiler always ask for it, which constrains nothing an `[[invariant]]` does not mark.
+  A native route raises every operation the position is computed from to the `precise` guarantee (CHK-435) before any pass runs.
+  So its DXIL carries no fast-math flag on them, and its SPIR-V marks them `NoContraction`.
+  Native SPIR-V decorates the position's variable `Invariant` besides.
 * **EMIT-28** A member of a vertex input at location i has the dx12 semantic of its name in upper case, `[[vk::location(i)]]` in vulkan, and `@location(i)` in WGSL.
   A name that ends in a digit gets a `_` after it, `uv1` -> `UV1_`, since HLSL reads a trailing number as the semantic's index.
   A semantic an earlier member of the struct took, ignoring case, gets a `_` after it until it is its own: `uv1` then `uv1_` is `UV1_` then `UV1__`.

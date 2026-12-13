@@ -109,7 +109,10 @@ void lowering::elements_of_struct(check::type_id t, stage_part part, u32 array_s
     {
         auto e = stage_element{.part = part, .location = member.location, .array_size = array_size};
         if (member.is_position)
+        {
             e.system = built_in::position;
+            e.is_invariant = member.is_invariant;
+        }
         else if (member.is_layer)
             e.system = built_in::layer;
         else if (member.is_viewport_index)

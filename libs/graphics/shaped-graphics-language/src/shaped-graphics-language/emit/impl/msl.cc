@@ -87,8 +87,9 @@ public:
     /// Without the brackets; empty for a member that carries no address.
     cc::string attribute_of(planned_struct const& s, planned_member const& member) const
     {
+        // EMIT-310: which holds only where the library is compiled preserving invariance
         if (member.is_position)
-            return "position";
+            return member.is_invariant ? "position, invariant" : "position";
         if (member.is_layer)
             return "render_target_array_index";
         if (member.is_viewport_index)

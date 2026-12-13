@@ -63,6 +63,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/ir.cc
     src/shaped-graphics-language/ir/pipeline.cc
     src/shaped-graphics-language/ir/cleanup.cc
+    src/shaped-graphics-language/ir/invariant.cc
     src/shaped-graphics-language/ir/chain_sums.cc
     src/shaped-graphics-language/ir/load_parts.cc
     src/shaped-graphics-language/ir/recompute.cc
@@ -644,6 +645,7 @@ if(SC_BUILD_TESTS)
         tests/emit/early-depth-emit-test.cc
         tests/emit/native-buffer-load-emit-test.cc
         tests/emit/clip-distances-emit-test.cc
+        tests/emit/invariant-emit-test.cc
 
         tests/driver/classify-test.cc
         tests/driver/references-test.cc

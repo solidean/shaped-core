@@ -1180,3 +1180,29 @@ TEST("sgl ir passes - a stage load is a pure value, and a stage store runs wheth
     CHECK(count_of(b.p, op::stage_load) == 1);
     CHECK(count_of(b.p, op::stage_store) == 2);
 }
+
+// ---- keep_invariant_positions
+
+TEST("sgl ir keep_invariant_positions - what an invariant position is computed from keeps its order, and nothing else")
+{
+    auto b = program_builder();
+    b.p.stage_elements.push_back(
+        {.part = stage_part::output, .system = built_in::position, .type = b.float_type, .is_invariant = true});
+    b.p.stage_elements.push_back({.part = stage_part::output, .type = b.float_type, .location = 0});
+    b.blocks(1);
+    b.open(0);
+    auto const x = unknown(b);
+    auto const scaled = b.add(op::fmul, b.float_type, {u32(x), u32(b.two)});
+    auto const placed = b.add(op::fadd, b.float_type, {u32(scaled), u32(b.one)});
+    (void)b.add(op::stage_store, b.void_type, {0u, u32(placed)});
+    auto const other = b.add(op::fmul, b.float_type, {u32(x), u32(b.one)});
+    (void)b.add(op::stage_store, b.void_type, {1u, u32(other)});
+    b.finish();
+    // one stricter already stays as it is
+    b.p.instructions[index_of(scaled)].guarantee = check::float_level::ieee;
+    keep_invariant_positions(b.p);
+    require_whole(b.p, control_flow::structured);
+    CHECK(b.p.instructions[index_of(scaled)].guarantee == check::float_level::ieee);
+    CHECK(b.p.instructions[index_of(placed)].guarantee == check::float_level::precise);
+    CHECK(b.p.instructions[index_of(other)].guarantee == check::float_level::fast);
+}

@@ -880,8 +880,9 @@ ast::range_of<member_info> checker::compile_members(i32 file,
             continue;
 
         cc::string_view const known_on_field[]
-            = {"position", "layer",        "viewport_index", "per_instance", "stream", "interpolate",
-               "per_draw", "edge_factors", "inside_factors", "bits",         "absent", "clip_distances"};
+            = {"position",    "layer",          "viewport_index", "per_instance",   "stream",
+               "interpolate", "per_draw",       "edge_factors",   "inside_factors", "bits",
+               "absent",      "clip_distances", "invariant"};
         // CHK-276: a `@pixel struct` member may be the depth or the sample mask rather than a color target
         cc::string_view const known_on_pixel_field[]
             = {"position", "per_instance", "stream", "interpolate", "depth", "sample_mask"};
@@ -1181,6 +1182,7 @@ ast::range_of<member_info> checker::compile_members(i32 file,
             .type = type,
             .field = line->field,
             .is_position = find_attribute(file, f.attributes, "position") != nullptr,
+            .is_invariant = find_attribute(file, f.attributes, "invariant") != nullptr,
             .is_layer = find_attribute(file, f.attributes, "layer") != nullptr,
             .is_viewport_index = find_attribute(file, f.attributes, "viewport_index") != nullptr,
             .is_clip_distances = clip_distances_of(file, find_attribute(file, f.attributes, "clip_distances")),
@@ -2989,6 +2991,9 @@ void checker::judge_entry_point(symbol_id id)
                                    out.name_of(m.type), m.name));
             if (m.has_interpolate && m.is_position)
                 invalid(cc::format("the @position member '{}' is the rasterizer's, and is no interpolated value", m.name));
+            // CHK-581: only the position is computed alike in every pipeline, which is what a depth prepass relies on
+            if (m.is_invariant && !m.is_position)
+                invalid(cc::format("@invariant stands beside @position alone, and '{}' is no @position member", m.name));
             // CHK-571: the clip distances are the rasterizer's too, which judge_clip_distances says of the stage
             // that writes them; the pixel stage takes the same struct
             if (m.is_clip_distances && (m.has_interpolate || m.is_per_draw) && info.entry_stage == stage::pixel)

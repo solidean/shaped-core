@@ -80,6 +80,8 @@ cc::result<MTL::Library*> sg::backend::metal::library_from_shader(MTL::Device* d
         // Metal defaults to fast math, which folds NaNs, infinities and signed zeros away and reassociates sums.
         // SGL's text states its entry point's own mode in a pragma, which wins over this (EMIT-262).
         options->setMathMode(MTL::MathModeSafe);
+        // an `[[invariant]]` position holds only where invariance is preserved, which constrains nothing else
+        options->setPreserveInvariance(true);
         library = device->newLibrary(ns_string(source), options, &error);
         options->release();
     }

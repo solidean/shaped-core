@@ -446,6 +446,9 @@ struct sgl::check::member_info
     ast::field_id field = ast::field_id::none;
     /// Carries `@position`.
     bool is_position = false;
+    /// Carries `@invariant`, beside `@position` alone: every pipeline computing it by the same code from the same inputs
+    /// gets the same bits (CHK-581).
+    bool is_invariant = false;
     /// Carries `@layer`: the layer of a layered render target the vertex stage sends its primitive to (CHK-419).
     bool is_layer = false;
     /// Carries `@viewport_index`: the viewport the vertex stage sends its primitive to (CHK-534).

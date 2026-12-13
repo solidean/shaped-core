@@ -43,6 +43,11 @@ enum class sgl::ir::lane_reads : sgl::u8
 /// An operation one of them makes in place of others says where in a pass's own contract its statement comes from.
 namespace sgl::ir
 {
+/// Raises every operation the value of an invariant position is computed from to `precise` at least, so no target
+/// reorders or contracts it, and every pipeline computing it by the same code gets the same bits (CHK-581, EMIT-310).
+/// Run it before any pass that reorders by an operation's guarantee.
+void keep_invariant_positions(program& p);
+
 /// Drops every operation nothing reads and whose running has no effect, phis that only read each other too.
 /// A store into a local nothing reads has none.
 void remove_unused(program& p);
