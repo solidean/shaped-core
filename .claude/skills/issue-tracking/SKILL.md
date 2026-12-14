@@ -28,11 +28,12 @@ Anything a session finds and does not finish becomes an issue, not a note in cha
 
 ## Starting on an issue
 
-**Claim it before the first edit**, only when the user asked you to work on it:
-`issues claim <id> --as "Claude (for <user's name>)"`.
+**Claim it before the first edit**, only when the user asked you to work on it: `issues claim <id>`, under the git identity.
 The claim pushes one commit and nothing else, and needs no pre-push gate; tell the user it went out.
 It refuses an issue `issues check` would fail on the remote, typically a `file` ref or a `parent` not pushed yet: push those first.
-If it is claimed already, stop and ask; never `--force` on your own initiative.
+If it is claimed already, stop and ask.
+Release your own claim with `issues release <id>`.
+Never use `--force` except to take over a claim someone else holds, and only when the user asks.
 The one exception is a leftover claim whose closing is in the commit history: clear it ([the guide](../../../docs/guides/issue-tracking.md#claimed--pushed-at-once)).
 
 ## Resolving an issue

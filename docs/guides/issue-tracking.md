@@ -150,8 +150,11 @@ Everything else still goes through the repository's gate.
 That commit plus the claim is what every other checkout gets, so an issue or file that exists only locally is missing there.
 The usual catches are a `file` ref to code not written yet, and a `parent` not pushed yet: push those first, or add the ref later.
 
-An agent claims on someone's behalf: `--as "Claude (for <name>)"`.
-`issues release <id>` removes a claim the same way, and `--force` takes over or releases someone else's.
+**A claim is made under the git identity**, `user.name`, whether a person or an agent works the issue.
+An agent's commits already say an agent did the work: their author is the person, and they carry the Assisted-By trailer, as the claim commit does.
+A claim recorded under the retired label `Claude (for <name>)` belongs to `<name>`.
+`issues release <id>` removes one's own claim the same way, with no flag.
+`--force` is for one case only: taking over or releasing a claim another identity holds, and an agent uses it only when the user asks.
 `issues list --stale <days>` finds claims nobody touched for a while.
 
 **A leftover claim whose work has landed may be cleared by anyone, without asking.**
@@ -231,7 +234,7 @@ A file ref may point into a submodule too, and a claim checks it inside the subm
 | `list` | open issues, epics' children indented: `--type`, `--tag`, `--in`, `--repo`, `--claimed`, `--unclaimed`, `--mine`, `--stale`, `--closed`, `--all`, `-g` |
 | `show <id>` | the issue; an epic also counts its children |
 | `known <query>` | the issues a file, line, test, symbol or text belongs to; exit code 1 when none |
-| `claim <id>`, `release <id>` | one commit, pushed alone: `--as`, `--force` |
+| `claim <id>`, `release <id>` | one commit, pushed alone, under the git identity: `--force` for another identity's claim |
 | `close <id>`, `reopen <id>` | move it: `--resolution`, `--date` |
 | `move <id> <group>` | regroup an open issue |
 | `check` | validate every issue and every marker |

@@ -797,7 +797,13 @@ def _publish(ws: Workspace, issue: Issue, verb: str, mutate) -> None:
             raise IssueError(f"{issue.id} is closed on {remote}/{branch}")
         return {path: mutate(_git(repo.root, "show", f"{base}:{path}").stdout.replace("\r\n", "\n"), base)}
 
-    _push_commit(repo, f"{verb} {issue.id}", build)
+    _push_commit(repo, f"{verb} {issue.id}" + _agent_trailer(), build)
+
+
+def _agent_trailer() -> str:
+    """The Assisted-By trailer of a commit the tool writes in an agent's session, which Claude Code marks with CLAUDECODE; empty otherwise.
+    The session does not say which model runs it, so the trailer names the agent alone."""
+    return "\n\nAssisted-By: Claude Code" if os.environ.get("CLAUDECODE") else ""
 
 
 def publish_files(repo: Repo, rels: list[str], message: str) -> None:
@@ -819,18 +825,25 @@ def publish_files(repo: Repo, rels: list[str], message: str) -> None:
     _push_commit(repo, message, build)
 
 
-def _who(ws: Workspace, repo: Repo, explicit: str | None) -> str:
-    name = explicit or _git(repo.root, "config", "user.name", check=False).stdout.strip()
+def _who(ws: Workspace, repo: Repo) -> str:
+    """Who claims and releases: the git identity, never a label; an agent's commits already say an agent did the work."""
+    name = _git(repo.root, "config", "user.name", check=False).stdout.strip()
     if not name:
-        raise IssueError("no git user.name here; pass --as <name>")
+        raise IssueError("no git user.name here; set it with `git config user.name <name>`")
     return name
+
+
+def claimant(claimed_by: str) -> str:
+    """The identity a claim belongs to: a claim made under the retired label `Claude (for <name>)` is `<name>`'s."""
+    legacy = re.fullmatch(r"Claude \(for (.+)\)", claimed_by.strip())
+    return legacy[1] if legacy else claimed_by.strip()
 
 
 def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
     issue = ws.resolve(args.id)
     if issue.closed:
         raise IssueError(f"{issue.qid} is closed")
-    who = _who(ws, issue.repo, args.as_name)
+    who = _who(ws, issue.repo)
 
     def mutate(text: str, base: str) -> str:
         meta = _parse_meta(text)[0]
@@ -852,14 +865,14 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
 
 def cmd_release(ws: Workspace, args: argparse.Namespace) -> int:
     issue = ws.resolve(args.id)
-    who = _who(ws, issue.repo, args.as_name)
+    who = _who(ws, issue.repo)
 
     def mutate(text: str, base: str) -> str:
         by = _parse_meta(text)[0].get("claimed-by")
         if not by:
             raise IssueError(f"{issue.qid} is not claimed")
-        if by != who and not args.force:
-            raise IssueError(f"{issue.qid} is claimed by {by}, not {who}; --force releases it anyway")
+        if claimant(by) != who and not args.force:
+            raise IssueError(f"{issue.qid} is claimed by {by}, not {who}; --force releases someone else's claim, and only when asked")
         return set_fields(text, {"claimed-by": None, "claimed-at": None})
 
     _publish(ws, issue, "release", mutate)
@@ -1172,8 +1185,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                        ("release", "release a claim, pushed the same way")):
         q = sub.add_parser(verb, help=text)
         q.add_argument("id")
-        q.add_argument("--as", dest="as_name", metavar="NAME", help="who claims (default: git user.name)")
-        q.add_argument("--force", action="store_true", help="take over or release someone else's claim")
+        q.add_argument("--force", action="store_true", help="take over or release a claim another identity holds")
 
     q = sub.add_parser("close", help=f"move an issue to docs/issues/{CLOSED_DIR}/<yyyy>/<mm>/ (commits nothing)")
     q.add_argument("id")

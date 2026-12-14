@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -232,11 +233,46 @@ def test_claim_pushes_exactly_one_commit(base: Path):
 
 def test_claim_fast_forwards_a_clean_checkout(base: Path):
     a, _ = setup(base)
-    assert cli(a, "claim", "feat-shiny", "--as", "Claude (for Alice)")[0] == 0
+    assert cli(a, "claim", "feat-shiny")[0] == 0
     assert git(a, "rev-parse", "HEAD") == git(base / "remote.git", "rev-parse", "main")
-    assert "claimed-by: Claude (for Alice)" in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+    assert "claimed-by: Alice" in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
     code, out, _ = cli(a, "list", "--mine")
-    assert "feat-shiny" in out and "@Claude (for Alice)" in out, out
+    assert "feat-shiny" in out and "@Alice" in out, out
+
+
+def test_a_claim_is_released_by_its_identity_and_only_by_it(base: Path):
+    a, b = setup(base)
+    assert cli(a, "claim", "feat-shiny")[0] == 0
+    code, _, err = cli(b, "release", "feat-shiny")
+    assert code == 2 and "--force" in err, err
+    assert cli(a, "release", "feat-shiny")[0] == 0, "one's own claim needs no --force"
+    assert "claimed-by" not in git(base / "remote.git", "show", "main:docs/issues/feat-shiny.md")
+
+
+def test_a_claim_under_the_retired_agent_label_is_its_identity_s(base: Path):
+    a, b = setup(base)
+    write(a / "docs/issues/feat-shiny.md", issue_text("Something shiny", "claimed-by: Claude (for Alice)", "claimed-at: 2026-12-14T10:00Z"))
+    git(a, "commit", "-q", "-am", "an old claim")
+    git(a, "push", "-q", "origin", "main")
+    assert issues.claimant("Claude (for Alice)") == "Alice" and issues.claimant("Alice") == "Alice"
+    git(b, "pull", "-q", "--no-rebase")
+    assert cli(b, "release", "feat-shiny")[0] == 2, "Bob's release of Alice's claim is refused"
+    assert cli(a, "release", "feat-shiny")[0] == 0, "Alice releases it without --force"
+
+
+def test_a_claim_in_an_agent_session_carries_the_trailer(base: Path):
+    a, _ = setup(base)
+    was = os.environ.get("CLAUDECODE")
+    os.environ["CLAUDECODE"] = "1"
+    try:
+        assert cli(a, "claim", "feat-shiny")[0] == 0
+    finally:
+        if was is None:
+            del os.environ["CLAUDECODE"]
+        else:
+            os.environ["CLAUDECODE"] = was
+    message = git(base / "remote.git", "log", "-1", "--format=%B", "main")
+    assert message.startswith("claim feat-shiny") and "Assisted-By: Claude Code" in message, message
 
 
 def test_claim_retries_when_someone_pushes_first(base: Path):
