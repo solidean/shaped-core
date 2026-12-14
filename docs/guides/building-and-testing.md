@@ -740,7 +740,7 @@ That question is asked right after the static gates and before the test tail, so
 The gate is `check --fix --no-test`, then the dirty check, then `check test`.
 `--dry-run` says what would be bumped and pushed.
 
-`--closes <id>[,<id>] [--resolution fixed]` closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.
+`--closes <id>[,<id>] [--resolution fixed]`, repeatable, closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.
 If the gate fails, nothing is pushed; [issue-tracking.md](issue-tracking.md#closed) has the rule.
 
 ### Re-checking a commit or a range

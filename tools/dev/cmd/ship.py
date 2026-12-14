@@ -43,13 +43,18 @@ NAME = "ship"
 _ROUNDS = 3
 
 
+def closed_ids(values: list[str]) -> list[str]:
+    """The issues `--closes` names: every value, each comma-separated, in order and each once."""
+    return list(dict.fromkeys(i.strip() for value in values for i in value.split(",") if i.strip()))
+
+
 def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = sub.add_parser(NAME, help="Pull, gate and push this repository and every submodule with unpushed work, bumps included")
     p.add_argument("--bump", action="append", default=[], metavar="PATH",
                    help="Also bump this submodule, whose work is pushed already but whose pointer is not; repeatable")
-    p.add_argument("--closes", metavar="ID[,ID]", default=None,
+    p.add_argument("--closes", metavar="ID[,ID]", action="append", default=[],
                    help="Close these issues in a commit of their own ahead of the gate, so the push that resolves them closes them; "
-                        "nothing closes if the gate fails")
+                        "nothing closes if the gate fails; repeatable, each naming one or more")
     p.add_argument("--resolution", choices=("fixed", "wontfix", "duplicate", "obsolete"), default="fixed",
                    help="How --closes closes them (default: fixed)")
     p.add_argument("--dry-run", action="store_true", help="Say what would be pulled, bumped and pushed, and change nothing")
@@ -505,8 +510,8 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         _gate_submodule(ctx, s, tests=True)
 
     _bump(ctx, bumping)
-    if args.closes:
-        _commit_closes(ctx, [i.strip() for i in args.closes.split(",") if i.strip()], args.resolution, subs)
+    if closes := closed_ids(args.closes):
+        _commit_closes(ctx, closes, args.resolution, subs)
 
     for round_no in range(1, _ROUNDS + 1):
         # A later round follows a merge the remote forced: the static gates see what it broke, and the tests ran on this change already.

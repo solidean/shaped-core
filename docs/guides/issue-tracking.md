@@ -166,7 +166,7 @@ By hand: edit the two lines, commit only that file, push.
 **An issue closes in the push that resolves it**, never on its own, and the preferred spelling is the push's:
 
 ```bash
-uv run dev.py ship --closes <id>[,<id>] [--resolution fixed]
+uv run dev.py ship --closes <id>[,<id>] [--closes <id>]... [--resolution fixed]
 ```
 
 It closes each issue in a commit of its own on top of the fix, ahead of the gate, so the close is part of what the push sends and the issues gate validates it.
