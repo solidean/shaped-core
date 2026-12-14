@@ -192,6 +192,10 @@ public:
     /// Requires `sg::feature::partitioned_tlas` or `gpu_written_tlas`; throws sg::allocation_exception on allocation failure.
     [[nodiscard]] blas_table_handle create_blas_table(cc::span<blas_handle const> blases);
 
+    /// `capacity` empty slots of BLASes a shader copies addresses from, each assigned, replaced and released on its own.
+    /// Requires `sg::feature::partitioned_tlas` or `gpu_written_tlas`; `ctx` must outlive them.
+    [[nodiscard]] blas_slots_handle create_blas_slots(isize capacity);
+
     /// A table of `buffers` a shader copies addresses from into GPU-written cluster records, holding each of them.
     /// Each must carry `buffer_usage::accel_structure_build_input`, and the list be non-empty.
     /// Requires `sg::feature::clustered_geometry`; throws sg::allocation_exception on allocation failure.

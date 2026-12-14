@@ -1286,6 +1286,13 @@ cmd.raytracing.update(ptlas, {.writes, .updates, .clears, .translations})
 ctx.persistent.create_blas_table(span<blas_handle const>)
                                                    // -> blas_table_handle: holds them; table->view() binds as buffer[accel.blas_ref];
                                                    //    needs partitioned_tlas or gpu_written_tlas
+ctx.persistent.create_blas_slots(capacity)          // -> blas_slots_handle: a table changing a slot at a time, for BLASes that stream;
+                                                   //    ctx must outlive it; one thread owns it; same features as create_blas_table
+slots->assign(cmd, blas) / replace(cmd, slot, blas) / release(cmd, slot)
+                                                   // u32 slot / its new blas (compaction) / freed; each write recorded on cmd;
+                                                   // a released slot reads as no_blas and is reused only after its epoch completed
+slots->view(); slots->table(); slots->at(slot)    // buffer[accel.blas_ref] by slot; a blas_table holding what is assigned now,
+                                                   // which build_tlas's and update_indirect's `tables` take; the slot's blas or null
 cmd.raytracing.update_indirect(ptlas, {.writes, .updates, .translations, .tables})
                                                    // records a shader wrote (SGL's `use accel`), each indirect_records
                                                    // {records, offset, max_count, count, count_offset}; sg copies each u32 count
