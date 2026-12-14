@@ -21,6 +21,7 @@ add_library(shaped-graphics
     src/shaped-graphics/command_list/query.cc
     src/shaped-graphics/query/gpu_timestamp.cc
     src/shaped-graphics/raytracing/acceleration_structure.cc
+    src/shaped-graphics/raytracing/blas_slots.cc
     src/shaped-graphics/raytracing/partitioned_tlas.cc
     src/shaped-graphics/raytracing/impl/hit_record_check.cc
     src/shaped-graphics/raytracing/impl/software_trace.cc
@@ -121,6 +122,7 @@ target_sources(shaped-graphics
     src/shaped-graphics/query/gpu_timestamp.hh
     src/shaped-graphics/query/driver_statistic.hh
     src/shaped-graphics/raytracing/acceleration_structure.hh
+    src/shaped-graphics/raytracing/blas_slots.hh
     src/shaped-graphics/raytracing/impl/hit_record_check.hh
     src/shaped-graphics/raytracing/impl/software_trace.hh
     src/shaped-graphics/resource/raw_buffer.hh

@@ -558,6 +558,7 @@ protected:
     // The try_* virtuals below are the fallible core a backend implements; the public façades add the throwing flavor (see docs/error-handling.md).
     // A backend also implements the public pure virtuals above — submit / drop, the epoch surface, is_submission_complete — and usually overrides shutdown.
     friend class context_persistent_scope;
+    friend class blas_slots;
     friend class context_transient_scope;
     friend class context_upload_scope;
     friend class context_download_scope;

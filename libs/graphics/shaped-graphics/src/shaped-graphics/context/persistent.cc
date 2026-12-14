@@ -7,6 +7,7 @@
 #include <shaped-graphics/context/context.hh>
 #include <shaped-graphics/context/persistent.hh>
 #include <shaped-graphics/exceptions.hh>
+#include <shaped-graphics/raytracing/blas_slots.hh>
 #include <shaped-graphics/raytracing/blas_table.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/partitioned_tlas.hh>
@@ -142,6 +143,13 @@ blas_table_handle context_persistent_scope::create_blas_table(cc::span<blas_hand
     }
     auto buffer = create_buffer_from_data(cc::span<gpu_blas_ref const>(addresses), buffer_usage::readonly_buffer);
     return std::make_shared<blas_table const>(cc::vector<blas_handle>::create_copy_of(blases), cc::move(buffer));
+}
+
+blas_slots_handle context_persistent_scope::create_blas_slots(isize capacity)
+{
+    CC_ASSERT(_ctx.supports(feature::partitioned_tlas) || _ctx.supports(feature::gpu_written_tlas),
+              "create_blas_slots: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
+    return std::make_shared<blas_slots>(_ctx, capacity);
 }
 
 buffer_table_handle context_persistent_scope::create_buffer_table(cc::span<raw_buffer_handle const> buffers)

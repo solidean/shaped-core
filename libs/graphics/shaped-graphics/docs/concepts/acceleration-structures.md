@@ -214,6 +214,22 @@ It is what a renderer needs whose instances multiply on the GPU, a placement eac
 - **No check follows the records**, so under `hit_record_checks` such a tlas is not checked, and `software_trace` is refused.
 - **Requires `sg::feature::gpu_written_tlas`**, which dx12 and vulkan grant wherever they trace natively; metal and webgpu have none.
 
+### BLASes in slots
+
+**`ctx.persistent.create_blas_slots(capacity)` is a table whose entries change one at a time**, for a set of BLASes that streams:
+a slot is assigned, replaced and released on its own, and keeps its number while assigned, so a record written once may name it for many frames.
+- **A slot is an index into `view()`**, bound as `buffer[accel.blas_ref]` as a table's view is, so a shader names a BLAS by its slot and never by an address.
+- **Every write is recorded on the command list given**: the lists before it read the slot's old address, the lists after it the new one.
+  `replace` is how a compacted copy takes its source's place, since compaction makes a BLAS of its own at another address.
+- **A released slot reads as `accel.no_blas()` from that list on**, and is handed out again only once the GPU completed the epoch it was released in,
+  so a list still in flight never reads a newcomer's address where it named the old one.
+- **`table()` is the slots as a `blas_table`**, holding the BLASes assigned when it was taken, which a build or an update takes as any table:
+  a tlas built from it holds every BLAS it may name, however the slots change after.
+  It is taken again only once a slot changed, so a frame whose slots stand still makes nothing.
+- **The slots grow by doubling** where none is free, the new buffer written whole by the list that grew them.
+- **Why indices and not addresses**: a backend with no address to write, as the web's acceleration structures name a BLAS by object, could still take slots,
+  resolving and validating each index into its own record, where a raw address could never be checked.
+
 ## Clustered geometry
 
 **A cluster BLAS is built from clusters rather than from triangles**: up to 256 triangles over up to 256 vertices each.

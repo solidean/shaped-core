@@ -39,6 +39,17 @@ binding instance_records:
     if id.x == 1 => blas = accel.no_blas()
     instance_records.instances[id.x as uint] = accel.tlas_instance(blas = blas, transform = placed, instance_id = 20u)
 
+binding slot_records:
+    blases: buffer[accel.blas_ref]
+    instances: mut buffer[accel.tlas_instance]
+    slot: uint
+
+// A TLAS's instance after the host's: id 20 at x + 4, z = 2, naming the BLAS of slot `slot`.
+@compute fun write_slot_instance(@thread_id id: int3){slot_records}:
+    if id.x >= 1 => return
+    let placed = affine3.from_rows(float4(1.0, 0.0, 0.0, 4.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 2.0))
+    slot_records.instances[0] = accel.tlas_instance(blas = slot_records.blases[slot_records.slot], transform = placed, instance_id = 20u)
+
 binding cluster_records:
     buffers: buffer[accel.buffer_ref]
     clusters: mut buffer[accel.clas_triangles]
