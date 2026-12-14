@@ -51,6 +51,25 @@ inline constexpr bool always_false = false;
 
 } // namespace cimd::impl
 
+/// The register layer's primary template, which each kernel's header specializes where the TU's flags allow the kernel.
+/// So it is reached by a kernel they do not allow, or by a missing include, and never compiles.
+template <class T, class K, int Bits>
+struct cimd::impl::reg
+{
+    static_assert(always_false<T>,
+                  "cimd::simd<T, N, K>: this TU's flags do not allow kernel K, or <clean-simd/all.hh> is not included. "
+                  "Code above the build's floor is compiled through cimd_dispatch (clean-simd/dispatch.hh); local code "
+                  "uses cimd::local (clean-simd/local.hh)");
+};
+
+template <int LaneBits, class K, int Bits>
+struct cimd::impl::mreg
+{
+    static_assert(always_false<K>,
+                  "cimd::mask<LaneBits, N, K>: this TU's flags do not allow kernel K, or <clean-simd/all.hh> is not "
+                  "included; see cimd::simd");
+};
+
 /// N lanes of T for data structures: no kernel, no operations, converts to and from every `simd<T, N, K>`.
 template <class T, int N>
 struct alignas(cimd::impl::alignment<T, N>) cimd::storage
@@ -58,17 +77,15 @@ struct alignas(cimd::impl::alignment<T, N>) cimd::storage
     T lanes[N];
 };
 
-/// The primary template is reached only by a shape, a kernel or an include that has no code here, so all it does is say
-/// which, and it never compiles.
+/// The primary template is reached only by a shape or an include that has no code here, so all it does is say which, and
+/// it never compiles.
+/// A kernel the TU's flags do not allow is told by its register layer instead: the specializations below must not depend
+/// on the flags, or one type would mean two things in one program.
 template <class T, int N, class K>
 struct cimd::simd
 {
     static_assert(impl::valid_shape<T, N>,
                   "cimd::simd<T, N, K>: N must be a power of two and the type at least 128 bits and at most 64 KiB");
-    static_assert(is_available<K>,
-                  "cimd::simd<T, N, K>: this TU's flags do not allow kernel K. Code above the build's floor is "
-                  "compiled "
-                  "through cimd_dispatch (clean-simd/dispatch.hh); local code uses cimd::local");
     static_assert(impl::always_false<T>,
                   "cimd::simd<T, N, K>: no generated specialization is visible; include <clean-simd/all.hh>");
     static constexpr bool generated = false;
@@ -81,7 +98,6 @@ struct cimd::mask
                   "cimd::mask<LaneBits, N, K>: N must be a power of two and the mask at least 128 bits and at most 64 "
                   "KiB "
                   "of lanes");
-    static_assert(is_available<K>, "cimd::mask: this TU's flags do not allow kernel K; see cimd::simd");
     static_assert(impl::always_false<K>,
                   "cimd::mask<LaneBits, N, K>: no generated specialization is visible; include <clean-simd/all.hh>");
     static constexpr bool generated = false;

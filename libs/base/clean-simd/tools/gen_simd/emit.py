@@ -186,7 +186,7 @@ def emit_value(e: Elem, r: int) -> list[str]:
         f"/// {t} lanes held in more than {REGISTER_COUNTS[-1]} registers of whichever kernel K is, looped over."
         if looped else f"/// {t} lanes held in {r} register{'s' if r > 1 else ''} of whichever kernel K is.",
         "template <int N, class K>",
-        f"    requires(cimd::impl::valid_shape<cimd::{t}, N> && cimd::is_available<K>"
+        f"    requires(cimd::impl::valid_shape<cimd::{t}, N>"
         + (f" && {count} > {REGISTER_COUNTS[-1]})" if looped else f" && {count} == {r})"),
         f"struct alignas(cimd::impl::alignment<cimd::{t}, N>) cimd::simd<cimd::{t}, N, K>",
         "{",
@@ -348,7 +348,7 @@ def emit_mask(lane_bits: int, r: int) -> list[str]:
         "is, looped over." if looped else
         f"/// A mask over {lane_bits}-bit lanes, in {r} mask register{'s' if r > 1 else ''} of whichever kernel K is.",
         "template <int N, class K>",
-        f"    requires(cimd::impl::valid_lane_shape<{lane_bits}, N> && cimd::is_available<K>"
+        f"    requires(cimd::impl::valid_lane_shape<{lane_bits}, N>"
         + (f" && {count} > {REGISTER_COUNTS[-1]})" if looped else f" && {count} == {r})"),
         f"struct cimd::mask<{lane_bits}, N, K>",
         "{",

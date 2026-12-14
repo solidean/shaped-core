@@ -63,8 +63,8 @@ Which instruction set a type compiles for, and choosing one at run time.
 
 ```cpp
 cimd::scalar  cimd::sse2  cimd::sse42  cimd::avx2  cimd::avx512  cimd::neon  cimd::simd128
-cimd::local                          // the best kernel THIS TU's flags allow; for code that runs where it was built
-cimd::is_available<K>                // whether this TU can compile K's code; using an unavailable K is a static_assert
+cimd::local                          // <clean-simd/local.hh>, not in all.hh: the best kernel THIS TU's flags allow, for code that runs where it was built
+#if CIMD_HAS_AVX2                    // whether this TU can compile a kernel's code, 0 or 1, one per kernel; using any other is a static_assert
 K::native_bits; K::has_native_fma;   // 256 and true on avx2; scalar's "register" is a 128-bit array
 cimd::native_lanes<K, f32>           // 8 on avx2, 4 on sse/neon/simd128/scalar
 cimd::native<K, f32>                 // simd<f32, native_lanes, K> — on avx2 the SAME type as f32x8<K>
@@ -98,5 +98,5 @@ cimd_check_link_map(my-executable)            # on EACH final executable: fails 
 ## Gotchas
 
 - **No `value & mask`.** `mask.select(value, 0)` — equal code on AVX2, one masked move on AVX-512.
-- **`cimd::local` differs between TUs built with different flags.** A function shared between TUs takes `K` as a template parameter.
+- **`cimd::local` and `CIMD_HAS_*` differ between TUs built with different flags.** A function shared between TUs takes `K` as a template parameter, and nothing it declares may depend on either.
 - **Generated code is committed.** Edit `tools/gen_simd/` and run `uv run libs/base/clean-simd/tools/gen-simd.py --write`; `dev.py check` fails a stale or hand-edited file.
