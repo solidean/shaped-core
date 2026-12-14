@@ -13,6 +13,7 @@ Captured git output pins the classification, and live pushes against local bare 
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,14 @@ def test_a_refusal_by_the_server_is_final() -> None:
 
 def test_a_stale_lease_is_no_moved_remote() -> None:
     assert not ship._is_rejected(" ! [rejected]        main -> main (stale info)\n")
+
+
+def test_closes_takes_several_issues_repeated_or_comma_separated() -> None:
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    closes = parser.parse_args(["ship", "--closes", "a", "--closes", "b,c", "--closes", "a"]).closes
+    assert ship.closed_ids(closes) == ["a", "b", "c"], closes
+    assert ship.closed_ids(parser.parse_args(["ship"]).closes) == []
 
 
 # ---------------------------------------------------------------------------
