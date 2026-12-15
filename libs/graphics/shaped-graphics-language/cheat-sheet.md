@@ -889,9 +889,13 @@ ops[i](mut v)                                            // raygen, miss, closes
   HLSL writes them; WGSL and MSL refuse by the feature, so they are tested in C++ rather than in the corpus, which emits for all four targets.
 - **`T[N]` is a value like a struct** (CHK-285 to CHK-290): copied where passed, `float[3, 5]` is three arrays of five, and `xs.length` is a constant.
 - **`values.length` of a buffer is a `uint` the bound buffer decides** (CHK-460), of `bytes` its bytes, and `values[i].length` that element's of a binding array.
-  Metal refuses it, since a Metal buffer carries no length (EMIT-195).
-  The robustness profiles bound every buffer index and `bytes` access by it, except on metal (LEGAL-66).
+  Metal reads it from the lengths sg writes into each group's `sgl_lengths` (EMIT-195).
+  The robustness profiles bound every buffer index and `bytes` access by it, on every target (LEGAL-66).
   `T[N].filled(v)` and a square literal `[a, b, c]` build one; `T[]` is a binding member's alone.
+- **A `mut` or `out` binding that is no array always holds memory** ([Access](docs/spec/bindings.md#access)): sg refuses a `mut` buffer or `bytes` of length 0 there.
+  Metal's null is address 0, and its writes are read back.
+  An element of a binding array may be null even in a `mut` array, vacant or of length 0, and a write through a null element is undefined behavior.
+  NVAPI's `g_NvidiaExt` is the one null a writable slot outside an array may hold.
 - **A local array indexed by data states how it is held** (CHK-538): `@indexed(.select) let mut ep = …` or `@indexed(.memory) let mut ep = …`, else `indexing-not-stated` at the index.
   A constant, a loop counter, a `const`, an `@option` and arithmetic over them need neither; a `let` of literals is constant data (EMIT-230).
   `.memory` is an array, scratch on many GPUs; `.select` is a local per element and a choice per access (LEGAL-72), at most 8 elements of scalars, vectors or small structs.

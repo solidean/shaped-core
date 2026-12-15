@@ -210,6 +210,8 @@ cc::result<binding_group_handle> context_transient_scope::try_create_binding_gro
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     auto const checked = _ctx.portability_checks();
     auto const traced = _ctx.hit_record_checks();
@@ -241,6 +243,8 @@ cc::result<binding_group_handle> context_transient_scope::try_create_binding_gro
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     // Only a slot needs the layout to name its binding, and only where the checks are on.
     auto const checked = _ctx.portability_checks() ? layout : binding_group_layout_handle();

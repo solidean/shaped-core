@@ -206,14 +206,16 @@ public:
     /// Called once by create_metal_context, before the context is handed out.
     [[nodiscard]] cc::result<cc::unit> create_systems(isize upload_bytes, isize download_bytes);
 
-    /// Resize an inline staging ring, which metal does by replacing it.
-    /// The drain is what makes that safe: a ring's bytes are named by copies recorded into command buffers, so the old
-    /// storage cannot go until everything holding a reservation has run.
+    /// Records the capacity an inline staging ring takes at the next `advance_epoch`, and no sooner.
+    /// A list being recorded already names spans of the ring, and only between epochs is there no such list.
     void set_inline_upload_budget(isize bytes) override;
     void set_inline_download_budget(isize bytes) override;
 
-    /// The half both budget setters share.
-    void resize_ring(metal_staging_ring& ring, isize bytes, cc::string_view label, cc::string_view kind);
+    /// Gives each ring the capacity asked for since the last advance; called with the new epoch open and no list recording.
+    void apply_pending_inline_budgets();
+
+    /// Replaces the storage of `ring`, the old one released once the epoch just opened retires.
+    void resize_ring(metal_staging_ring& ring, isize bytes);
 
 
     /// The transfer-timeline value `list` must wait for before it may run, or 0 when none of its resources has a
@@ -435,6 +437,11 @@ private:
 
     metal_staging_ring _upload_ring;
     metal_staging_ring _download_ring;
+
+    /// What the rings are resized to at the next advance, 0 where nothing was asked for.
+    cc::atomic<isize> _pending_upload_budget = 0;
+    cc::atomic<isize> _pending_download_budget = 0;
+
     MTL::Fence* _native_scope_fence = nullptr;
 
     /// What a completion-signal waiter parks on, and what the GPU's notification handlers wake it through.
