@@ -1,7 +1,7 @@
 ---
 created: 2026-12-15
 refs:
-  - file: extern/shaped-core/libs/base/clean-core/tests/memory/default_memory_usage-test.cc
+  - file: libs/base/clean-core/tests/memory/default_memory_usage-test.cc
 ---
 
 # 'the live bytes count a block' fails now and then in a full run: near(during, block) past its 8 MB of noise
