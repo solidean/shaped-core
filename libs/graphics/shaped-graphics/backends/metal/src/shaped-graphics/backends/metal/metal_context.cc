@@ -57,40 +57,44 @@ cc::result<cc::unit> metal_context::create_systems(isize upload_bytes, isize dow
     return cc::unit{};
 }
 
-void metal_context::resize_ring(metal_staging_ring& ring, isize bytes, cc::string_view label, cc::string_view kind)
+void metal_context::resize_ring(metal_staging_ring& ring, isize bytes)
 {
     if (bytes <= 0 || ring.capacity() == bytes || is_device_lost())
         return;
 
-    // Everything that holds a reservation has to have run before the storage behind it goes.
-    drain_at_shutdown();
-
-    auto const previous = ring.capacity();
-    _residency.remove(ring.buffer());
-    ring.shutdown();
-
-    if (auto made = ring.create(_device, bytes, label, kind); made.has_error())
+    auto const replaced = ring.replace_storage(bytes);
+    if (replaced.has_error())
     {
-        // Fall back to what it was, so a refused resize leaves a usable ring rather than none.
-        report_feedback_error(sg::device_error_kind::creation_failed, made.error().to_string());
-        if (auto restored = ring.create(_device, previous, label, kind); restored.has_error())
-        {
-            report_feedback_error(sg::device_error_kind::creation_failed, restored.error().to_string());
-            return;
-        }
+        report_feedback_error(sg::device_error_kind::creation_failed, replaced.error().to_string());
+        return; // the ring keeps the storage it had
     }
-
     _residency.add(ring.buffer());
+
+    // Copies of earlier epochs may still be on their way to the GPU, and the epoch just opened retires after all of them.
+    _epochs.defer(
+        [this, previous = replaced.value()]
+        {
+            _residency.remove(previous);
+            previous->release();
+        });
 }
 
 void metal_context::set_inline_upload_budget(isize bytes)
 {
-    resize_ring(_upload_ring, bytes, "sg inline upload ring", "upload");
+    CC_ASSERT(bytes > 0, "upload ring capacity must be positive");
+    _pending_upload_budget.store(bytes);
 }
 
 void metal_context::set_inline_download_budget(isize bytes)
 {
-    resize_ring(_download_ring, bytes, "sg inline download ring", "readback");
+    CC_ASSERT(bytes > 0, "readback ring capacity must be positive");
+    _pending_download_budget.store(bytes);
+}
+
+void metal_context::apply_pending_inline_budgets()
+{
+    resize_ring(_upload_ring, _pending_upload_budget.exchange(0));
+    resize_ring(_download_ring, _pending_download_budget.exchange(0));
 }
 
 void metal_context::report_feedback_error(sg::device_error_kind kind, cc::string_view message)
@@ -322,6 +326,7 @@ void metal_context::do_advance_epoch()
 
     _epochs.advance();
     apply_pending_transient_budget();
+    apply_pending_inline_budgets();
 }
 
 sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::command_list> cmd)

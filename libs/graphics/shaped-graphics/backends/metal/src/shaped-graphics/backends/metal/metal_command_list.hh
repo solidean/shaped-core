@@ -63,8 +63,8 @@ public:
         cc::unique_function<void()> copy_out; ///< memcpy out of staging and settle `completion`
         cc::shared_async<cc::unit> completion;
 
-        /// Non-null when this download overflowed the ring: a retain of its own, so the epoch's release cannot free
-        /// the bytes before the copy out reads them.
+        /// A retain on the staging buffer, the ring's or an overflow's, so neither the epoch's release nor a resize of
+        /// the ring can free the bytes before the copy out reads them.
         MTL::Buffer* staging_retained = nullptr;
 
         /// Non-null when the bytes came from the ring: the epoch's copy count, which holds its span until this runs.

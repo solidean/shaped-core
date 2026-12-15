@@ -199,14 +199,13 @@ MTL::Buffer* metal_command_list::retain_download_staging(metal_staging_ring::res
     // An overflow buffer goes back with the epoch, which the copy out does not wait for: it runs from the commit's
     // feedback handler, and the host may have seen the fence long before.
     // One retain of its own is what keeps the bytes there until the copy has read them.
-    if (staging.owned == nullptr)
-        return nullptr;
-    return staging.owned->retain();
+    // The ring's own buffer goes the same way when the ring is resized.
+    return staging.buffer->retain();
 }
 
 cc::shared_ptr<cc::atomic<int>> metal_command_list::account_download_staging(metal_staging_ring::reservation const& staging)
 {
-    // The same problem for a reservation inside the ring, where a retain has nothing to hold: the span is charged to
+    // A reservation inside the ring needs its span kept too, not only the buffer: it is charged to
     // the open epoch's copy count instead, and the ring will not hand those bytes out again until it drops to zero.
     if (staging.owned != nullptr)
         return nullptr;
