@@ -47,13 +47,16 @@ CC_DONT_INLINE isize capture_here_for_symbolize_test(cc::span<void*> out)
 /// Not a platform question: a release preset can ship without debug info, and then resolving nothing is the correct
 /// answer rather than a failure.
 /// Taking a known function's address answers it without needing a stack at all.
+/// Its own name is the answer, not any name: without debug info DbgHelp names an internal function by the nearest
+/// public symbol before it, which has a function and is wrong.
 [[nodiscard]] bool build_has_symbols()
 {
     if (!cc::symbolizer::is_available())
         return false;
 
     cc::symbolizer sym;
-    return sym.resolve(reinterpret_cast<void const*>(&capture_here_for_symbolize_test)).has_function();
+    return sym.resolve(reinterpret_cast<void const*>(&capture_here_for_symbolize_test))
+        .function.contains("capture_here_for_symbolize_test");
 }
 
 /// The same question for line info, which a build can lack while still having names.
