@@ -226,6 +226,12 @@ private:
                                              sg::impl::geometry_polyfill_draw const& draw) override;
     void raster_draw_indexed(draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    // In metal_draw_count.cc, beside the encoders and command buffers it runs from.
+    void raster_draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                            isize offset_in_bytes,
+                                            raw_buffer_handle const& count,
+                                            isize count_offset_in_bytes,
+                                            isize max_count) override;
     void raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group) override;
     void raster_prepare_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access) override;
 

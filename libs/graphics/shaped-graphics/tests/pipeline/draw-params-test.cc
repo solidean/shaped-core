@@ -184,7 +184,8 @@ ASYNC_INVOCABLE_TEST("sg - indirect indexed draws read every field from the GPU,
         }
 }
 
-ASYNC_INVOCABLE_TEST("sg - an indirect draw count read from a buffer runs that many records, at most the maximum",
+ASYNC_INVOCABLE_TEST("sg - an indirect draw count read from a buffer runs that many records, at most the maximum, "
+                     "and a count of 0 none",
                      (sg::context_handle const& ctx))
 {
     REQUIRE(ctx != nullptr);
@@ -199,18 +200,25 @@ ASYNC_INVOCABLE_TEST("sg - an indirect draw count read from a buffer runs that m
     auto const grid = point_grid(*ctx);
 
     u32 const indices[] = {15, 1, 3, 6};
+    u16 const short_indices[] = {15, 15, 0, 2};
     auto const index_buffer = ctx->persistent.create_buffer_from_data(indices, sg::buffer_usage::index_buffer);
+    auto const shorts = ctx->persistent.create_buffer_from_data(short_indices, sg::buffer_usage::index_buffer);
 
-    // Record r draws one point, in row r: at columns 1, 3, 6 and 8.
+    // Records 0 to 3 draw one point each, in row r: at columns 1, 3, 6 and 8.
+    // Record 4 draws index 15 offset by -11 as instances 1 and 2: column 4 of rows 1 and 2.
+    // Record 5, over the 16-bit indices, draws indices 0 and 2 offset by 10: columns 10 and 12 of row 0.
     sg::draw_indexed_args const records[] = {
         {.index_count = 1, .instance_count = 1, .first_index = 1, .vertex_offset = 0, .first_instance = 0},
         {.index_count = 1, .instance_count = 1, .first_index = 2, .vertex_offset = 0, .first_instance = 1},
         {.index_count = 1, .instance_count = 1, .first_index = 3, .vertex_offset = 0, .first_instance = 2},
         {.index_count = 1, .instance_count = 1, .first_index = 3, .vertex_offset = 2, .first_instance = 3},
+        {.index_count = 1, .instance_count = 2, .first_index = 0, .vertex_offset = -11, .first_instance = 1},
+        {.index_count = 2, .instance_count = 1, .first_index = 2, .vertex_offset = 10, .first_instance = 0},
     };
     auto const args = ctx->persistent.create_buffer_from_data(records, sg::buffer_usage::indirect_command_buffer);
     // The first draw runs 1 of its 2 records; the second asks for 9 of its 2, which runs both.
-    u32 const counts[] = {1, 9};
+    // The third asks for none of its 4, so record 1 is never drawn; the last two run their one record each.
+    u32 const counts[] = {1, 9, 0, 1};
     auto const count = ctx->persistent.create_buffer_from_data(counts, sg::buffer_usage::indirect_command_buffer);
 
     auto const pixels = co_await sg_test::draw_offscreen(*ctx, grid_target(),
@@ -221,12 +229,17 @@ ASYNC_INVOCABLE_TEST("sg - an indirect draw count read from a buffer runs that m
                                                              scope.bind_index_buffer(index_buffer.as_index_buffer());
                                                              scope.draw_indexed_indirect_count(args, count, 2, 0, 0);
                                                              scope.draw_indexed_indirect_count(args, count, 2, 2, 1);
+                                                             scope.draw_indexed_indirect_count(args, count, 4, 0, 2);
+                                                             scope.draw_indexed_indirect_count(args, count, 1, 4, 3);
+                                                             scope.bind_index_buffer(shorts.as_index_buffer());
+                                                             scope.draw_indexed_indirect_count(args, count, 1, 5, 3);
                                                          });
 
     for (auto r = 0; r < rows; ++r)
         for (auto c = 0; c < columns; ++c)
         {
-            auto const drawn = (r == 0 && c == 1) || (r == 2 && c == 6) || (r == 3 && c == 8);
+            auto const drawn = (r == 0 && (c == 1 || c == 10 || c == 12)) || (r == 2 && c == 6) || (r == 3 && c == 8)
+                            || (c == 4 && (r == 1 || r == 2));
             auto const expected = drawn ? tg::vec2f(float(c), float(r)) : tg::vec2f(-1, -1);
             CHECK(indices_at(pixels, c, r) == expected).context(cc::format("pixel ({}, {})", c, r));
         }
@@ -308,6 +321,83 @@ ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and coun
     auto const d = ctx->metrics.stats() - before;
     sg_test::require_counted(d, sg::stat::render_pass_splits);
     CHECK(d[sg::stat::render_pass_splits] == 0);
+}
+
+ASYNC_INVOCABLE_TEST("sg - an indirect draw count draws under what the scope bound: its inline constants, and a "
+                     "pipeline whose layout binds a sampler",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::indirect_draw_count))
+        SKIP("this device has no indirect draw count");
+    if (!ctx->supports(sg::feature::indirect_first_instance))
+        SKIP("this device has no indirect first instance");
+
+    auto const tagged = co_await ctx->cached.acquire_raster_pipeline(shaders::draws::tagged_points);
+    auto const swatched = co_await ctx->cached.acquire_raster_pipeline(shaders::draws::swatched_points);
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::draws::swatch>();
+    auto const grid = point_grid(*ctx);
+
+    u32 const indices[] = {15, 1, 3, 6};
+    auto const index_buffer = ctx->persistent.create_buffer_from_data(indices, sg::buffer_usage::index_buffer);
+
+    // Records 0 and 1 draw columns 1 and 3 of rows 0 and 1; records 2 and 3 columns 6 and 8 of rows 2 and 3.
+    // Each draw runs the first of its two records, so columns 3 and 8 stay empty.
+    sg::draw_indexed_args const records[] = {
+        {.index_count = 1, .instance_count = 1, .first_index = 1, .vertex_offset = 0, .first_instance = 0},
+        {.index_count = 1, .instance_count = 1, .first_index = 2, .vertex_offset = 0, .first_instance = 1},
+        {.index_count = 1, .instance_count = 1, .first_index = 3, .vertex_offset = 0, .first_instance = 2},
+        {.index_count = 1, .instance_count = 1, .first_index = 3, .vertex_offset = 2, .first_instance = 3},
+    };
+    auto const args = ctx->persistent.create_buffer_from_data(records, sg::buffer_usage::indirect_command_buffer);
+    auto const count
+        = ctx->persistent.create_buffer_from_data(cc::vector<u32>{1u}, sg::buffer_usage::indirect_command_buffer);
+
+    // One texel, whose red the swatched points write as their third index.
+    auto const texel = sg::texture_2d::from_raw(ctx->persistent.create_raw_texture({
+        .format = sg::pixel_format::rgba8_unorm,
+        .dimension = sg::texture_dimension::d2,
+        .width = 1,
+        .height = 1,
+        .usage = sg::texture_usage::texture | sg::texture_usage::copy_dst,
+    }));
+    byte const red[] = {byte(255), byte(0), byte(0), byte(255)};
+
+    auto const pixels = co_await sg_test::draw_offscreen_passes(
+        *ctx, grid_target(),
+        [&](sg::command_list& cmd, sg_test::offscreen_targets const& targets)
+        {
+            cmd.upload.bytes_to_texture(texel.raw(), cc::span<byte const>(red));
+            auto const group = ctx->transient.create_binding_group(
+                cmd, layout, shaders::draws::swatch{.texels = texel.as_texture_view()});
+            cmd.raster.prepare_group(*swatched, 0, *group);
+
+            auto info = targets.cleared();
+            info.target_set = shaders::draws::index_target::name;
+            auto scope = cmd.raster.render_to(info);
+            grid.bind(scope);
+            scope.bind_index_buffer(index_buffer.as_index_buffer());
+            scope.bind_pipeline(*tagged);
+            scope.set_inline_constants(shaders::draws::draw_tag{.tag = 7.0f});
+            scope.draw_indexed_indirect_count(args, count, 2, 0);
+            scope.bind_pipeline(*swatched);
+            grid.bind(scope);
+            scope.bind_index_buffer(index_buffer.as_index_buffer());
+            scope.bind_group(0, *group);
+            scope.draw_indexed_indirect_count(args, count, 2, 2);
+        });
+
+    for (auto r = 0; r < rows; ++r)
+        for (auto c = 0; c < columns; ++c)
+        {
+            auto const v = pixels[0].rgba_float(c, r);
+            auto const drawn = (r == 0 && c == 1) || (r == 2 && c == 6);
+            auto const third = r == 0 ? 7.0f : 1.0f;
+            auto const expected = drawn ? tg::vec3f(float(c), float(r), third) : tg::vec3f(-1, -1, -1);
+            CHECK(tg::vec3f(v[0], v[1], v[2]) == expected).context(cc::format("pixel ({}, {})", c, r));
+        }
 }
 
 ASYNC_INVOCABLE_TEST("sg - vertex buffers bound from a first slot other than 0 feed the slots they name",

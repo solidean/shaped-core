@@ -40,6 +40,8 @@ class metal_staging_binding_group;
 struct metal_texture_view_key;  // what a cached texture view is keyed by (see metal_texture_view_cache.hh)
 class metal_texture_view_cache; // MTLTextures for bound texture views (see metal_texture_view_cache.hh)
 class metal_sampler_cache;      // MTLSamplerStates for bound sampler values (see metal_sampler_cache.hh)
+class metal_draw_count_system;  // a GPU-written draw count's encoders and command buffers (see metal_draw_count.hh)
+struct metal_draw_count_lease;  // the command buffer one such draw runs from (see metal_draw_count.hh)
 class metal_buffer;
 class metal_texture;
 struct metal_resource_access; // cross-list access tracking for one buffer (see metal_resource_access.hh)

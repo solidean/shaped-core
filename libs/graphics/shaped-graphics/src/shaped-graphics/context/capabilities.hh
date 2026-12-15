@@ -167,7 +167,7 @@ enum class sg::feature
 
     /// An indirect draw may read how many of its records run from a buffer the GPU wrote: `draw_indexed_indirect_count`.
     /// D3D12 always has it, as `ExecuteIndirect`'s count buffer; Vulkan needs `drawIndirectCount` and `multiDrawIndirect`.
-    /// Metal reaches one only through indirect command buffers, which sg does not record yet (feat-sg-metal-indirect-draw-count).
+    /// Metal always has it, as an indirect command buffer its backend encodes from the records in the same pass and runs over the range the count names.
     /// WebGPU has none, and sg emulates none: a caller without it draws a count the CPU knows, its rejected records drawing no instance.
     indirect_draw_count,
 

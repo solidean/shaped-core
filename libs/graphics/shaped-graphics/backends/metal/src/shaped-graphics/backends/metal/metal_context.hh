@@ -13,6 +13,7 @@
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
 #include <shaped-graphics/backends/metal/metal_compute_pipeline.hh>
+#include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_epoch.hh>
 #include <shaped-graphics/backends/metal/metal_feedback.hh>
 #include <shaped-graphics/backends/metal/metal_memory_heap.hh>
@@ -108,6 +109,8 @@ public:
 
     /// MTLTextures for bound texture views, shared context-wide and keyed on sg view identity.
     [[nodiscard]] metal_texture_view_cache& texture_views() { return _texture_views; }
+
+    [[nodiscard]] metal_draw_count_system& draw_counts() { return _draw_counts; }
 
     /// The MTL4 compiler every pipeline is built through.
     /// One per context: MTL4 makes compilation an explicit object where Metal 3 hid it behind the device.
@@ -399,6 +402,7 @@ private:
     metal_stream_system _streams;
     metal_query_system _queries;
     metal_texture_view_cache _texture_views;
+    metal_draw_count_system _draw_counts;
     metal_software_pool _software_pool = metal_software_pool(*this);
     MTL4::Compiler* _compiler = nullptr;
     /// Serializes finalize, commit and signal on the direct queue, so a token's order is the order its work is

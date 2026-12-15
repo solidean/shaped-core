@@ -6,6 +6,7 @@ Real across the surface, presenting windowed and headless and recording GPU time
 The device, the queue, the epoch timelines, the command-list lifecycle, buffers, memory heaps, barriers, inline transfer and the bind path's layouts and groups are real.
 Staging binding groups work too, which is what makes bindless arrays work — they are pure sg on top of one.
 Compute pipelines build from a metallib and dispatch, textures create, bind and transfer, a swapchain presents, and raster draws — indexed and not, over vertex buffers, with inline constants.
+Indirect draws are real too, a GPU-written count of them included.
 Async transfer and streaming are real, and so is ray tracing — acceleration structures, a bound TLAS, and the DXR-shaped pipeline path.
 [docs/writing-a-backend.md](../../docs/writing-a-backend.md) is the milestone order it is being filled in along.
 [docs/concepts/backends.md](../../docs/concepts/backends.md) says what a backend is.
@@ -112,6 +113,19 @@ Each of these is a fact about Metal rather than a gap in the backend.
   **This backend is the reason `sg::index_buffer_offset_alignment` exists**, and the rule is sg-wide rather than metal's.
   Every backend asserts it, so the violation fails on whichever dev box the author has.
   [concepts/raster-pipeline.md](../../docs/concepts/raster-pipeline.md) is the rule, and `sg::is_aligned_index_fetch` answers it without asserting.
+- **A GPU-written draw count runs from an indirect command buffer that a draw in the same pass encodes.**
+  Metal has no draw taking a count buffer, but a render encoder runs a range of an indirect command buffer that it reads from the GPU.
+  MTL4 spells that `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
+  So `draw_indexed_indirect_count` first draws a pipeline of the backend's own, rasterization off, whose vertex stage writes a command a record and the range `{0, min(count, max_count)}`.
+  **A draw rather than a dispatch**, because a dispatch has no place inside a pass and would split it.
+  A barrier from the vertex stage orders the encoding before the commands run; without it they run what the call before wrote.
+  **The commands inherit the pipeline, its depth-stencil and raster state, and the argument table**: the groups, the inline constants, the vertex buffers and the debug window.
+  The encoding borrows the debug window's slot and gives it back before the commands run.
+  Each command names the bound index buffer and its format, which Metal's indexed draw takes per draw, and its record's first index, base vertex, instance count and first instance.
+  **A pipeline whose layout binds a sampler runs no indirect command buffer**: Metal refuses one for a stage taking a sampler from the argument table.
+  Under such a pipeline the encoding copies the records the count runs and blanks the rest, and the list draws all `max_count`, one indirect draw a record as `draw_indexed_indirect` does.
+  The command buffers and their range buffers are pooled context-wide by capacity, a power of two from 64, and stay resident until shutdown.
+  A list leases one a call, which the epoch it recorded in hands back once retired.
 - **A render encoder's barrier is asymmetric, where a compute encoder's is not.**
   `barrierAfterEncoderStages` on a render encoder refuses `MTLStageFragment` as its *source* by name, accepting only `MTLStageVertex | MTLStageObject | MTLStageMesh`.
   Inside one draw the fragment stage is last, so there is no later stage of that draw for work ordered after it to reach.

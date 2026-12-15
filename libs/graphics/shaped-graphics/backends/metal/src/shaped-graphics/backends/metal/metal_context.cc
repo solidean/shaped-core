@@ -213,8 +213,8 @@ bool metal_context::supports(sg::feature f) const
         // Metal 4 has no opacity micromaps.
         return false;
     case sg::feature::indirect_draw_count:
-        // Only an indirect command buffer runs a range the GPU wrote, which this backend does not record yet.
-        return false;
+        // an indirect command buffer runs the range the GPU wrote, encoded in the pass by a draw of the backend's own
+        return true;
     case sg::feature::depth32_float_stencil8:
         // `MTLPixelFormatDepth32Float_Stencil8` is on every Apple GPU.
         return true;
@@ -645,6 +645,7 @@ void metal_context::shutdown()
     _download_ring.shutdown();
     _samplers.shutdown();
     _texture_views.shutdown();
+    _draw_counts.shutdown(_residency);
 
     if (_native_scope_fence != nullptr)
     {
