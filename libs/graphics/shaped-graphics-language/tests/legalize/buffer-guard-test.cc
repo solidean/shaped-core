@@ -261,7 +261,8 @@ TEST("sgl emit - an element's length keeps its mark in the helper, and a zero is
         }
 }
 
-TEST("sgl emit - metal bounds a binding array's own index by its size, and reads no length (LEGAL-65)")
+TEST("sgl emit - metal bounds a binding array's own index by its size, and each buffer index by its slot's "
+     "sgl_lengths (LEGAL-65, LEGAL-66, EMIT-195)")
 {
     constexpr auto source = "require binding_arrays\n"
                             "\n"
@@ -276,6 +277,9 @@ TEST("sgl emit - metal bounds a binding array's own index by its size, and reads
                                             .target = sgl::emit::target::msl,
                                             .guards_undefined = undefined_guard::abort});
     REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : cc::string());
+    CHECK(text.value().text.contains("index_1 < 4)")).dump("text", text.value().text);
+    CHECK(text.value().text.contains("work_group.sgl_lengths[0] / ")).dump("text", text.value().text);
+    CHECK(text.value().text.contains("work_group.sgl_lengths[1 + element] / ")).dump("text", text.value().text);
 }
 
 TEST("sgl guards - an unbounded array's index is bounded by its length, whether or not its code reads it (LEGAL-65, "
