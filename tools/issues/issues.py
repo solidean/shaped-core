@@ -844,11 +844,18 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
     if issue.closed:
         raise IssueError(f"{issue.qid} is closed")
     who = _who(ws, issue.repo)
+    if args.renew and args.force:
+        raise IssueError("--renew refreshes one's own claim and --force takes over another's; pass one of them")
 
     def mutate(text: str, base: str) -> str:
         meta = _parse_meta(text)[0]
         by = meta.get("claimed-by")
-        if by and not args.force:
+        if args.renew:
+            if not by:
+                raise IssueError(f"{issue.qid} is not claimed; claim it without --renew")
+            if claimant(by) != who:
+                raise IssueError(f"{issue.qid} is claimed by {by}, not {who}; --renew refreshes only one's own claim")
+        elif by and not args.force:
             raise IssueError(f"{issue.qid} is claimed by {by} since {meta.get('claimed-at') or '?'}; --force takes it over")
         claimed = set_fields(text, {"claimed-by": who, "claimed-at": _now_stamp()})
         # A claim skips the pre-push gate, so it runs the issues gate on what it pushes, against the commit it pushes onto:
@@ -859,7 +866,7 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
             raise IssueError(f"{issue.qid} would not pass `issues check`, and a claim pushes without the gate:\n{listed}")
         return claimed
 
-    _publish(ws, issue, "claim", mutate)
+    _publish(ws, issue, "renew" if args.renew else "claim", mutate)
     return 0
 
 
@@ -1186,6 +1193,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         q = sub.add_parser(verb, help=text)
         q.add_argument("id")
         q.add_argument("--force", action="store_true", help="take over or release a claim another identity holds")
+        if verb == "claim":
+            q.add_argument("--renew", action="store_true", help="refresh one's own claim's claimed-at, so --stale no longer lists it")
 
     q = sub.add_parser("close", help=f"move an issue to docs/issues/{CLOSED_DIR}/<yyyy>/<mm>/ (commits nothing)")
     q.add_argument("id")

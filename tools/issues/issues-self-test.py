@@ -249,6 +249,27 @@ def test_a_claim_is_released_by_its_identity_and_only_by_it(base: Path):
     assert "claimed-by" not in git(base / "remote.git", "show", "main:docs/issues/feat-shiny.md")
 
 
+def test_a_claim_is_renewed_by_its_identity_and_only_by_it(base: Path):
+    a, b = setup(base)
+    remote = base / "remote.git"
+    code, _, err = cli(a, "claim", "feat-shiny", "--renew")
+    assert code == 2 and "not claimed" in err, err
+    write(a / "docs/issues/feat-shiny.md", issue_text("Something shiny", "claimed-by: Alice", "claimed-at: 2026-01-01T10:00Z"))
+    git(a, "commit", "-q", "-am", "an old claim")
+    git(a, "push", "-q", "origin", "main")
+    code, out, _ = cli(a, "list", "--stale", "1")
+    assert "feat-shiny" in out, out
+    git(b, "pull", "-q", "--no-rebase")
+    code, _, err = cli(b, "claim", "feat-shiny", "--renew")
+    assert code == 2 and "not Bob" in err, err
+    assert cli(a, "claim", "feat-shiny", "--renew")[0] == 0
+    assert git(remote, "log", "-1", "--format=%s", "main") == "renew feat-shiny"
+    renewed = git(remote, "show", "main:docs/issues/feat-shiny.md")
+    assert "claimed-by: Alice" in renewed and "claimed-at: 2026-01-01" not in renewed, renewed
+    code, out, _ = cli(a, "list", "--stale", "1")
+    assert "feat-shiny" not in out, out
+
+
 def test_a_claim_under_the_retired_agent_label_is_its_identity_s(base: Path):
     a, b = setup(base)
     write(a / "docs/issues/feat-shiny.md", issue_text("Something shiny", "claimed-by: Claude (for Alice)", "claimed-at: 2026-12-14T10:00Z"))

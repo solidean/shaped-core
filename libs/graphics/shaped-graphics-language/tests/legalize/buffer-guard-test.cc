@@ -261,7 +261,8 @@ TEST("sgl emit - an element's length keeps its mark in the helper, and a zero is
         }
 }
 
-TEST("sgl emit - metal bounds a binding array's own index by its size, and reads no length (LEGAL-65)")
+TEST("sgl emit - metal bounds a binding array's own index by its size, and each buffer index by its slot's "
+     "sgl_lengths (LEGAL-65, LEGAL-66, EMIT-195)")
 {
     constexpr auto source = "require binding_arrays\n"
                             "\n"
@@ -276,6 +277,9 @@ TEST("sgl emit - metal bounds a binding array's own index by its size, and reads
                                             .target = sgl::emit::target::msl,
                                             .guards_undefined = undefined_guard::abort});
     REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : cc::string());
+    CHECK(text.value().text.contains("index_1 < 4)")).dump("text", text.value().text);
+    CHECK(text.value().text.contains("work_group.sgl_lengths[0] / ")).dump("text", text.value().text);
+    CHECK(text.value().text.contains("work_group.sgl_lengths[1 + element] / ")).dump("text", text.value().text);
 }
 
 TEST("sgl guards - an unbounded array's index is bounded by its length, whether or not its code reads it (LEGAL-65, "
@@ -309,4 +313,47 @@ TEST("sgl guards - an unbounded array's index is bounded by its length, whether 
     };
     CHECK(dump_of("").contains("outside a binding array"));
     CHECK(dump_of(" + int(work.views.length)").contains("outside a binding array"));
+}
+
+TEST("sgl emit - MSL declares define's zero as a value, not an uninitialized local (LEGAL-68, EMIT-311)")
+{
+    constexpr auto source = "binding every:\n"
+                            "    out_: mut buffer[uint]\n"
+                            "    rw: mut buffer[uint]\n"
+                            "    rw_raw: mut bytes\n"
+                            "\n"
+                            "@compute(1) fun main(@thread_id id: int3){every}:\n"
+                            "    every.out_[0] = every.rw[id.x] + 1u\n"
+                            "    every.out_[1] = every.rw_raw.load(0u)\n";
+    auto const text = sgl::compile_to_text({.source = source,
+                                            .entry_point = "main",
+                                            .target = sgl::emit::target::msl,
+                                            .guards_undefined = undefined_guard::define});
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : cc::string());
+    CHECK(text.value().text.contains("    uint zero = {};\n")).dump("text", text.value().text);
+    CHECK(!text.value().text.contains("    uint zero;\n")).dump("text", text.value().text);
+}
+
+TEST("sgl emit - MSL zeroes a local of a padded struct declared with no value, and a zero of one (EMIT-311)")
+{
+    constexpr auto source = "struct item:\n"
+                            "    p: float3\n"
+                            "    n: int\n"
+                            "    w: float[3]\n"
+                            "\n"
+                            "binding work:\n"
+                            "    items: mut buffer[item]\n"
+                            "    out_: mut buffer[float]\n"
+                            "\n"
+                            "@compute(1) fun main(@thread_id id: int3){work}:\n"
+                            "    let it = work.items[id.x]\n"
+                            "    work.out_[0] = it.p.x + float(it.n) + it.w[1]\n";
+    auto const text = sgl::compile_to_text({.source = source,
+                                            .entry_point = "main",
+                                            .target = sgl::emit::target::msl,
+                                            .guards_undefined = undefined_guard::define});
+    REQUIRE(text.has_value()).dump("error", text.has_error() ? text.error() : cc::string());
+    // the local the read is bound to, a struct with padding fields, and the zero LEGAL-68 reads where memory is too short
+    CHECK(text.value().text.contains("    item it = {};\n")).dump("text", text.value().text);
+    CHECK(text.value().text.contains("    item zero = {};\n")).dump("text", text.value().text);
 }
