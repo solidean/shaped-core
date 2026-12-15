@@ -207,10 +207,9 @@ void metal_epoch_system::return_allocator_from_callback(MTL4::CommandAllocator* 
     _callback_free_allocators.lock([&](cc::vector<MTL4::CommandAllocator*>& free) { free.push_back(allocator); });
 }
 
-MTL4::CommandAllocator* metal_epoch_system::lease_allocator()
+MTL4::CommandAllocator* metal_epoch_system::lease_transfer_allocator()
 {
-    // Drained first, so an allocator a finished transfer handed back is reused before a new one is made.
-    auto* const from_callback = _callback_free_allocators.lock(
+    auto* const recycled = _callback_free_allocators.lock(
         [&](cc::vector<MTL4::CommandAllocator*>& free) -> MTL4::CommandAllocator*
         {
             if (free.empty())
@@ -219,9 +218,11 @@ MTL4::CommandAllocator* metal_epoch_system::lease_allocator()
             free.remove_back();
             return a;
         });
-    if (from_callback != nullptr)
-        return from_callback;
+    return recycled != nullptr ? recycled : _device->newCommandAllocator();
+}
 
+MTL4::CommandAllocator* metal_epoch_system::lease_allocator()
+{
     auto* const recycled = _mutex.lock(
         [&](int&) -> MTL4::CommandAllocator*
         {

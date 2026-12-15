@@ -153,6 +153,28 @@ ASYNC_TEST("sg metal - an allocator is recycled across epochs")
     CHECK(ctx->in_flight_epoch_count() == 0);
 }
 
+// An allocator keeps its largest recording's memory across a reset, so one pool for both grows every allocator a burst
+// of uploads made to the size of a frame's list.
+TEST("sg metal - command lists and transfers recycle their allocators apart")
+{
+    auto const ctx = test::make_context();
+    if (ctx == nullptr)
+        SKIP("no metal 4 device on this host");
+    auto& epochs = static_cast<metal_context&>(*ctx).epochs();
+
+    auto* const transfer = epochs.lease_transfer_allocator();
+    REQUIRE(transfer != nullptr);
+    epochs.return_allocator_from_callback(transfer);
+
+    auto* const list = epochs.lease_allocator();
+    REQUIRE(list != nullptr);
+    CHECK(list != transfer);
+    epochs.retire_allocator_with_epoch(list);
+
+    CHECK(epochs.lease_transfer_allocator() == transfer);
+    epochs.return_allocator_from_callback(transfer);
+}
+
 TEST("sg metal - a heap's buffer requirements keep a bump allocator aligned")
 {
     auto const ctx = test::make_context();

@@ -440,7 +440,7 @@ bool metal_stream_system::actor_impl::run_cycle()
     // **A refused allocation fails this cycle's jobs rather than the process.**
     // Each of them settles through the same path a cancelled or errored transfer takes, so a caller waiting on the
     // handle is told rather than left parked.
-    auto* const allocator = b.staging != nullptr ? _ctx->epochs().lease_allocator() : nullptr;
+    auto* const allocator = b.staging != nullptr ? _ctx->epochs().lease_transfer_allocator() : nullptr;
     b.command_buffer = allocator != nullptr ? _ctx->device()->newCommandBuffer() : nullptr;
     if (b.command_buffer == nullptr)
     {

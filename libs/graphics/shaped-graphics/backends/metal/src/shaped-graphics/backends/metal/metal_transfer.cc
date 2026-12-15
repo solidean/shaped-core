@@ -46,7 +46,7 @@ struct transfer_resources
     }
     out.staging->setLabel(ns_string(label));
 
-    out.allocator = ctx.epochs().lease_allocator();
+    out.allocator = ctx.epochs().lease_transfer_allocator();
     if (out.allocator == nullptr)
     {
         out.staging->release();
