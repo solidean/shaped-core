@@ -355,8 +355,8 @@ enum class sg::feature
 
     /// A TLAS build may take instances a shader wrote, `accel.tlas_instance` records, beside those the host lists
     /// (`gpu_tlas_instances`), and a `blas_table` hands out the addresses they name.
-    /// dx12 and vulkan grant it wherever they trace natively, since both read the same 64-byte instance record;
-    /// metal and webgpu have none.
+    /// dx12, vulkan and metal grant it wherever they trace natively, each reading SGL's record in its own layout, whose
+    /// size `sg::gpu_tlas_instance` gives per platform; webgpu has none.
     gpu_written_tlas,
 
     /// A buffer may live in device memory the CPU writes through a mapping: `ctx.persistent.create_rebar_buffer`.

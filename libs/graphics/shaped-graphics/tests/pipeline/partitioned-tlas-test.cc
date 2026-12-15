@@ -35,6 +35,9 @@ struct placed
     int slot = 0;
     float x = 0;
     float z = 0;
+    /// The square's size in x and y once placed, 4 unscaled.
+    float width = 4;
+    float height = 4;
 };
 
 /// What the ray through cell (x, y) hits among `instances`, the nearest first; `none` where it hits nothing.
@@ -51,10 +54,8 @@ expected_cell expected_at(int x, int y, cc::span<placed const> instances)
     auto const px = float(x) + 0.25f;
     auto const py = float(y) + 0.5f;
     auto best = expected_cell();
-    if (py >= 4)
-        return best;
     for (auto const& p : instances)
-        if (px >= p.x && px < p.x + 4)
+        if (px >= p.x && px < p.x + p.width && py >= 0 && py < p.height)
         {
             auto const t = p.z + 1;
             if (!best.is_hit || t < best.t)
@@ -307,9 +308,10 @@ ASYNC_INVOCABLE_TEST("sg - a tlas takes instances a compute pass wrote after the
         shaders::ptlas_records::instance_records{.blases = table->view(), .instances = records.as_readwrite_buffer()});
     auto const written = sg::gpu_tlas_instances{.records = records.raw(), .count = 2, .tables = tables};
 
-    // instance 0 is the host's, id 10 at z = 0; the pass writes instance 1, id 20, and instance 2, which names no BLAS
+    // instance 0 is the host's, id 10 at z = 0; the pass writes instance 1, id 20, scaled to 2 by 6, and instance 2,
+    // which names no BLAS
     auto const expected = cc::vector<placed>{{.instance_id = 10, .slot = 0, .x = 0, .z = 0},
-                                             {.instance_id = 20, .slot = 1, .x = 4, .z = 2}};
+                                             {.instance_id = 20, .slot = 1, .x = 4, .z = 2, .width = 2, .height = 6}};
     // the pass places its instance by a constant affine3, which DXC stores transposed from a `const` local (EMIT-308)
     sg::tlas_instance const host[] = {{.blas = blas, .instance_id = 10}};
     auto held = ctx->create_command_list();
@@ -328,7 +330,9 @@ ASYNC_INVOCABLE_TEST("sg - a tlas takes instances a compute pass wrote after the
     sg::tlas_instance_ref const host_refs[] = {host[0].borrowed()};
     auto const transient = borrowed->raytracing.build_transient_tlas(host_refs, written);
     ctx->submit_command_list(cc::move(borrowed));
-    CHECK(transient->scope() == sg::lifetime_scope::transient);
+    // dx12 and vulkan give a transient structure; metal keeps none and builds a persistent one
+    if (ctx->backend() == sg::backend_kind::dx12 || ctx->backend() == sg::backend_kind::vulkan)
+        CHECK(transient->scope() == sg::lifetime_scope::transient);
     co_await trace_and_check(ctx, pipeline, transient, expected, "borrowed");
 }
 

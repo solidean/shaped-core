@@ -246,6 +246,8 @@ public:
                                                               sg::accel_build_flags flags) const override;
     [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags) const override;
+    /// A BLAS's `gpuResourceID`, which an indirect instance descriptor names it by.
+    [[nodiscard]] u64 blas_address_of(sg::blas const& blas) const override;
     [[nodiscard]] int in_flight_epoch_count() override { return _epochs.in_flight_count(); }
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const override
     {

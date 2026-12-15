@@ -185,8 +185,8 @@ bool metal_context::supports(sg::feature f) const
         // Metal 4 builds no acceleration structure from clusters
         return false;
     case sg::feature::gpu_written_tlas:
-        // Metal's indirect instance descriptors are a record of their own, which `accel` declares no form of yet
-        return false;
+        // an indirect instance descriptor is `accel.tlas_instance`'s metal branch, its transform read row-major
+        return supports(sg::feature::ray_query) || supports(sg::feature::raytracing_pipeline);
     case sg::feature::rebar:
         // a shared buffer on unified memory is the GPU's own memory, which the CPU writes in place
         return _device->hasUnifiedMemory();

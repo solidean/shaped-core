@@ -127,7 +127,7 @@ ctx.supports(sg::feature::ray_query)               // bool — THE capability qu
                                                    //     lanes take apart after a ray query, so SGL's DXIL reads them beside the branch)
                                                    //     SGL's @view_index; dx12's ViewInstancingTier, vulkan's multiview,
                                                    //     false on metal (amplification not wired yet) and webgpu)
-                                                   //   | gpu_written_tlas (build_tlas takes accel.tlas_instance records a shader wrote; dx12, vulkan)
+                                                   //   | gpu_written_tlas (build_tlas takes accel.tlas_instance records a shader wrote; dx12, vulkan, metal)
                                                    //   | vertex_pipeline_stores (a vertex, geometry or tessellation stage writes
                                                    //     storage, which SGL's print and assert there need; vulkan's
                                                    //     vertexPipelineStoresAndAtomics, true on dx12 and metal, false on webgpu)
@@ -1270,7 +1270,9 @@ cmd.raytracing.build_tlas(instances, gpu_tlas_instances{records, offset, count, 
                                                    // + `count` accel.tlas_instance records a shader wrote, after the host's:
                                                    //   record j is instance instances.size() + j; one naming no BLAS is inactive;
                                                    //   holds every blas of `tables`; records need copy_src; unchecked by hit_record_checks;
-                                                   //   needs sg::feature::gpu_written_tlas (dx12, vulkan). build_transient_tlas takes it too
+                                                   //   needs sg::feature::gpu_written_tlas (dx12, vulkan, metal). build_transient_tlas takes it too;
+                                                   //   sizeof(gpu_tlas_instance) is the platform's: 80 on Apple, 64 elsewhere.
+                                                   //   GOTCHA: only a constructed accel.tlas_instance is portable; hand-written bytes are one API's
 cmd.raytracing.build_micromap(micromap_triangles, allocation_info storage={})  // -> micromap_handle; ASSERTS without sg::feature::opacity_micromap, as does a blas naming one
 ctx.micromap_build_sizes_for(micromap_triangles)  // -> micromap_build_sizes{storage_in_bytes, build_scratch_in_bytes}; sizes a placement as for a blas
 ctx.persistent.create_partitioned_tlas({.instance_capacity, .partition_count, .max_instances_per_partition,

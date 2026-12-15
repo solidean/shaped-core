@@ -245,6 +245,13 @@ private:
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                            gpu_tlas_instances const& written,
+                                                            accel_build_flags flags,
+                                                            lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                      gpu_tlas_instances const& written,
+                                                                      accel_build_flags flags) override;
     void raytracing_bind_pipeline(raytracing_pipeline const& pipeline) override;
     void raytracing_bind_group(int group_index, binding_group const& group) override;
     void raytracing_dispatch_rays(raytracing_shader_table const& table,
