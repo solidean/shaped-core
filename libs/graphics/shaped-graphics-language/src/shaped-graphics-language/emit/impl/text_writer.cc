@@ -1050,10 +1050,21 @@ struct writer
         return leaf.count > 0 && leaf.is_split ? isize(p.m.builtin_type_of(leaf.type)->leaf_count) : leaf.fields.size();
     }
 
-    /// The text of a matrix of `record`'s size: its columns' count, which is also each column's.
-    [[nodiscard]] static i32 matrix_size_of(builtins::type_record const& record)
+    /// How the scalars of a matrix lie in memory: `count` vectors of `lanes` each, back to back.
+    /// They are columns, but for an `affine3`, whose three vectors of four are its rows (CHK-518).
+    struct matrix_shape
     {
-        return record.leaf_count == 16 ? 4 : record.leaf_count == 9 ? 3 : 2;
+        i32 count = 0;
+        i32 lanes = 0;
+        bool is_rows = false;
+    };
+
+    [[nodiscard]] static matrix_shape matrix_shape_of(builtins::type_record const& record)
+    {
+        if (record.leaf_count == 12)
+            return {.count = 3, .lanes = 4, .is_rows = true};
+        auto const n = record.leaf_count == 16 ? 4 : record.leaf_count == 9 ? 3 : 2;
+        return {.count = n, .lanes = n};
     }
 
     [[nodiscard]] static bool is_matrix_record(builtins::type_record const& record)
@@ -1103,26 +1114,25 @@ struct writer
                 return field_text(r, leaf, 0);
             auto const& record = *p.m.builtin_type_of(r.type);
             auto pieces = cc::vector<cc::string>();
-            // a square matrix, 2, 3 or 4 columns of as many rows
-            auto const n = matrix_size_of(record);
-            if (is_matrix_record(record) && d.language() == builtins::language::hlsl)
+            auto const shape = matrix_shape_of(record);
+            if (is_matrix_record(record) && !shape.is_rows && d.language() == builtins::language::hlsl)
             {
                 // HLSL fills a matrix row by row from its scalars, and the fields hold it column by column.
-                for (auto row = 0; row < n; ++row)
-                    for (auto column = 0; column < n; ++column)
-                        pieces.push_back(field_text(r, leaf, column * n + row));
+                for (auto row = 0; row < shape.lanes; ++row)
+                    for (auto column = 0; column < shape.count; ++column)
+                        pieces.push_back(field_text(r, leaf, column * shape.lanes + row));
             }
             else if (is_matrix_record(record) && !d.has_struct_constructor())
             {
-                // MSL builds a matrix from its columns, not from its scalars.
-                auto const column_type = cc::string(builtin_spelling(p, n == 2   ? "float2"
-                                                                        : n == 3 ? "float3"
-                                                                                 : "float4"));
-                for (auto c = 0; c < n; ++c)
+                // MSL builds a matrix from its columns, not from its scalars, and holds an affine3's rows as columns.
+                auto const column_type = cc::string(builtin_spelling(p, shape.lanes == 2   ? "float2"
+                                                                        : shape.lanes == 3 ? "float3"
+                                                                                           : "float4"));
+                for (auto c = 0; c < shape.count; ++c)
                 {
                     auto column = cc::format("{}(", column_type);
-                    for (auto row = 0; row < n; ++row)
-                        column.appendf("{}{}", row == 0 ? "" : ", ", field_text(r, leaf, c * n + row));
+                    for (auto lane = 0; lane < shape.lanes; ++lane)
+                        column.appendf("{}{}", lane == 0 ? "" : ", ", field_text(r, leaf, c * shape.lanes + lane));
                     pieces.push_back(column + ")");
                 }
             }
@@ -1207,14 +1217,17 @@ struct writer
             auto declaration = cc::string();
             d.write_local(declaration, {.name = name, .type = type_text(p, d, value_type), .value = value});
             line(declaration);
-            auto const n = matrix_size_of(record);
+            auto const shape = matrix_shape_of(record);
             for (auto i = 0; i < record.leaf_count; ++i)
             {
-                // field i is row i % n of column i / n, and only HLSL indexes a matrix by its row first
-                auto const is_hlsl = d.language() == builtins::language::hlsl;
-                auto const piece = is_matrix_record(record)
-                                     ? cc::format("{}[{}][{}]", name, is_hlsl ? i % n : i / n, is_hlsl ? i / n : i % n)
-                                     : cc::format("{}.{}", name, p.m.at(p.m.at(r.type).members)[i].name);
+                // field i is lane i % lanes of vector i / lanes, and only HLSL indexes a matrix by its row first
+                auto const vector = i / shape.lanes;
+                auto const lane = i % shape.lanes;
+                auto const is_lane_first = d.language() == builtins::language::hlsl && !shape.is_rows;
+                auto const piece
+                    = is_matrix_record(record)
+                        ? cc::format("{}[{}][{}]", name, is_lane_first ? lane : vector, is_lane_first ? vector : lane)
+                        : cc::format("{}.{}", name, p.m.at(p.m.at(r.type).members)[i].name);
                 line(cc::format("{} = {};", field_text(r, leaf, i), piece));
             }
             return;

@@ -258,6 +258,7 @@ const light_kind_sun: i32 = 2;
   It writes a task entry point as an `[[object]]` function; WGSL refuses both by EMIT-109.
 * **EMIT-261** WGSL refuses a pixel entry point that takes a mesh stage's per-primitive struct (CHK-489) as `target-lacks-feature`, naming `mesh_shader`.
 * **EMIT-262** MSL states its entry point's math mode above its includes: `#pragma METAL fp math_mode(fast)` at `.fast`, and `#pragma METAL fp math_mode(safe)` at any stricter level (EMIT-185).
+  At `.precise` a second line follows, `#pragma METAL fp contract(off)`: safe math alone still fuses a multiply into an add (EMIT-281).
   The Metal compiler takes the text's pragma over its own `-fmetal-math-mode` and `MTLCompileOptions::mathMode`, so a metallib and a source compile keep the same level whatever they were handed.
   A compile of any other MSL keeps the safe math sg and ssc::msl hand it.
   Only the pipeline of a polyfilled mesh stage hands it one there, and that pipeline's pixel stage is written in the form CHK-524 gives it, which takes no such struct.

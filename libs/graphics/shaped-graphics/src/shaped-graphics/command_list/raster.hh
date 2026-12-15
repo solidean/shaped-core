@@ -236,7 +236,7 @@ public:
     /// Records up to `max_count` indexed draws as `draw_indexed_indirect` does, of which the GPU runs as many as `count[count_index]` says, at most `max_count`.
     ///
     /// This is how a culling pass compacts what it keeps: it appends a record per kept draw and counts them, and the rest of `args` is never read.
-    /// It needs `sg::feature::indirect_draw_count`; Metal and WebGPU have none, and sg emulates none.
+    /// It needs `sg::feature::indirect_draw_count`; WebGPU has none, and sg emulates none.
     /// `count` needs `buffer_usage::indirect_command_buffer` as `args` does, and must not be bound writable to the same draw either.
     void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
                                      buffer<u32> const& count,

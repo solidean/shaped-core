@@ -1,5 +1,6 @@
 #include "metal-test-common.hh"
 
+#include <clean-core/common/utility.hh>
 #include <clean-core/string/format.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
@@ -153,6 +154,28 @@ ASYNC_TEST("sg metal - an allocator is recycled across epochs")
     CHECK(ctx->in_flight_epoch_count() == 0);
 }
 
+// An allocator keeps its largest recording's memory across a reset, so one pool for both grows every allocator a burst
+// of uploads made to the size of a frame's list.
+TEST("sg metal - command lists and transfers recycle their allocators apart")
+{
+    auto const ctx = test::make_context();
+    if (ctx == nullptr)
+        SKIP("no metal 4 device on this host");
+    auto& epochs = static_cast<metal_context&>(*ctx).epochs();
+
+    auto* const transfer = epochs.lease_transfer_allocator();
+    REQUIRE(transfer != nullptr);
+    epochs.return_allocator_from_callback(transfer);
+
+    auto* const list = epochs.lease_allocator();
+    REQUIRE(list != nullptr);
+    CHECK(list != transfer);
+    epochs.retire_allocator_with_epoch(list);
+
+    CHECK(epochs.lease_transfer_allocator() == transfer);
+    epochs.return_allocator_from_callback(transfer);
+}
+
 TEST("sg metal - a heap's buffer requirements keep a bump allocator aligned")
 {
     auto const ctx = test::make_context();
@@ -161,9 +184,7 @@ TEST("sg metal - a heap's buffer requirements keep a bump allocator aligned")
 
     auto const heap = ctx->persistent.create_memory_heap(4 * 1024 * 1024);
 
-    // The invariant sg::context_transient_scope's bump allocator rests on: it advances its head by the reported size
-    // and never re-aligns, so a reported size that is not a multiple of the reported alignment misaligns every
-    // placement after the first.
+    // A reported size is a multiple of the reported alignment, so buffers placed back to back stay aligned.
     // Metal reports the two independently, so this is the backend's job rather than something the query guarantees.
     for (auto const size : {1, 3, 16, 17, 100, 256, 257, 4096, 65'537})
     {
@@ -175,8 +196,8 @@ TEST("sg metal - a heap's buffer requirements keep a bump allocator aligned")
     }
 }
 
-// Placed back to back the way ctx.transient's bump allocator does: a head advanced by each reported size and never
-// re-aligned, so every texture's offset must already sit on its own alignment, and the heap must accept each one.
+// Placed back to back the way ctx.transient's bump allocator does: each at the head rounded up to its own alignment,
+// which Metal reports a different one of per texture, and the heap must accept each one.
 TEST("sg metal - a textures heap places textures back to back at their reported sizes")
 {
     auto const ctx = test::make_context();
@@ -226,8 +247,8 @@ TEST("sg metal - a textures heap places textures back to back at their reported 
         CHECK(reqs.alignment_in_bytes > 0).context(cc::format("texture {}", i));
         CHECK(reqs.size_in_bytes % reqs.alignment_in_bytes == 0)
             .context(cc::format("texture {}: {} bytes at alignment {}", i, reqs.size_in_bytes, reqs.alignment_in_bytes));
-        CHECK(head % reqs.alignment_in_bytes == 0).context(cc::format("texture {} at {}", i, head));
 
+        head = cc::int_round_up_to_multiple(head, reqs.alignment_in_bytes);
         auto const alloc = heap->acquire_allocation_for_texture(desc, head);
         CHECK(alloc.is_placed());
         auto created = ctx->create_metal_texture(desc, alloc);

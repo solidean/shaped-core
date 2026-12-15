@@ -11,6 +11,7 @@
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_context.hh>
 #include <shaped-graphics/backends/metal/metal_memory_heap.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 namespace sg::backend::metal
 {
@@ -629,5 +630,198 @@ sg::tlas_handle metal_command_list::raytracing_build_tlas(cc::span<tlas_instance
 
     descriptor->release();
     return result;
+}
+
+u64 metal_context::blas_address_of(sg::blas const& blas) const
+{
+    return static_cast<metal_blas const&>(blas).storage().resource_id()._impl;
+}
+
+// SGL's metal record is Metal's descriptor at SGL's stride, which the platform's `gpu_tlas_instance` is.
+static_assert(sizeof(sg::gpu_tlas_instance) >= sizeof(MTL::IndirectAccelerationStructureInstanceDescriptor));
+static_assert(sizeof(sg::gpu_tlas_instance) % 4 == 0);
+
+void metal_command_list::gather_hit_group_offsets(gpu_tlas_instances const& written,
+                                                  raw_buffer_handle const& offsets,
+                                                  isize first)
+{
+    if (written.count == 0)
+        return;
+    auto gather = _metal_context.offset_gather().pipeline(_metal_context.device(), _metal_context.compiler());
+    if (gather.has_error())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, gather.error().to_string());
+        return;
+    }
+
+    auto const stride = u64(sizeof(sg::gpu_tlas_instance));
+    auto const in_record
+        = u64(offsetof(MTL::IndirectAccelerationStructureInstanceDescriptor, intersectionFunctionTableOffset));
+    auto const params = metal_offset_gather_params{
+        .source
+        = static_cast<metal_buffer const&>(*written.records).gpu_address() + u64(written.offset_in_bytes) + in_record,
+        .destination = static_cast<metal_buffer const&>(*offsets).gpu_address() + u64(first) * sizeof(u32),
+        .count = u32(written.count),
+        .stride = u32(stride),
+    };
+    auto const staging = _metal_context.upload_ring().reserve(isize(sizeof(params)));
+    if (!staging.is_valid())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed,
+                                             "a tlas's hit-group offsets could not be staged: the metal device refused "
+                                             "a one-off staging buffer");
+        return;
+    }
+    adopt_overflow_staging(staging);
+    cc::memcpy(staging.bytes().data(), &params, sizeof(params));
+
+    suspend_render_encoder("a tlas build");
+    declare_buffer(written.records, sg::pipeline_stage_flag::compute, sg::access_flag::storage_read);
+    declare_buffer(offsets, sg::pipeline_stage_flag::compute, sg::access_flag::shader_write);
+    flush_barriers();
+
+    // The gather borrows the debug window's slot and the encoder's pipeline, both given back after it.
+    auto* const encoder = compute_encoder();
+    auto* const table = argument_table();
+    table->setAddress(staging.buffer->gpuAddress() + u64(staging.offset), NS::UInteger(k_debug_window_buffer_index));
+    encoder->setArgumentTable(table);
+    encoder->setComputePipelineState(gather.value());
+    encoder->dispatchThreads(MTL::Size(NS::UInteger(written.count), 1, 1), MTL::Size(64, 1, 1));
+    if (_bound_debug_window != nullptr)
+        table->setAddress(static_cast<metal_buffer const&>(*_bound_debug_window).gpu_address(),
+                          NS::UInteger(k_debug_window_buffer_index));
+    if (_bound_compute != nullptr)
+        encoder->setComputePipelineState(_bound_compute->state());
+}
+
+sg::tlas_handle metal_command_list::raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                                  gpu_tlas_instances const& written,
+                                                                  accel_build_flags flags,
+                                                                  lifetime_scope)
+{
+    CC_ASSERT(raytracing_is_supported(), "ray tracing is not supported on this device (check "
+                                         "cmd.raytracing.is_supported())");
+    auto const scope = autorelease_scope();
+
+    // The host's instances are written as the records are, at the records' stride with their transform in rows, so one
+    // indirect descriptor reads both: the host's first, then the records copied after them.
+    auto const stride = isize(sizeof(sg::gpu_tlas_instance));
+    auto const host_count = instances.size();
+    auto const count = host_count + isize(written.count);
+    auto host_bytes = cc::vector<byte>::create_filled(host_count * stride, byte(0));
+    auto offsets = cc::vector<u32>::create_filled(count, u32(0));
+    auto referenced_blases = cc::vector<sg::blas_handle>();
+    auto reaches_motion = false;
+    for (auto i = isize(0); i < host_count; ++i)
+    {
+        auto const& inst = instances[i];
+        CC_ASSERT(inst.blas != nullptr, "tlas_instance.blas is null");
+        CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
+        CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
+        CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
+        CC_ASSERT(!inst.transform_at_end.has_value(), "metal builds no moving instance beside GPU-written ones");
+        auto const& mtl_blas = static_cast<metal_blas const&>(*inst.blas);
+
+        auto d = MTL::IndirectAccelerationStructureInstanceDescriptor{};
+        // the descriptor reads its transform as rows here, sg's own layout
+        cc::memcpy(&d.transformationMatrix, inst.transform, sizeof(d.transformationMatrix));
+        d.userID = inst.instance_id;
+        d.mask = inst.mask;
+        d.intersectionFunctionTableOffset = inst.hit_group_offset;
+        d.accelerationStructureID = mtl_blas.storage().resource_id();
+        auto options = u32(MTL::AccelerationStructureInstanceOptionNone);
+        if (inst.cull_mode == sg::instance_cull_mode::front)
+            options |= u32(MTL::AccelerationStructureInstanceOptionTriangleFrontFacingWindingCounterClockwise);
+        else if (inst.cull_mode == sg::instance_cull_mode::none)
+            options |= u32(MTL::AccelerationStructureInstanceOptionDisableTriangleCulling);
+        if (inst.opaque_override.has_value())
+            options |= u32(inst.opaque_override.value() ? MTL::AccelerationStructureInstanceOptionOpaque
+                                                        : MTL::AccelerationStructureInstanceOptionNonOpaque);
+        d.options = MTL::AccelerationStructureInstanceOptions(options);
+        cc::memcpy(host_bytes.data() + i * stride, &d, sizeof(d));
+
+        offsets[i] = inst.hit_group_offset;
+        referenced_blases.push_back(inst.blas);
+        reaches_motion = reaches_motion || mtl_blas.is_moving();
+    }
+    // the records may name any BLAS of their tables, each held and read as a host instance's is
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+        {
+            CC_ASSERT(dynamic_cast<metal_blas const*>(blas.get()) != nullptr, "a table's blas is not a metal blas");
+            referenced_blases.push_back(blas);
+            reaches_motion = reaches_motion || static_cast<metal_blas const&>(*blas).is_moving();
+        }
+
+    auto const instance_raw = _metal_context.transient.create_raw_buffer(
+        count * stride, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    if (host_count > 0)
+        upload_bytes_to_buffer(instance_raw, host_bytes, 0);
+    copy_buffer_region(written.records, instance_raw, written.offset_in_bytes, host_count * stride,
+                       isize(written.count) * stride);
+    u32 const counted[] = {u32(count)};
+    auto const count_raw = _metal_context.transient.create_raw_buffer(
+        isize(sizeof(counted)), sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    upload_bytes_to_buffer(count_raw, cc::as_bytes(cc::span<u32 const>(counted)), 0);
+
+    auto const& instance_buffer = static_cast<metal_buffer const&>(*instance_raw);
+    auto* const descriptor = MTL4::IndirectInstanceAccelerationStructureDescriptor::alloc()->init();
+    descriptor->setInstanceDescriptorBuffer(range_of(instance_buffer, 0, count * stride));
+    descriptor->setInstanceDescriptorStride(NS::UInteger(stride));
+    descriptor->setMaxInstanceCount(NS::UInteger(count));
+    descriptor->setInstanceCountBuffer(range_of(static_cast<metal_buffer const&>(*count_raw), 0, isize(sizeof(counted))));
+    descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeIndirect);
+    // CHK-518's affine3 is three rows of four floats, which a shader wrote and the host's were written as
+    descriptor->setInstanceTransformationMatrixLayout(MTL::MatrixLayoutRowMajor);
+    descriptor->setUsage(to_metal_usage(flags));
+
+    auto size = isize(0);
+    auto build_scratch = isize(0);
+    auto update_scratch = isize(0);
+    auto* const accel = build_accel_common(descriptor, size, build_scratch, update_scratch);
+
+    // A kernel finds a closest hit's record by its instance's offset, which a record holds where a shader wrote it.
+    auto const hit_group_offsets = _metal_context.persistent.create_raw_buffer(
+        count * isize(sizeof(u32)),
+        sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_dst | sg::buffer_usage::copy_src);
+    upload_bytes_to_buffer(hit_group_offsets, cc::as_bytes(cc::span<u32 const>(offsets)), 0);
+    gather_hit_group_offsets(written, hit_group_offsets, host_count);
+
+    auto const result
+        = std::make_shared<metal_tlas>(_metal_context, accel, size, build_scratch, update_scratch, flags, int(count),
+                                       cc::move(referenced_blases), hit_group_offsets, reaches_motion);
+    auto const scratch_raw
+        = _metal_context.transient.create_raw_buffer(build_scratch, sg::buffer_usage::readwrite_buffer);
+
+    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    declare_buffer(instance_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    declare_buffer(count_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    for (auto const& inst : instances)
+        declare_accel(inst.blas, static_cast<metal_blas const&>(*inst.blas).storage(),
+                      sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+            declare_accel(blas, static_cast<metal_blas const&>(*blas).storage(), sg::pipeline_stage_flag::accel_build,
+                          sg::access_flag::accel_read);
+    flush_barriers();
+
+    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
+    compute_encoder()->buildAccelerationStructure(accel, descriptor, range_of(scratch, 0, build_scratch));
+
+    descriptor->release();
+    return result;
+}
+
+sg::tlas_handle metal_command_list::raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                            gpu_tlas_instances const& written,
+                                                                            accel_build_flags flags)
+{
+    // metal keeps no transient structures, so the TLAS holds its BLASes after all
+    auto held = cc::vector<tlas_instance>();
+    held.reserve(instances.size());
+    for (auto const& inst : instances)
+        held.push_back(inst.held());
+    return raytracing_build_written_tlas(held, written, flags, lifetime_scope::persistent);
 }
 } // namespace sg::backend::metal

@@ -2,6 +2,8 @@
 created: 2026-11-26
 refs:
   - file: libs/graphics/shaped-graphics/tests/differential/differential-test.cc:436
+closed: 2026-12-15
+resolution: fixed
 ---
 
 # half_arithmetic.sgl's half_operations disagree with the interpreter on metal at a precise floor
@@ -19,5 +21,8 @@ On an Apple M4, relwithdebinfo, shaped-graphics-test's differential test fails o
 Seen on 2026-11-26 at main's tip after a07d8550d, in the pre-push gate of an unrelated metal residency change, b66d6a723.
 The test and the half-precision rules it checks changed the same day and the day before (a07d8550d, 67f74f859, bc78b9d89, 994ab100e).
 Not yet run at the commit before those, so whether one of them brought it in is a hypothesis.
-The GPU values carry more bits than a half holds (0xbe0b6000 is not a half's rounding), which reads as a half kept at float precision on metal.
 
+## What it was
+
+The GPU values are halves, but of a fused multiply-add: Apple's compiler contracts `a * b + c` into `llvm.fmuladd` even at `math_mode(safe)`, which the emitted AIR shows.
+SGL's MSL now states `#pragma METAL fp contract(off)` at `.precise` and `.ieee` (EMIT-262), and the test passes on the machine's Apple GPU.

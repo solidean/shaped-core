@@ -439,6 +439,9 @@ public:
         // that keeps no float guarantee compiles fast and one that keeps any compiles safe, whatever the compile asked
         out += p.float_guarantee == check::float_level::fast ? "#pragma METAL fp math_mode(fast)\n"
                                                              : "#pragma METAL fp math_mode(safe)\n";
+        // EMIT-281: safe math still fuses a multiply into an add, which only this forbids
+        if (p.float_guarantee >= check::float_level::precise)
+            out += "#pragma METAL fp contract(off)\n";
         out += "#include <metal_stdlib>\nusing namespace metal;\n\n";
         if (uses_ray_tracing(p))
         {

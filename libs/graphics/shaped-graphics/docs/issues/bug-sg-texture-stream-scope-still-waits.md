@@ -9,6 +9,7 @@ refs:
 
 `stream_scope::subresource` promises that filling mip 5 leaves mips 0-4 free for sampling, and `region` the same within a subresource.
 On dx12 and vulkan a texture stream stamps `_pending_stream_copy_value` whatever its scope, so a list sampling any mip waits for the whole stream, and warns.
+Metal does the same: a texture stream takes its place on the timeline as one of the whole resource.
 Read from the code on 2026-11-27, not measured; the buffer half was bug-sg-region-stream-buffer-wait, fixed by a lifetime-only stamp.
 
 A texture is not a buffer here, which is why that fix was not carried over.

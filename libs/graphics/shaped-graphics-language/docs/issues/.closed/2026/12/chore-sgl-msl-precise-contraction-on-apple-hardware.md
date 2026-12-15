@@ -3,6 +3,8 @@ created: 2026-11-26
 tags: [metal]
 refs:
   - file: libs/graphics/shaped-graphics-language/docs/spec/semantics/emitting.md
+closed: 2026-12-15
+resolution: fixed
 ---
 
 # metal: check on Apple hardware that a `.precise` scope's MSL keeps every multiply and add apart
@@ -26,3 +28,8 @@ What a run should establish, on an M-series GPU:
 
 Until then EMIT-281's guarantee is unverified on Metal. Found while landing EMIT-281 for Quest3D's SGL migration
 (D103 of its sgl-migration-readiness plan); nobody there has an Apple device.
+
+## What the run said
+
+Safe math alone does not stop it: `xcrun metal -S -emit-llvm` shows `llvm.fmuladd` for a written multiply and add, and a GPU run differed from the interpreter's bits.
+With `#pragma METAL fp contract(off)` both agree, so the text states it at `.precise` and `.ieee`, and `float-guarantee-test.cc` holds it there.

@@ -25,6 +25,7 @@ namespace sg_diff
 using namespace cc::primitive_defines;
 
 struct tolerance;
+struct channel_format;
 struct output;
 struct setup;
 struct workload;
@@ -37,7 +38,7 @@ struct interpreter_half;
 } // namespace sg_diff
 
 /// How far one output of two runs may stray apart, element by element.
-/// `ulps` and `relative` read the output as 32-bit floats, and any NaN matches any NaN.
+/// All but `exact` read the output as 32-bit floats, and any NaN matches any NaN.
 struct sg_diff::tolerance
 {
     enum class measure
@@ -45,13 +46,29 @@ struct sg_diff::tolerance
         exact,    ///< byte for byte
         ulps,     ///< at most `amount` units in the last place
         relative, ///< at most `amount` times the larger magnitude, or `amount` itself below a magnitude of 1
+        steps, ///< at most `amount` steps of the format each channel was stored in; exact for an output that names none
     };
     measure kind = measure::exact;
     double amount = 0;
 
-    /// `exact`, `ulps 4` or `relative 0.00001`; nullopt for anything else.
+    /// `exact`, `ulps 4`, `relative 0.00001` or `steps 1`; nullopt for anything else.
     [[nodiscard]] static cc::optional<tolerance> parse(cc::string_view text);
     [[nodiscard]] cc::string to_string() const;
+};
+
+/// How one channel of a render target stores a value, which is what a `steps` tolerance counts in.
+struct sg_diff::channel_format
+{
+    enum class encoding
+    {
+        unorm,       ///< `bits` bits over [0, 1]
+        small_float, ///< a 5-bit exponent and `bits` bits of mantissa
+    };
+    encoding kind = encoding::unorm;
+    int bits = 8;
+
+    /// Where `value` lies among the values the channel can store, adjacent ones 1 apart; `value` must be finite.
+    [[nodiscard]] double position_of(f32 value) const;
 };
 
 /// One resource a run read back.
@@ -61,6 +78,8 @@ struct sg_diff::output
     cc::vector<byte> bytes;
     /// Compared byte for byte whatever the file's tolerance, as an integer output must be, and committed as a hash.
     bool is_exact = false;
+    /// The format each element was decoded from, repeating over the elements; empty where none was narrower than a float.
+    cc::vector<channel_format> channels;
     /// The interpreter's alone: two floats per 4-byte element, the least and the most a GPU may give for it under the
     /// entry point's float level, around which the tolerance applies; two NaNs are the exact value, empty is every
     /// element's, and `-inf` to `inf` is any value.

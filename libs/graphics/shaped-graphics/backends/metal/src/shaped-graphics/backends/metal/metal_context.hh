@@ -13,9 +13,12 @@
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
 #include <shaped-graphics/backends/metal/metal_compute_pipeline.hh>
+#include <shaped-graphics/backends/metal/metal_direct_queue.hh>
+#include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_epoch.hh>
 #include <shaped-graphics/backends/metal/metal_feedback.hh>
 #include <shaped-graphics/backends/metal/metal_memory_heap.hh>
+#include <shaped-graphics/backends/metal/metal_offset_gather.hh>
 #include <shaped-graphics/backends/metal/metal_query.hh>
 #include <shaped-graphics/backends/metal/metal_raster_pipeline.hh>
 #include <shaped-graphics/backends/metal/metal_residency.hh>
@@ -87,6 +90,9 @@ public:
 
     [[nodiscard]] MTL::Device* device() const { return _device; }
     [[nodiscard]] MTL4::CommandQueue* queue() const { return _queue; }
+
+    /// The order of what goes onto `queue()`, which anything put there has to go through.
+    [[nodiscard]] metal_direct_queue& direct() { return _direct; }
     [[nodiscard]] metal_epoch_system& epochs() { return _epochs; }
 
     /// Hands each open command list its index into every resource's concurrent access tracking.
@@ -98,6 +104,15 @@ public:
     /// The off-frame transfer queue and its ordering timeline.
     [[nodiscard]] metal_transfer_system& transfers() { return _transfers; }
 
+    /// Holds the order all three kinds of work take their place in: a list's submission, an async transfer, a stream.
+    ///
+    /// **Taking a place and reading what came before are one step under this lock.**
+    /// Every wait then names earlier work, so no two can wait for each other.
+    /// Apart, a list submitted in between waits for the transfer's value while the transfer waits for that list, until
+    /// the GPU's watchdog ends the list as timed out.
+    /// Taken before the transfer system's own state, never while holding it.
+    [[nodiscard]] cc::mutex_guard<int> lock_submission_order() { return _submission.lock_scoped(); }
+
     [[nodiscard]] metal_stream_system& streams() { return _streams; }
 
     /// The GPU-timestamp tier behind cmd.query, and what says whether this device has one.
@@ -108,6 +123,9 @@ public:
 
     /// MTLTextures for bound texture views, shared context-wide and keyed on sg view identity.
     [[nodiscard]] metal_texture_view_cache& texture_views() { return _texture_views; }
+
+    [[nodiscard]] metal_draw_count_system& draw_counts() { return _draw_counts; }
+    [[nodiscard]] metal_offset_gather& offset_gather() { return _offset_gather; }
 
     /// The MTL4 compiler every pipeline is built through.
     /// One per context: MTL4 makes compilation an explicit object where Metal 3 hid it behind the device.
@@ -217,7 +235,7 @@ public:
     ///
     /// The wait is what makes a stream as safe as an async transfer rather than a documented data race, and it is
     /// also a stall — so the first list it costs is told, unless `promote_to_async` already declared it intended.
-    void wait_for_streams(metal_command_list& list);
+    void hold_for_streams(metal_command_list& list);
 
     /// The detachable end every commit feedback handler routes through.
     /// The transfer and stream handlers capture it to report a drain reaching zero, the same way the submit handler
@@ -246,6 +264,8 @@ public:
                                                               sg::accel_build_flags flags) const override;
     [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
                                                               sg::accel_build_flags flags) const override;
+    /// A BLAS's `gpuResourceID`, which an indirect instance descriptor names it by.
+    [[nodiscard]] u64 blas_address_of(sg::blas const& blas) const override;
     [[nodiscard]] int in_flight_epoch_count() override { return _epochs.in_flight_count(); }
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const override
     {
@@ -385,6 +405,7 @@ private:
 
     MTL::Device* _device = nullptr;
     MTL4::CommandQueue* _queue = nullptr;
+    metal_direct_queue _direct; // before the epochs, which signal through it
     metal_epoch_system _epochs;
 
     /// Shared with every commit-feedback handler still in flight; detached at shutdown.
@@ -397,6 +418,8 @@ private:
     metal_stream_system _streams;
     metal_query_system _queries;
     metal_texture_view_cache _texture_views;
+    metal_draw_count_system _draw_counts;
+    metal_offset_gather _offset_gather;
     metal_software_pool _software_pool = metal_software_pool(*this);
     MTL4::Compiler* _compiler = nullptr;
     /// Serializes finalize, commit and signal on the direct queue, so a token's order is the order its work is

@@ -1,5 +1,5 @@
 // An `affine3` in GPU memory, its three rows 16 bytes apart (CHK-518): in a constant block, as a buffer's element,
-// as a struct's member after a float, as a packed struct's member (EMIT-43: `row_major` there too), and written back.
+// as a struct's member after a float, as a packed struct's member (EMIT-43: `row_major` there too), and written back, packed and not.
 
 struct placed:
     tag: float
@@ -18,6 +18,7 @@ binding placing:
     @padding(.none) packed_items: buffer[packed_placed]
     points: mut buffer[float4]
     written: mut buffer[affine3]
+    @padding(.none) packed_written: mut buffer[packed_placed]
 
 @compute fun place(@thread_id id: int3){placing}:
     let i = id.x
@@ -26,4 +27,5 @@ binding placing:
     let c = placing.packed_items[i].xf
     let p = placing.camera * (a * (b * (c * pos3(1.0, 2.0, 3.0))))
     placing.points[i] = float4(p.x, p.y, p.z, placing.items[i].tag + placing.packed_items[i].tag + placing.lead)
+    placing.packed_written[i] = packed_placed(xf = a, tag = placing.lead)
     placing.written[i] = affine3.from_rows(a.row(2), b.row(0), placing.camera.row(1))

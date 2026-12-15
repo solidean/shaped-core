@@ -347,6 +347,7 @@ TEST("sgl float - metal's text states its entry point's math mode, fast for no g
     CHECK(loose_text.contains(fast_pragma)).dump("text", loose_text);
     CHECK(!loose_text.contains(safe_pragma));
     CHECK(loose_text.find(fast_pragma) < loose_text.find(include));
+    CHECK(!loose_text.contains("fp contract"));
 
     auto const both = compiled("both", target::msl);
     REQUIRE(both.has_value()).dump("error", both.has_error() ? both.error() : cc::string());
@@ -354,6 +355,14 @@ TEST("sgl float - metal's text states its entry point's math mode, fast for no g
     CHECK(both_text.contains(safe_pragma)).dump("text", both_text);
     CHECK(!both_text.contains(fast_pragma));
     CHECK(both_text.find(safe_pragma) < both_text.find(include));
+
+    // EMIT-281: safe math alone still fuses a multiply into an add, which `.specials` allows and `.precise` does not
+    auto const contract_pragma = cc::string_view("#pragma METAL fp contract(off)\n");
+    CHECK(both_text.contains(contract_pragma));
+    CHECK(both_text.find(contract_pragma) < both_text.find(include));
+    auto const specials = compiled("loose", target::msl, false, float_level::specials);
+    REQUIRE(specials.has_value());
+    CHECK(!specials.value().text.contains("fp contract"));
 
     // the other targets state no math mode in their text: DXC and Vulkan take it from the compile
     auto const hlsl = compiled("loose", target::hlsl_dx12);

@@ -205,14 +205,16 @@ Only a package's own HLSL still reads the descriptor, where a partitioned tlas w
 
 **`cmd.raytracing.build_tlas(instances, written)` builds a plain tlas over the host's instances, then the records a shader wrote**, one structure.
 It is what a renderer needs whose instances multiply on the GPU, a placement each, where a partitioned tlas is not to be had.
-- **The records are `accel.tlas_instance`**, D3D12's and Vulkan's 64-byte instance record, which the two lay out alike.
-  `sg::gpu_tlas_instance` sizes a buffer of them, opaque since only a shader fills one.
+- **The records are `accel.tlas_instance`**: D3D12's and Vulkan's 64-byte instance record, which the two lay out alike, or Metal's indirect instance descriptor.
+  `sg::gpu_tlas_instance` sizes a buffer of them, opaque since only a shader fills one: 80 bytes on Apple platforms, SGL's stride for Metal's 72, and 64 elsewhere.
+- **A record is written only by constructing `accel.tlas_instance`**: bytes written by hand, through a `bytes` or `uint` binding, target text or a host upload, are one API's layout.
+- **Metal reads the transform as SGL wrote it**, three rows of four, since sg sets the build's `instanceTransformationMatrixLayout` to row-major.
 - **The host's instance k is instance k, and record j is instance `instances.size() + j`**: sg copies the records after the host's into the build's input.
 - **The count is the host's**, since a D3D12 build takes its instance count on the CPU.
   A pass that writes fewer leaves the rest naming no BLAS, `accel.no_blas()`, which no ray meets.
 - **A record names a BLAS of a `blas_table`**, as an update's does, and the tlas holds every BLAS of `written.tables`.
 - **No check follows the records**, so under `hit_record_checks` such a tlas is not checked, and `software_trace` is refused.
-- **Requires `sg::feature::gpu_written_tlas`**, which dx12 and vulkan grant wherever they trace natively; metal and webgpu have none.
+- **Requires `sg::feature::gpu_written_tlas`**, which dx12, vulkan and metal grant wherever they trace natively; webgpu has none.
 
 ### BLASes in slots
 
@@ -303,7 +305,8 @@ Preserve these; the rest is tuning:
   Its fields — `options`, `mask`, `intersectionFunctionTableOffset`, `userID`, `transformationMatrix` — are exactly `sg::tlas_instance`'s.
   The name invites picking the wrong one.
 - **Row-major 3×4 transforms are taken verbatim**, through `MTL::MatrixLayoutRowMajor` on the geometry descriptor — no transpose.
-  The *instance* transform is the exception: `PackedFloat4x3` is four packed `float3` columns and its layout is fixed, so that one is transposed on the way in.
+  The host's *instance* transforms are transposed on the way in, into the descriptor's default column-major `PackedFloat4x3`.
+  A build of GPU-written records sets `instanceTransformationMatrixLayout` to row-major instead, for the host's instances too, since SGL writes rows.
 - The four `MTL::AccelerationStructureInstanceOptions` bits map 1:1 onto `instance_cull_mode` plus `opaque_override`.
 - `metal-cpp`'s umbrella `Metal.hpp` does **not** include `MTL4AccelerationStructure.hpp`, and nothing else in the package does either.
   So those descriptors need that header named directly, unlike every other MTL4 type.
