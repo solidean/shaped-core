@@ -565,6 +565,7 @@ binding affine:
   So is one whose condition calls a builtin the target writes as statements of its own, such as HLSL's atomics or the uniform load of EMIT-149 outside WGSL.
 * **EMIT-78** A `switch` is the target's own, by the table of the core form, and a label is the constant of EMIT-76 where its value is a case and its decimal text otherwise.
 * **EMIT-79** In the C-like targets the emitter ends each arm with `break;`, and writes none after a body that already exits.
+  MSL holds each arm in braces of its own, since C++ refuses a label that jumps past a local's initialization.
 * **EMIT-80** WGSL writes an arm's values as one comma list, and the C-like targets as one label per value.
 * **EMIT-142** A swizzle of a prelude vector is the target's own, `v.zyx` on every target, since every prelude vector is a vector of every target ([why](why/emitting.md#emit-142)).
   A swizzle of a struct of the program is a construction of its vector, one member access per letter, with an operand that is no local bound to a temporary first, as CHK-103 binds one.
@@ -1133,6 +1134,7 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
 * **EMIT-259** Every target writes an `affine3` in GPU memory as CHK-518's three rows.
   HLSL declares it `row_major float3x4`, and a buffer of them holds each in a struct of one field: DXC's DXIL drops a `row_major` written in a buffer's template.
   WGSL's `mat3x4f` and MSL's `float3x4` hold the rows as their own columns.
+  Where a packed layout holds its scalars apart, they are the rows one after the other, on every target.
   A native route holds it as a matrix of three `float4` columns, one per row, at a stride of 16, which SPIR-V decorates `ColMajor`, as DXC does for HLSL's `row_major float3x4`.
 * **EMIT-254** `fma` is each target's own: HLSL's `fma` of a double and `mad` of a float or a half, and WGSL's and MSL's `fma`.
   A native route writes DXIL's `dx.op.fma` of a double and `dx.op.fmad` of the others, and SPIR-V's GLSL.std.450 `Fma`, as DXC writes them.
@@ -1361,7 +1363,7 @@ The C++ struct a package generates is that layout byte for byte, padding include
   HLSL's structured buffer places it so already; WGSL and MSL declare it in the element's memory form as one field.
   That field is the target's own array where its stride and alignment match, MSL's array of `packed_` vectors where they do not, and otherwise one array of every element's scalars, back to back.
   An element of a split array reads its scalars at `k * i + c`, its index evaluated once, and a whole array reads and writes element by element.
-  A packed matrix is split column by column, a `mat2` too.
+  A packed matrix is split column by column, a `mat2` too, and an `affine3` row by row (EMIT-259).
 * **EMIT-171** A packed array of structs or of arrays waits, `unsupported` alike on every target, as does a packed block's array other than EMIT-154's.
   A packed block's array of whole rows is the exception, which EMIT-154 places.
   Any other multi-dimensional array nests the natural stride: each inner array strides by its size rounded up to its alignment, and every target declares it as nested arrays.

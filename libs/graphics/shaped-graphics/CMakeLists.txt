@@ -534,6 +534,7 @@ if(SC_BUILD_TESTS)
                 module_twin.sgl:*
                 double_values.sgl:*
                 affine_memory.sgl:*
+                affine_packed.sgl:*
                 constant_buffers.sgl:*
                 quads.sgl:*
                 textures.sgl:*

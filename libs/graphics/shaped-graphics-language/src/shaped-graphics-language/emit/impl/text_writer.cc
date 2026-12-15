@@ -2122,11 +2122,17 @@ struct writer
                 line(cc::format("case {}:", expr(pattern).text));
             if (patterns.empty())
                 line("default:");
+            // C++ lets no label jump past a local's initialization, so MSL scopes each arm's locals in braces
+            auto const is_scoped = d.language() == builtins::language::msl;
+            if (is_scoped)
+                line("{");
             ++depth;
             body(range);
             if (!ends_in_exit(range))
                 line("break;");
             --depth;
+            if (is_scoped)
+                line("}");
             return;
         }
         auto labels = cc::string();
