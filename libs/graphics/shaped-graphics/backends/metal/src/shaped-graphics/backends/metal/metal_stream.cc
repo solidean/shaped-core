@@ -49,20 +49,21 @@ void settle(metal_context& ctx, metal_stream_job& job, bool ok)
         job.stream_value = 0;
     }
 
-    if (job.control != nullptr && job.control->completion != nullptr && !job.control->completion->is_ready())
-    {
-        if (ok)
-            job.control->completion->push_value(cc::unit{});
-        else
-            job.control->completion->push_error(cc::async_error::make_cancelled());
-    }
-
+    // Before the handle, whose completion promises that the bytes are there.
     if (job.bytes_completion != nullptr && !job.bytes_completion->is_ready())
     {
         if (ok)
             job.bytes_completion->push_value(cc::unit{});
         else
             job.bytes_completion->push_error(cc::async_error::make_cancelled());
+    }
+
+    if (job.control != nullptr && job.control->completion != nullptr && !job.control->completion->is_ready())
+    {
+        if (ok)
+            job.control->completion->push_value(cc::unit{});
+        else
+            job.control->completion->push_error(cc::async_error::make_cancelled());
     }
 
     job.source.reset();
