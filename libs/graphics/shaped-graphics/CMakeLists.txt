@@ -367,6 +367,7 @@ if(SC_BUILD_TESTS)
             tests/transient/transient-test.cc
             tests/binding/binding-group-array-test.cc
             tests/binding/staging-binding-group-test.cc
+            tests/binding/writable-null-test.cc
             tests/binding/bindless-array-test.cc
             tests/barrier/barrier-test.cc
             tests/error-handling/error-handling-test.cc

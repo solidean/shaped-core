@@ -843,7 +843,7 @@ sg::tlas_view                // ray-tracing TLAS (SRV, VA-addressed) — view_cl
 sg::view_class               // constants | readonly | readwrite (buffers) | texture | image | acceleration_structure
 sg::view_shape               // constants_block | structured | bytes | texture | acceleration_structure   (layout)
 sg::raw_view                 // = cc::variant<raw_buffer_view, raw_texture_view, raw_tlas_view, vacant_view> — erased sum every typed view converts into
-sg::vacant_view              // {} — a vacant ARRAY element (no view); the backend synthesizes its null descriptor from the binding
+sg::vacant_view              // {} — a vacant ARRAY element (no view); the backend synthesizes its null descriptor from the binding; a WRITE through one is UB
 sg::is_vacant(rv)            // bool — gate on it before view_class_of / shape_of (a vacancy has neither)
 v.to_raw()  /  (implicit)    // -> raw_view; sg::view_class_of(rv) / sg::shape_of(rv) read the active arm's class/shape
 sg::try_as_buffer_view(rv)   // -> raw_buffer_view const*, null on a different arm (+ _texture_ / _tlas_; as_*_view asserts instead)
@@ -1009,6 +1009,8 @@ sg::named_view              // { cc::string name; bound_view view }  — input t
 sg::bound_view             // one raw_view (stored inline, `.view = tex.as_texture_view()`) or a cc::vector<raw_view> for an array binding
                             //   scalar binding: exactly 1 view; array binding (count > 1): exactly `count`, one per element (`.view = cc::move(vec)`)
                             //   vacant array element = sg::vacant_view{} -> null descriptor synthesized from the BINDING (type + texture_dimension)
+                            //   a WRITABLE binding that is no array (b.is_writable(), count 1) always holds memory: a 0-byte buffer view there is an error naming it
+                            //   an array element may be null (vacant or 0 bytes) even in a writable array: a write through it is UB, the app's to avoid
                             //   consumers read both arms via .span() / .size()
 sg::slotted_view            // { binding_slot slot; bound_view view }  — the same input keyed by SLOT (a position in layout->bindings()), for generated code that already knows it
                             //   `{}` is ambiguous under the two overloads: pass `cc::span<sg::named_view const>()` to mean "no views"
@@ -1078,6 +1080,7 @@ sbg->set_sampler_element(slot, i, sampler)             // void — one element o
 sbg->set_binding(name, raw_view) / set_array(name, views) / unset_array(name) / set_sampler(name, sampler) / unset_sampler(name)
 sbg->snapshot()                       // -> binding_group_handle — SAME handle while nothing changed since the last one; throws sg::binding_group_exception (+ try_ twin)
                                       // a view set without its feature (float32 on a filterable binding) is never written and fails every snapshot until the binding is replaced whole
+                                      //   so is a 0-byte buffer view set on a WRITABLE binding that is no array, until set_binding replaces it
 sbg->is_dirty() / sbg->layout()       // -> bool / binding_group_layout_handle const&
                                       // starts FULLY VACANT, but EVERY binding must be set once before the first snapshot (static samplers excepted) — say what it holds,
                                       //   even if that is nothing: unset_array, or an empty range, answers it. array elements themselves may stay vacant
