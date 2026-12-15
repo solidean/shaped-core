@@ -64,6 +64,7 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
     auto const packed_buffer = ctx->persistent.create_buffer_from_data(packed_items, sg::buffer_usage::readonly_buffer);
     auto const points = ctx->persistent.create_buffer<tg::vec4f>(k_count, usage);
     auto const written = ctx->persistent.create_buffer<slib::gpu_affine3>(k_count, usage);
+    auto const packed_written = ctx->persistent.create_buffer<shaders::affine_memory::packed_placed>(k_count, usage);
 
     auto cmd = ctx->create_command_list();
     auto const group = ctx->transient.create_binding_group(*cmd, layout,
@@ -75,18 +76,22 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
                                                                .packed_items = packed_buffer.as_readonly_buffer(),
                                                                .points = points.as_readwrite_buffer(),
                                                                .written = written.as_readwrite_buffer(),
+                                                               .packed_written = packed_written.as_readwrite_buffer(),
                                                            });
     cmd->compute.bind_pipeline(*pipeline);
     cmd->compute.bind_group(0, *group);
     cmd->compute.dispatch_threads(k_count);
     auto const points_back = cmd->download.data_from_buffer(points);
     auto const written_back = cmd->download.data_from_buffer(written);
+    auto const packed_back = cmd->download.data_from_buffer(packed_written);
     ctx->submit_command_list(cc::move(cmd));
 
     auto const got_points = co_await points_back.data();
     auto const got_written = co_await written_back.data();
+    auto const got_packed = co_await packed_back.data();
     REQUIRE(got_points.size() == k_count);
     REQUIRE(got_written.size() == k_count);
+    REQUIRE(got_packed.size() == k_count);
     for (auto i = 0; i < k_count; ++i)
     {
         // every value is a small integer or a quarter, so the GPU's products are exact
@@ -97,5 +102,8 @@ ASYNC_INVOCABLE_TEST("sg - an SGL affine3 in GPU memory is its three rows, in a 
         CHECK((got_written[i].rows[0] == xfs[i].rows[2])).context(cc::format("item {}", i));
         CHECK((got_written[i].rows[1] == items[i].xf.rows[0])).context(cc::format("item {}", i));
         CHECK((got_written[i].rows[2] == camera.rows[1])).context(cc::format("item {}", i));
+        for (auto r = 0; r < 3; ++r)
+            CHECK((got_packed[i].xf.rows[r] == xfs[i].rows[r])).context(cc::format("item {}, packed row {}", i, r));
+        CHECK(got_packed[i].tag == 0.25f).context(cc::format("item {}", i));
     }
 }
