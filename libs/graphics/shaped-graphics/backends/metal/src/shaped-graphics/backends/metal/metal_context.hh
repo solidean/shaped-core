@@ -100,6 +100,15 @@ public:
     /// The off-frame transfer queue and its ordering timeline.
     [[nodiscard]] metal_transfer_system& transfers() { return _transfers; }
 
+    /// Holds the order all three kinds of work take their place in: a list's submission, an async transfer, a stream.
+    ///
+    /// **Taking a place and reading what came before are one step under this lock.**
+    /// Every wait then names earlier work, so no two can wait for each other.
+    /// Apart, a list submitted in between waits for the transfer's value while the transfer waits for that list, until
+    /// the GPU's watchdog ends the list as timed out.
+    /// Taken before the transfer system's own state, never while holding it.
+    [[nodiscard]] cc::mutex_guard<int> lock_submission_order() { return _submission.lock_scoped(); }
+
     [[nodiscard]] metal_stream_system& streams() { return _streams; }
 
     /// The GPU-timestamp tier behind cmd.query, and what says whether this device has one.

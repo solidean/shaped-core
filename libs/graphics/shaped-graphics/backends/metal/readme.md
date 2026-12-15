@@ -63,6 +63,11 @@ Each of these is a fact about Metal rather than a gap in the backend.
   So two command buffers are ordered by the submission timeline instead: a submit waits on the highest submission token any resource it touches was last named by.
   Per-resource, so lists sharing nothing still run concurrently.
   `tests/barrier/cross-list-ordering-test.cc` is the sequence that fails without it — and it passes on its own, without the transfer alongside, which is what made this invisible.
+- **A wait between queues may only name work that took its place earlier, or both sides wait for good.**
+  A list waits for the transfers of what it touches, and a transfer for the last list that touched its resource.
+  So taking a place and reading what came before are one step, under `metal_context::lock_submission_order`, for lists, async transfers and streams alike.
+  **A cycle surfaces as `MTL4CommandQueueErrorTimeout`, not as a hang**: after 4 s the GPU's watchdog lets the waiting list run, then reports it timed out.
+  Its GPU time is then an ordinary one, which tells it apart from a shader that ran too long; a list of a few commands may even pass without an error.
 - **The epoch fence says the GPU is done, not that the host has read the bytes back.**
   An inline download's copy out of the staging ring runs from the commit's feedback handler, on a queue Apple schedules, so the fence can pass first.
   Reclaiming the span on the fence alone then hands those bytes to the next epoch while a download still owes them.

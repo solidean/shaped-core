@@ -670,10 +670,6 @@ void metal_stream_system::admit(metal_stream_job job)
     }
 
     job.drain = _drain.start();
-    job.direct_wait = job.is_texture ? static_cast<metal_texture const&>(*job.texture).submission().get()
-                                     : static_cast<metal_buffer const&>(*job.buffer).submission().get();
-    job.transfer_wait = job.is_texture ? _ctx->transfers().pending_value_for(*job.texture)
-                                       : _ctx->transfers().pending_value_for(*job.buffer);
     if (job.control != nullptr)
         job.control->total_hint.store(job.source != nullptr ? job.source->total_size_hint() : i64(job.size_in_bytes),
                                       std::memory_order_relaxed);
@@ -683,6 +679,25 @@ void metal_stream_system::admit(metal_stream_job job)
 
 namespace
 {
+/// A stream's value on its resource's streaming timeline, and what claimed the resource before it.
+struct stream_place
+{
+    u64 stream_value = 0;
+    u64 direct_wait = 0;
+    pending_transfers transfer_wait;
+};
+
+/// Reserves the stream's value and reads what it waits for, as one step of the submission order.
+/// See metal_context::lock_submission_order for what goes wrong when they are two.
+template <class Resource>
+[[nodiscard]] stream_place take_place(metal_context& ctx, Resource const& resource, submission_stamp const& stamp)
+{
+    auto const order = ctx.lock_submission_order();
+    return {.stream_value = ctx.transfers().reserve_stream_value(&resource),
+            .direct_wait = stamp.get(),
+            .transfer_wait = ctx.transfers().pending_value_for(resource)};
+}
+
 /// The control block and its promotion hook, shared by all four entry points.
 ///
 /// `on_promote` is the backend's half of `promote_to_async`, and on Metal it is only the *statement of intent*:
@@ -705,7 +720,8 @@ sg::stream_upload_handle metal_stream_system::upload_to_buffer(sg::raw_buffer_ha
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_dst), "streaming upload target lacks copy_dst usage");
 
     auto* const resource = buffer.get();
-    auto const value = _ctx->transfers().reserve_stream_value(resource);
+    auto const place = take_place(*_ctx, *buffer, static_cast<metal_buffer const&>(*buffer).submission());
+    auto const value = place.stream_value;
     auto const weak = std::weak_ptr<sg::raw_buffer const>(buffer);
 
     auto job = metal_stream_job{};
@@ -721,6 +737,8 @@ sg::stream_upload_handle metal_stream_system::upload_to_buffer(sg::raw_buffer_ha
     job.source = cc::move(source);
     job.offset_in_bytes = offset_in_bytes;
     job.stream_value = value;
+    job.direct_wait = place.direct_wait;
+    job.transfer_wait = place.transfer_wait;
 
     auto handle = sg::stream_upload_handle(job.control);
     admit(cc::move(job));
@@ -738,7 +756,8 @@ sg::stream_upload_handle metal_stream_system::upload_to_texture(sg::raw_texture_
                                                                  "usage");
 
     auto* const resource = texture.get();
-    auto const value = _ctx->transfers().reserve_stream_value(resource);
+    auto const place = take_place(*_ctx, *texture, static_cast<metal_texture const&>(*texture).submission());
+    auto const value = place.stream_value;
     auto const weak = std::weak_ptr<sg::raw_texture const>(texture);
 
     auto job = metal_stream_job{};
@@ -758,6 +777,8 @@ sg::stream_upload_handle metal_stream_system::upload_to_texture(sg::raw_texture_
     job.subresource = subresource;
     job.region = region;
     job.stream_value = value;
+    job.direct_wait = place.direct_wait;
+    job.transfer_wait = place.transfer_wait;
 
     auto handle = sg::stream_upload_handle(job.control);
     admit(cc::move(job));
@@ -774,7 +795,8 @@ sg::stream_download_handle metal_stream_system::download_from_buffer(sg::raw_buf
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_src), "streaming download source lacks copy_src usage");
 
     auto* const resource = buffer.get();
-    auto const value = _ctx->transfers().reserve_stream_value(resource);
+    auto const place = take_place(*_ctx, *buffer, static_cast<metal_buffer const&>(*buffer).submission());
+    auto const value = place.stream_value;
     auto const weak = std::weak_ptr<sg::raw_buffer const>(buffer);
 
     auto job = metal_stream_job{};
@@ -792,6 +814,8 @@ sg::stream_download_handle metal_stream_system::download_from_buffer(sg::raw_buf
     job.offset_in_bytes = offset_in_bytes;
     job.size_in_bytes = size_in_bytes;
     job.stream_value = value;
+    job.direct_wait = place.direct_wait;
+    job.transfer_wait = place.transfer_wait;
 
     return finish_download(cc::move(job));
 }
@@ -807,7 +831,8 @@ sg::stream_download_handle metal_stream_system::download_from_texture(sg::raw_te
                                                                  "usage");
 
     auto* const resource = texture.get();
-    auto const value = _ctx->transfers().reserve_stream_value(resource);
+    auto const place = take_place(*_ctx, *texture, static_cast<metal_texture const&>(*texture).submission());
+    auto const value = place.stream_value;
     auto const weak = std::weak_ptr<sg::raw_texture const>(texture);
 
     auto job = metal_stream_job{};
@@ -828,6 +853,8 @@ sg::stream_download_handle metal_stream_system::download_from_texture(sg::raw_te
     job.subresource = subresource;
     job.region = region;
     job.stream_value = value;
+    job.direct_wait = place.direct_wait;
+    job.transfer_wait = place.transfer_wait;
 
     return finish_download(cc::move(job));
 }

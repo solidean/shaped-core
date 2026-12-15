@@ -411,7 +411,7 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             auto* const options = MTL4::CommitOptions::alloc()->init();
             options->addFeedbackHandler(^void(MTL4::CommitFeedback* feedback) {
               auto* const error = feedback->error();
-              // The GPU time tells the two MTL4 timeouts apart: a hang runs to the watchdog, a page fault ends early.
+              // The GPU time narrows a timeout down: an ordinary one means the list waited for another queue until the watchdog.
               if (error != nullptr)
                   sink->report(device_error_kind_of(error),
                                cc::format("{}, after {:.3f} s on the GPU, {}",

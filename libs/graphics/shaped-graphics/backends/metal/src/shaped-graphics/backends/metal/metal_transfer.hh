@@ -121,28 +121,27 @@ private:
         u64 next_value = 1;
     };
 
-    /// A transfer's own timeline value, plus the one the same resource's previous transfer claimed (0 for none).
+    /// A transfer's own timeline value, plus everything claiming the same resource before it.
     struct claimed
     {
         u64 value = 0;
         bool is_download = false;
-        pending_transfers previous;
+        pending_transfers previous; ///< the resource's previous transfers, 0 for none
+        u64 submission = 0;         ///< the last direct-queue submission that named it, 0 for none
+        stream_wait stream;         ///< the streaming transfer still filling it, null for none
     };
 
-    /// Claims the next value for `resource` and hands back the one it replaces.
-    /// Both under one lock, because the previous value is exactly what the new transfer has to wait for.
-    [[nodiscard]] claimed claim_value(void const* resource, bool is_download);
+    /// Claims the next value for `resource` and reads what it has to wait for, as one step of the submission order.
+    /// See metal_context::lock_submission_order for what goes wrong when they are two.
+    [[nodiscard]] claimed claim_value(void const* resource, submission_stamp const& stamp, bool is_download);
 
     /// Drops `resource`'s entry once `value` has completed, unless a newer transfer has since claimed it.
     void forget_value(void const* resource, u64 value, bool is_download);
 
-    /// Orders the transfer queue behind everything already claiming this resource: the last direct-queue submission
-    /// that named it, its own previous transfer, and any streaming transfer still filling it.
+    /// Orders the transfer queue behind everything that claimed this resource before `claim` did: the last direct-queue
+    /// submission that named it, its own previous transfer, and any streaming transfer still filling it.
     /// Called with the command buffer open, since an MTL4 queue wait is queue-sequential like the commit it precedes.
-    void wait_for_queues(MTL4::CommandQueue* queue,
-                         void const* resource,
-                         submission_stamp const& stamp,
-                         claimed const& claim);
+    void wait_for_queues(MTL4::CommandQueue* queue, claimed const& claim);
 
     /// Commits `command_buffer`, signals `value`, and releases everything the transfer owns once it has run.
     /// `on_complete` runs first, inside the same handler, and is where a download copies its bytes out.
