@@ -337,7 +337,7 @@ void create_buffer_view(ID3D12Device* device, sg::raw_buffer_view const& view, D
 {
     ID3D12Resource* resource = resource_of(view);
     // A view of 0 bytes is a null descriptor, as a vacant element's is: an empty buffer has no resource, nor is a view of no element valid.
-    // Bindings refuse it where it may not be one (docs/concepts/bindings.md).
+    // Bindings refuse it where it may not be one: see libs/graphics/shaped-graphics/docs/concepts/bindings.md.
     auto const elements = view.shape == sg::view_shape::bytes ? view.size_in_bytes / 4 : view.element_count;
     auto const null = view.bound_as != sg::view_class::constants && (resource == nullptr || elements == 0);
     if (null)

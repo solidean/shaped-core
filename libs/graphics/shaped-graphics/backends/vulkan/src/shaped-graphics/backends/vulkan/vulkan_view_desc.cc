@@ -266,7 +266,7 @@ void write_view_descriptor(vulkan_context& ctx,
     {
         auto const& buffer = static_cast<vulkan_buffer const&>(*buffer_view->buffer);
         // A view of 0 bytes is a null, as a vacant element is: an empty buffer has no VkBuffer and so no address.
-        // Bindings refuse it where it may not be one (docs/concepts/bindings.md).
+        // Bindings refuse it where it may not be one: see libs/graphics/shaped-graphics/docs/concepts/bindings.md.
         if (buffer.size_in_bytes() == 0 || view_size_of(*buffer_view) == 0)
         {
             write_null_descriptor(ctx, binding.type, dst);
