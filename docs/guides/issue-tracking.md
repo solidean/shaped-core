@@ -155,7 +155,9 @@ An agent's commits already say an agent did the work: their author is the person
 A claim recorded under the retired label `Claude (for <name>)` belongs to `<name>`.
 `issues release <id>` removes one's own claim the same way, with no flag.
 `--force` is for one case only: taking over or releasing a claim another identity holds, and an agent uses it only when the user asks.
-`issues list --stale <days>` finds claims nobody touched for a while.
+`issues list --stale <days>` finds claims nobody touched for a while: it goes by `claimed-at` alone, which no other commit moves.
+**A claim still being worked on is renewed once it runs stale**: `issues claim <id> --renew` sets `claimed-at` to now, pushed as `renew <id>` the same way.
+It refreshes only one's own claim, and an agent taking over a lane its identity holds renews it rather than reaching for `--force`.
 
 **A leftover claim whose work has landed may be cleared by anyone, without asking.**
 Nothing clears a claim automatically in every case, so a claim outlives its work: a closed issue still carrying `claimed-by`, or an open one whose resolving commit is already in the history.
@@ -234,7 +236,7 @@ A file ref may point into a submodule too, and a claim checks it inside the subm
 | `list` | open issues, epics' children indented: `--type`, `--tag`, `--in`, `--repo`, `--claimed`, `--unclaimed`, `--mine`, `--stale`, `--closed`, `--all`, `-g` |
 | `show <id>` | the issue; an epic also counts its children |
 | `known <query>` | the issues a file, line, test, symbol or text belongs to; exit code 1 when none |
-| `claim <id>`, `release <id>` | one commit, pushed alone, under the git identity: `--force` for another identity's claim |
+| `claim <id>`, `release <id>` | one commit, pushed alone, under the git identity: `--force` for another identity's claim, `claim --renew` refreshes one's own |
 | `close <id>`, `reopen <id>` | move it: `--resolution`, `--date` |
 | `move <id> <group>` | regroup an open issue |
 | `check` | validate every issue and every marker |
