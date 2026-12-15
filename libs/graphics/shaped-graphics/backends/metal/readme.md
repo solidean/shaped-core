@@ -138,8 +138,12 @@ Each of these is a fact about Metal rather than a gap in the backend.
   Each command names the bound index buffer and its format, which Metal's indexed draw takes per draw, and its record's first index, base vertex, instance count and first instance.
   **A pipeline whose layout binds a sampler runs no indirect command buffer**: Metal refuses one for a stage taking a sampler from the argument table.
   Under such a pipeline the encoding copies the records the count runs and blanks the rest, and the list draws all `max_count`, one indirect draw a record as `draw_indexed_indirect` does.
+  **A command costs about 700 bytes, drawn or not**, so a buffer sized to a worst-case `max_count` of a million would take 700 MB.
+  A buffer therefore holds 16384 commands at most, and a draw of more records runs them in chunks, each encoded over the last with a vertex-stage barrier between.
+  One more draw first plans the chunks from the count, so a chunk past it costs an empty encoding draw and an empty range.
   The command buffers and their range buffers are pooled context-wide by capacity, a power of two from 64, and stay resident until shutdown.
-  A list leases one a call, which the epoch it recorded in hands back once retired.
+  A render encoder leases one for all its counted draws, each encoding over the one before, and the epoch it recorded in hands it back once retired.
+  `max_count` still costs time past 16384, so a caller that can bound the count tighter should.
 - **A render encoder's barrier is asymmetric, where a compute encoder's is not.**
   `barrierAfterEncoderStages` on a render encoder refuses `MTLStageFragment` as its *source* by name, accepting only `MTLStageVertex | MTLStageObject | MTLStageMesh`.
   Inside one draw the fragment stage is last, so there is no later stage of that draw for work ordered after it to reach.
