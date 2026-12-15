@@ -23,7 +23,7 @@ metal_context::metal_context(MTL::Device* device,
     _device(device),
     _queue(queue),
     _compiler(compiler),
-    _epochs(device, queue, epoch_event, submission_event)
+    _epochs(device, queue, _direct, epoch_event, submission_event)
 {
     CC_ASSERT(_device != nullptr && _queue != nullptr, "a metal context needs a device and a queue");
     CC_ASSERT(_compiler != nullptr, "a metal context needs a compiler");
@@ -367,8 +367,7 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             //
             // Per-resource rather than a blanket serialization: two lists touching nothing in common still run
             // concurrently, and the stamp is read here, before `stamp_touched_resources` raises it to this submission.
-            if (auto const wait = highest_prior_submission(list); wait > 0)
-                _queue->wait(_epochs.submission_timeline(), wait);
+            auto const prior = highest_prior_submission(list);
 
             // Order this list after every off-frame transfer of a resource it touches.
             //
@@ -376,10 +375,10 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             // relationship to a command list committed to the direct one, so a list reading a buffer an upload is
             // still filling would read whatever was there.
             // One wait covers the whole list, on the highest value any of its resources claimed.
-            if (auto const pending = highest_pending_transfer(list); pending.any())
-                _transfers.wait_for_pending(_queue, pending);
+            auto const pending = highest_pending_transfer(list);
 
-            wait_for_streams(list);
+            // On the CPU, unlike the two above: see metal_direct_queue.
+            hold_for_streams(list);
 
             // Claimed inside, so the stamp lands before submit returns: a caller that issues an async transfer on the
             // very next line must find this list already named.
@@ -434,10 +433,19 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
                   sink->notify_drained();
             });
 
-            _residency.commit(_queue, buffer, options);
-            options->release();
-
-            _epochs.signal_submission(claimed);
+            // Retained, because a lost device retires the epoch that releases the buffer while this is still held.
+            buffer->retain();
+            _direct.run(
+                [this, buffer, options, prior, pending, claimed]
+                {
+                    if (prior > 0)
+                        _queue->wait(_epochs.submission_timeline(), prior);
+                    _transfers.wait_for_pending(_queue, pending);
+                    _residency.commit(_queue, buffer, options);
+                    _epochs.signal_submission(claimed);
+                    options->release();
+                    buffer->release();
+                });
 
             _stats.fold(sg::impl::recorded_stats(list));
             _stats.add(sg::stat::command_lists_submitted);
@@ -494,9 +502,9 @@ pending_transfers metal_context::highest_pending_transfer(metal_command_list& li
     };
 
     for (auto const& touched : list.touched_buffers())
-        fold(_transfers.pending_value_for(*touched));
+        fold(_transfers.pending_value_for(touched.get()));
     for (auto const& touched : list.touched_textures())
-        fold(_transfers.pending_value_for(*touched));
+        fold(_transfers.pending_value_for(touched.get()));
     return highest;
 }
 
@@ -523,19 +531,19 @@ void metal_context::finalize_touched_buffers(metal_command_list& list)
         (void)touched.storage->access().lock([&](metal_resource_access& a) { return a.finalize(list.slot()); });
 }
 
-void metal_context::wait_for_streams(metal_command_list& list)
+void metal_context::hold_for_streams(metal_command_list& list)
 {
     auto const wait_on = [&](metal_transfer_system::stream_wait const& wait, auto const& resource)
     {
         if (wait.event == nullptr)
             return;
 
-        if (resource->claim_stream_wait_warning(wait.value))
+        if (wait.warn_value > 0 && resource->claim_stream_wait_warning(wait.warn_value))
             CC_LOG_WARNING("a command list is waiting on an in-flight streaming transfer, which stalls it until the "
                            "whole transfer lands. Wait on the stream handle yourself before using the resource, or "
                            "call promote_to_async on it if the wait is what you want");
 
-        _queue->wait(wait.event, wait.value);
+        _direct.hold_until(wait.event, wait.value);
     };
 
     for (auto const& touched : list.touched_buffers())

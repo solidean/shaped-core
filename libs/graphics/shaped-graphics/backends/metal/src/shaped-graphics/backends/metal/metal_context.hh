@@ -13,6 +13,7 @@
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
 #include <shaped-graphics/backends/metal/metal_compute_pipeline.hh>
+#include <shaped-graphics/backends/metal/metal_direct_queue.hh>
 #include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_epoch.hh>
 #include <shaped-graphics/backends/metal/metal_feedback.hh>
@@ -89,6 +90,9 @@ public:
 
     [[nodiscard]] MTL::Device* device() const { return _device; }
     [[nodiscard]] MTL4::CommandQueue* queue() const { return _queue; }
+
+    /// The order of what goes onto `queue()`, which anything put there has to go through.
+    [[nodiscard]] metal_direct_queue& direct() { return _direct; }
     [[nodiscard]] metal_epoch_system& epochs() { return _epochs; }
 
     /// Hands each open command list its index into every resource's concurrent access tracking.
@@ -231,7 +235,7 @@ public:
     ///
     /// The wait is what makes a stream as safe as an async transfer rather than a documented data race, and it is
     /// also a stall — so the first list it costs is told, unless `promote_to_async` already declared it intended.
-    void wait_for_streams(metal_command_list& list);
+    void hold_for_streams(metal_command_list& list);
 
     /// The detachable end every commit feedback handler routes through.
     /// The transfer and stream handlers capture it to report a drain reaching zero, the same way the submit handler
@@ -401,6 +405,7 @@ private:
 
     MTL::Device* _device = nullptr;
     MTL4::CommandQueue* _queue = nullptr;
+    metal_direct_queue _direct; // before the epochs, which signal through it
     metal_epoch_system _epochs;
 
     /// Shared with every commit-feedback handler still in flight; detached at shutdown.

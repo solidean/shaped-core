@@ -3,6 +3,7 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/thread/thread_pump.hh>
+#include <shaped-graphics/backends/metal/metal_direct_queue.hh>
 #include <shaped-graphics/context/metrics.hh>
 
 namespace sg::backend::metal
@@ -37,9 +38,10 @@ void wait_for_value(MTL::SharedEvent* event, u64 value, cc::atomic<bool> const& 
 
 metal_epoch_system::metal_epoch_system(MTL::Device* device,
                                        MTL4::CommandQueue* queue,
+                                       metal_direct_queue& order,
                                        MTL::SharedEvent* epoch_event,
                                        MTL::SharedEvent* submission_event)
-  : _device(device), _queue(queue), _epoch_event(epoch_event), _submission_event(submission_event)
+  : _device(device), _queue(queue), _order(order), _epoch_event(epoch_event), _submission_event(submission_event)
 {
     CC_ASSERT(_device != nullptr, "epoch system needs a device");
     CC_ASSERT(_queue != nullptr, "epoch system needs a queue");
@@ -87,7 +89,7 @@ void metal_epoch_system::advance()
 
             // The core invariant: the queue signals the closing epoch's value AFTER everything recorded in it.
             // A commit is already queued ahead of this signal, so reaching the value means that work is done.
-            _queue->signalEvent(_epoch_event, closing);
+            _order.run([queue = _queue, event = _epoch_event, closing] { queue->signalEvent(event, closing); });
         });
 
     _current.store(closing + 1, cc::memory_order_release);
@@ -175,6 +177,12 @@ sg::submission_token metal_epoch_system::claim_submission_token()
 void metal_epoch_system::signal_submission(sg::submission_token token)
 {
     _queue->signalEvent(_submission_event, u64(token));
+    _committed_submission.store(u64(token), cc::memory_order_release);
+}
+
+bool metal_epoch_system::is_submission_committed(u64 token) const
+{
+    return _committed_submission.load(cc::memory_order_acquire) >= token;
 }
 
 sg::submission_token metal_epoch_system::last_issued_submission() const

@@ -32,6 +32,11 @@ constexpr isize k_staging_alignment = 256;
     return (value + alignment - 1) / alignment * alignment;
 }
 
+[[nodiscard]] void const* resource_of(metal_stream_job const& job)
+{
+    return job.is_texture ? static_cast<void const*>(job.texture.get()) : static_cast<void const*>(job.buffer.get());
+}
+
 /// Settle `job` one way, exactly once, and release everything it held.
 ///
 /// Every teardown path goes through here: a manual node nobody pushes parks its dependents for the process's life,
@@ -40,9 +45,7 @@ void settle(metal_context& ctx, metal_stream_job& job, bool ok)
 {
     if (job.stream_value != 0)
     {
-        auto const* const resource
-            = job.is_texture ? static_cast<void const*>(job.texture.get()) : static_cast<void const*>(job.buffer.get());
-        ctx.transfers().signal_stream_value(resource, job.stream_value);
+        ctx.transfers().signal_stream_value(resource_of(job), job.stream_value);
         job.stream_value = 0;
     }
 
@@ -356,6 +359,10 @@ bool metal_stream_system::actor_impl::run_cycle()
         auto const behind_upload = is_held_back(_upload_gate, job.transfer_wait.upload);
         auto const behind_download = is_held_back(_download_gate, job.transfer_wait.download);
 
+        // A job may reach this actor before an earlier one of its resource, issued on another thread at the same time.
+        // Whatever ends that one wakes the actor.
+        auto const is_its_turn = _ctx->transfers().is_stream_turn(resource_of(job), job.stream_value);
+
         candidates.push_back({
             .flavor = sg::impl::transfer_flavor::streaming,
             .priority = job.control != nullptr ? job.control->priority.load(std::memory_order_relaxed) : 0,
@@ -365,7 +372,7 @@ bool metal_stream_system::actor_impl::run_cycle()
             // is what makes its waker mean something.
             // Re-polling costs nothing, because a cycle that stages nothing sleeps until the next wake.
             .eligible = !job.failed && !job.source_exhausted && !cancelled && !behind_submission && !behind_upload
-                     && !behind_download,
+                     && !behind_download && is_its_turn,
         });
     }
 
@@ -690,6 +697,7 @@ void metal_stream_system::admit(metal_stream_job job)
     if (job.size_in_bytes == 0 && job.source == nullptr)
     {
         settle(*_ctx, job, true);
+        wake_if_pending(); // a later stream of this resource may have been waiting its turn
         return;
     }
 
@@ -703,37 +711,79 @@ void metal_stream_system::admit(metal_stream_job job)
 
 namespace
 {
-/// A stream's value on its resource's streaming timeline, and what claimed the resource before it.
-struct stream_place
-{
-    u64 stream_value = 0;
-    u64 direct_wait = 0;
-    pending_transfers transfer_wait;
-};
-
-/// Reserves the stream's value and reads what it waits for, as one step of the submission order.
-/// See metal_context::lock_submission_order for what goes wrong when they are two.
-template <class Resource>
-[[nodiscard]] stream_place take_place(metal_context& ctx, Resource const& resource, submission_stamp const& stamp)
-{
-    auto const order = ctx.lock_submission_order();
-    return {.stream_value = ctx.transfers().reserve_stream_value(&resource),
-            .direct_wait = stamp.get(),
-            .transfer_wait = ctx.transfers().pending_value_for(resource)};
-}
-
 /// The control block and its promotion hook, shared by all four entry points.
 ///
 /// `on_promote` is the backend's half of `promote_to_async`, and on Metal it is only the *statement of intent*:
 /// every stream already makes a later list wait, so what promotion removes is the warning rather than adding a wait.
-[[nodiscard]] std::shared_ptr<sg::impl::stream_control> make_control(cc::unique_function<void()> on_promote)
+template <class Resource>
+[[nodiscard]] std::shared_ptr<sg::impl::stream_control> make_control(std::shared_ptr<Resource const> const& resource,
+                                                                     u64 stream_value)
 {
     auto control = std::make_shared<sg::impl::stream_control>();
     control->completion = cc::make_async_manual<cc::unit>();
-    control->on_promote = cc::move(on_promote);
+    control->on_promote = [weak = std::weak_ptr<Resource const>(resource), stream_value]
+    {
+        if (auto const alive = weak.lock(); alive != nullptr)
+            alive->suppress_stream_wait_warning(stream_value);
+    };
     return control;
 }
+
+/// A job in its place, with neither a control block nor the side its bytes come from or go to.
+[[nodiscard]] metal_stream_job make_job(void const* resource, metal_stream_place const& place)
+{
+    return {.sequence = place.sequence,
+            .family = u64(reinterpret_cast<uintptr_t>(resource)),
+            .direct_wait = place.direct_wait,
+            .transfer_wait = place.transfer_wait,
+            .stream_value = place.stream_value};
+}
+
+[[nodiscard]] metal_stream_job make_buffer_job(sg::raw_buffer_handle buffer,
+                                               isize offset_in_bytes,
+                                               metal_stream_place const& place)
+{
+    auto job = make_job(buffer.get(), place);
+    job.buffer = cc::move(buffer);
+    job.offset_in_bytes = offset_in_bytes;
+    return job;
+}
+
+[[nodiscard]] metal_stream_job make_texture_job(sg::raw_texture_handle texture,
+                                                sg::subresource_index const& subresource,
+                                                sg::texture_region const& region,
+                                                metal_stream_place const& place)
+{
+    auto job = make_job(texture.get(), place);
+    job.is_texture = true;
+    job.layout = staging_layout_of(texture->description().format, region);
+    job.size_in_bytes = job.layout.size_in_bytes;
+    job.texture = cc::move(texture);
+    job.subresource = subresource;
+    job.region = region;
+    return job;
+}
 } // namespace
+
+metal_stream_place metal_stream_system::take_place(void const* resource, submission_stamp const& stamp, bool warns)
+{
+    return {.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed),
+            .stream_value = _ctx->transfers().reserve_stream_value(resource, warns),
+            .direct_wait = stamp.get(),
+            .transfer_wait = _ctx->transfers().pending_value_for(resource)};
+}
+
+metal_stream_place metal_stream_system::take_stream_place(sg::raw_buffer const& buffer)
+{
+    auto const order = _ctx->lock_submission_order();
+    return take_place(&buffer, static_cast<metal_buffer const&>(buffer).submission(), true);
+}
+
+metal_stream_place metal_stream_system::take_stream_place(sg::raw_texture const& texture)
+{
+    auto const order = _ctx->lock_submission_order();
+    return take_place(&texture, static_cast<metal_texture const&>(texture).submission(), true);
+}
 
 sg::stream_upload_handle metal_stream_system::upload_to_buffer(sg::raw_buffer_handle buffer,
                                                                std::unique_ptr<sg::stream_source> source,
@@ -743,30 +793,14 @@ sg::stream_upload_handle metal_stream_system::upload_to_buffer(sg::raw_buffer_ha
     CC_ASSERT(!buffer->is_expired(), "streaming upload target is a transient resource used past its epoch");
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_dst), "streaming upload target lacks copy_dst usage");
 
-    auto* const resource = buffer.get();
-    auto const place = take_place(*_ctx, *buffer, static_cast<metal_buffer const&>(*buffer).submission());
-    auto const value = place.stream_value;
-    auto const weak = std::weak_ptr<sg::raw_buffer const>(buffer);
-
-    auto job = metal_stream_job{};
-    job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
-    job.family = u64(reinterpret_cast<uintptr_t>(resource));
-    job.control = make_control(
-        [weak, value]
-        {
-            if (auto const alive = weak.lock(); alive != nullptr)
-                alive->suppress_stream_wait_warning(value);
-        });
-    job.buffer = cc::move(buffer);
+    auto const place = take_stream_place(*buffer);
+    auto control = make_control(buffer, place.stream_value);
+    auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
+    job.control = control;
     job.source = cc::move(source);
-    job.offset_in_bytes = offset_in_bytes;
-    job.stream_value = value;
-    job.direct_wait = place.direct_wait;
-    job.transfer_wait = place.transfer_wait;
 
-    auto handle = sg::stream_upload_handle(job.control);
     admit(cc::move(job));
-    return handle;
+    return sg::stream_upload_handle(cc::move(control));
 }
 
 sg::stream_upload_handle metal_stream_system::upload_to_texture(sg::raw_texture_handle texture,
@@ -779,34 +813,14 @@ sg::stream_upload_handle metal_stream_system::upload_to_texture(sg::raw_texture_
     CC_ASSERT(texture->usage().has(sg::texture_usage::copy_dst), "streaming upload target texture lacks copy_dst "
                                                                  "usage");
 
-    auto* const resource = texture.get();
-    auto const place = take_place(*_ctx, *texture, static_cast<metal_texture const&>(*texture).submission());
-    auto const value = place.stream_value;
-    auto const weak = std::weak_ptr<sg::raw_texture const>(texture);
-
-    auto job = metal_stream_job{};
-    job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
-    job.family = u64(reinterpret_cast<uintptr_t>(resource));
-    job.is_texture = true;
-    job.control = make_control(
-        [weak, value]
-        {
-            if (auto const alive = weak.lock(); alive != nullptr)
-                alive->suppress_stream_wait_warning(value);
-        });
-    job.layout = staging_layout_of(texture->description().format, region);
-    job.size_in_bytes = job.layout.size_in_bytes;
-    job.texture = cc::move(texture);
+    auto const place = take_stream_place(*texture);
+    auto control = make_control(texture, place.stream_value);
+    auto job = make_texture_job(cc::move(texture), subresource, region, place);
+    job.control = control;
     job.source = cc::move(source);
-    job.subresource = subresource;
-    job.region = region;
-    job.stream_value = value;
-    job.direct_wait = place.direct_wait;
-    job.transfer_wait = place.transfer_wait;
 
-    auto handle = sg::stream_upload_handle(job.control);
     admit(cc::move(job));
-    return handle;
+    return sg::stream_upload_handle(cc::move(control));
 }
 
 sg::stream_download_handle metal_stream_system::download_from_buffer(sg::raw_buffer_handle buffer,
@@ -818,29 +832,13 @@ sg::stream_download_handle metal_stream_system::download_from_buffer(sg::raw_buf
     CC_ASSERT(!buffer->is_expired(), "streaming download source is a transient resource used past its epoch");
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_src), "streaming download source lacks copy_src usage");
 
-    auto* const resource = buffer.get();
-    auto const place = take_place(*_ctx, *buffer, static_cast<metal_buffer const&>(*buffer).submission());
-    auto const value = place.stream_value;
-    auto const weak = std::weak_ptr<sg::raw_buffer const>(buffer);
-
-    auto job = metal_stream_job{};
-    job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
-    job.family = u64(reinterpret_cast<uintptr_t>(resource));
+    auto const place = take_stream_place(*buffer);
+    auto control = make_control(buffer, place.stream_value);
+    auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
     job.is_download = true;
-    job.control = make_control(
-        [weak, value]
-        {
-            if (auto const alive = weak.lock(); alive != nullptr)
-                alive->suppress_stream_wait_warning(value);
-        });
-    job.buffer = cc::move(buffer);
-    job.sink = cc::move(sink);
-    job.offset_in_bytes = offset_in_bytes;
     job.size_in_bytes = size_in_bytes;
-    job.stream_value = value;
-    job.direct_wait = place.direct_wait;
-    job.transfer_wait = place.transfer_wait;
-
+    job.control = cc::move(control);
+    job.sink = cc::move(sink);
     return finish_download(cc::move(job));
 }
 
@@ -854,33 +852,70 @@ sg::stream_download_handle metal_stream_system::download_from_texture(sg::raw_te
     CC_ASSERT(texture->usage().has(sg::texture_usage::copy_src), "streaming download source texture lacks copy_src "
                                                                  "usage");
 
-    auto* const resource = texture.get();
-    auto const place = take_place(*_ctx, *texture, static_cast<metal_texture const&>(*texture).submission());
-    auto const value = place.stream_value;
-    auto const weak = std::weak_ptr<sg::raw_texture const>(texture);
-
-    auto job = metal_stream_job{};
-    job.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed);
-    job.family = u64(reinterpret_cast<uintptr_t>(resource));
+    auto const place = take_stream_place(*texture);
+    auto control = make_control(texture, place.stream_value);
+    auto job = make_texture_job(cc::move(texture), subresource, region, place);
     job.is_download = true;
-    job.is_texture = true;
-    job.control = make_control(
-        [weak, value]
-        {
-            if (auto const alive = weak.lock(); alive != nullptr)
-                alive->suppress_stream_wait_warning(value);
-        });
-    job.layout = staging_layout_of(texture->description().format, region);
-    job.size_in_bytes = job.layout.size_in_bytes;
-    job.texture = cc::move(texture);
+    job.control = cc::move(control);
     job.sink = cc::move(sink);
-    job.subresource = subresource;
-    job.region = region;
-    job.stream_value = value;
-    job.direct_wait = place.direct_wait;
-    job.transfer_wait = place.transfer_wait;
-
     return finish_download(cc::move(job));
+}
+
+void metal_stream_system::queue_upload(sg::raw_buffer_handle buffer,
+                                       cc::pinned_data<byte const> data,
+                                       isize offset_in_bytes,
+                                       metal_stream_place const& place)
+{
+    auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
+    job.source = sg::make_pinned_stream_source(cc::move(data));
+    admit(cc::move(job));
+}
+
+void metal_stream_system::queue_upload(sg::raw_texture_handle texture,
+                                       cc::pinned_data<byte const> pixels,
+                                       sg::subresource_index const& subresource,
+                                       sg::texture_region const& region,
+                                       metal_stream_place const& place)
+{
+    auto job = make_texture_job(cc::move(texture), subresource, region, place);
+    job.source = sg::make_pinned_stream_source(cc::move(pixels));
+    admit(cc::move(job));
+}
+
+sg::bytes_future metal_stream_system::queue_download(sg::raw_buffer_handle buffer,
+                                                     isize offset_in_bytes,
+                                                     isize size_in_bytes,
+                                                     metal_stream_place const& place)
+{
+    auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
+    job.is_download = true;
+    job.size_in_bytes = size_in_bytes;
+    return admit_resident_download(cc::move(job));
+}
+
+sg::bytes_future metal_stream_system::queue_download(sg::raw_texture_handle texture,
+                                                     sg::subresource_index const& subresource,
+                                                     sg::texture_region const& region,
+                                                     metal_stream_place const& place)
+{
+    auto job = make_texture_job(cc::move(texture), subresource, region, place);
+    job.is_download = true;
+    return admit_resident_download(cc::move(job));
+}
+
+sg::bytes_future metal_stream_system::admit_resident_download(metal_stream_job job)
+{
+    auto destination = cc::pinned_data<byte>::create_uninitialized(job.size_in_bytes);
+    auto completion = cc::make_async_manual<cc::unit>();
+
+    // Weak, because dropping the future cancels the transfer, which is what it means for a streaming download and an async one alike.
+    job.weak_destination = std::weak_ptr<void const>(destination.pin());
+    job.bytes_completion = completion;
+    job.destination = destination.span();
+
+    auto future = sg::bytes_future(cc::pinned_data<byte const>(cc::move(destination)), cc::move(completion));
+    admit(cc::move(job));
+    return future;
 }
 
 sg::stream_download_handle metal_stream_system::finish_download(metal_stream_job job)
@@ -895,16 +930,7 @@ sg::stream_download_handle metal_stream_system::finish_download(metal_stream_job
         return sg::stream_download_handle(cc::move(control), sg::bytes_future());
     }
 
-    auto destination = cc::pinned_data<byte>::create_uninitialized(job.size_in_bytes);
-    auto completion = cc::make_async_manual<cc::unit>();
-
-    // Weak, because dropping the future cancels the transfer — the same channel meaning an async download has.
-    job.weak_destination = std::weak_ptr<void const>(destination.pin());
-    job.bytes_completion = completion;
-    job.destination = destination.span();
-
-    auto future = sg::bytes_future(cc::pinned_data<byte const>(cc::move(destination)), cc::move(completion));
-    admit(cc::move(job));
+    auto future = admit_resident_download(cc::move(job));
     return sg::stream_download_handle(cc::move(control), cc::move(future));
 }
 

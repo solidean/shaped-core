@@ -68,6 +68,14 @@ Each of these is a fact about Metal rather than a gap in the backend.
   So taking a place and reading what came before are one step, under `metal_context::lock_submission_order`, for lists, async transfers and streams alike.
   **A cycle surfaces as `MTL4CommandQueueErrorTimeout`, not as a hang**: after 4 s the GPU's watchdog lets the waiting list run, then reports it timed out.
   Its GPU time is then an ordinary one, which tells it apart from a shader that ran too long; a list of a few commands may even pass without an error.
+- **No queue waits for a stream: the GPU's watchdog ends any queue wait after about 4 s, and what waited runs as if it had been met.**
+  A stream lasts as long as its source does, so work behind one is held on the CPU and committed only once the stream has ended.
+  Nothing reports such a cut-off wait when the work behind it is short: the bytes are simply wrong.
+  **The direct queue holds its work in `metal_direct_queue`**, in order, and everything after the held list with it, which is what a queue wait would do.
+  So every commit, wait, signal and present on that queue goes through `metal_context::direct()`; one that does not overtakes what is held.
+  **An async transfer that would wait for a stream, or for a list still held, becomes a job of the stream actor**, in its resource's family.
+  It leaves its queue to unrelated transfers that way, and no other transfer pays for it.
+  `sg stream - work behind a stalled stream runs after it, however long it stalls` outlasts the watchdog under `--thorough`.
 - **The epoch fence says the GPU is done, not that the host has read the bytes back.**
   An inline download's copy out of the staging ring runs from the commit's feedback handler, on a queue Apple schedules, so the fence can pass first.
   Reclaiming the span on the fence alone then hands those bytes to the next epoch while a download still owes them.
@@ -279,7 +287,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
   `sg - an SGL ray-tracing pipeline traces host groups of both kinds in one scene` is the gate.
 - **Off-frame transfer needs three queues, and each one is correctness rather than tuning.**
   A wait blocks everything committed after it on that queue.
-  So an async transfer ordering behind an in-flight stream blocks the stream's own copies too when they share a queue, and the stream never finishes and the wait never clears.
+  So an async transfer waiting for a list blocks whatever shares its queue, and a stream that list waits for must not be among it.
   **Uploads and downloads are split for a second reason, found the hard way.**
   Sharing one queue reproduced a transfer race in the tier-1 fuzz about one run in four: an async download came back all zeroes while the buffer itself was correct.
   Splitting them took that to zero in sixty-five runs.
@@ -290,6 +298,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
   A list touching a streamed resource waits for the *whole* transfer, including chunks the actor has not staged yet — so the value is reserved when the transfer is admitted and signalled when it ends.
   On one shared timeline that is unsound: transfers finish out of order, and a later one signalling its value would report an earlier one complete.
   Per resource it is sound, because sg runs two transfers of one resource in submission order.
+  A cancelled one may still end before its predecessor, so the timeline moves only over values whose predecessors have all ended.
   The event is signalled by the CPU rather than the queue, since what it reports is a job ending — which may be a cancellation with no GPU work at all.
 - **A streaming transfer's direct-queue wait is read once, at admission, and reading it per chunk deadlocks.**
   A list touching a streamed resource waits for the whole transfer, so a chunk staged after that list was submitted would wait for a list waiting for it.
@@ -299,7 +308,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
   A list waiting on a streaming transfer reaches its fence only once the actor signals it, and in an unthreaded build that actor runs on whoever waits.
   So every wait in this backend pumps, and the singlethreaded preset is where forgetting it shows up as a hang rather than as a slow test.
 - **Metal orders the async tier against in-flight streams, where dx12 does not.**
-  The per-resource streaming timeline is what makes it cheap: an async transfer waits on the same value a command list would.
+  Such a transfer takes a place on the resource's streaming timeline itself, so whatever comes later waits for it as for a stream.
   `promote_to_async` is then purely the statement of intent it is documented to be — it suppresses the warning, and adds no wait, because the wait is already there.
   [bug-sg-dx12-async-transfer-ignores-stream](../../docs/issues/.closed/2026/11/bug-sg-dx12-async-transfer-ignores-stream.md) records the gap on the backend that still has it.
 - **An acceleration structure is not a buffer.**

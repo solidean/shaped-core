@@ -2,6 +2,8 @@
 created: 2026-12-15
 refs:
   - file: libs/graphics/shaped-graphics/backends/metal/src/shaped-graphics/backends/metal/metal_transfer.cc
+closed: 2026-12-15
+resolution: fixed
 ---
 
 # On metal, work waiting over 4 s for a stream runs before it
@@ -18,11 +20,12 @@ A stream from a source that held its bytes back, an async upload to the same buf
 - held back for 3 s, the buffer held the upload's bytes, as it must;
 - held back for 6 s, it held the stream's, with no error reported and the device not lost.
 
-Not measured: a command list in the upload's place.
-One that waited out the watchdog in a deadlock was reported as `MTL4CommandQueueErrorTimeout` where it was long, which loses the device.
+A command list in the upload's place read right bytes after 3 s; after 6 s it had already run, and copied zeros, again without an error.
 
-## Directions
+## Resolution
 
-- Hold the waiting work back on the host until the stream has ended, as the stream actor does its own jobs.
-  An async transfer can be held so; a command list cannot without holding every later submission too.
-- Or state a limit in the streaming contract, and report a wait that ran into the watchdog as an error.
+Nothing waits for a stream on a Metal queue anymore.
+The direct queue's work is held on the host, in order, while its head waits for a stream, and an async transfer behind one runs as a job of the stream actor.
+The Metal backend's readme has the rules; `sg stream - work behind a stalled stream runs after it, however long it stalls` covers the 6 s under `--thorough`.
+
+Found on the way: a stream cancelled while queued behind another signaled its place at once, which let go whatever waited for the one before it.

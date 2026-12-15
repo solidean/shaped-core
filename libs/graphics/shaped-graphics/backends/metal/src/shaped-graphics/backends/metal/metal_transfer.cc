@@ -68,6 +68,15 @@ struct transfer_resources
     ctx.residency().add(out.staging);
     return out;
 }
+
+/// Gives back what a transfer acquired but does not commit, having joined the streams instead.
+void discard_transfer_resources(metal_context& ctx, transfer_resources const& resources)
+{
+    ctx.residency().remove(resources.staging);
+    resources.staging->release();
+    resources.command_buffer->release();
+    ctx.epochs().retire_allocator_with_epoch(resources.allocator);
+}
 } // namespace
 
 cc::result<cc::unit> metal_transfer_system::create(metal_context& ctx)
@@ -116,6 +125,10 @@ metal_transfer_system::claimed metal_transfer_system::claim_value(void const* re
                                                                   bool is_download)
 {
     auto const order = _ctx->lock_submission_order();
+
+    if (pending_stream_wait(resource).event != nullptr || !_ctx->epochs().is_submission_committed(stamp.get()))
+        return {.behind_stream = _ctx->streams().take_place(resource, stamp, false)};
+
     auto claim = _state.lock(
         [&](state& s)
         {
@@ -128,7 +141,6 @@ metal_transfer_system::claimed metal_transfer_system::claim_value(void const* re
             return claimed{.value = mine, .is_download = is_download, .previous = previous};
         });
     claim.submission = stamp.get();
-    claim.stream = pending_stream_wait(resource);
     return claim;
 }
 
@@ -171,12 +183,6 @@ void metal_transfer_system::wait_for_queues(MTL4::CommandQueue* queue, claimed c
     // Two commits on one queue are ordered, but the copies inside them are not — an upload and the download that reads
     // it back have to be told, or the download's copy overlaps the upload's.
     wait_for_pending(queue, claim.previous);
-
-    // And behind any streaming transfer still filling this resource.
-    // The per-resource streaming timeline is what makes it cheap here: an async transfer waits on the same value a
-    // command list would, and `promote_to_async` is then purely the statement of intent it is documented to be.
-    if (claim.stream.event != nullptr)
-        queue->wait(claim.stream.event, claim.stream.value);
 }
 
 void metal_transfer_system::commit(MTL4::CommandQueue* queue,
@@ -237,22 +243,12 @@ void metal_transfer_system::commit(MTL4::CommandQueue* queue,
     queue->signalEvent(claim.is_download ? _download_timeline : _upload_timeline, claim.value);
 }
 
-pending_transfers metal_transfer_system::pending_value_for(sg::raw_buffer const& buffer) const
+pending_transfers metal_transfer_system::pending_value_for(void const* resource) const
 {
     return _state.lock(
         [&](state& s) -> pending_transfers
         {
-            auto const* const found = s.pending_by_resource.get_ptr(static_cast<void const*>(&buffer));
-            return found != nullptr ? *found : pending_transfers{};
-        });
-}
-
-pending_transfers metal_transfer_system::pending_value_for(sg::raw_texture const& texture) const
-{
-    return _state.lock(
-        [&](state& s) -> pending_transfers
-        {
-            auto const* const found = s.pending_by_resource.get_ptr(static_cast<void const*>(&texture));
+            auto const* const found = s.pending_by_resource.get_ptr(resource);
             return found != nullptr ? *found : pending_transfers{};
         });
 }
@@ -288,6 +284,12 @@ void metal_transfer_system::upload_to_buffer(sg::raw_buffer_handle buffer,
     auto const submit_guard = _submit.lock_scoped();
     auto const& mtl_buffer = static_cast<metal_buffer const&>(*buffer);
     auto const claim = claim_value(buffer.get(), mtl_buffer.submission(), transfer_queue == _download_queue);
+    if (auto const& place = claim.behind_stream; place.has_value())
+    {
+        discard_transfer_resources(*_ctx, resources);
+        _ctx->streams().queue_upload(cc::move(buffer), data, offset_in_bytes, place.value());
+        return;
+    }
     _pending.fetch_add(1, std::memory_order_acq_rel);
 
     auto* const allocator = resources.allocator;
@@ -338,6 +340,11 @@ sg::bytes_future metal_transfer_system::download_from_buffer(sg::raw_buffer_hand
     auto const submit_guard = _submit.lock_scoped();
     auto const& mtl_buffer = static_cast<metal_buffer const&>(*buffer);
     auto const claim = claim_value(buffer.get(), mtl_buffer.submission(), transfer_queue == _download_queue);
+    if (auto const& place = claim.behind_stream; place.has_value())
+    {
+        discard_transfer_resources(*_ctx, resources);
+        return _ctx->streams().queue_download(cc::move(buffer), offset_in_bytes, size_in_bytes, place.value());
+    }
     _pending.fetch_add(1, std::memory_order_acq_rel);
 
     auto* const allocator = resources.allocator;
@@ -404,6 +411,12 @@ void metal_transfer_system::upload_to_texture(sg::raw_texture_handle texture,
     auto const submit_guard = _submit.lock_scoped();
     auto const& mtl_texture = static_cast<metal_texture const&>(*texture);
     auto const claim = claim_value(texture.get(), mtl_texture.submission(), transfer_queue == _download_queue);
+    if (auto const& place = claim.behind_stream; place.has_value())
+    {
+        discard_transfer_resources(*_ctx, resources);
+        _ctx->streams().queue_upload(cc::move(texture), pixels, subresource, region, place.value());
+        return;
+    }
     _pending.fetch_add(1, std::memory_order_acq_rel);
 
     auto* const allocator = resources.allocator;
@@ -449,6 +462,11 @@ sg::bytes_future metal_transfer_system::download_from_texture(sg::raw_texture_ha
     auto const submit_guard = _submit.lock_scoped();
     auto const& mtl_texture = static_cast<metal_texture const&>(*texture);
     auto const claim = claim_value(texture.get(), mtl_texture.submission(), transfer_queue == _download_queue);
+    if (auto const& place = claim.behind_stream; place.has_value())
+    {
+        discard_transfer_resources(*_ctx, resources);
+        return _ctx->streams().queue_download(cc::move(texture), subresource, region, place.value());
+    }
     _pending.fetch_add(1, std::memory_order_acq_rel);
 
     auto* const allocator = resources.allocator;
@@ -519,7 +537,7 @@ void metal_transfer_system::commit_stream_batch(MTL4::CommandBuffer* command_buf
     // transfer ending — which is the per-resource stream timeline rather than this one.
 }
 
-u64 metal_transfer_system::reserve_stream_value(void const* resource)
+u64 metal_transfer_system::reserve_stream_value(void const* resource, bool warns)
 {
     return _state.lock(
         [&](state& s)
@@ -533,7 +551,10 @@ u64 metal_transfer_system::reserve_stream_value(void const* resource)
                 if (timeline.event == nullptr)
                     throw sg::exception("the metal device refused a streaming timeline");
             }
-            return timeline.next_value++;
+            auto const value = timeline.next_value++;
+            if (warns)
+                timeline.last_warning_value = value;
+            return value;
         });
 }
 
@@ -545,8 +566,34 @@ void metal_transfer_system::signal_stream_value(void const* resource, u64 value)
             auto* const timeline = s.stream_timelines.get_ptr(resource);
             if (timeline == nullptr || timeline->event == nullptr)
                 return;
-            if (timeline->event->signaledValue() < value)
-                timeline->event->setSignaledValue(value);
+
+            timeline->ended_early.push_back(value);
+            auto const before = timeline->event->signaledValue();
+            auto reached = before;
+            for (auto i = isize(0); i < timeline->ended_early.size();)
+                if (timeline->ended_early[i] <= reached + 1)
+                {
+                    reached = cc::max(reached, timeline->ended_early[i]);
+                    timeline->ended_early.remove_at_unordered(i);
+                    i = 0; // what was passed over may be next now
+                }
+                else
+                    ++i;
+            if (reached > before)
+                timeline->event->setSignaledValue(reached);
+        });
+
+    // Outside the lock above: what it runs commits lists, which takes locks of their own.
+    _ctx->direct().release_reached();
+}
+
+bool metal_transfer_system::is_stream_turn(void const* resource, u64 value) const
+{
+    return _state.lock(
+        [&](state& s)
+        {
+            auto const* const timeline = s.stream_timelines.get_ptr(resource);
+            return timeline == nullptr || timeline->event->signaledValue() + 1 >= value;
         });
 }
 
@@ -561,9 +608,12 @@ metal_transfer_system::stream_wait metal_transfer_system::pending_stream_wait(vo
 
             // `next_value` is one past the highest reserved, and a value already signalled needs no wait.
             auto const highest = timeline->next_value - 1;
-            if (highest == 0 || timeline->event->signaledValue() >= highest)
+            auto const reached = timeline->event->signaledValue();
+            if (highest == 0 || reached >= highest)
                 return {};
-            return {.event = timeline->event, .value = highest};
+            return {.event = timeline->event,
+                    .value = highest,
+                    .warn_value = timeline->last_warning_value > reached ? timeline->last_warning_value : 0};
         });
 }
 

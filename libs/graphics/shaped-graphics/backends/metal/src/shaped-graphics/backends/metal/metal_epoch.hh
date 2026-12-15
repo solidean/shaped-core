@@ -47,9 +47,10 @@ struct sg::backend::metal::metal_epoch_payload
 class sg::backend::metal::metal_epoch_system
 {
 public:
-    /// Takes ownership of `epoch_event` and `submission_event`; `device` and `queue` are the context's and outlive this.
+    /// Takes ownership of `epoch_event` and `submission_event`; the rest is the context's and outlives this.
     metal_epoch_system(MTL::Device* device,
                        MTL4::CommandQueue* queue,
+                       metal_direct_queue& order,
                        MTL::SharedEvent* epoch_event,
                        MTL::SharedEvent* submission_event);
     ~metal_epoch_system();
@@ -88,6 +89,10 @@ public:
 
     /// Signals `token`'s value on the queue; called immediately after the commit it belongs to.
     void signal_submission(sg::submission_token token);
+
+    /// Whether the list of submission `token` has reached the GPU's queue rather than being held behind a stream.
+    /// Another queue may wait only for one that has; 0 names no submission and counts as committed.
+    [[nodiscard]] bool is_submission_committed(u64 token) const;
 
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const;
 
@@ -163,12 +168,14 @@ private:
     sg::impl::stat_totals* _totals = nullptr;
     MTL::Device* _device = nullptr;
     MTL4::CommandQueue* _queue = nullptr;
+    metal_direct_queue& _order;
     MTL::SharedEvent* _epoch_event = nullptr;
     MTL::SharedEvent* _submission_event = nullptr;
 
     /// The epoch new work records into, and the value the next commit signals.
     cc::atomic<u64> _current = {u64(sg::epoch::first)};
     cc::atomic<u64> _next_submission = {u64(sg::submission_token::first)};
+    cc::atomic<u64> _committed_submission = {0};
 
     /// Guards the in-flight FIFO, the open epoch's payload and the allocator pool.
     cc::mutex<int> _mutex;
