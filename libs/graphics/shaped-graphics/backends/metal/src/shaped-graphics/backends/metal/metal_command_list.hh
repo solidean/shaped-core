@@ -407,6 +407,9 @@ private:
     /// A no-op for a reservation that came out of the ring.
     void adopt_overflow_staging(metal_staging_ring::reservation const& staging);
 
+    /// Writes the hit-group offset of each record `written` holds into `offsets`, from element `first` on, in one dispatch.
+    void gather_hit_group_offsets(gpu_tlas_instances const& written, raw_buffer_handle const& offsets, isize first);
+
     /// Size an acceleration structure from its descriptor, mint it, and declare it resident.
     /// The three sizes come back through the out-params because Metal answers all of them in one query.
     [[nodiscard]] MTL::AccelerationStructure* build_accel_common(MTL4::AccelerationStructureDescriptor* descriptor,

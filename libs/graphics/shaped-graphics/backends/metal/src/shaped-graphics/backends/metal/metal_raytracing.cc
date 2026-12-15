@@ -641,6 +641,59 @@ u64 metal_context::blas_address_of(sg::blas const& blas) const
 static_assert(sizeof(sg::gpu_tlas_instance) >= sizeof(MTL::IndirectAccelerationStructureInstanceDescriptor));
 static_assert(sizeof(sg::gpu_tlas_instance) % 4 == 0);
 
+void metal_command_list::gather_hit_group_offsets(gpu_tlas_instances const& written,
+                                                  raw_buffer_handle const& offsets,
+                                                  isize first)
+{
+    if (written.count == 0)
+        return;
+    auto gather = _metal_context.offset_gather().pipeline(_metal_context.device(), _metal_context.compiler());
+    if (gather.has_error())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, gather.error().to_string());
+        return;
+    }
+
+    auto const stride = u64(sizeof(sg::gpu_tlas_instance));
+    auto const in_record
+        = u64(offsetof(MTL::IndirectAccelerationStructureInstanceDescriptor, intersectionFunctionTableOffset));
+    auto const params = metal_offset_gather_params{
+        .source
+        = static_cast<metal_buffer const&>(*written.records).gpu_address() + u64(written.offset_in_bytes) + in_record,
+        .destination = static_cast<metal_buffer const&>(*offsets).gpu_address() + u64(first) * sizeof(u32),
+        .count = u32(written.count),
+        .stride = u32(stride),
+    };
+    auto const staging = _metal_context.upload_ring().reserve(isize(sizeof(params)));
+    if (!staging.is_valid())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed,
+                                             "a tlas's hit-group offsets could not be staged: the metal device refused "
+                                             "a one-off staging buffer");
+        return;
+    }
+    adopt_overflow_staging(staging);
+    cc::memcpy(staging.bytes().data(), &params, sizeof(params));
+
+    suspend_render_encoder("a tlas build");
+    declare_buffer(written.records, sg::pipeline_stage_flag::compute, sg::access_flag::storage_read);
+    declare_buffer(offsets, sg::pipeline_stage_flag::compute, sg::access_flag::shader_write);
+    flush_barriers();
+
+    // The gather borrows the debug window's slot and the encoder's pipeline, both given back after it.
+    auto* const encoder = compute_encoder();
+    auto* const table = argument_table();
+    table->setAddress(staging.buffer->gpuAddress() + u64(staging.offset), NS::UInteger(k_debug_window_buffer_index));
+    encoder->setArgumentTable(table);
+    encoder->setComputePipelineState(gather.value());
+    encoder->dispatchThreads(MTL::Size(NS::UInteger(written.count), 1, 1), MTL::Size(64, 1, 1));
+    if (_bound_debug_window != nullptr)
+        table->setAddress(static_cast<metal_buffer const&>(*_bound_debug_window).gpu_address(),
+                          NS::UInteger(k_debug_window_buffer_index));
+    if (_bound_compute != nullptr)
+        encoder->setComputePipelineState(_bound_compute->state());
+}
+
 sg::tlas_handle metal_command_list::raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
                                                                   gpu_tlas_instances const& written,
                                                                   accel_build_flags flags,
@@ -728,16 +781,11 @@ sg::tlas_handle metal_command_list::raytracing_build_written_tlas(cc::span<tlas_
     auto* const accel = build_accel_common(descriptor, size, build_scratch, update_scratch);
 
     // A kernel finds a closest hit's record by its instance's offset, which a record holds where a shader wrote it.
-    // TEMPORARY: one 4-byte copy per record gathers them; a compute pass of the backend's own would take one dispatch.
     auto const hit_group_offsets = _metal_context.persistent.create_raw_buffer(
         count * isize(sizeof(u32)),
-        sg::buffer_usage::readonly_buffer | sg::buffer_usage::copy_dst | sg::buffer_usage::copy_src);
+        sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_dst | sg::buffer_usage::copy_src);
     upload_bytes_to_buffer(hit_group_offsets, cc::as_bytes(cc::span<u32 const>(offsets)), 0);
-    auto const offset_in_record
-        = isize(offsetof(MTL::IndirectAccelerationStructureInstanceDescriptor, intersectionFunctionTableOffset));
-    for (auto j = isize(0); j < written.count; ++j)
-        copy_buffer_region(written.records, hit_group_offsets, written.offset_in_bytes + j * stride + offset_in_record,
-                           (host_count + j) * isize(sizeof(u32)), isize(sizeof(u32)));
+    gather_hit_group_offsets(written, hit_group_offsets, host_count);
 
     auto const result
         = std::make_shared<metal_tlas>(_metal_context, accel, size, build_scratch, update_scratch, flags, int(count),

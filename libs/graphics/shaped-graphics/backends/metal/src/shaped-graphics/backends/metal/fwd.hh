@@ -42,6 +42,8 @@ class metal_texture_view_cache; // MTLTextures for bound texture views (see meta
 class metal_sampler_cache;      // MTLSamplerStates for bound sampler values (see metal_sampler_cache.hh)
 class metal_draw_count_system;  // a GPU-written draw count's encoders and command buffers (see metal_draw_count.hh)
 struct metal_draw_count_lease;  // the command buffer one such draw runs from (see metal_draw_count.hh)
+class metal_offset_gather;      // the backend's strided-word gather (see metal_offset_gather.hh)
+struct metal_offset_gather_params;
 class metal_buffer;
 class metal_texture;
 struct metal_resource_access; // cross-list access tracking for one buffer (see metal_resource_access.hh)

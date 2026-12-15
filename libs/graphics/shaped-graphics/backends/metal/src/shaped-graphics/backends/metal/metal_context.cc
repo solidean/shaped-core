@@ -646,6 +646,7 @@ void metal_context::shutdown()
     _samplers.shutdown();
     _texture_views.shutdown();
     _draw_counts.shutdown(_residency);
+    _offset_gather.shutdown();
 
     if (_native_scope_fence != nullptr)
     {
