@@ -155,3 +155,34 @@ TEST("sgl target layout - a packed or an absent field is never read or written a
                      "fun f(p: pair) -> uint => p.a\n")
               .contains("which a branch of a @target_layout struct alone says"));
 }
+
+namespace
+{
+constexpr cc::string_view k_instances = "use accel\n"
+                                        "\n"
+                                        "binding records:\n"
+                                        "    blases: buffer[accel.blas_ref]\n"
+                                        "    instances: mut buffer[accel.tlas_instance]\n"
+                                        "\n"
+                                        "@compute(64) fun main_cs(@thread_id id: int3){records}:\n"
+                                        "    records.instances[id.x] = accel.tlas_instance(blas = records.blases[0], "
+                                        "instance_id = 7u, flags = accel.force_opaque | accel.disable_micromaps)\n";
+} // namespace
+
+TEST("sgl target layout - a tlas instance is Metal's indirect instance descriptor on metal")
+{
+    auto const msl = compiled(k_instances, target::msl);
+    REQUIRE(msl.has_value());
+    auto const& text = msl.value().text;
+    // the transform as its rows, then the options, the mask, the function table offset, the user id and the resource id
+    CHECK(text.contains("float3x4 transform;"));
+    CHECK(at(msl.value(), "transform;") < at(msl.value(), " mask;"));
+    CHECK(at(msl.value(), " mask;") < at(msl.value(), " hit_group_offset;"));
+    CHECK(at(msl.value(), " hit_group_offset;") < at(msl.value(), " instance_id;"));
+    CHECK(at(msl.value(), " instance_id;") < at(msl.value(), " blas;"));
+    CHECK(text.contains("== 64, \"SGL places tlas_instance.blas at byte 64\""));
+    // Metal's 72 bytes at the stride of a record holding an affine3, which sg::gpu_tlas_instance takes on Apple
+    CHECK(text.contains("sizeof(tlas_instance) == 80"));
+    // the options keep four bits, so the micromap flag Metal lacks is masked off and force_opaque stays
+    CHECK(text.contains("sgl_bits1 = 4u;"));
+}
