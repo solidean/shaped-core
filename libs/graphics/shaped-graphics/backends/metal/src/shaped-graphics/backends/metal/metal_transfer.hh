@@ -72,9 +72,10 @@ public:
                              MTL4::CommandAllocator* allocator,
                              cc::unique_function<void()> on_complete);
 
-    /// Orders the transfer queue behind whatever the direct queue last did to this streaming job's resource.
-    /// Called with the batch's command buffer open, like every other wait here.
-    void order_stream_copy(metal_stream_job const& job);
+    /// The timelines async uploads and downloads signal, for the stream actor to hold a job back on.
+    /// **The streaming queue itself waits on nothing**: a wait there parks every later stream, see metal_stream.cc.
+    [[nodiscard]] MTL::SharedEvent* upload_timeline() const { return _upload_timeline; }
+    [[nodiscard]] MTL::SharedEvent* download_timeline() const { return _download_timeline; }
 
     // Per-resource streaming timelines.
     //

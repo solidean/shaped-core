@@ -101,6 +101,9 @@ void metal_context::report_feedback_error(sg::device_error_kind kind, cc::string
 
         // After the mark, so whatever this wakes finds the loss and settles as an error rather than as success.
         _epochs.abandon_timelines();
+
+        // A stream held back on an async transfer's timeline hears of the loss only here.
+        _streams.wake_if_pending();
     }
     else
         report_device_error({.kind = kind, .message = cc::string(message)});

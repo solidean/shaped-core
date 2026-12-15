@@ -1,8 +1,10 @@
+#include <clean-core/common/time.hh>
 #include <clean-core/container/pinned_data.hh>
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/function/unique_function.hh>
 #include <clean-core/fwd.hh> // cc::byte
+#include <clean-core/string/format.hh>
 #include <clean-core/thread/async.hh>
 #include <clean-core/thread/async_coroutine.hh>
 #include <clean-core/thread/mutex.hh>
@@ -1248,6 +1250,60 @@ ASYNC_INVOCABLE_TEST("sg stream - two streams and a list that touches both do no
         if (bytes_x[i] != into_x[i])
             ++mismatches;
     CHECK(mismatches == 0).context(cc::format("{} of 32 bytes in L's copy window differ", mismatches));
+}
+
+// The same cycle closed through async uploads instead of a command list.
+//
+// The upload into `a` waits for the stalled stream, and the upload into `b` may queue behind it.
+// A backend that parks its streaming queue on that second upload, for the stream into `b`, parks every later stream too:
+// the unrelated one, and the stalled one's own chunks once its source has them.
+// On metal the GPU's watchdog breaks the tie after four seconds, so the time is what tells.
+ASYNC_INVOCABLE_TEST("sg stream - a stream behind an async upload that a stalled stream holds back parks no other "
+                     "stream",
+                     (sg::context_handle const& handle))
+{
+    REQUIRE(handle != nullptr);
+    auto& c = *handle;
+
+    constexpr isize size = 2048;
+    auto const usage = sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst;
+    auto const a = c.persistent.create_raw_buffer(size, usage);
+    auto const b = c.persistent.create_raw_buffer(size, usage);
+    auto const other = c.persistent.create_raw_buffer(size, usage);
+
+    auto const stalled_bytes = pattern(size, 81);
+    auto const over_a = pattern(size, 83);
+    auto const over_b = pattern(size, 87);
+
+    auto const start = cc::current_time_steady_secs();
+
+    auto const opener = std::make_shared<gate>();
+    auto stalled
+        = c.stream.from_source_to_buffer(a, std::make_unique<gated_source>(cc::span<byte const>(stalled_bytes), opener));
+    c.upload.bytes_to_buffer(a, cc::make_pinned_data(over_a));
+    c.upload.bytes_to_buffer(b, cc::make_pinned_data(pattern(size, 85)));
+    auto behind = c.stream.bytes_to_buffer(b, cc::make_pinned_data(over_b));
+
+    auto unrelated = c.stream.bytes_to_buffer(other, cc::make_pinned_data(pattern(size, 89)));
+    REQUIRE((co_await cc::async_as_result(unrelated.completion())).has_value());
+    CHECK(!stalled.is_settled());
+
+    opener->release();
+    REQUIRE((co_await cc::async_as_result(stalled.completion())).has_value());
+    REQUIRE((co_await cc::async_as_result(behind.completion())).has_value());
+
+    // Each buffer holds what was issued last.
+    auto const back_a = c.download.bytes_from_buffer(a, 0, size);
+    auto const back_b = c.download.bytes_from_buffer(b, 0, size);
+    auto const bytes_a = co_await back_a.bytes();
+    auto const bytes_b = co_await back_b.bytes();
+    CHECK(bytes_a[0] == over_a[0]);
+    CHECK(bytes_a[size - 1] == over_a[size - 1]);
+    CHECK(bytes_b[0] == over_b[0]);
+    CHECK(bytes_b[size - 1] == over_b[size - 1]);
+
+    auto const took = cc::current_time_steady_secs() - start;
+    CHECK(took < 3.0).context(cc::format("the streams took {:.1f} s", took));
 }
 
 ASYNC_INVOCABLE_TEST("sg stream - promote_to_async makes a later writer wait on a download",

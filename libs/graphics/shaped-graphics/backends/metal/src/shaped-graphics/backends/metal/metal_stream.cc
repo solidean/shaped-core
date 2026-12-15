@@ -125,8 +125,20 @@ private:
     [[nodiscard]] isize reap_finished();
     [[nodiscard]] bool run_cycle();
 
-    /// Arms a shared-event notification that wakes this actor when the submission timeline reaches `value`.
-    void arm_direct_wait_wake(u64 value);
+    /// What holds jobs back on one timeline: the direct queue's submissions, the async uploads or the async downloads.
+    /// Actor-local, and only ever read on the actor.
+    struct timeline_gate
+    {
+        MTL::SharedEvent* timeline = nullptr;
+        u64 lowest = 0; ///< the lowest value a job was held back on in the last cycle, 0 for none
+        u64 armed = 0;  ///< the value a wake is armed for, so one held job does not pile up a notification per cycle
+    };
+
+    /// Whether `gate`'s timeline has yet to reach `value`, remembering the lowest such value; 0 waits for nothing.
+    [[nodiscard]] bool is_held_back(timeline_gate& gate, u64 value) const;
+
+    /// Arms a shared-event notification that wakes this actor when `gate`'s timeline reaches its lowest value.
+    void arm_wake(timeline_gate& gate);
     void deliver_completed_batches();
     void install_waker(metal_stream_job& job);
 
@@ -142,12 +154,9 @@ private:
     cc::mutex<cc::vector<u64>> _reported; ///< what the commit handler hands over, from its own thread
     u64 _next_batch = 1;
 
-    /// The lowest direct-queue submission any job was held back on in the last cycle, or 0 for none.
-    /// Actor-local, and only ever read on the actor.
-    u64 _gated_direct_wait = 0;
-
-    /// The value a wake is currently armed for, so one gated job does not pile up a notification per cycle.
-    u64 _armed_direct_wait = 0;
+    timeline_gate _submission_gate;
+    timeline_gate _upload_gate;
+    timeline_gate _download_gate;
 };
 
 void metal_stream_system::actor_impl::on_message(metal_stream_job job)
@@ -205,29 +214,39 @@ bool metal_stream_system::actor_impl::on_process()
     if (reaped > 0 && !_jobs.empty())
         return true;
 
-    // **Except for a job held back on a direct-queue submission, which has to arm its own wake.**
+    // **Except for a job held back on a timeline, which has to arm its own wake.**
     //
     // A fence carries no notification of its own, and nothing else here is going to run: the actor sleeps whenever a
     // cycle stages nothing, and a gated job has no source waker and no batch in flight.
     // Re-reading first also closes the window where the fence moved while this cycle was running.
-    if (_gated_direct_wait == 0)
-        return false;
+    timeline_gate* const gates[] = {&_submission_gate, &_upload_gate, &_download_gate};
+    for (auto const* const gate : gates)
+        if (gate->lowest > 0 && gate->timeline->signaledValue() >= gate->lowest)
+            return true; // already there; go round again rather than arming for something in the past
 
-    auto* const timeline = _ctx->epochs().submission_timeline();
-    if (timeline->signaledValue() >= _gated_direct_wait)
-        return true; // already there; go round again rather than arming for something in the past
-
-    arm_direct_wait_wake(_gated_direct_wait);
+    for (auto* const gate : gates)
+        if (gate->lowest > 0)
+            arm_wake(*gate);
     return false;
 }
 
-void metal_stream_system::actor_impl::arm_direct_wait_wake(u64 value)
+bool metal_stream_system::actor_impl::is_held_back(timeline_gate& gate, u64 value) const
+{
+    // A lost device reaches nothing more, and what waits has to run into the loss rather than sleep through it.
+    if (value == 0 || gate.timeline->signaledValue() >= value || _ctx->is_device_lost())
+        return false;
+    if (gate.lowest == 0 || value < gate.lowest)
+        gate.lowest = value;
+    return true;
+}
+
+void metal_stream_system::actor_impl::arm_wake(timeline_gate& gate)
 {
     // Armed whenever the target differs from what is armed, rather than only when it grows: the lowest value still
     // held back is what matters, and a duplicate notification costs one spurious cycle.
-    if (_armed_direct_wait == value)
+    if (gate.armed == gate.lowest)
         return;
-    _armed_direct_wait = value;
+    gate.armed = gate.lowest;
 
     auto* const listener = _ctx->streams().listener();
     if (listener == nullptr)
@@ -236,8 +255,8 @@ void metal_stream_system::actor_impl::arm_direct_wait_wake(u64 value)
     // The block captures the detachable sink rather than the actor, for the reason every commit handler does: it runs
     // on a queue Apple owns, at a time that can be after shutdown.
     auto sink = _ctx->feedback_sink();
-    _ctx->epochs().submission_timeline()->notifyListener(
-        listener, value, [sink](MTL::SharedEvent*, u64) { sink->notify_stream_progress(); });
+    gate.timeline->notifyListener(listener, gate.lowest,
+                                  [sink](MTL::SharedEvent*, u64) { sink->notify_stream_progress(); });
 }
 
 void metal_stream_system::actor_impl::deliver_completed_batches()
@@ -311,25 +330,31 @@ bool metal_stream_system::actor_impl::run_cycle()
     // Eligibility is recomputed every cycle: a cancelled job stops being picked, and a finished one has nothing left.
     auto candidates = cc::vector<sg::impl::transfer_candidate>::create_with_capacity(_jobs.size());
 
-    // **A job whose direct-queue dependency has not completed is held back HERE, not on the queue.**
+    // **A job whose dependency on another queue has not completed is held back HERE, not on the streaming queue.**
     //
     // A queue wait is FIFO: work committed before it is unaffected, and everything committed after is gated on it.
     // That second half is the cycle, because a stream spans several batches.
     // A command list waiting for stream J and also touching stream K's resource has K's wait committed ahead of J's
     // remaining batches, so those batches wait for a list that is waiting for J.
+    // An async upload of K's resource closes the same cycle, once it queues behind an upload that waits for J.
     // Holding K back costs K a cycle and costs J nothing.
     //
     // The lowest value still held back is remembered so `on_process` can tell a fence that moved since this read from
     // one that did not — see the sleep decision there.
-    auto const reached = _ctx->epochs().submission_timeline()->signaledValue();
-    _gated_direct_wait = 0;
+    _submission_gate.timeline = _ctx->epochs().submission_timeline();
+    _upload_gate.timeline = _ctx->transfers().upload_timeline();
+    _download_gate.timeline = _ctx->transfers().download_timeline();
+    _submission_gate.lowest = 0;
+    _upload_gate.lowest = 0;
+    _download_gate.lowest = 0;
 
     for (auto& job : _jobs)
     {
         auto const cancelled = job.control != nullptr && job.control->cancelled.load(std::memory_order_relaxed);
-        auto const waiting_on_direct = job.direct_wait > reached;
-        if (waiting_on_direct && (_gated_direct_wait == 0 || job.direct_wait < _gated_direct_wait))
-            _gated_direct_wait = job.direct_wait;
+        // Each is asked, so every timeline that holds the job back arms a wake.
+        auto const behind_submission = is_held_back(_submission_gate, job.direct_wait);
+        auto const behind_upload = is_held_back(_upload_gate, job.transfer_wait.upload);
+        auto const behind_download = is_held_back(_download_gate, job.transfer_wait.download);
 
         candidates.push_back({
             .flavor = sg::impl::transfer_flavor::streaming,
@@ -339,7 +364,8 @@ bool metal_stream_system::actor_impl::run_cycle()
             // Eligibility is per cycle and never sticky: a source that said `not_yet` last time is asked again, which
             // is what makes its waker mean something.
             // Re-polling costs nothing, because a cycle that stages nothing sleeps until the next wake.
-            .eligible = !job.failed && !job.source_exhausted && !cancelled && !waiting_on_direct,
+            .eligible = !job.failed && !job.source_exhausted && !cancelled && !behind_submission && !behind_upload
+                     && !behind_download,
         });
     }
 
@@ -473,8 +499,6 @@ bool metal_stream_system::actor_impl::run_cycle()
         if (!chunk.is_download)
             cc::memcpy(static_cast<byte*>(b.staging->contents()) + chunk.staging_offset, chunk.data.data(),
                        size_t(chunk.size_in_bytes));
-
-        _ctx->transfers().order_stream_copy(*job);
 
         if (job->is_texture)
         {

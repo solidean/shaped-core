@@ -206,15 +206,17 @@ Each of these is a fact about Metal rather than a gap in the backend.
   `staging_layout_of` counts rows in blocks, so a BC1 row covers four texel rows — treating the two as one fills the top quarter of a compressed texture and overruns a 3D one.
   And a chunk that crosses `bytes_per_image` continues on the next z, which one copy of depth 1 cannot express.
   So a chunk is encoded as one copy per slice, with the last block row of each clamped to the region's height.
-- **A queue wait is FIFO, and that is what makes a stream waiting for a command list a cycle.**
+- **A queue wait is FIFO, and that is why the streaming queue waits on nothing.**
   `MTL4CommandQueue::wait` is an ordinary queue item: work committed before it is unaffected — measured, not assumed.
   What it does gate is everything committed *after*, which is the problem: a stream spans several batches, so its later batches are committed behind another stream's wait.
   A list waiting on stream J and also touching stream K's resource has K's wait park the queue on it, and J's remaining chunks then queue behind that park.
   Metal breaks the tie after about four seconds and runs the two in the wrong order, which is a hundredfold stall and stale bytes rather than a clean stop.
-  So the stream actor holds a job back until the host sees its `direct_wait` submission, and arms a `notifyListener` on the submission timeline to wake itself.
+  An async upload closes the same cycle: one to K's resource, queued behind one that waits for J, parks J's chunks just as well, and every unrelated stream.
+  So the stream actor holds a job back until the host sees its `direct_wait` submission and its `transfer_wait`, and arms a `notifyListener` on each timeline to wake itself.
   It has to arm one: the actor sleeps whenever a cycle stages nothing, and a gated job has no source waker and no batch in flight.
   A listener of its own, because the completion waiter's armed values live without a lock precisely because it is that listener's only caller.
   `sg stream - two streams and a list that touches both do not deadlock` is the shape, and it fails on the queue-wait version.
+  `sg stream - a stream behind an async upload that a stalled stream holds back parks no other stream` is the upload's.
 - **A device refusal is an error here, never an assert.**
   Metal answers a refused allocation with nil rather than a status, which reads like a contract violation and is not one.
   [docs/error-handling.md](../../../../../docs/error-handling.md) routes it to a `cc::result` instead.

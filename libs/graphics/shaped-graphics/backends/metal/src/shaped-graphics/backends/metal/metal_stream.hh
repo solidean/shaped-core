@@ -138,9 +138,9 @@ public:
     /// Whether any transfer is still in flight — what `block_until_transfers_drained` waits on.
     [[nodiscard]] bool has_pending() const { return !_drain.is_idle(); }
 
-    /// Wakes the actor if any stream is in flight, so a job held back on a direct-queue submission is re-examined.
+    /// Wakes the actor if any stream is in flight, so a job held back on another queue's timeline is re-examined.
     ///
-    /// Called from a shared-event notification, on Apple's thread, through the detachable sink — which is why it is
+    /// Called from a shared-event notification, on Apple's thread, and as the device is lost, through the detachable sink — which is why it is
     /// gated on `has_pending()` rather than on a flag the actor keeps: the drain token exists from before a job is
     /// admitted until after it settles, so there is no window where a notification finds nothing to wake.
     void wake_if_pending();
