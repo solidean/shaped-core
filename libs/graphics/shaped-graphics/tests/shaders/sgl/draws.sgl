@@ -63,6 +63,27 @@ pipeline tinted_points:
     topology = .point_list
     format = .rgba32_float
 
+// The same points, shaded by a texel sampled through a sampler of the file, which the pipeline layout binds.
+// Metal runs no indirect command buffer under such a pipeline, so a GPU-counted draw of it takes another route there.
+sampler swatch_nearest:
+    filter = .nearest
+    address = .clamp_edge
+
+binding swatch:
+    texels: texture_2d[float4]
+
+@pixel fun swatched_ps(p: drawn_indices){swatch} -> index_target:
+    let shade = swatch.texels.sample(float2(0.5, 0.5), swatch_nearest, level = 0.0)
+    return {
+        indices = float4(p.vertex as float, p.instance as float, shade.x, 1.0)
+    }
+
+pipeline swatched_points:
+    vertex = index_vs
+    pixel = swatched_ps
+    topology = .point_list
+    format = .rgba32_float
+
 // The same points, each carrying a matrix, an array written at a runtime index, and a flat array across the link.
 // Every one crosses as its columns or its elements (CHK-422), so a piece a backend lost or swapped shows as a wrong number.
 struct linked_indices:

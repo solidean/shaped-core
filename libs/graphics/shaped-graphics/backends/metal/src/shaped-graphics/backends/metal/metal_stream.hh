@@ -17,6 +17,15 @@
 #include <shaped-graphics/transfer/stream_sink.hh>
 #include <shaped-graphics/transfer/stream_source.hh>
 
+/// Where a transfer stands in its resource's streaming order, and what claimed the resource before it.
+struct sg::backend::metal::metal_stream_place
+{
+    u64 sequence = 0;     ///< metal_stream_job::sequence, which grows with `stream_value` for one resource
+    u64 stream_value = 0; ///< its value on the resource's streaming timeline, which has to be signaled however it ends
+    u64 direct_wait = 0;  ///< see metal_stream_job::direct_wait
+    pending_transfers transfer_wait;
+};
+
 /// One streaming transfer as the actor owns it.
 ///
 /// Both directions share the record, because nearly everything about them is the same: a destination, an extent, a
@@ -30,7 +39,7 @@ struct sg::backend::metal::metal_stream_job
     bool is_download = false;
     bool is_texture = false;
 
-    std::shared_ptr<sg::impl::stream_control> control;
+    std::shared_ptr<sg::impl::stream_control> control; ///< null for an async transfer, which has no handle
     sg::impl::transfer_drain::token drain;
 
     /// A strong handle for the duration: a caller may drop its last one the moment the call returns, and the copy is
@@ -90,8 +99,9 @@ struct sg::backend::metal::metal_stream_job
 ///
 /// **The scheduling this arbitrates is streaming against streaming, not streaming against async.**
 /// dx12 shares one window packer between the two tiers, so its ratio decides who fills the next window.
-/// Metal's async transfers never queue at all — unified memory lets the caller stage and commit on the spot — so a
+/// Metal's async transfers do not queue — unified memory lets the caller stage and commit on the spot — so a
 /// stream contends only with other streams, and the ratio knobs have nothing to arbitrate.
+/// The exception is an async transfer behind a stream of its own resource, which runs here as one more job (`queue_upload`, `queue_download`).
 /// They are accepted and recorded, because the scheduler is sg's and its shape is not this backend's to change.
 ///
 /// One actor owns every job and every cycle.
@@ -130,6 +140,32 @@ public:
                                                                    sg::subresource_index const& subresource,
                                                                    sg::texture_region const& region);
 
+    /// Reserves the next place among `resource`'s streams and reads what it waits for, as one step of the submission order.
+    /// The caller must hold `metal_context::lock_submission_order`, and must admit a job with the place it gets.
+    /// `warns` as for `metal_transfer_system::reserve_stream_value`.
+    [[nodiscard]] metal_stream_place take_place(void const* resource, submission_stamp const& stamp, bool warns);
+
+    // An async transfer whose resource a stream still fills, run as a job of that resource's family.
+    // `place` is the one its claim took.
+
+    void queue_upload(sg::raw_buffer_handle buffer,
+                      cc::pinned_data<byte const> data,
+                      isize offset_in_bytes,
+                      metal_stream_place const& place);
+    void queue_upload(sg::raw_texture_handle texture,
+                      cc::pinned_data<byte const> pixels,
+                      sg::subresource_index const& subresource,
+                      sg::texture_region const& region,
+                      metal_stream_place const& place);
+    [[nodiscard]] sg::bytes_future queue_download(sg::raw_buffer_handle buffer,
+                                                  isize offset_in_bytes,
+                                                  isize size_in_bytes,
+                                                  metal_stream_place const& place);
+    [[nodiscard]] sg::bytes_future queue_download(sg::raw_texture_handle texture,
+                                                  sg::subresource_index const& subresource,
+                                                  sg::texture_region const& region,
+                                                  metal_stream_place const& place);
+
     void set_upload_ratio(float ratio);
     void set_download_ratio(float ratio);
     void set_upload_aging(float per_second);
@@ -138,9 +174,9 @@ public:
     /// Whether any transfer is still in flight — what `block_until_transfers_drained` waits on.
     [[nodiscard]] bool has_pending() const { return !_drain.is_idle(); }
 
-    /// Wakes the actor if any stream is in flight, so a job held back on a direct-queue submission is re-examined.
+    /// Wakes the actor if any stream is in flight, so a job held back on another queue's timeline is re-examined.
     ///
-    /// Called from a shared-event notification, on Apple's thread, through the detachable sink — which is why it is
+    /// Called from a shared-event notification, on Apple's thread, and as the device is lost, through the detachable sink — which is why it is
     /// gated on `has_pending()` rather than on a flag the actor keeps: the drain token exists from before a job is
     /// admitted until after it settles, so there is no window where a notification finds nothing to wake.
     void wake_if_pending();
@@ -158,10 +194,15 @@ public:
 private:
     class actor_impl;
 
+    /// `take_place` for a `ctx.stream` transfer, taking the submission order itself.
+    [[nodiscard]] metal_stream_place take_stream_place(sg::raw_buffer const& buffer);
+    [[nodiscard]] metal_stream_place take_stream_place(sg::raw_texture const& texture);
+
     /// Admits a fully-built job, settling it immediately where there is nothing to do.
     void admit(metal_stream_job job);
 
     /// Builds the destination a resident download lands in, then admits the job.
+    [[nodiscard]] sg::bytes_future admit_resident_download(metal_stream_job job);
     [[nodiscard]] sg::stream_download_handle finish_download(metal_stream_job job);
 
     metal_context* _ctx = nullptr;

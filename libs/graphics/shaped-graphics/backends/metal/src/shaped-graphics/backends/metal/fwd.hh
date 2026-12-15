@@ -22,6 +22,8 @@ class metal_native_scope;     // foreign code encoding onto an sg list (see meta
 struct native_texture_access; // what a native scope declares (see metal_native_scope.hh)
 struct native_buffer_access;
 class metal_epoch_system;
+class metal_direct_queue; // the direct queue's order, held while its head waits for a stream (see metal_direct_queue.hh)
+struct metal_stream_place; // where a transfer stands in its resource's streaming order (see metal_stream.hh)
 class metal_swapchain;
 class metal_transfer_system;
 class metal_software_pool;       // the software walk's pool, which an opted-in package's inline traces read
@@ -40,6 +42,10 @@ class metal_staging_binding_group;
 struct metal_texture_view_key;  // what a cached texture view is keyed by (see metal_texture_view_cache.hh)
 class metal_texture_view_cache; // MTLTextures for bound texture views (see metal_texture_view_cache.hh)
 class metal_sampler_cache;      // MTLSamplerStates for bound sampler values (see metal_sampler_cache.hh)
+class metal_draw_count_system;  // a GPU-written draw count's encoders and command buffers (see metal_draw_count.hh)
+struct metal_draw_count_lease;  // the command buffer one such draw runs from (see metal_draw_count.hh)
+class metal_offset_gather;      // the backend's strided-word gather (see metal_offset_gather.hh)
+struct metal_offset_gather_params;
 class metal_buffer;
 class metal_texture;
 struct metal_resource_access; // cross-list access tracking for one buffer (see metal_resource_access.hh)

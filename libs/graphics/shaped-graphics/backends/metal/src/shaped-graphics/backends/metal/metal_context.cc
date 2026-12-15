@@ -23,7 +23,7 @@ metal_context::metal_context(MTL::Device* device,
     _device(device),
     _queue(queue),
     _compiler(compiler),
-    _epochs(device, queue, epoch_event, submission_event)
+    _epochs(device, queue, _direct, epoch_event, submission_event)
 {
     CC_ASSERT(_device != nullptr && _queue != nullptr, "a metal context needs a device and a queue");
     CC_ASSERT(_compiler != nullptr, "a metal context needs a compiler");
@@ -101,6 +101,9 @@ void metal_context::report_feedback_error(sg::device_error_kind kind, cc::string
 
         // After the mark, so whatever this wakes finds the loss and settles as an error rather than as success.
         _epochs.abandon_timelines();
+
+        // A stream held back on an async transfer's timeline hears of the loss only here.
+        _streams.wake_if_pending();
     }
     else
         report_device_error({.kind = kind, .message = cc::string(message)});
@@ -185,8 +188,8 @@ bool metal_context::supports(sg::feature f) const
         // Metal 4 builds no acceleration structure from clusters
         return false;
     case sg::feature::gpu_written_tlas:
-        // Metal's indirect instance descriptors are a record of their own, which `accel` declares no form of yet
-        return false;
+        // an indirect instance descriptor is `accel.tlas_instance`'s metal branch, its transform read row-major
+        return supports(sg::feature::ray_query) || supports(sg::feature::raytracing_pipeline);
     case sg::feature::rebar:
         // a shared buffer on unified memory is the GPU's own memory, which the CPU writes in place
         return _device->hasUnifiedMemory();
@@ -213,8 +216,8 @@ bool metal_context::supports(sg::feature f) const
         // Metal 4 has no opacity micromaps.
         return false;
     case sg::feature::indirect_draw_count:
-        // Only an indirect command buffer runs a range the GPU wrote, which this backend does not record yet.
-        return false;
+        // an indirect command buffer runs the range the GPU wrote, encoded in the pass by a draw of the backend's own
+        return true;
     case sg::feature::depth32_float_stencil8:
         // `MTLPixelFormatDepth32Float_Stencil8` is on every Apple GPU.
         return true;
@@ -364,8 +367,7 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             //
             // Per-resource rather than a blanket serialization: two lists touching nothing in common still run
             // concurrently, and the stamp is read here, before `stamp_touched_resources` raises it to this submission.
-            if (auto const wait = highest_prior_submission(list); wait > 0)
-                _queue->wait(_epochs.submission_timeline(), wait);
+            auto const prior = highest_prior_submission(list);
 
             // Order this list after every off-frame transfer of a resource it touches.
             //
@@ -373,10 +375,10 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             // relationship to a command list committed to the direct one, so a list reading a buffer an upload is
             // still filling would read whatever was there.
             // One wait covers the whole list, on the highest value any of its resources claimed.
-            if (auto const pending = highest_pending_transfer(list); pending.any())
-                _transfers.wait_for_pending(_queue, pending);
+            auto const pending = highest_pending_transfer(list);
 
-            wait_for_streams(list);
+            // On the CPU, unlike the two above: see metal_direct_queue.
+            hold_for_streams(list);
 
             // Claimed inside, so the stamp lands before submit returns: a caller that issues an async transfer on the
             // very next line must find this list already named.
@@ -411,7 +413,7 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
             auto* const options = MTL4::CommitOptions::alloc()->init();
             options->addFeedbackHandler(^void(MTL4::CommitFeedback* feedback) {
               auto* const error = feedback->error();
-              // The GPU time tells the two MTL4 timeouts apart: a hang runs to the watchdog, a page fault ends early.
+              // The GPU time narrows a timeout down: an ordinary one means the list waited for another queue until the watchdog.
               if (error != nullptr)
                   sink->report(device_error_kind_of(error),
                                cc::format("{}, after {:.3f} s on the GPU, {}",
@@ -431,10 +433,19 @@ sg::submission_token metal_context::submit_command_list(std::unique_ptr<sg::comm
                   sink->notify_drained();
             });
 
-            _residency.commit(_queue, buffer, options);
-            options->release();
-
-            _epochs.signal_submission(claimed);
+            // Retained, because a lost device retires the epoch that releases the buffer while this is still held.
+            buffer->retain();
+            _direct.run(
+                [this, buffer, options, prior, pending, claimed]
+                {
+                    if (prior > 0)
+                        _queue->wait(_epochs.submission_timeline(), prior);
+                    _transfers.wait_for_pending(_queue, pending);
+                    _residency.commit(_queue, buffer, options);
+                    _epochs.signal_submission(claimed);
+                    options->release();
+                    buffer->release();
+                });
 
             _stats.fold(sg::impl::recorded_stats(list));
             _stats.add(sg::stat::command_lists_submitted);
@@ -491,9 +502,9 @@ pending_transfers metal_context::highest_pending_transfer(metal_command_list& li
     };
 
     for (auto const& touched : list.touched_buffers())
-        fold(_transfers.pending_value_for(*touched));
+        fold(_transfers.pending_value_for(touched.get()));
     for (auto const& touched : list.touched_textures())
-        fold(_transfers.pending_value_for(*touched));
+        fold(_transfers.pending_value_for(touched.get()));
     return highest;
 }
 
@@ -520,19 +531,19 @@ void metal_context::finalize_touched_buffers(metal_command_list& list)
         (void)touched.storage->access().lock([&](metal_resource_access& a) { return a.finalize(list.slot()); });
 }
 
-void metal_context::wait_for_streams(metal_command_list& list)
+void metal_context::hold_for_streams(metal_command_list& list)
 {
     auto const wait_on = [&](metal_transfer_system::stream_wait const& wait, auto const& resource)
     {
         if (wait.event == nullptr)
             return;
 
-        if (resource->claim_stream_wait_warning(wait.value))
+        if (wait.warn_value > 0 && resource->claim_stream_wait_warning(wait.warn_value))
             CC_LOG_WARNING("a command list is waiting on an in-flight streaming transfer, which stalls it until the "
                            "whole transfer lands. Wait on the stream handle yourself before using the resource, or "
                            "call promote_to_async on it if the wait is what you want");
 
-        _queue->wait(wait.event, wait.value);
+        _direct.hold_until(wait.event, wait.value);
     };
 
     for (auto const& touched : list.touched_buffers())
@@ -645,6 +656,8 @@ void metal_context::shutdown()
     _download_ring.shutdown();
     _samplers.shutdown();
     _texture_views.shutdown();
+    _draw_counts.shutdown(_residency);
+    _offset_gather.shutdown();
 
     if (_native_scope_fence != nullptr)
     {

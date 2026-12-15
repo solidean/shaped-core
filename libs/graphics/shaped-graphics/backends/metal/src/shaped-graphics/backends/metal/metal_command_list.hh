@@ -226,6 +226,12 @@ private:
                                              sg::impl::geometry_polyfill_draw const& draw) override;
     void raster_draw_indexed(draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    // In metal_draw_count.cc, beside the encoders and command buffers it runs from.
+    void raster_draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                            isize offset_in_bytes,
+                                            raw_buffer_handle const& count,
+                                            isize count_offset_in_bytes,
+                                            isize max_count) override;
     void raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group) override;
     void raster_prepare_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access) override;
 
@@ -245,6 +251,13 @@ private:
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                            gpu_tlas_instances const& written,
+                                                            accel_build_flags flags,
+                                                            lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                      gpu_tlas_instances const& written,
+                                                                      accel_build_flags flags) override;
     void raytracing_bind_pipeline(raytracing_pipeline const& pipeline) override;
     void raytracing_bind_group(int group_index, binding_group const& group) override;
     void raytracing_dispatch_rays(raytracing_shader_table const& table,
@@ -393,6 +406,9 @@ private:
     /// the epoch.
     /// A no-op for a reservation that came out of the ring.
     void adopt_overflow_staging(metal_staging_ring::reservation const& staging);
+
+    /// Writes the hit-group offset of each record `written` holds into `offsets`, from element `first` on, in one dispatch.
+    void gather_hit_group_offsets(gpu_tlas_instances const& written, raw_buffer_handle const& offsets, isize first);
 
     /// Size an acceleration structure from its descriptor, mint it, and declare it resident.
     /// The three sizes come back through the out-params because Metal answers all of them in one query.

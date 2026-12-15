@@ -47,9 +47,10 @@ struct sg::backend::metal::metal_epoch_payload
 class sg::backend::metal::metal_epoch_system
 {
 public:
-    /// Takes ownership of `epoch_event` and `submission_event`; `device` and `queue` are the context's and outlive this.
+    /// Takes ownership of `epoch_event` and `submission_event`; the rest is the context's and outlives this.
     metal_epoch_system(MTL::Device* device,
                        MTL4::CommandQueue* queue,
+                       metal_direct_queue& order,
                        MTL::SharedEvent* epoch_event,
                        MTL::SharedEvent* submission_event);
     ~metal_epoch_system();
@@ -89,6 +90,10 @@ public:
     /// Signals `token`'s value on the queue; called immediately after the commit it belongs to.
     void signal_submission(sg::submission_token token);
 
+    /// Whether the list of submission `token` has reached the GPU's queue rather than being held behind a stream.
+    /// Another queue may wait only for one that has; 0 names no submission and counts as committed.
+    [[nodiscard]] bool is_submission_committed(u64 token) const;
+
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const;
 
     /// The newest submission token handed out, or `not_submitted` before anything has been submitted.
@@ -102,9 +107,16 @@ public:
     /// `metal_transfer_system` is the only caller; every other question about it is `is_submission_complete`.
     [[nodiscard]] MTL::SharedEvent* submission_timeline() const { return _submission_event; }
 
-    /// An allocator to record into, recycled from the pool or newly created.
+    /// An allocator for a command list to record into, recycled from the lists' pool or newly created.
     /// Null when the device refused a fresh one, which every caller reports rather than asserts on.
+    ///
+    /// **Lists and transfers recycle apart, because `reset` frees nothing.**
+    /// An allocator keeps the most memory any of its recordings took, so one pool for both ends with every allocator a
+    /// burst of uploads made grown to the size of a whole frame's list.
     [[nodiscard]] MTL4::CommandAllocator* lease_allocator();
+
+    /// The same for a transfer or a stream batch, from the pool `return_allocator_from_callback` fills.
+    [[nodiscard]] MTL4::CommandAllocator* lease_transfer_allocator();
 
     /// Hands `allocator` to the open epoch, which resets it and returns it to the pool once the GPU is done with it.
     void retire_allocator_with_epoch(MTL4::CommandAllocator* allocator);
@@ -117,6 +129,9 @@ public:
     /// the transfer or stream queue — so an upload ordered behind a stream, or behind a busy submission, still has a
     /// command buffer pending when the frame advances, and its allocator is reset and leased to the next list.
     /// That is what `_free_allocators`' contract forbids, and it corrupts whatever the next list records.
+    ///
+    /// Every one is kept, and even an idle one holds about half a megabyte, so a burst of uploads leaves as many behind
+    /// as it had in flight.
     ///
     /// Called on a queue Apple owns, hence the callback mutex rather than `_mutex`.
     void return_allocator_from_callback(MTL4::CommandAllocator* allocator);
@@ -153,12 +168,14 @@ private:
     sg::impl::stat_totals* _totals = nullptr;
     MTL::Device* _device = nullptr;
     MTL4::CommandQueue* _queue = nullptr;
+    metal_direct_queue& _order;
     MTL::SharedEvent* _epoch_event = nullptr;
     MTL::SharedEvent* _submission_event = nullptr;
 
     /// The epoch new work records into, and the value the next commit signals.
     cc::atomic<u64> _current = {u64(sg::epoch::first)};
     cc::atomic<u64> _next_submission = {u64(sg::submission_token::first)};
+    cc::atomic<u64> _committed_submission = {0};
 
     /// Guards the in-flight FIFO, the open epoch's payload and the allocator pool.
     cc::mutex<int> _mutex;
@@ -166,7 +183,7 @@ private:
     metal_epoch_payload _open;
     cc::vector<MTL4::CommandAllocator*> _free_allocators;
 
-    /// Allocators handed back from a commit feedback handler, drained by `lease_allocator`.
+    /// Allocators handed back from a commit feedback handler, leased again by `lease_transfer_allocator` alone.
     /// Separate from `_free_allocators` because it is written from Apple's threads, which `_mutex` does not cover with
     /// SC_THREADS off.
     cc::mutex<cc::vector<MTL4::CommandAllocator*>> _callback_free_allocators;

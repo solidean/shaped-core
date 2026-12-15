@@ -2,6 +2,7 @@
 
 #include <clean-core/common/assert.hh>
 #include <clean-core/string/format.hh>
+#include <clean-core/thread/thread_pump.hh>
 #include <shaped-graphics/backends/metal/metal_context.hh>
 #include <shaped-graphics/backends/metal/metal_format.hh>
 #include <shaped-graphics/backends/metal/metal_texture.hh>
@@ -103,7 +104,14 @@ sg::render_target_view metal_swapchain::acquire_backbuffer()
         // **Checked before it is retained.** `nextDrawable` returns nil on an occluded window after about a second,
         // and messaging `retain` on nil is a silent null rather than a crash — so the assert below never fired and the
         // nil travelled on into the texture wrapper.
-        auto* const next = _layer->nextDrawable();
+        auto* next = _layer->nextDrawable();
+
+        // Nil too while the frames holding every drawable are themselves held behind a stream.
+        while (next == nullptr && _ctx.direct().is_holding() && !_ctx.is_device_lost())
+        {
+            (void)cc::thread_pump_all();
+            next = _layer->nextDrawable();
+        }
         if (next == nullptr)
             throw sg::exception("the metal layer had no drawable — the window may be occluded or the chain stale");
 
@@ -145,7 +153,12 @@ void metal_swapchain::record_present_transition(command_list&)
     // A queue wait applies to what is committed after it, so issuing it while the frame's list is still recording is
     // what puts it ahead of that list's commit.
     if (_drawable != nullptr)
-        _ctx.queue()->wait(_drawable);
+        _ctx.direct().run(
+            [queue = _ctx.queue(), drawable = _drawable->retain()]
+            {
+                queue->wait(drawable);
+                drawable->release();
+            });
 }
 
 void metal_swapchain::present()
@@ -158,10 +171,13 @@ void metal_swapchain::present()
     auto const scope = autorelease_scope();
 
     // The queue-side half of the handshake: everything committed before this is what the drawable displays.
-    _ctx.queue()->signalDrawable(_drawable);
-    _drawable->present();
-
-    _drawable->release();
+    _ctx.direct().run(
+        [queue = _ctx.queue(), drawable = _drawable]
+        {
+            queue->signalDrawable(drawable);
+            drawable->present();
+            drawable->release();
+        });
     _drawable = nullptr;
 }
 
