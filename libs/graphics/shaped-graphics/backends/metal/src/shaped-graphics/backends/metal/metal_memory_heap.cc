@@ -36,10 +36,9 @@ sg::memory_requirements metal_memory_heap::query_buffer_requirements(isize size_
 
     // **The reported size is rounded up to the alignment, and Metal's is not.**
     //
-    // `sg::context_transient_scope`'s bump allocator advances its head by this size and never re-aligns, so the size a
-    // heap reports has to already carry the padding that keeps the next placement legal.
     // D3D12 and Vulkan both round for you; Metal answers the two questions independently and returns, for a 1-byte
-    // buffer, a size of 1 at an alignment of 256 — so every placement after the first would land unaligned.
+    // buffer, a size of 1 at an alignment of 256.
+    // Rounded, resources of one alignment pack back to back; a caller still aligns each to its own, as ctx.transient does.
     auto const size = isize(size_and_align.size);
     auto const padded = (size + alignment - 1) / alignment * alignment;
 
@@ -61,7 +60,8 @@ sg::memory_requirements metal_memory_heap::query_texture_requirements(sg::textur
     auto const alignment = isize(size_and_align.align);
     CC_ASSERT(alignment > 0, "metal reported a zero texture alignment");
 
-    // Padded to the alignment for the same reason as a buffer's: the bump allocator never re-aligns its head.
+    // Padded to the alignment as a buffer's is.
+    // Textures report different alignments, so the end of one is not always a legal start for the next.
     auto const size = isize(size_and_align.size);
     auto const padded = (size + alignment - 1) / alignment * alignment;
 
