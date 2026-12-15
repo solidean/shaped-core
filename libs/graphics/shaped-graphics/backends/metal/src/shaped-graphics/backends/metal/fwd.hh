@@ -23,7 +23,8 @@ struct native_texture_access; // what a native scope declares (see metal_native_
 struct native_buffer_access;
 class metal_epoch_system;
 class metal_direct_queue; // the direct queue's order, held while its head waits for a stream (see metal_direct_queue.hh)
-struct metal_stream_place; // where a transfer stands in its resource's streaming order (see metal_stream.hh)
+enum class stream_claim : u8; // who waits for a transfer in a resource's streaming order (see metal_stream.hh)
+struct metal_stream_place;    // where a transfer stands in its resource's streaming order (see metal_stream.hh)
 class metal_swapchain;
 class metal_transfer_system;
 class metal_software_pool;       // the software walk's pool, which an opted-in package's inline traces read

@@ -17,6 +17,15 @@
 #include <shaped-graphics/transfer/stream_sink.hh>
 #include <shaped-graphics/transfer/stream_source.hh>
 
+/// Who waits for a transfer in its resource's streaming order.
+/// Every later transfer of the resource does, whatever the claim.
+enum class sg::backend::metal::stream_claim : sg::u8
+{
+    resource, ///< a `ctx.stream` transfer: a command list touching the resource waits too, and is warned that it does
+    region,   ///< one whose caller keeps every list off the range it names, so no list waits
+    async,    ///< a `ctx.upload` or `ctx.download` transfer that had to queue: a list waits, as it would for any
+};
+
 /// Where a transfer stands in its resource's streaming order, and what claimed the resource before it.
 struct sg::backend::metal::metal_stream_place
 {
@@ -122,7 +131,8 @@ public:
 
     [[nodiscard]] sg::stream_upload_handle upload_to_buffer(sg::raw_buffer_handle buffer,
                                                             std::unique_ptr<sg::stream_source> source,
-                                                            isize offset_in_bytes);
+                                                            isize offset_in_bytes,
+                                                            sg::stream_scope scope);
 
     [[nodiscard]] sg::stream_upload_handle upload_to_texture(sg::raw_texture_handle texture,
                                                              std::unique_ptr<sg::stream_source> source,
@@ -133,7 +143,8 @@ public:
     [[nodiscard]] sg::stream_download_handle download_from_buffer(sg::raw_buffer_handle buffer,
                                                                   sg::stream_sink sink,
                                                                   isize offset_in_bytes,
-                                                                  isize size_in_bytes);
+                                                                  isize size_in_bytes,
+                                                                  sg::stream_scope scope);
 
     [[nodiscard]] sg::stream_download_handle download_from_texture(sg::raw_texture_handle texture,
                                                                    sg::stream_sink sink,
@@ -142,8 +153,7 @@ public:
 
     /// Reserves the next place among `resource`'s streams and reads what it waits for, as one step of the submission order.
     /// The caller must hold `metal_context::lock_submission_order`, and must admit a job with the place it gets.
-    /// `warns` as for `metal_transfer_system::reserve_stream_value`.
-    [[nodiscard]] metal_stream_place take_place(void const* resource, submission_stamp const& stamp, bool warns);
+    [[nodiscard]] metal_stream_place take_place(void const* resource, submission_stamp const& stamp, stream_claim claim);
 
     // An async transfer whose resource a stream still fills, run as a job of that resource's family.
     // `place` is the one its claim took.
@@ -195,7 +205,7 @@ private:
     class actor_impl;
 
     /// `take_place` for a `ctx.stream` transfer, taking the submission order itself.
-    [[nodiscard]] metal_stream_place take_stream_place(sg::raw_buffer const& buffer);
+    [[nodiscard]] metal_stream_place take_stream_place(sg::raw_buffer const& buffer, sg::stream_scope scope);
     [[nodiscard]] metal_stream_place take_stream_place(sg::raw_texture const& texture);
 
     /// Admits a fully-built job, settling it immediately where there is nothing to do.

@@ -766,35 +766,37 @@ template <class Resource>
 }
 } // namespace
 
-metal_stream_place metal_stream_system::take_place(void const* resource, submission_stamp const& stamp, bool warns)
+metal_stream_place metal_stream_system::take_place(void const* resource, submission_stamp const& stamp, stream_claim claim)
 {
     return {.sequence = _next_sequence.fetch_add(1, cc::memory_order_relaxed),
-            .stream_value = _ctx->transfers().reserve_stream_value(resource, warns),
+            .stream_value = _ctx->transfers().reserve_stream_value(resource, claim),
             .direct_wait = stamp.get(),
             .transfer_wait = _ctx->transfers().pending_value_for(resource)};
 }
 
-metal_stream_place metal_stream_system::take_stream_place(sg::raw_buffer const& buffer)
+metal_stream_place metal_stream_system::take_stream_place(sg::raw_buffer const& buffer, sg::stream_scope scope)
 {
     auto const order = _ctx->lock_submission_order();
-    return take_place(&buffer, static_cast<metal_buffer const&>(buffer).submission(), true);
+    return take_place(&buffer, static_cast<metal_buffer const&>(buffer).submission(),
+                      scope == sg::stream_scope::region ? stream_claim::region : stream_claim::resource);
 }
 
 metal_stream_place metal_stream_system::take_stream_place(sg::raw_texture const& texture)
 {
     auto const order = _ctx->lock_submission_order();
-    return take_place(&texture, static_cast<metal_texture const&>(texture).submission(), true);
+    return take_place(&texture, static_cast<metal_texture const&>(texture).submission(), stream_claim::resource);
 }
 
 sg::stream_upload_handle metal_stream_system::upload_to_buffer(sg::raw_buffer_handle buffer,
                                                                std::unique_ptr<sg::stream_source> source,
-                                                               isize offset_in_bytes)
+                                                               isize offset_in_bytes,
+                                                               sg::stream_scope scope)
 {
     CC_ASSERT(buffer != nullptr && source != nullptr, "a streaming upload needs a target and a source");
     CC_ASSERT(!buffer->is_expired(), "streaming upload target is a transient resource used past its epoch");
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_dst), "streaming upload target lacks copy_dst usage");
 
-    auto const place = take_stream_place(*buffer);
+    auto const place = take_stream_place(*buffer, scope);
     auto control = make_control(buffer, place.stream_value);
     auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
     job.control = control;
@@ -827,13 +829,14 @@ sg::stream_upload_handle metal_stream_system::upload_to_texture(sg::raw_texture_
 sg::stream_download_handle metal_stream_system::download_from_buffer(sg::raw_buffer_handle buffer,
                                                                      sg::stream_sink sink,
                                                                      isize offset_in_bytes,
-                                                                     isize size_in_bytes)
+                                                                     isize size_in_bytes,
+                                                                     sg::stream_scope scope)
 {
     CC_ASSERT(buffer != nullptr, "a streaming download needs a source");
     CC_ASSERT(!buffer->is_expired(), "streaming download source is a transient resource used past its epoch");
     CC_ASSERT(buffer->usage().has(sg::buffer_usage::copy_src), "streaming download source lacks copy_src usage");
 
-    auto const place = take_stream_place(*buffer);
+    auto const place = take_stream_place(*buffer, scope);
     auto control = make_control(buffer, place.stream_value);
     auto job = make_buffer_job(cc::move(buffer), offset_in_bytes, place);
     job.is_download = true;

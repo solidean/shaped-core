@@ -236,8 +236,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
 - **A heap reports a size that is not a multiple of its own alignment.**
   `heapBufferSizeAndAlign` answers the two questions independently, and for a 1-byte buffer returns a size of 1 at an alignment of 256.
   D3D12 and Vulkan both round for you.
-  `sg::context_transient_scope`'s bump allocator advances its head by the reported size and never re-aligns, so the backend rounds before reporting.
-  Without that, every placement after the first lands unaligned.
+  The backend rounds the size before reporting it, as D3D12 and Vulkan do, and a caller still aligns each placement to the resource's own alignment.
   `sg metal - a heap's buffer requirements keep a bump allocator aligned` pins it.
 - **A staging ring needs a tail, not a reset.**
   Rewinding the head when an epoch retires is the obvious shape and is wrong.
@@ -296,6 +295,8 @@ Each of these is a fact about Metal rather than a gap in the backend.
   One shared event cannot take signals from two queues: they complete independently, so a later value can land first, drive the event backwards and release a waiter early.
 - **A streaming transfer needs a timeline per resource, which the async tier does not.**
   A list touching a streamed resource waits for the *whole* transfer, including chunks the actor has not staged yet — so the value is reserved when the transfer is admitted and signalled when it ends.
+  A stream scoped to a region of a buffer makes no list wait, since the rest of the buffer stays free; async transfers and other streams are ordered against it all the same.
+  A texture's makes lists wait whatever its scope, as on dx12 and vulkan: [bug-sg-texture-stream-scope-still-waits](../../docs/issues/bug-sg-texture-stream-scope-still-waits.md).
   On one shared timeline that is unsound: transfers finish out of order, and a later one signalling its value would report an earlier one complete.
   Per resource it is sound, because sg runs two transfers of one resource in submission order.
   A cancelled one may still end before its predecessor, so the timeline moves only over values whose predecessors have all ended.

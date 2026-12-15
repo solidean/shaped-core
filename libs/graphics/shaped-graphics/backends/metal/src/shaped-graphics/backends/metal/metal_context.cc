@@ -535,7 +535,7 @@ void metal_context::hold_for_streams(metal_command_list& list)
 {
     auto const wait_on = [&](metal_transfer_system::stream_wait const& wait, auto const& resource)
     {
-        if (wait.event == nullptr)
+        if (wait.list_value == 0)
             return;
 
         if (wait.warn_value > 0 && resource->claim_stream_wait_warning(wait.warn_value))
@@ -543,7 +543,7 @@ void metal_context::hold_for_streams(metal_command_list& list)
                            "whole transfer lands. Wait on the stream handle yourself before using the resource, or "
                            "call promote_to_async on it if the wait is what you want");
 
-        _direct.hold_until(wait.event, wait.value);
+        _direct.hold_until(wait.event, wait.list_value);
     };
 
     for (auto const& touched : list.touched_buffers())
@@ -894,15 +894,17 @@ sg::bytes_future metal_context::async_download_bytes_from_texture(raw_texture_ha
 
 // The resident forms build a source of one always-ready chunk, so there is one implementation underneath rather than
 // a second thing to keep correct.
-// `stream_scope` needs nothing here: the narrow scopes are a creation-time property on the other two backends, and a
-// Metal resource has no equivalent to declare — sg has already checked the usage flags by this point.
+// A Metal resource declares nothing for the narrow scopes, and sg has checked the usage flags by this point.
+// No command list waits for a stream scoped to a region of a buffer.
+// A texture's makes every list touching the texture wait, whatever its scope; issue: bug-sg-texture-stream-scope-still-waits
 
 sg::stream_upload_handle metal_context::stream_bytes_to_buffer(raw_buffer_handle buffer,
                                                                cc::pinned_data<byte const> data,
                                                                isize offset_in_bytes,
-                                                               stream_scope)
+                                                               stream_scope scope)
 {
-    return _streams.upload_to_buffer(cc::move(buffer), sg::make_pinned_stream_source(cc::move(data), 0), offset_in_bytes);
+    return _streams.upload_to_buffer(cc::move(buffer), sg::make_pinned_stream_source(cc::move(data), 0),
+                                     offset_in_bytes, scope);
 }
 
 sg::stream_upload_handle metal_context::stream_bytes_to_texture(raw_texture_handle texture,
@@ -918,9 +920,9 @@ sg::stream_upload_handle metal_context::stream_bytes_to_texture(raw_texture_hand
 sg::stream_upload_handle metal_context::stream_source_to_buffer(raw_buffer_handle buffer,
                                                                 std::unique_ptr<stream_source> source,
                                                                 isize offset_in_bytes,
-                                                                stream_scope)
+                                                                stream_scope scope)
 {
-    return _streams.upload_to_buffer(cc::move(buffer), cc::move(source), offset_in_bytes);
+    return _streams.upload_to_buffer(cc::move(buffer), cc::move(source), offset_in_bytes, scope);
 }
 
 sg::stream_upload_handle metal_context::stream_source_to_texture(raw_texture_handle texture,
@@ -935,9 +937,9 @@ sg::stream_upload_handle metal_context::stream_source_to_texture(raw_texture_han
 sg::stream_download_handle metal_context::stream_bytes_from_buffer(raw_buffer_handle buffer,
                                                                    isize offset_in_bytes,
                                                                    isize size_in_bytes,
-                                                                   stream_scope)
+                                                                   stream_scope scope)
 {
-    return _streams.download_from_buffer(cc::move(buffer), {}, offset_in_bytes, size_in_bytes);
+    return _streams.download_from_buffer(cc::move(buffer), {}, offset_in_bytes, size_in_bytes, scope);
 }
 
 sg::stream_download_handle metal_context::stream_bytes_from_texture(raw_texture_handle texture,
@@ -952,9 +954,9 @@ sg::stream_download_handle metal_context::stream_to_sink_from_buffer(raw_buffer_
                                                                      stream_sink sink,
                                                                      isize offset_in_bytes,
                                                                      isize size_in_bytes,
-                                                                     stream_scope)
+                                                                     stream_scope scope)
 {
-    return _streams.download_from_buffer(cc::move(buffer), cc::move(sink), offset_in_bytes, size_in_bytes);
+    return _streams.download_from_buffer(cc::move(buffer), cc::move(sink), offset_in_bytes, size_in_bytes, scope);
 }
 
 sg::stream_download_handle metal_context::stream_to_sink_from_texture(raw_texture_handle texture,

@@ -90,8 +90,7 @@ public:
     // a cancellation with no GPU work at all.
 
     /// Reserves this resource's next streaming value; the caller must signal it on every teardown path.
-    /// `warns` is whether a list waiting for it is told: yes for `ctx.stream`, no for an async transfer that had to queue.
-    [[nodiscard]] u64 reserve_stream_value(void const* resource, bool warns);
+    [[nodiscard]] u64 reserve_stream_value(void const* resource, stream_claim claim);
 
     /// Marks the stream holding `value` as ended, and runs what the direct queue held back for it.
     /// The timeline moves only once every earlier stream of the resource has ended too, since a cancelled one ends early.
@@ -106,7 +105,8 @@ public:
     {
         MTL::SharedEvent* event = nullptr;
         u64 value = 0;
-        u64 warn_value = 0; ///< the highest value of an unfinished `ctx.stream` transfer, 0 for none
+        u64 list_value = 0; ///< what a command list waits for instead: the highest but for region claims, 0 for none
+        u64 warn_value = 0; ///< the highest a list is warned about waiting for, 0 for none
     };
     [[nodiscard]] stream_wait pending_stream_wait(void const* resource) const;
 
@@ -126,7 +126,8 @@ private:
     {
         MTL::SharedEvent* event = nullptr;
         u64 next_value = 1;
-        u64 last_warning_value = 0;  ///< the newest value reserved with `warns`
+        u64 last_list_value = 0;     ///< the newest value a command list waits for
+        u64 last_warning_value = 0;  ///< the newest value reserved as `stream_claim::resource`
         cc::vector<u64> ended_early; ///< ended while an earlier stream had not
     };
 

@@ -127,7 +127,7 @@ metal_transfer_system::claimed metal_transfer_system::claim_value(void const* re
     auto const order = _ctx->lock_submission_order();
 
     if (pending_stream_wait(resource).event != nullptr || !_ctx->epochs().is_submission_committed(stamp.get()))
-        return {.behind_stream = _ctx->streams().take_place(resource, stamp, false)};
+        return {.behind_stream = _ctx->streams().take_place(resource, stamp, stream_claim::async)};
 
     auto claim = _state.lock(
         [&](state& s)
@@ -537,7 +537,7 @@ void metal_transfer_system::commit_stream_batch(MTL4::CommandBuffer* command_buf
     // transfer ending — which is the per-resource stream timeline rather than this one.
 }
 
-u64 metal_transfer_system::reserve_stream_value(void const* resource, bool warns)
+u64 metal_transfer_system::reserve_stream_value(void const* resource, stream_claim claim)
 {
     return _state.lock(
         [&](state& s)
@@ -552,7 +552,9 @@ u64 metal_transfer_system::reserve_stream_value(void const* resource, bool warns
                     throw sg::exception("the metal device refused a streaming timeline");
             }
             auto const value = timeline.next_value++;
-            if (warns)
+            if (claim != stream_claim::region)
+                timeline.last_list_value = value;
+            if (claim == stream_claim::resource)
                 timeline.last_warning_value = value;
             return value;
         });
@@ -613,6 +615,7 @@ metal_transfer_system::stream_wait metal_transfer_system::pending_stream_wait(vo
                 return {};
             return {.event = timeline->event,
                     .value = highest,
+                    .list_value = timeline->last_list_value > reached ? timeline->last_list_value : 0,
                     .warn_value = timeline->last_warning_value > reached ? timeline->last_warning_value : 0};
         });
 }
