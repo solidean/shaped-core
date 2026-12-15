@@ -78,7 +78,10 @@ public:
 
     void write_local(cc::string& out, local_declaration const& local) const override
     {
-        if (local.value.empty())
+        // EMIT-311: `{}` value-initializes a scalar, a vector, a struct and an array alike
+        if (local.value.empty() && local.is_zeroed)
+            out.appendf("{} {} = {{}};", local.type, local.name);
+        else if (local.value.empty())
             out.appendf("{} {};", local.type, local.name);
         else
             out.appendf("{}{} {} = {};", local.is_mut ? "" : "const ", local.type, local.name, local.value);

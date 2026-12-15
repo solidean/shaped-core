@@ -1,0 +1,64 @@
+// An `affine3` a packed layout puts at an offset no target's own matrix takes, so its scalars are held apart on WGSL and MSL (EMIT-259).
+// `pack` writes three packed shapes from numbered scalars, which the host reads back raw, and `unpack` reads them as maps.
+// HLSL holds one apart only in a packed block, which `unpack`'s `camera` is.
+
+// the rows start at byte 4, and the stride is 64, so the offset alone holds them apart
+struct offset_placed:
+    tag: float
+    xf: affine3
+    tail: float3
+
+// an array of maps, which a packed element holds as one array of every scalar
+struct stacked:
+    tag: float
+    xfs: affine3[2]
+
+struct nested_placed:
+    lead: float2
+    inner: offset_placed
+
+/// The map whose twelve scalars count up from `first`, row by row.
+fun numbered(first: float) -> affine3 => affine3.from_rows(
+    float4(first, first + 1.0, first + 2.0, first + 3.0)
+    float4(first + 4.0, first + 5.0, first + 6.0, first + 7.0)
+    float4(first + 8.0, first + 9.0, first + 10.0, first + 11.0)
+)
+
+binding packing:
+    @padding(.none) placed_out: mut buffer[offset_placed]
+    @padding(.none) stacked_out: mut buffer[stacked]
+    @padding(.none) nested_out: mut buffer[nested_placed]
+
+@compute fun pack(@thread_id id: int3){packing}:
+    let i = id.x
+    let first = 100.0 * (i as float)
+    let one = offset_placed(tag = first, xf = numbered(first + 1.0), tail = float3(first + 13.0, first + 14.0, first + 15.0))
+    packing.placed_out[i] = one
+    packing.stacked_out[i] = stacked(tag = first, xfs = [numbered(first + 1.0), numbered(first + 13.0)])
+    packing.nested_out[i] = nested_placed(lead = float2(first - 2.0, first - 1.0), inner = one)
+
+@padding(.none)
+binding unpacking:
+    lead: float
+    camera: affine3
+    @padding(.none) placed_in: buffer[offset_placed]
+    @padding(.none) stacked_in: buffer[stacked]
+    @padding(.none) nested_in: buffer[nested_placed]
+    points: mut buffer[float4]
+
+// five points per element: the map at byte 4, the array's by a run-time index and whole, the nested one, the block's
+@compute fun unpack(@thread_id id: int3){unpacking}:
+    let i = id.x
+    let at = pos3(1.0, 2.0, 3.0)
+    let placed = unpacking.placed_in[i]
+    let stack = unpacking.stacked_in[i]
+    let by_member = placed.xf * at
+    let by_index = unpacking.stacked_in[i].xfs[i & 1] * at
+    let by_whole = stack.xfs[1 - (i & 1)] * at
+    let by_nested = unpacking.nested_in[i].inner.xf * at
+    let by_block = unpacking.camera * at
+    unpacking.points[5 * i] = float4(by_member.x, by_member.y, by_member.z, placed.tail.z)
+    unpacking.points[5 * i + 1] = float4(by_index.x, by_index.y, by_index.z, stack.tag)
+    unpacking.points[5 * i + 2] = float4(by_whole.x, by_whole.y, by_whole.z, placed.tag)
+    unpacking.points[5 * i + 3] = float4(by_nested.x, by_nested.y, by_nested.z, unpacking.nested_in[i].lead.y)
+    unpacking.points[5 * i + 4] = float4(by_block.x, by_block.y, by_block.z, unpacking.lead)

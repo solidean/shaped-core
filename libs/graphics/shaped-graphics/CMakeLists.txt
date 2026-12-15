@@ -367,6 +367,7 @@ if(SC_BUILD_TESTS)
             tests/transient/transient-test.cc
             tests/binding/binding-group-array-test.cc
             tests/binding/staging-binding-group-test.cc
+            tests/binding/writable-null-test.cc
             tests/binding/bindless-array-test.cc
             tests/barrier/barrier-test.cc
             tests/error-handling/error-handling-test.cc
@@ -534,6 +535,7 @@ if(SC_BUILD_TESTS)
                 module_twin.sgl:*
                 double_values.sgl:*
                 affine_memory.sgl:*
+                affine_packed.sgl:*
                 constant_buffers.sgl:*
                 quads.sgl:*
                 textures.sgl:*

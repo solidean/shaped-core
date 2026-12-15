@@ -974,3 +974,72 @@ TEST("sgl emit layout - an assignment writes a packed or widened member itself, 
     CHECK(text_of(source, target::hlsl_dx12)
               .contains("    f.basis = sgl_widen_mat3(mul(((float3x3)f.basis), ((float3x3)f.basis)));\n"));
 }
+
+TEST("sgl emit layout - a packed affine3 in msl and wgsl is its three rows of four scalars, read and written")
+{
+    constexpr auto source = cc::string_view("struct draw:\n"
+                                            "    tag: float\n"
+                                            "    xf: affine3\n"
+                                            "\n"
+                                            "binding pass:\n"
+                                            "    @padding(.none) draws: mut buffer[draw]\n"
+                                            "\n"
+                                            "@compute(64) fun main(@thread_id id: int3){pass}:\n"
+                                            "    let m = pass.draws[id.x].xf\n"
+                                            "    pass.draws[id.y] = {tag = 1.0, xf = m}\n");
+    auto const msl = text_of(source, target::msl);
+    auto const wgsl = text_of(source, target::wgsl);
+    // EMIT-259: the rows are the columns of `float3x4` and `mat3x4f`, so the last scalar is [2][3]
+    CHECK(msl.contains("float3x4(float4(")).dump("text", msl);
+    CHECK(!msl.contains("float2(")).dump("text", msl);
+    for (auto const piece : {"[0][0];\n", "[0][3];\n", "[1][0];\n", "[2][3];\n"})
+    {
+        CHECK(msl.contains(piece)).dump("piece", piece).dump("text", msl);
+        CHECK(wgsl.contains(piece)).dump("piece", piece).dump("text", wgsl);
+    }
+    for (auto const beyond : {"[3][", "[4][", "[5]["})
+    {
+        CHECK(!msl.contains(beyond)).dump("text", msl);
+        CHECK(!wgsl.contains(beyond)).dump("text", wgsl);
+    }
+}
+
+TEST("sgl emit layout - a packed block and a packed array hold an affine3 apart as its rows, HLSL's block among them")
+{
+    constexpr auto source = cc::string_view("struct pair:\n"
+                                            "    tag: float\n"
+                                            "    xfs: affine3[2]\n"
+                                            "\n"
+                                            "@padding(.none)\n"
+                                            "binding work:\n"
+                                            "    lead: float\n"
+                                            "    camera: affine3\n"
+                                            "    @padding(.none) pairs: mut buffer[pair]\n"
+                                            "    moved: mut buffer[affine3]\n"
+                                            "\n"
+                                            "@compute(64) fun main(@thread_id id: int3){work}:\n"
+                                            "    work.moved[id.x] = work.camera\n"
+                                            "    work.moved[id.y] = work.pairs[id.x].xfs[id.z]\n"
+                                            "    work.pairs[id.y] = work.pairs[id.x]\n");
+    // HLSL's `float3x4` takes rows as MSL's takes columns, and either is the affine3's three rows
+    auto const by_rows = cc::string_view("float3x4(float4(work.camera_0, work.camera_1, work.camera_2, work.camera_3), "
+                                         "float4(work.camera_4, work.camera_5, work.camera_6, work.camera_7), "
+                                         "float4(work.camera_8, work.camera_9, work.camera_10, work.camera_11))");
+    for (auto const t : {target::hlsl_dx12, target::hlsl_vulkan, target::msl})
+    {
+        auto const text = text_of(source, t);
+        CHECK(text.contains(by_rows)).dump("text", text);
+    }
+    auto const wgsl = text_of(source, target::wgsl);
+    CHECK(wgsl.contains("mat3x4f(work.camera_0, work.camera_1, work.camera_2, work.camera_3, work.camera_4, "))
+        .dump("text", wgsl);
+    // EMIT-178: an element's scalars stand at 12 * i + c, whose run-time index is evaluated once, `at`
+    auto const msl = text_of(source, target::msl);
+    CHECK(msl.contains(".xfs[12 * at + 4], ")).dump("text", msl);
+    for (auto const* const text : {&msl, &wgsl})
+    {
+        CHECK(text->contains(".xfs[12 * 1 + 3] = stored_2[0][3];\n")).dump("text", *text);
+        CHECK(text->contains(".xfs[12 * 1 + 4] = stored_2[1][0];\n")).dump("text", *text);
+        CHECK(text->contains(".xfs[12 * 1 + 11] = stored_2[2][3];\n")).dump("text", *text);
+    }
+}

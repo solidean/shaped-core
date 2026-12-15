@@ -216,7 +216,7 @@ cc::result<metal_binding_group_handle> metal_context::create_metal_binding_group
 
             if (sg::is_vacant(view))
             {
-                if (expected == 1)
+                if (!b.is_array())
                     return cc::error(cc::format("binding_group: '{}' — a vacant element is only valid in an array "
                                                 "binding",
                                                 b.name));
@@ -297,6 +297,11 @@ cc::result<metal_binding_group_handle> metal_context::create_metal_binding_group
             // view's offset has to be folded in here rather than carried alongside.
             slots[slot_of(b, element)] = mtl_buffer.gpu_address() + u64(buffer_view->offset_in_bytes);
             lengths[slot_of(b, element)] = metal_binding_group::byte_length_of(*buffer_view);
+            // A writable binding outside an array is never null: address 0 takes writes a later read sees, so sg refuses
+            // one before it gets here.
+            CC_ASSERT(
+                !b.is_writable() || b.is_array() || (mtl_buffer.gpu_address() != 0 && lengths[slot_of(b, element)] > 0),
+                "a writable buffer view holds no bytes");
             if (is_array)
                 array.elements.push_back({.buffer = buffer_view->buffer});
             else

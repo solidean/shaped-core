@@ -60,7 +60,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   The memory itself is never bound to a local, so only the offset and a stored value are, in their order.
   An element of a binding array names its memory for the length and again for the access, so its index is pinned in front of both, and evaluated once.
   An access through one is a block of its own: a read gives the element, a store evaluates its place and then its value, and an atomic its place and then its operands.
-  MSL reads no length, so a metal text guards neither.
+  MSL reads its length from its group's `sgl_lengths` (EMIT-195), so a metal text is guarded alike.
 * **LEGAL-67** (G1) Once a guard may set that flag, every write up to the flag's test is skipped where it is set, so a safe operand's result reaches no memory.
   A write is a store to a buffer element or to workgroup memory, and a call with an effect, an atomic or an image store, that stands as a statement.
   A barrier, a derivative and a subgroup operation are never skipped, since every invocation must reach them.
@@ -74,6 +74,8 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   Memory too short for the access has no index or offset that is safe, so the access does not run.
   A read and a `bytes` load are zero of their type, a store is dropped, and an atomic gives zero and changes nothing.
   Its operands still run, in their order, as WGSL's bounded access evaluates them.
+  A `mut` binding that is no array always holds memory ([bindings](../bindings.md#access)), so there a dropped store is one past what it holds.
+  A null element of a `mut` array of buffers or `bytes` has length 0, so under this profile a store through it is dropped alike, where under none it is undefined.
 * **LEGAL-69** (G1) Those profiles shadow a compute, task or mesh stage's workgroup memory with a bit per scalar, set where one is stored and tested where one is read (EVAL-92).
   A scalar is a leaf of a member's type, counted in the order the members are listed: a `float3` is three, an atomic one, whatever its width.
   A store and an atomic set the bits of the scalars they reach once they ran; every read, an atomic's but a store's included, tests them first.

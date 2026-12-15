@@ -352,6 +352,7 @@ fun graded(a: float) -> float:
 * **EVAL-94** The bindings of a run are what its driver binds by name, a binding by its name and a member by its own.
   A value is its scalars in field order, 4 bytes each and never padded, and a buffer its elements one after another, each laid out so.
   A member the driver leaves out is zero, a buffer it leaves out is empty, and an acceleration member it leaves out is the empty TLAS.
+  A run may leave out a `mut` buffer, which a GPU host never does outside a binding array ([bindings](../bindings.md#access)).
   A store to a `mut buffer` the driver bound as mutable bytes is written back into them when the run ends.
   `bytes` is its words, 4 bytes each, and must be a whole number of them.
   A member name its binding lacks, or bytes that are no whole value or no whole number of elements, fail the test as `invalid-bindings`, and it never runs.
@@ -379,6 +380,7 @@ fun graded(a: float) -> float:
 * **EVAL-121** A texture the driver binds nothing to is empty: its size, its levels and its samples are 0, and a read of it is a `program-error`.
   A load's coordinate, level, layer or sample outside the texture is a `program-error` too, as is the size of a level past the last.
   A store to an image writes the texel, which a later load of the run reads, and is written back to the driver's mutable texels when the run ends.
+  A run may leave out a `mut` or `out` image, which a GPU host never does outside a binding array, as a buffer under EVAL-94.
 * **EVAL-122** A sample's coordinate `u` along an axis of `n` texels is `u * n` in texel space, so texel `i` is centred at `(i + 0.5) / n`.
   A `nearest` filter reads texel `floor(u * n)`, plus an offset.
   A `linear` filter reads `i0 = floor(u * n - 0.5)` plus an offset and `i0 + 1`, weighted by `w = (u * n - 0.5) - floor(u * n - 0.5)`, as `a * (1 - w) + b * w`.
