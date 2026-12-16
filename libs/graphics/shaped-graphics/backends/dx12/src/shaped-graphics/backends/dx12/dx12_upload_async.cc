@@ -98,6 +98,10 @@ struct active_upload
     // Cleared at the top of every cycle, which is what makes a wake re-poll.
     bool stalled = false;
 
+    // Its stream was cancelled, and its handle told so; it copies nothing more, but its completion value still
+    // signals in its family's order, so a readback waiting on it waits for the jobs ahead of it too.
+    bool cancelled = false;
+
     // A skipped job queued behind earlier jobs of its family: it copies nothing and only folds its completion value
     // once the scheduler reaches it in family order — see drop_job.
     bool dropped = false;
@@ -448,20 +452,47 @@ private:
         WaitForSingleObject(_sys._wait_event, INFINITE);
     }
 
-    // Drops every active streaming job whose handle has cancelled it.
+    // Settles every active streaming job whose handle has cancelled it, and drops those no earlier job of their
+    // family is still ahead of.
     // Cancellation is a flag rather than queue surgery: the job simply stops being picked, and is reaped here when
     // the actor next looks.
     // Chunks already recorded still run — their staging bytes are committed.
+    // Its value is folded only once the jobs ahead of it are done: a fence's values are reached in order, so folding a
+    // later one first would let a readback waiting on it past a stalled stream that still fills the resource.
     void reap_cancelled()
     {
-        for (isize i = _active.size() - 1; i >= 0; --i)
+        for (auto& a : _active)
+            if (!a.retired && a.job.stream != nullptr && a.job.stream->cancelled.load(std::memory_order_relaxed))
+            {
+                a.job.ambient.reset();
+                a.job.stream->completion->push_error(cc::async_error::make_cancelled());
+                a.job.stream = nullptr;
+                --_stream_jobs; // only a streaming job is cancelled
+                a.cancelled = true;
+                ++_cancelled_held;
+            }
+        fold_cancelled();
+    }
+
+    // Folds the value of each cancelled job no earlier job of its family is still ahead of, and drops it.
+    // Asked again while packing, as a job ahead finishing there frees the ones behind it before the window goes.
+    void fold_cancelled()
+    {
+        if (_cancelled_held == 0)
+            return;
+        for (isize i = 0; i < _active.size(); ++i)
         {
             auto& a = _active[i];
-            if (a.job.stream == nullptr || !a.job.stream->cancelled.load(std::memory_order_relaxed))
+            if (a.retired || !a.cancelled)
+                continue;
+            auto behind = false;
+            for (auto const& b : _active)
+                behind = behind || (!b.retired && b.family == a.family && b.sequence < a.sequence);
+            if (behind)
                 continue;
             cancel_stream(a.job);
-            --_stream_jobs; // only a streaming job is cancelled
-            _active.remove_at(i);
+            --_cancelled_held;
+            retire(i);
         }
     }
 
@@ -492,7 +523,7 @@ private:
 
         c.age_seconds = float(_window_opened_at - a.admitted_at);
 
-        if (a.stalled) // its source has nothing right now; fill the window with other work rather than spin
+        if (a.stalled || a.cancelled) // a source with nothing right now, or none any more: other work fills the window
             c.eligible = false;
 
         auto const owes_readback = !a.job.download_wait_value.has_reached();
@@ -514,6 +545,7 @@ private:
         reap_cancelled();
         while (_active.size() > _retired)
         {
+            fold_cancelled();
             if (_retired >= 32 && _retired * 2 >= _active.size())
                 compact_active();
             ensure_open_window();
@@ -928,6 +960,7 @@ private:
     cc::vector<dx12_async_upload_job> _pending; // received since the last cycle, resolved in admit_pending
     cc::vector<active_upload> _active;
     isize _retired = 0;
+    isize _cancelled_held = 0; // cancelled jobs whose value waits for an earlier job of their family
     isize _stream_jobs
         = 0; // how many of `_active` are streaming jobs, retired ones not counted                // how many of `_active` are retired, awaiting compact_active
     cc::vector<isize> _candidate_of;   // the index in `_active` of each candidate of a pick

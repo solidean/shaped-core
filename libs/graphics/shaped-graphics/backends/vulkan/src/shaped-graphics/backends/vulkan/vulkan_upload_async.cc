@@ -440,6 +440,10 @@ bool vulkan_upload_async_system::run_one_window()
                 is_head = false;
         if (!is_head)
         {
+            // Its handle hears of the cancel now, while its value waits for the jobs ahead of it: a readback waiting
+            // on that value must not pass a stalled stream that still fills the resource.
+            if (cancelled)
+                settle_now(job, /*delivered =*/false);
             ++i;
             continue;
         }
@@ -477,7 +481,8 @@ bool vulkan_upload_async_system::run_one_window()
                 .age_seconds = 0,
                 .family = job.family,
                 .sequence = job.sequence,
-                .eligible = !stalled[i],
+                .eligible
+                = !stalled[i] && !(job.stream != nullptr && job.stream->cancelled.load(cc::memory_order_relaxed)),
             });
         }
 

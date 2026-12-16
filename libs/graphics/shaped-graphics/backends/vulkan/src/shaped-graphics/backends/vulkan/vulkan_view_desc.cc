@@ -265,6 +265,13 @@ void write_view_descriptor(vulkan_context& ctx,
     if (auto const* buffer_view = sg::try_as_buffer_view(view); buffer_view != nullptr)
     {
         auto const& buffer = static_cast<vulkan_buffer const&>(*buffer_view->buffer);
+        // A view of 0 bytes is a null, as a vacant element is: an empty buffer has no VkBuffer and so no address.
+        // Bindings refuse it where it may not be one: see libs/graphics/shaped-graphics/docs/concepts/bindings.md.
+        if (buffer.size_in_bytes() == 0 || view_size_of(*buffer_view) == 0)
+        {
+            write_null_descriptor(ctx, binding.type, dst);
+            return;
+        }
         CC_ASSERT(buffer._device_address != 0, "a bound buffer has no device address");
 
         address.address = buffer._device_address + VkDeviceSize(buffer_view->offset_in_bytes);

@@ -29,6 +29,7 @@ auto const r = sgl::compile_to_text({.source = text, .source_name = "cube.sgl", 
 r.value().text                             // the emitter's text, unchanged
 r.value().entry_point                      // the name the text declares, which is the one to compile: `main` is `main_` in MSL
 r.value().bound_names                      // { emitted, host } per resource: `work_values` is what the host binds as `work.values`
+r.value().layouts                          // a block's or buffer element's fields: name (`bias_` in MSL), source_name (`bias` everywhere), offset (EMIT-312)
 r.value().color_targets  .target_struct    // a pixel entry point's target count and `@pixel struct`; -1 and empty otherwise
 r.value().vertex_input                     // a vertex entry point's `@vertex struct`; empty without one, and for other stages (EMIT-268)
 r.value().vertex_attributes                // its input layout, an attribute a member or a piece in location order: name, type, semantic,

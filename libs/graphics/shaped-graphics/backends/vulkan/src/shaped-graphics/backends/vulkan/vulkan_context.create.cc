@@ -1173,6 +1173,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     auto vk12_features = VkPhysicalDeviceVulkan12Features{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &vk13_features,
+        .drawIndirectCount = shader_features.draw_indirect_count,
         .shaderBufferInt64Atomics = shader_features.buffer_int64_atomics,
         .shaderSharedInt64Atomics = shader_features.shared_int64_atomics,
         .shaderFloat16 = shader_features.shader_float16,
@@ -1186,7 +1187,6 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .runtimeDescriptorArray = VK_TRUE,
         .scalarBlockLayout = VK_TRUE,
         .shaderSubgroupExtendedTypes = shader_features.subgroup_extended_types,
-        .drawIndirectCount = shader_features.draw_indirect_count,
         // How the query system resets a pool: vkCmdResetQueryPool cannot be recorded inside a render-pass instance,
         // and a timestamp legitimately can be.
         // See vulkan_query.hh.
@@ -1256,12 +1256,12 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .features = {.imageCubeArray = supported.imageCubeArray,
                      .independentBlend = supported.independentBlend,
                      .geometryShader = supported.geometryShader,
-                     .multiViewport = supported.multiViewport,
-                     .multiDrawIndirect = supported.multiDrawIndirect,
                      .tessellationShader = supported.tessellationShader,
                      .sampleRateShading = supported.sampleRateShading,
+                     .multiDrawIndirect = supported.multiDrawIndirect,
                      .drawIndirectFirstInstance = supported.drawIndirectFirstInstance,
                      .fillModeNonSolid = supported.fillModeNonSolid,
+                     .multiViewport = supported.multiViewport,
                      .samplerAnisotropy = supported.samplerAnisotropy,
                      .textureCompressionBC = supported.textureCompressionBC,
                      .vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics,

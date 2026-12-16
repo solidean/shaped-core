@@ -330,3 +330,22 @@ void sgl::emit::impl::collect_placed_structs(check::checked_module const& m,
             collect_structs(m, member.type, out);
     }
 }
+
+cc::string sgl::emit::impl::source_path_of(check::checked_module const& m,
+                                           cc::span<check::member_info const> members,
+                                           cc::span<i32 const> path)
+{
+    auto result = cc::string();
+    auto level = members;
+    for (auto const step : path)
+    {
+        auto const& member = level[step];
+        if (!result.empty())
+            result += ".";
+        result += member.name;
+        // a path ends at a builtin or an array, so only a struct leads further down
+        if (m.builtin_type_of(member.type) == nullptr && m.at(member.type).kind == type_kind::structure)
+            level = m.at(m.at(member.type).members);
+    }
+    return result;
+}

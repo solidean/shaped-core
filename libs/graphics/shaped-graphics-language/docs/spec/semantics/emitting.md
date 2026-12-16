@@ -64,6 +64,11 @@ Back to the [semantics](_index.md); the reasons are in [why/emitting.md](why/emi
 * **EMIT-96** Two structs of one name, which the program's file shadowing one of the prelude's gives ([CHK-188](checking.md#symbols)), are written under two names: the one written later is minted.
   The same holds for the cases of two enums of one name.
 * **EMIT-18** A member whose name is reserved gets trailing underscores until it is free among its siblings, in that target only.
+* **EMIT-312** `layouts` names each value of a constant block or a buffer's element twice: `name` as the output spells it, and `source_name` as the program does.
+  So `look.tone.bias` has the `source_name` `tone.bias` on every target, where MSL's `name` is `tone.bias_` (EMIT-18).
+  `name` is what a compiler reflecting the text reports, and `source_name` what a host that fills the block by name looks up.
+  A value the output writes as its scalars (EMIT-112) is one field per scalar, each with the value's `source_name`.
+  It is empty where the program names nothing: padding, the value of a buffer of a builtin, and a block SGL declares itself.
 * **EMIT-19** A `@builtin` declaration is never written by its name: each target spells it as its record in the builtin registry says (EMIT-74).
 * **EMIT-20** An entry point keeps its name where the target allows it, and where the target reserves it, it is minted like any other name (EMIT-17); the text reports the name it declares.
 * **EMIT-21** *Retired:* `reserved-entry-point-name` is no longer reported, since EMIT-20 renames the entry point instead ([why](why/emitting.md#emit-21)).
@@ -565,7 +570,7 @@ binding affine:
   So is one whose condition calls a builtin the target writes as statements of its own, such as HLSL's atomics or the uniform load of EMIT-149 outside WGSL.
 * **EMIT-78** A `switch` is the target's own, by the table of the core form, and a label is the constant of EMIT-76 where its value is a case and its decimal text otherwise.
 * **EMIT-79** In the C-like targets the emitter ends each arm with `break;`, and writes none after a body that already exits.
-  MSL holds each arm in braces of its own, since C++ refuses a label that jumps past a local's initialization.
+  Each holds an arm in braces of its own, since C++ and DXC's HLSL refuse a label that jumps past a local's initialization.
 * **EMIT-80** WGSL writes an arm's values as one comma list, and the C-like targets as one label per value.
 * **EMIT-142** A swizzle of a prelude vector is the target's own, `v.zyx` on every target, since every prelude vector is a vector of every target ([why](why/emitting.md#emit-142)).
   A swizzle of a struct of the program is a construction of its vector, one member access per letter, with an operand that is no local bound to a temporary first, as CHK-103 binds one.

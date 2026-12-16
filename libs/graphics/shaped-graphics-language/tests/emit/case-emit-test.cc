@@ -152,7 +152,7 @@ TEST("sgl emit - a pattern that inlines a helper runs inside the branch that rea
               == "");
 }
 
-TEST("sgl emit - msl scopes each arm of a switch in braces, so a label jumps past no local's initialization")
+TEST("sgl emit - msl and hlsl scope each arm of a switch in braces, so a label jumps past no local's initialization")
 {
     constexpr auto source = cc::string_view("fun pick(k: uint, y: float) -> float:\n"
                                             "    case k:\n"
@@ -167,7 +167,7 @@ TEST("sgl emit - msl scopes each arm of a switch in braces, so a label jumps pas
     auto const msl = text_of(source, target::msl);
     CHECK(msl.contains("        case 0u:\n        {\n")).dump("text", msl);
     CHECK(msl.contains("        default:\n        {\n")).dump("text", msl);
-    // HLSL has no such rule, and its arms stay bare
+    // DXC refuses the jump as C++ does: "cannot jump from switch statement to this case label"
     auto const hlsl = text_of(source, target::hlsl_dx12);
-    CHECK(!hlsl.contains("        case 0u:\n        {\n")).dump("text", hlsl);
+    CHECK(hlsl.contains("        case 0u:\n        {\n")).dump("text", hlsl);
 }
