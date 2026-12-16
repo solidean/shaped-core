@@ -90,9 +90,9 @@ public:
     /// Signals `token`'s value on the queue; called immediately after the commit it belongs to.
     void signal_submission(sg::submission_token token);
 
-    /// Whether the list of submission `token` has reached the GPU's queue rather than being held behind a stream.
-    /// Another queue may wait only for one that has; 0 names no submission and counts as committed.
-    [[nodiscard]] bool is_submission_committed(u64 token) const;
+    /// Whether work on another queue may run now, as far as the list a resource's stamp names is concerned.
+    /// `is_submission_complete` of that stamp, except that 0 names no list and counts as finished.
+    [[nodiscard]] bool has_submission_finished(u64 token) const;
 
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const;
 
@@ -103,8 +103,8 @@ public:
     /// The epoch timeline, for a waiter that parks on it directly.
     [[nodiscard]] MTL::SharedEvent* epoch_timeline() const { return _epoch_event; }
 
-    /// The submission timeline itself, for a second queue that has to order itself behind the direct one.
-    /// `metal_transfer_system` is the only caller; every other question about it is `is_submission_complete`.
+    /// The submission timeline itself, for arming a wake on it and for the direct queue's waits on its own earlier lists.
+    /// No other queue may wait on it, see metal_transfer.hh; every other question about it is `is_submission_complete`.
     [[nodiscard]] MTL::SharedEvent* submission_timeline() const { return _submission_event; }
 
     /// An allocator for a command list to record into, recycled from the lists' pool or newly created.
@@ -175,7 +175,6 @@ private:
     /// The epoch new work records into, and the value the next commit signals.
     cc::atomic<u64> _current = {u64(sg::epoch::first)};
     cc::atomic<u64> _next_submission = {u64(sg::submission_token::first)};
-    cc::atomic<u64> _committed_submission = {0};
 
     /// Guards the in-flight FIFO, the open epoch's payload and the allocator pool.
     cc::mutex<int> _mutex;

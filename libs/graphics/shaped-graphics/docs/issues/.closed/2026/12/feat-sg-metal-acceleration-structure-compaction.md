@@ -4,6 +4,8 @@ parent: epic-sg-acceleration-structure-gaps
 refs:
   - file: libs/graphics/shaped-graphics/backends/metal/src/shaped-graphics/backends/metal/metal_command_list.hh
   - symbol: sg::command_list_raytracing_scope::compact_blas
+closed: 2026-12-16
+resolution: fixed
 ---
 
 # Acceleration structure compaction on metal

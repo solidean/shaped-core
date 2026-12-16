@@ -252,7 +252,7 @@ D3D12_RAYTRACING_INSTANCE_DESC            -> sg::tlas_instance                  
 D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS -> sg::accel_build_flag          // fast_trace by default
 PERFORM_UPDATE (bottom level)             -> cmd.raytracing.refit_blas(blas, geometries)  // in place; built with allow_update; rebuild the tlas after
 PERFORM_UPDATE (top level)                -> none: build_tlas again, lifetime_scope::transient when it is every frame
-CopyRaytracingAccelerationStructure (compaction) -> none: compaction is not built yet
+CopyRaytracingAccelerationStructure (compaction) -> cmd.raytracing.compact_blas(blas)  // sized by blas->compacted_size_in_bytes(); built with allow_compaction
 SRV of a RaytracingAccelerationStructure  -> tlas.as_view()                          // -> sg::tlas_view, bound in a binding group
 inline RayQuery                           -> ctx.supports(sg::feature::ray_query)    // same tlas binding, no pipeline needed
 ID3D12Device5::CreateStateObject          -> ctx.cached.acquire_raytracing_pipeline(desc)  // ctx.uncached.create_raytracing_pipeline blocks

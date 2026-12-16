@@ -143,10 +143,10 @@ A refit declares `accel_read` and `accel_write` on the BLAS it updates.
 - **The copy is a new BLAS**: the caller places it, sized by that size alone, swaps it in where it named the source, and drops the source.
   It keeps the source's geometries, flags, stride and micromaps, so one built with `allow_update` is still refit.
 - **`software_trace` keeps no compacted form**, so such a BLAS is never compacted.
-- **dx12 and vulkan compact**: dx12 marks a compacted build's storage as a structure, since the Agility runtime lets the size's query read no other.
+- **dx12, vulkan and metal compact**: dx12 marks a compacted build's storage as a structure, since the Agility runtime lets the size's query read no other.
   vulkan asks the size through a query pool of its own, released once its epoch retires.
-  metal and webgpu report no size, so a caller never compacts there.
-  metal's native compaction is [feat-sg-metal-acceleration-structure-compaction](../issues/feat-sg-metal-acceleration-structure-compaction.md).
+  metal compacts any structure, and reports the size of one built with `allow_compaction` alone, as the others do.
+  webgpu reports no size, so a caller never compacts there.
 
 ## Opacity micromaps
 
@@ -376,7 +376,7 @@ See [raytracing-pipeline](raytracing-pipeline.md), which also says which feature
 
 **Deferred** (see [epic-sg-acceleration-structure-gaps](../issues/epic-sg-acceleration-structure-gaps.md) and [epic-sg-raytracing-pipeline-gaps](../issues/epic-sg-raytracing-pipeline-gaps.md)):
 
-- metal's **compaction**, and refitting a TLAS;
+- webgpu's **compaction**, and refitting a TLAS;
 - the shader table's own storage abstraction — it is backed by a plain readable buffer today, and [types.hh](../../src/shaped-graphics/types.hh) rules an SBT out of `buffer_usage` deliberately;
 - **local root signatures** — a record stores only a 32-byte shader identifier today, under one global root signature.
 

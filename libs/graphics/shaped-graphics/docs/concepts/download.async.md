@@ -22,6 +22,7 @@ A zero-size read yields an already-ready, empty future.
 The read runs **later**, asynchronously, on a queue the caller never sees.
 For the CPU timeline `submit → async download → submit` to just work with no manual barrier, the system needs sync in **both directions**.
 Each direction is a **cross-queue GPU wait** rather than a CPU stall, and it reuses the same per-resource stamps [async upload](upload.async.md) established, with the roles mirrored.
+On metal a copy behind an unfinished list instead runs on the direct queue, for the reason given there.
 
 **Forward — the read waits on the last writer.** A command list that wrote the buffer before the download must finish before the read runs, or the read observes stale bytes.
 

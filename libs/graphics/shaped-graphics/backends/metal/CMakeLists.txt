@@ -99,6 +99,7 @@ target_link_libraries(shaped-graphics-metal PUBLIC shaped-graphics metal-cpp)
 if(SC_BUILD_TESTS)
     add_executable(shaped-graphics-metal-test
         tests/main.cc
+        tests/metal-backlog-test.cc
         tests/metal-barrier-test.cc
         tests/metal-binding-test.cc
         tests/metal-wrap-texture-test.cc

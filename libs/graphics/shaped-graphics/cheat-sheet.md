@@ -1263,7 +1263,7 @@ cmd.raytracing.refit_blas(blas, span<blas_triangles|blas_aabbs const>)  // in pl
                                                    //   the build's layout (counts, stride, formats, flags, micromap) asserted, index contents not;
                                                    //   a tlas built before it asserts when traced: build_tlas again; webgpu rebuilds into its region
 blas->compacted_size_in_bytes()                    // -> optional<isize>: built with allow_compaction, once the build ran and its size downloaded
-                                                   //   (an epoch or so); empty before, and always on metal and webgpu
+                                                   //   (an epoch or so); empty before, and always on webgpu
 cmd.raytracing.compact_blas(blas, storage = {})    // -> blas_handle: a new BLAS of that size, the source untouched: swap it in, drop the source;
                                                    //   keeps geometries, flags, stride, micromaps (refit still works); no software_trace
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;

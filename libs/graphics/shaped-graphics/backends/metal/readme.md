@@ -68,14 +68,20 @@ Each of these is a fact about Metal rather than a gap in the backend.
   So taking a place and reading what came before are one step, under `metal_context::lock_submission_order`, for lists, async transfers and streams alike.
   **A cycle surfaces as `MTL4CommandQueueErrorTimeout`, not as a hang**: after 4 s the GPU's watchdog lets the waiting list run, then reports it timed out.
   Its GPU time is then an ordinary one, which tells it apart from a shader that ran too long; a list of a few commands may even pass without an error.
-- **No queue waits for a stream: the GPU's watchdog ends any queue wait after about 4 s, and what waited runs as if it had been met.**
-  A stream lasts as long as its source does, so work behind one is held on the CPU and committed only once the stream has ended.
+- **No queue waits for a stream, nor a transfer queue for a list: the GPU's watchdog ends any wait between queues after about 4 s, and what waited runs as if it had been met.**
+  A stream lasts as long as its source does, and a list as long as everything queued ahead of it, so neither may be what another queue waits for.
+  Work behind a stream is held on the CPU and committed only once the stream has ended.
   Nothing reports such a cut-off wait when the work behind it is short: the bytes are simply wrong.
+  The 4 s count from the commit of the waiting work, so many short lists ahead of one transfer cut it off as one long list does.
+  What still waits on a GPU queue waits for copies alone, or for an earlier list of the direct queue itself, which was measured to hold past 4 s.
   **The direct queue holds its work in `metal_direct_queue`**, in order, and everything after the held list with it, which is what a queue wait would do.
   So every commit, wait, signal and present on that queue goes through `metal_context::direct()`; one that does not overtakes what is held.
-  **An async transfer that would wait for a stream, or for a list still held, becomes a job of the stream actor**, in its resource's family.
+  **An async transfer behind a list that has not finished is committed to the direct queue**, as a submission of its own behind that list.
+  So it runs in the frame's queue, after everything submitted before it, and costs no round trip through the CPU.
+  **An async transfer that would wait for a stream becomes a job of the stream actor**, in its resource's family.
   It leaves its queue to unrelated transfers that way, and no other transfer pays for it.
   `sg stream - work behind a stalled stream runs after it, however long it stalls` outlasts the watchdog under `--thorough`.
+  `sg metal - an async transfer waits for its resource's last list, however long the queue ahead of it is` does so behind a busy direct queue.
 - **The epoch fence says the GPU is done, not that the host has read the bytes back.**
   An inline download's copy out of the staging ring runs from the commit's feedback handler, on a queue Apple schedules, so the fence can pass first.
   Reclaiming the span on the fence alone then hands those bytes to the next epoch while a download still owes them.
