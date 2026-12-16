@@ -1945,7 +1945,7 @@ cc::string sgl::emit::impl::stage_input_value(plan const& p, isize index)
 
 namespace
 {
-/// The leaves of `members` placed in `space`, each named as the text spells the members on its way down.
+/// The leaves of `members` placed in `space`, each named as the text and as the program spell the members on its way down.
 /// `member_of` maps a member to its position in `planned`, as a planned struct's does; empty where they are parallel.
 cc::vector<emitted_field> fields_of(plan const& p,
                                     cc::span<planned_member const> planned,
@@ -1965,7 +1965,8 @@ cc::vector<emitted_field> fields_of(plan const& p,
             name.appendf(".{}", s.members[s.member_of[leaf.path[i]]].name);
             type = p.m.at(p.m.at(type).members)[leaf.path[i]].type;
         }
-        result.push_back({.name = cc::move(name), .offset = leaf.offset});
+        result.push_back(
+            {.name = cc::move(name), .source_name = source_path_of(p.m, members, leaf.path), .offset = leaf.offset});
     }
     return result;
 }
@@ -1974,7 +1975,7 @@ cc::vector<emitted_field> fields_of(memory_form const& form)
 {
     auto result = cc::vector<emitted_field>();
     for (auto const& f : form.fields)
-        result.push_back({.name = f.name, .offset = f.offset});
+        result.push_back({.name = f.name, .source_name = f.source_name, .offset = f.offset});
     return result;
 }
 } // namespace

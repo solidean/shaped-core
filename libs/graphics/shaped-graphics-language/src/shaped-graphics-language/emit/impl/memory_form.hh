@@ -24,6 +24,8 @@ namespace sgl::emit::impl
 struct memory_field
 {
     cc::string name;
+    /// The value it holds, or is a scalar of, as the program spells it (EMIT-312); empty for padding.
+    cc::string source_name;
     /// As the target spells it: `f32`, `vec2f`, `packed_float3`.
     cc::string type;
     i32 offset = 0;
