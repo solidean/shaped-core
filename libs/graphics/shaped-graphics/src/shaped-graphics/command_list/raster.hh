@@ -239,7 +239,8 @@ public:
     /// The records draw in their order in `args`.
     /// It needs `sg::feature::indirect_draw_count`; WebGPU has none, and sg emulates none.
     /// **Metal has no such call and sg lowers it**, encoding the records on the GPU in the same pass, so there `max_count` costs time past 16384, drawn or not.
-    /// A static sampler in the pipeline layout makes that a draw per `max_count` record; docs/concepts/indirect-draws.md has the lowering and its cost.
+    /// A static sampler in the pipeline layout makes that a draw per `max_count` record.
+    /// The lowering and its cost: libs/graphics/shaped-graphics/docs/concepts/indirect-draws.md
     /// `count` needs `buffer_usage::indirect_command_buffer` as `args` does, and must not be bound writable to the same draw either.
     void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
                                      buffer<u32> const& count,
