@@ -63,6 +63,7 @@ cc::result<isize> context_transient_scope::reserve(bump_state& s,
             return isize(-1);
         }
         s.heap = heap.value();
+        _ctx.keep_resident_longest(*s.heap);
         s.budget = s.heap->size_in_bytes();
     }
 

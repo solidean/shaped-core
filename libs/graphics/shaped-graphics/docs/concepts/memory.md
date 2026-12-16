@@ -60,6 +60,7 @@ Epoch N's transient memory is therefore finished before epoch N+1 resets to 0 an
 On D3D12 the queue orders that by itself; on Vulkan, whose submission order carries no memory dependency, the first list submitted in each epoch begins with a barrier from every stage to every stage.
 It is desired because a one-epoch-sized heap serves any pipelining depth, which is smaller and kinder to caches than a ring sized for every in-flight frame.
 A request larger than the budget falls back to a dedicated (committed) allocation.
+On D3D12 both heaps have a high residency priority, so where VRAM runs short the OS evicts other memory first: every epoch writes and reads them.
 The buffer budget defaults to 128 MiB, set with `ctx.transient.set_budget`, and the texture budget to 256 MiB, set with `ctx.transient.set_texture_budget`.
 That setter is deferred: it records a pending budget and returns without touching the GPU.
 The **next** `advance_epoch` applies it by dropping the heap, and the next transient allocation creates one at the new size, so the change is predictable and never mid-epoch.
