@@ -127,23 +127,15 @@ Each of these is a fact about Metal rather than a gap in the backend.
   **This backend is the reason `sg::index_buffer_offset_alignment` exists**, and the rule is sg-wide rather than metal's.
   Every backend asserts it, so the violation fails on whichever dev box the author has.
   [concepts/raster-pipeline.md](../../docs/concepts/raster-pipeline.md) is the rule, and `sg::is_aligned_index_fetch` answers it without asserting.
-- **A GPU-written draw count runs from an indirect command buffer that a draw in the same pass encodes.**
-  Metal has no draw taking a count buffer, but a render encoder runs a range of an indirect command buffer that it reads from the GPU.
-  MTL4 spells that `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
-  So `draw_indexed_indirect_count` first draws a pipeline of the backend's own, rasterization off, whose vertex stage writes a command a record and the range `{0, min(count, max_count)}`.
-  **A draw rather than a dispatch**, because a dispatch has no place inside a pass and would split it.
-  A barrier from the vertex stage orders the encoding before the commands run; without it they run what the call before wrote.
+- **A GPU-written draw count is a lowering, since Metal has no draw taking a count buffer.**
+  A draw of the backend's own, in the same pass, encodes the records into an indirect command buffer, whose counted range the pass then executes.
+  [concepts/indirect-draws.md](../../docs/concepts/indirect-draws.md#the-gpu-count-on-metal) is the lowering: its steps, its chunks, its memory and its measured cost.
+  What binds the backend's own code is below.
+  MTL4 spells the execution `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
   **The commands inherit the pipeline, its depth-stencil and raster state, and the argument table**: the groups, the inline constants, the vertex buffers and the debug window.
   The encoding borrows the debug window's slot and gives it back before the commands run.
   Each command names the bound index buffer and its format, which Metal's indexed draw takes per draw, and its record's first index, base vertex, instance count and first instance.
-  **A pipeline whose layout binds a sampler runs no indirect command buffer**: Metal refuses one for a stage taking a sampler from the argument table.
-  Under such a pipeline the encoding copies the records the count runs and blanks the rest, and the list draws all `max_count`, one indirect draw a record as `draw_indexed_indirect` does.
-  **A command costs about 700 bytes, drawn or not**, so a buffer sized to a worst-case `max_count` of a million would take 700 MB.
-  A buffer therefore holds 16384 commands at most, and a draw of more records runs them in chunks, each encoded over the last with a vertex-stage barrier between.
-  One more draw first plans the chunks from the count, so a chunk past it costs an empty encoding draw and an empty range.
-  The command buffers and their range buffers are pooled context-wide by capacity, a power of two from 64, and stay resident until shutdown.
-  A render encoder leases one for all its counted draws, each encoding over the one before, and the epoch it recorded in hands it back once retired.
-  `max_count` still costs time past 16384, so a caller that can bound the count tighter should.
+  A pipeline must be built for indirect command buffers, which Metal refuses where the pipeline layout has a static sampler; those take the one-draw-a-record path.
 - **A render encoder's barrier is asymmetric, where a compute encoder's is not.**
   `barrierAfterEncoderStages` on a render encoder refuses `MTLStageFragment` as its *source* by name, accepting only `MTLStageVertex | MTLStageObject | MTLStageMesh`.
   Inside one draw the fragment stage is last, so there is no later stage of that draw for work ordered after it to reach.

@@ -538,6 +538,8 @@ cmd.raster.draw_indexed_indirect(args, first = 0, count = 1)  // void — `count
 cmd.raster.draw_indexed_indirect_count(args, count, max_count, first = 0, count_index = 0)  // void — the same, running min(count[count_index], max_count) records
 //   the count is the GPU's (buffer<u32>, indirect_command_buffer usage): a culling pass appends what it keeps and counts it
 //   needs sg::feature::indirect_draw_count — dx12 and metal always, vulkan with drawIndirectCount + multiDrawIndirect; webgpu never, and nothing emulates it
+//   GOTCHA: metal has no such call and lowers it, so a max_count past 16384 costs time there, drawn or not, and a static sampler in the pipeline LAYOUT costs a draw per
+//   max_count record (one in a binding group does not) — docs/concepts/indirect-draws.md
 //   NO non-indexed draw_indirect, on purpose: procedural geometry draws indexed from one repeating index buffer, which shades shared vertices once
 //   sg::is_aligned_index_fetch(format, view_offset, first_index) -> bool   // ask instead of asserting
 ```
