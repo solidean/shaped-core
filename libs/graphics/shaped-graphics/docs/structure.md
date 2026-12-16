@@ -233,9 +233,9 @@ sampler              [in progress]  sampler + static/dynamic samplers. A group's
 accel structures     [in progress]  ray-tracing blas/tlas: recorded build on cmd.raytracing (build_blas for
                                   triangles + procedural AABBs, build_tlas, is_supported), result sized from a
                                   prebuild query with transient scratch, persistent handles across epochs;
-                                  refit_blas in place; a transient tlas;
+                                  refit_blas in place, compact_blas; a transient tlas;
                                   dx12, vulkan and metal real; webgpu real as the ray-query polyfill's own
-                                  structures. Deferred: compaction, tlas refit
+                                  structures. Deferred: tlas refit
 raytracing pipeline  [in progress]  raytracing_pipeline + shader table + cmd.raytracing.dispatch_rays, and the
                                   acceleration_structure binding (inline RayQuery); dx12, vulkan and metal real,
                                   and webgpu's ray query real as a software polyfill.

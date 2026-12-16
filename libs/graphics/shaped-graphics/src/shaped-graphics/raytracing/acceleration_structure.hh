@@ -387,7 +387,7 @@ public:
     /// The bytes a compacted copy of it takes (`cmd.raytracing.compact_blas`), once its build has run on the GPU and the
     /// size has reached the host, which is an epoch or so after the build is submitted.
     /// Empty before that, and always where it was built without `allow_compaction` or its backend compacts nothing:
-    /// metal and webgpu, today.
+    /// webgpu, today.
     /// A copy compact_blas made reports none.
     [[nodiscard]] cc::optional<isize> compacted_size_in_bytes() const;
 
