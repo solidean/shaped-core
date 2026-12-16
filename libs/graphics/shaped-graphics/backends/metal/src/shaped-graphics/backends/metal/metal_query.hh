@@ -40,8 +40,7 @@ struct sg::backend::metal::metal_counter_heap_lease
 ///
 /// **Metal needs neither of the other two backends' awkward steps.**
 /// A timestamp is written by `MTL4::CommandBuffer::writeTimestampIntoHeap`, at command-buffer level rather than inside
-/// an encoder — so there is no render-pass restriction to work around, and no host reset either: a range's entries are
-/// invalidated on release, whenever that happens to be.
+/// an encoder — so there is no render-pass restriction to work around, and a slot is simply written over, so no reset.
 /// The resolve writes straight into the download ring, so unlike vulkan there is no transient buffer in between.
 ///
 /// All public methods are threadsafe: several command lists may lease and release ranges concurrently.
@@ -62,18 +61,16 @@ public:
 
     /// Multiplier from raw ticks to seconds.
     ///
-    /// Metal reports GPU and CPU timestamps on one timebase here, which `MTL::Device::sampleTimestamps` shows directly:
-    /// over a measured interval the two deltas are equal, at 1e9 ticks per second.
-    /// tests/metal-query-test.cc pins that, so a device that ever stopped agreeing would be caught rather than silently
-    /// scaling every measurement.
+    /// From `MTL::Device::queryTimestampFrequency`, 24 MHz on an M5 Max.
+    /// **A heap's ticks are not `MTL::Device::sampleTimestamps`'s**, which are nanoseconds.
     [[nodiscard]] double timestamp_tick_to_seconds() const { return _tick_to_seconds; }
 
     /// Leases a range of `SlotsPerLease` free slots, making a heap when no range is free.
     /// Null when timestamps are unsupported, or when the device refuses a new heap, which is reported as a device error.
     [[nodiscard]] cc::unique_ptr<metal_counter_heap_lease> acquire_lease();
 
-    /// Returns a range: invalidates the slots it used, resets `next_slot`, and installs a fresh, invalid shared future
-    /// for the next leaseholder.
+    /// Returns a range: resets `next_slot`, and installs a fresh, invalid shared future for the next leaseholder.
+    /// The slots keep their old ticks, so a list must resolve only those it wrote.
     /// Handles from the previous lease keep their own, now-real, future.
     void release_lease(cc::unique_ptr<metal_counter_heap_lease> lease);
 
