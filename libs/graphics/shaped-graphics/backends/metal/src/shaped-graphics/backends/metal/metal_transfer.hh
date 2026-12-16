@@ -25,8 +25,11 @@
 /// **Ordering runs on one shared event, in both directions.**
 /// A transfer signals `_timeline` when it completes, and a command list that touches the resource waits on the value
 /// its last transfer claimed.
-/// The reverse — a transfer waiting for the frame's writes — rides the submission timeline the epoch system already
-/// keeps, which is why there is only one new event here rather than two.
+/// The reverse — a transfer waiting for the frame's writes — is never a wait on the transfer's queue.
+/// The GPU's watchdog ends a wait for another queue after about 4 s, and the copy would then run ahead of lists a busy direct
+/// queue has yet to reach: a download of bytes not written yet, or an upload over bytes not read yet, with no error.
+/// So a transfer behind an unfinished list is committed to the direct queue, as a submission of its own behind that list.
+/// What a transfer queue runs therefore waits for other copies alone.
 ///
 /// A resource's storage is held for the duration by the handle the completion handler keeps, and released explicitly
 /// inside it: a caller is free to drop its last handle the moment an async transfer is issued, and the copy is still
@@ -134,15 +137,18 @@ private:
     /// A transfer's own timeline value, plus everything claiming the same resource before it.
     ///
     /// Or, where `behind_stream` is set, a place among the resource's streams and nothing else.
-    /// What the transfer has to wait for may then take as long as a stream's source does, and no queue may wait that long:
-    /// see metal_direct_queue.
+    /// What the transfer has to wait for may then take longer than any queue may wait: see metal_direct_queue.
+    ///
+    /// Or, where `on_direct_queue` is set, neither: `commit` gives it its place among the direct queue's submissions.
     struct claimed
     {
         cc::optional<metal_stream_place> behind_stream;
+        bool on_direct_queue = false; ///< its resource is named by a list that has not finished
         u64 value = 0;
         bool is_download = false;
-        pending_transfers previous; ///< the resource's previous transfers, 0 for none
-        u64 submission = 0;         ///< the last direct-queue submission that named it, 0 for none
+        /// The resource's previous transfers, 0 for none.
+        /// Commits on one queue are ordered but the copies inside them are not, so one on the same queue counts too.
+        pending_transfers previous;
     };
 
     /// Claims the next value for `resource` and reads what it has to wait for, as one step of the submission order.
@@ -152,18 +158,14 @@ private:
     /// Drops `resource`'s entry once `value` has completed, unless a newer transfer has since claimed it.
     void forget_value(void const* resource, u64 value, bool is_download);
 
-    /// Orders the transfer queue behind everything that claimed this resource before `claim` did: the last direct-queue
-    /// submission that named it, and its own previous transfer.
-    /// Called with the command buffer open, since an MTL4 queue wait is queue-sequential like the commit it precedes.
-    void wait_for_queues(MTL4::CommandQueue* queue, claimed const& claim);
-
-    /// Commits `command_buffer`, signals `value`, and releases everything the transfer owns once it has run.
+    /// Commits `command_buffer` to the queue `claim` names, behind what it has to wait for, and signals that it has run.
+    /// Everything the transfer owns is released once it has; `stamp` is the resource's, raised where the queue is the direct one.
     /// `on_complete` runs first, inside the same handler, and is where a download copies its bytes out.
-    void commit(MTL4::CommandQueue* queue,
-                MTL4::CommandBuffer* command_buffer,
+    void commit(MTL4::CommandBuffer* command_buffer,
                 MTL4::CommandAllocator* allocator,
                 MTL::Buffer* staging,
                 void const* resource,
+                submission_stamp& stamp,
                 claimed const& claim,
                 cc::unique_function<void()> on_complete);
 
