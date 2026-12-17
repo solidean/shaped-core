@@ -65,6 +65,14 @@ bool is_statement_keyword(token const& t)
         || t.is_keyword("using");
 }
 
+/// A statement keyword whose operand is a value, so a '{' right behind it opens a braced-init-list rather than a block:
+/// `return {a, T{1}};` returns an aggregate, and the `T{1}` in it is a temporary, not a declaration of `T`.
+bool takes_value_operand(token const& t)
+{
+    return t.is_keyword("return") || t.is_keyword("co_return") || t.is_keyword("co_yield") || t.is_keyword("co_await")
+        || t.is_keyword("throw");
+}
+
 /// The recursive-descent driver over a flat array of significant tokens (trivia already dropped).
 /// It walks declaration-by-declaration, tracking bracket depth by skipping balanced groups, and emits record and variable nodes into an arena.
 struct parser_impl
@@ -315,8 +323,10 @@ struct parser_impl
                     // A group right behind a name in an expression is a temporary, `return c ? T{a} : T{b};`, and the statement goes on to its ';'.
                     // Ending it here would start the next segment mid-expression, and `: T{b}` reads as declaring `T`.
                     // A block's '{' follows a keyword, a ':', a ')' or nothing, never a name or a template's '>'.
+                    // Nor a keyword that takes a value: behind `return` it is the value, a braced-init-list.
                     if (not_a_declaration && prev_top_index >= 0
-                        && (tk(prev_top_index).is(token_kind::identifier) || punct(prev_top_index, ">")))
+                        && (tk(prev_top_index).is(token_kind::identifier) || punct(prev_top_index, ">")
+                            || takes_value_operand(tk(prev_top_index))))
                     {
                         descend_lambdas(pos, after, scope, parent);
                         prev_top_index = after - 1;

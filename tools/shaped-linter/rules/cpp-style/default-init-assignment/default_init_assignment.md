@@ -217,6 +217,23 @@ A braced return value is an expression.
 P f() { return P{1, 2}; }
 ```
 
+So is a braced-init-list returned, and a temporary inside it.
+Behind `return` the list was once parsed as a block, so `b, S{1}` read as a declaration of `S` and `--fix` wrote `S = {1}`.
+
+```cpp ~[default-init-assignment]
+V f(int b) { return {b, S{1}}; }
+```
+
+```cpp ~[default-init-assignment]
+V f(int b) { return {b, S{.a = 1}}; }
+```
+
+A declaration behind such a statement is still found.
+
+```cpp [default-init-assignment] fix=" = {4}"
+V f(int b) { if (b) return {b, S{1}}; int y{4}; return {y, S{2}}; }
+```
+
 Both arms of a conditional are too.
 The first brace group once ended the statement as if it were a block, so the second arm, behind the `:`, read as a declaration of `P<int, int>` and `--fix` wrote `P<int, int> = {y, x}`.
 
