@@ -21,9 +21,9 @@ constexpr isize field_capacity = 4096;
 constexpr isize desc_capacity = 8192;
 constexpr isize thread_capacity = 512;
 
-/// A process maps tens to low hundreds of modules; the cap is generous rather than tuned, and overflowing it costs
-/// names for the frames in the modules that did not fit.
-constexpr isize module_capacity = 512;
+/// A macOS program with a window maps over 500 modules, most of them system libraries; elsewhere it is far fewer.
+/// Modules past the cap are dropped, which costs names for the frames inside them.
+constexpr isize module_capacity = 2048;
 
 /// Four strings per descriptor is the worst case: name, unit or relation spellings, file and function.
 constexpr isize string_key_capacity = desc_capacity * 4;
@@ -365,14 +365,11 @@ void cc::rec::impl::dump_builder::add_modules(cc::span<cc::loaded_module const> 
 {
     for (auto const& m : modules)
     {
+        // Dropping a module costs names for the frames inside it, never correctness for the rest.
+        // So it is no overflow: this cap does not grow with the arena, and a retry would fail the same way.
         if (_modules_used >= _module_capacity)
-        {
-            _overflowed = true;
             return;
-        }
 
-        // Dropping a module costs names for the frames inside it, never correctness for the rest — so this fills what
-        // it can rather than failing the dump.
         _modules[_modules_used++] = {
             .base = m.base,
             .size = m.size,
