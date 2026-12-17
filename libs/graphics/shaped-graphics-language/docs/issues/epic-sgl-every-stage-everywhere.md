@@ -28,6 +28,7 @@ Children, native first where there is a native:
 
 - [feat-sgl-geometry-stage-polyfill](feat-sgl-geometry-stage-polyfill.md): metal and webgpu.
 - [feat-sgl-tessellation-polyfill](feat-sgl-tessellation-polyfill.md): metal and webgpu.
+- [feat-sgl-tessellation-into-geometry-polyfill](feat-sgl-tessellation-into-geometry-polyfill.md): the two in one pipeline, metal and webgpu.
 - [feat-sgl-mesh-task-polyfill](feat-sgl-mesh-task-polyfill.md): webgpu.
 - [feat-sgl-work-lists](feat-sgl-work-lists.md): native on three targets, on sg's [feat-sg-device-generated-commands](../../../shaped-graphics/docs/issues/feat-sg-device-generated-commands.md).
 - Closed as obsolete, since Metal 4 has no tessellation: [feat-sgl-metal-tessellation](.closed/2026/11/feat-sgl-metal-tessellation.md).
