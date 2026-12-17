@@ -357,12 +357,13 @@ protected:
     // No allocation but transient update scratch, and no size query: the sizes are the target's.
     virtual void raytracing_refit_blas_triangles(blas const& target, cc::span<blas_triangles const> geometries) = 0;
     virtual void raytracing_refit_blas_aabbs(blas const& target, cc::span<blas_aabbs const> geometries) = 0;
-    // Writes the compacted size of `built`, which this list just built with `allow_compaction`, as a u64 at byte 0 of a
-    // transient buffer of buffer_usage::copy_src, which the scope then downloads.
+    // Writes the compacted sizes of `built`, which this list just built with `allow_compaction`, as a u64 each, in their
+    // order, into a transient buffer of buffer_usage::copy_src, which the scope then downloads.
+    // All of them behind one wait for the builds, so it must not flush barriers per structure.
     // Null where the backend compacts nothing, which is this default.
-    [[nodiscard]] virtual raw_buffer_handle raytracing_write_compacted_size(blas const& built);
+    [[nodiscard]] virtual raw_buffer_handle raytracing_write_compacted_sizes(cc::span<blas_handle const> built);
     // Copies `source` compacted into storage of `size_in_bytes`, its compacted size, placed by `storage`.
-    // Reached only where raytracing_write_compacted_size gave a buffer for `source`.
+    // Reached only where raytracing_write_compacted_sizes gave a buffer for `source`.
     [[nodiscard]] virtual blas_handle raytracing_compact_blas(blas const& source,
                                                               isize size_in_bytes,
                                                               allocation_info const& storage);

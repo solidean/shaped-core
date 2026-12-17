@@ -1255,6 +1255,8 @@ sg::micromap_special_index  // fully_transparent -1 | fully_opaque -2 | fully_un
 cmd.raytracing.is_supported()                    // bool — ray_query OR raytracing_pipeline, i.e. structures build here; gate on the feature you trace with
 cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle
 cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle  (triangles OR aabbs)
+cmd.raytracing.build_blases(span<blas_build const>)  // -> vector<blas_handle>: many triangle BLASes the GPU builds side by side;
+                                                   // blas_build = {geometries, flags, hit_record_stride, storage}, as build_blas takes them
 // storage: dedicated by default; placed in a memory_heap as a buffer of accel_structure_storage is, sized by
 ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace)  // -> blas_build_sizes{storage_in_bytes, build_scratch_in_bytes, update_scratch_in_bytes}; any thread
 // a placement is the caller's until the blas is released: blas->add_finalizer(f) runs f once it is free to place again (webgpu ignores placements)

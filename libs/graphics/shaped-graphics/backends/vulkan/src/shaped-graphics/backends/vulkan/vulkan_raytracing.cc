@@ -397,17 +397,15 @@ sg::blas_handle vulkan_command_list::raytracing_build_blas_triangles(cc::span<sg
                                          int(geometries.size()));
 }
 
-sg::raw_buffer_handle vulkan_command_list::raytracing_write_compacted_size(sg::blas const& built)
+sg::raw_buffer_handle vulkan_command_list::raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built)
 {
-    CC_ASSERT(dynamic_cast<vulkan_blas const*>(&built) != nullptr, "the BLAS is not a vulkan blas");
-    auto const& blas = static_cast<vulkan_blas const&>(built);
     auto const& rt = _ctx._raytracing_functions;
 
-    // Vulkan reports a compacted size through a query alone, so a pool of one, released once this epoch retires.
+    // Vulkan reports a compacted size through a query alone, so a pool of one query each, released once this epoch retires.
     auto const pool_info = VkQueryPoolCreateInfo{
         .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
-        .queryCount = 1,
+        .queryCount = u32(built.size()),
     };
     VkQueryPool pool = VK_NULL_HANDLE;
     [[maybe_unused]] VkResult const r = vkCreateQueryPool(_ctx._device, &pool_info, nullptr, &pool);
@@ -416,18 +414,27 @@ sg::raw_buffer_handle vulkan_command_list::raytracing_write_compacted_size(sg::b
     expiring.finalizers.push_back([device = _ctx._device, pool] { vkDestroyQueryPool(device, pool, nullptr); });
     _ctx.schedule_deferred_deletion(cc::move(expiring));
 
-    auto const size_raw
-        = _ctx.transient.create_raw_buffer(isize(sizeof(u64)), sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst);
-    auto const size = std::dynamic_pointer_cast<vulkan_buffer const>(size_raw);
-    CC_ASSERT(size != nullptr, "the compacted size's buffer is not a vulkan buffer");
+    auto const sizes_raw = _ctx.transient.create_raw_buffer(built.size() * isize(sizeof(u64)),
+                                                            sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst);
+    auto const sizes = std::dynamic_pointer_cast<vulkan_buffer const>(sizes_raw);
+    CC_ASSERT(sizes != nullptr, "the compacted sizes' buffer is not a vulkan buffer");
 
-    // the query reads the structure the build just wrote, so it is ordered after it
-    track_buffer_access(*blas._vulkan_storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
-    track_buffer_access(*size, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    // the queries read the structures the builds just wrote, so they are ordered after all of them, by one flush
+    auto accels = cc::vector<VkAccelerationStructureKHR>();
+    accels.reserve(built.size());
+    for (auto const& b : built)
+    {
+        CC_ASSERT(dynamic_cast<vulkan_blas const*>(b.get()) != nullptr, "the BLAS is not a vulkan blas");
+        auto const& blas = static_cast<vulkan_blas const&>(*b);
+        track_buffer_access(*blas._vulkan_storage, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+        accels.push_back(blas._accel);
+    }
+    track_buffer_access(*sizes, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
     flush_barriers();
-    vkCmdResetQueryPool(_buffer, pool, 0, 1);
-    rt.cmd_write_properties(_buffer, 1, &blas._accel, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, pool, 0);
-    vkCmdCopyQueryPoolResults(_buffer, pool, 0, 1, size->_buffer, 0, VkDeviceSize(sizeof(u64)),
+    vkCmdResetQueryPool(_buffer, pool, 0, u32(accels.size()));
+    rt.cmd_write_properties(_buffer, u32(accels.size()), accels.data(),
+                            VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, pool, 0);
+    vkCmdCopyQueryPoolResults(_buffer, pool, 0, u32(accels.size()), sizes->_buffer, 0, VkDeviceSize(sizeof(u64)),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
 
     // every stage before the readback, as finalize_queries_before_close orders its copy for AMD's driver
@@ -444,7 +451,7 @@ sg::raw_buffer_handle vulkan_command_list::raytracing_write_compacted_size(sg::b
         .pMemoryBarriers = &after_query_copy,
     };
     vkCmdPipelineBarrier2(_buffer, &dependency);
-    return size_raw;
+    return sizes_raw;
 }
 
 sg::blas_handle vulkan_command_list::raytracing_compact_blas(sg::blas const& source,

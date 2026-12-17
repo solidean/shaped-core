@@ -1,6 +1,7 @@
 #pragma once
 
 #include <clean-core/container/span.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/string/string_view.hh>
 #include <shaped-graphics/binding/binding_group.hh> // sg::declared_binding_group, for bind<G>
 #include <shaped-graphics/command_list/array_access_declaration.hh>
@@ -42,6 +43,12 @@ public:
                                          accel_build_flags flags = accel_build_flag::fast_trace,
                                          int hit_record_stride = 1,
                                          allocation_info const& storage = {});
+
+    /// Builds several triangle BLASes, which the GPU may build side by side; result i is `builds[i]`'s, as build_blas gives it.
+    /// The compacted sizes of those that allow compaction are written together, once all of them are built:
+    /// after a build_blas each, a build waits for the one before it on a backend whose barriers name stages alone, as metal's do.
+    /// No two placements may overlap, and an empty `builds` records nothing.
+    [[nodiscard]] cc::vector<blas_handle> build_blases(cc::span<blas_build const> builds);
 
     /// Build an opacity micromap, which a later `build_blas` names in a `blas_triangles`.
     /// Requires `sg::feature::opacity_micromap`; `triangles.usage` must name at least one map, and its levels the device's maximum at most.
@@ -219,5 +226,20 @@ private:
     friend class command_list;
     explicit command_list_raytracing_scope(command_list& cmd) : _cmd(cmd) {}
 
+    /// Records one BLAS's build, its compacted size left to write_compacted_sizes.
+    [[nodiscard]] blas_handle record_build(blas_build const& build);
+    /// Writes and downloads the compacted sizes of those of `built` whose build allows compaction, where the backend compacts.
+    void write_compacted_sizes(cc::span<blas_handle const> built);
+
     command_list& _cmd;
+};
+
+/// One BLAS of a build_blases call, its members as build_blas takes them.
+struct sg::blas_build
+{
+    /// Must stay valid until the call returns.
+    cc::span<blas_triangles const> geometries;
+    accel_build_flags flags = accel_build_flag::fast_trace;
+    int hit_record_stride = 1;
+    allocation_info storage = {};
 };

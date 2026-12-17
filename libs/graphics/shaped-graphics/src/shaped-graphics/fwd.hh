@@ -121,6 +121,7 @@ class blas;                         // bottom-level acceleration structure (see 
 class tlas;                         // top-level acceleration structure (see raytracing/acceleration_structure.hh)
 struct blas_pose;                   // value type — where a moving blas_triangles's vertices stand at a later time
 struct blas_triangles;              // value type — one triangle geometry input to build_blas
+struct blas_build;                  // value type — one BLAS of a build_blases call
 struct blas_aabbs;                  // value type — one procedural (AABB) geometry input to build_blas
 struct blas_build_sizes;            // value type — what one BLAS build takes, context::blas_build_sizes_for
 struct tlas_instance;               // value type — one instance input to build_tlas

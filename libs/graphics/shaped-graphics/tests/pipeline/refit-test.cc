@@ -279,6 +279,47 @@ cc::shared_async<sg::blas_handle> built_square(sg::context_handle const& ctx,
 }
 } // namespace
 
+ASYNC_INVOCABLE_TEST("sg - BLASes built together report each its own compacted size", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!ctx->supports(sg::feature::ray_query) || !compacts(*ctx))
+        SKIP("the backend compacts no structure");
+
+    constexpr auto compacting = sg::accel_build_flag::fast_trace | sg::accel_build_flag::allow_compaction;
+    auto const input
+        = ctx->persistent.create_buffer_from_data(crowded_square(0.0f), sg::buffer_usage::accel_structure_build_input);
+    // each of a size of its own, the last one with no size to report
+    int const counts[] = {6, 600, crowded_vertex_count, 1500};
+    auto geometries = cc::vector<sg::blas_triangles>();
+    for (auto const n : counts)
+        geometries.push_back({.vertices = input.raw(), .vertex_count = n});
+    auto builds = cc::vector<sg::blas_build>();
+    for (auto i = 0; i < 4; ++i)
+        builds.push_back({.geometries = cc::span<sg::blas_triangles const>(&geometries[i], 1),
+                          .flags = i < 3 ? sg::accel_build_flags(compacting) : sg::accel_build_flag::fast_trace});
+
+    auto cmd = ctx->create_command_list();
+    CHECK(cmd->raytracing.build_blases({}).empty());
+    auto const together = cmd->raytracing.build_blases(builds);
+    REQUIRE(together.size() == 4);
+    CHECK(!together[0]->compacted_size_in_bytes().has_value());
+    ctx->submit_command_list(cc::move(cmd));
+    co_await ctx->idle_completion();
+
+    for (auto i = 0; i < 3; ++i)
+    {
+        auto const alone = co_await built_square(ctx, input, compacting, counts[i]);
+        REQUIRE(together[i]->compacted_size_in_bytes().has_value());
+        // metal's builds differ by a few dozen bytes from run to run, and these structures by several times their size
+        auto const size = together[i]->compacted_size_in_bytes().value();
+        auto const expected = alone->compacted_size_in_bytes().value();
+        CHECK(size * 10 > expected * 9).dump("structure", i);
+        CHECK(size * 9 < expected * 10).dump("structure", i);
+    }
+    CHECK(!together[3]->compacted_size_in_bytes().has_value());
+    ctx->advance_epoch();
+}
+
 ASYNC_INVOCABLE_TEST("sg - a compacted BLAS traces as its source in no more memory, and its source traces on",
                      (sg::context_handle const& ctx))
 {
