@@ -598,6 +598,7 @@ auto const settings = sr::reconstruct_settings{
     .upscaler = sr::upscale_method::automatic,             // metalfx, else fsr, where supported; none while the scale is native
     .scale = sr::render_scale_preset::performance,         // named ratios only: 1, 1.5, 1.7, 2
     .fresh_samples = true,                                 // true only when feeding this frame's own samples + motion
+    .pre_exposure = exposure_scale,                        // what the color is ALREADY multiplied by, each frame; default 1; metalfx_rr only
     .upscale_sharpness = 0.3f,                             // [0, 1], 0 = off; fsr's RCAS on the upscaled image
     .frame_time_ms = dt_ms};                               // time since the previous call; fsr decays its history by it
 auto const traced = sr::reconstruct_input_extent(ctx, settings, out_extent, guides);  // -> tg::vec2i to trace; ALWAYS ask

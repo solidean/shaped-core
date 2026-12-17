@@ -157,6 +157,13 @@ struct sr::reconstruct_settings
     /// premultiplied by an exposure, so it is handed the radiance the tracer produced.
     f32 exposure = 1.0f;
 
+    /// What the color is already multiplied by, such as a renderer's own exposure; must be positive.
+    /// Whoever scales the color by a factor that changes from frame to frame passes it here each frame:
+    /// a history kept at the old scale shows as ghosting while the factor moves.
+    /// The output keeps the color's scale, and `exposure` still means only what is applied after it.
+    /// metalfx_rr only.
+    f32 pre_exposure = 1.0f;
+
     /// In [0, 1]; 0 is off.
     /// Sharpening applied to the upscaled image; fsr reads it (RCAS).
     f32 upscale_sharpness = 0.0f;

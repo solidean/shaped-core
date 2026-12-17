@@ -238,6 +238,11 @@ It runs as the upscaler does, through the native scope and the same SGL pass for
 It is created for every texture's format, so a guide in a new format builds a new scaler; it takes the formats it is handed, `rgba32_float` ones included.
 It also reads the camera: `world_to_view` from the guides, and a projection made from `view_to_clip`'s x and y rows with the depth SGL wrote, `near / depth` along whichever axis the caller looks down.
 
+**A color multiplied by a changing exposure needs `reconstruct_settings::pre_exposure`.**
+MetalFX keeps its history in the color's own scale, so a factor that moves leaves every kept sample at the wrong brightness.
+It goes into the scaler's `preExposure`, and the exposure texel holds it times `exposure`, the whole way to the display:
+`preExposure` without the matching exposure has MetalFX judge brightness by the undone scale, far worse than leaving both out.
+
 **The scene's detail belongs in the albedo.**
 On metalfx-test's stripes as albedo under lighting that is off by up to 30% per sample, 32 frames upscaled 2x end at an error of 0.091 against the scene, and 0.088 without the noise.
 The same stripes as lighting under a white albedo come out at 0.235: it takes detail the albedo does not explain for noise.

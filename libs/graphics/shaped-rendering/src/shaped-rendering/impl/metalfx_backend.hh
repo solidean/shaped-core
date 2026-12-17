@@ -102,6 +102,9 @@ struct metalfx_denoised_dispatch_desc
     sg::texture_2d roughness;
     sg::texture_2d output;
 
+    /// What `color` is already multiplied by; `exposure` holds it too, times what is applied after.
+    f32 pre_exposure = 1.0f;
+
     /// sr's jitter, in input pixels.
     tg::vec2f jitter;
 

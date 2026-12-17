@@ -11,6 +11,9 @@ struct sr::metalfx_rr_options
 {
     /// The multiplier the caller will apply to the image before display, which MetalFX reads from a texel of its own.
     f32 exposure = 1.0f;
+
+    /// What the color is already multiplied by, which MetalFX divides out so its history outlasts a change of it.
+    f32 pre_exposure = 1.0f;
 };
 
 /// Apple MetalFX's temporal denoised scaler (`MTL4FXTemporalDenoisedScaler`): a temporal denoiser that upscales as part
@@ -40,7 +43,7 @@ public:
                                                      reconstruct_history& history,
                                                      metalfx_rr_options const& options = {});
 
-    /// What the shared knobs map onto: `exposure` alone.
+    /// What the shared knobs map onto: `exposure` and `pre_exposure`.
     [[nodiscard]] static metalfx_rr_options options_for(reconstruct_settings const& settings);
 
     /// Whether this build, `ctx` and its device can run it.

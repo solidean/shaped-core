@@ -38,7 +38,7 @@ struct metalfx_rr_state
 
 metalfx_rr_options metalfx_rr_routine::options_for(reconstruct_settings const& settings)
 {
-    return {.exposure = settings.exposure};
+    return {.exposure = settings.exposure, .pre_exposure = settings.pre_exposure};
 }
 
 bool metalfx_rr_routine::is_available(sg::context const& ctx)
@@ -159,7 +159,9 @@ reconstruct_outcome metalfx_rr_routine::execute(sg::command_list& cmd,
     }
 
     restarted = restarted || state->reset_pending;
-    impl::metalfx_record_prepare(cmd, self->_passes, state->images, in.guides.depth, in.guides.motion, options.exposure);
+    // MetalFX judges brightness after dividing by the pre-exposure, so its exposure is the whole way to the display.
+    impl::metalfx_record_prepare(cmd, self->_passes, state->images, in.guides.depth, in.guides.motion,
+                                 options.pre_exposure * options.exposure);
     auto const target = impl::metalfx_target(ctx, state->images, in.output, plan);
     if (!impl::metalfx_denoised_dispatch(*state->stream, cmd,
                                          {.color = in.color,
@@ -171,6 +173,7 @@ reconstruct_outcome metalfx_rr_routine::execute(sg::command_list& cmd,
                                           .normal = in.guides.normal,
                                           .roughness = in.guides.roughness,
                                           .output = target,
+                                          .pre_exposure = options.pre_exposure,
                                           .jitter = in.guides.jitter,
                                           .world_to_view = in.guides.world_to_view,
                                           .view_to_clip = impl::metalfx_view_to_clip(in.guides.view_to_clip),

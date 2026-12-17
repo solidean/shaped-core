@@ -269,6 +269,7 @@ bool metalfx_denoised_dispatch(metalfx_denoised_stream& stream,
     scaler->setWorldToViewMatrix(simd_of(desc.world_to_view));
     scaler->setViewToClipMatrix(simd_of(desc.view_to_clip));
 
+    scaler->setPreExposure(desc.pre_exposure);
     scaler->setShouldResetHistory(desc.reset);
     scaler->setFence(native.fence());
     scaler->encodeToCommandBuffer(native.command_buffer());
