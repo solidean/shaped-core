@@ -68,14 +68,20 @@ Each of these is a fact about Metal rather than a gap in the backend.
   So taking a place and reading what came before are one step, under `metal_context::lock_submission_order`, for lists, async transfers and streams alike.
   **A cycle surfaces as `MTL4CommandQueueErrorTimeout`, not as a hang**: after 4 s the GPU's watchdog lets the waiting list run, then reports it timed out.
   Its GPU time is then an ordinary one, which tells it apart from a shader that ran too long; a list of a few commands may even pass without an error.
-- **No queue waits for a stream: the GPU's watchdog ends any queue wait after about 4 s, and what waited runs as if it had been met.**
-  A stream lasts as long as its source does, so work behind one is held on the CPU and committed only once the stream has ended.
+- **No queue waits for a stream, nor a transfer queue for a list: the GPU's watchdog ends any wait between queues after about 4 s, and what waited runs as if it had been met.**
+  A stream lasts as long as its source does, and a list as long as everything queued ahead of it, so neither may be what another queue waits for.
+  Work behind a stream is held on the CPU and committed only once the stream has ended.
   Nothing reports such a cut-off wait when the work behind it is short: the bytes are simply wrong.
+  The 4 s count from the commit of the waiting work, so many short lists ahead of one transfer cut it off as one long list does.
+  What still waits on a GPU queue waits for copies alone, or for an earlier list of the direct queue itself, which was measured to hold past 4 s.
   **The direct queue holds its work in `metal_direct_queue`**, in order, and everything after the held list with it, which is what a queue wait would do.
   So every commit, wait, signal and present on that queue goes through `metal_context::direct()`; one that does not overtakes what is held.
-  **An async transfer that would wait for a stream, or for a list still held, becomes a job of the stream actor**, in its resource's family.
+  **An async transfer behind a list that has not finished is committed to the direct queue**, as a submission of its own behind that list.
+  So it runs in the frame's queue, after everything submitted before it, and costs no round trip through the CPU.
+  **An async transfer that would wait for a stream becomes a job of the stream actor**, in its resource's family.
   It leaves its queue to unrelated transfers that way, and no other transfer pays for it.
   `sg stream - work behind a stalled stream runs after it, however long it stalls` outlasts the watchdog under `--thorough`.
+  `sg metal - an async transfer waits for its resource's last list, however long the queue ahead of it is` does so behind a busy direct queue.
 - **The epoch fence says the GPU is done, not that the host has read the bytes back.**
   An inline download's copy out of the staging ring runs from the commit's feedback handler, on a queue Apple schedules, so the fence can pass first.
   Reclaiming the span on the fence alone then hands those bytes to the next epoch while a download still owes them.
@@ -127,19 +133,15 @@ Each of these is a fact about Metal rather than a gap in the backend.
   **This backend is the reason `sg::index_buffer_offset_alignment` exists**, and the rule is sg-wide rather than metal's.
   Every backend asserts it, so the violation fails on whichever dev box the author has.
   [concepts/raster-pipeline.md](../../docs/concepts/raster-pipeline.md) is the rule, and `sg::is_aligned_index_fetch` answers it without asserting.
-- **A GPU-written draw count runs from an indirect command buffer that a draw in the same pass encodes.**
-  Metal has no draw taking a count buffer, but a render encoder runs a range of an indirect command buffer that it reads from the GPU.
-  MTL4 spells that `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
-  So `draw_indexed_indirect_count` first draws a pipeline of the backend's own, rasterization off, whose vertex stage writes a command a record and the range `{0, min(count, max_count)}`.
-  **A draw rather than a dispatch**, because a dispatch has no place inside a pass and would split it.
-  A barrier from the vertex stage orders the encoding before the commands run; without it they run what the call before wrote.
+- **A GPU-written draw count is a lowering, since Metal has no draw taking a count buffer.**
+  A draw of the backend's own, in the same pass, encodes the records into an indirect command buffer, whose counted range the pass then executes.
+  [concepts/indirect-draws.md](../../docs/concepts/indirect-draws.md#the-gpu-count-on-metal) is the lowering: its steps, its chunks, its memory and its measured cost.
+  What binds the backend's own code is below.
+  MTL4 spells the execution `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
   **The commands inherit the pipeline, its depth-stencil and raster state, and the argument table**: the groups, the inline constants, the vertex buffers and the debug window.
   The encoding borrows the debug window's slot and gives it back before the commands run.
   Each command names the bound index buffer and its format, which Metal's indexed draw takes per draw, and its record's first index, base vertex, instance count and first instance.
-  **A pipeline whose layout binds a sampler runs no indirect command buffer**: Metal refuses one for a stage taking a sampler from the argument table.
-  Under such a pipeline the encoding copies the records the count runs and blanks the rest, and the list draws all `max_count`, one indirect draw a record as `draw_indexed_indirect` does.
-  The command buffers and their range buffers are pooled context-wide by capacity, a power of two from 64, and stay resident until shutdown.
-  A list leases one a call, which the epoch it recorded in hands back once retired.
+  A pipeline must be built for indirect command buffers, which Metal refuses where the pipeline layout has a static sampler; those take the one-draw-a-record path.
 - **A render encoder's barrier is asymmetric, where a compute encoder's is not.**
   `barrierAfterEncoderStages` on a render encoder refuses `MTLStageFragment` as its *source* by name, accepting only `MTLStageVertex | MTLStageObject | MTLStageMesh`.
   Inside one draw the fragment stage is last, so there is no later stage of that draw for work ordered after it to reach.

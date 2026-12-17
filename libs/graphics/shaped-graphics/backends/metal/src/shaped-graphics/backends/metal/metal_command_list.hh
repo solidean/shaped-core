@@ -13,6 +13,7 @@
 #include <shaped-graphics/backends/metal/metal_barrier.hh>
 #include <shaped-graphics/backends/metal/metal_binding_group.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
+#include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_query.hh>
 #include <shaped-graphics/backends/metal/metal_staging_ring.hh>
 #include <shaped-graphics/barrier/array_declarations.hh>
@@ -248,6 +249,10 @@ private:
                                                           allocation_info const& storage) override;
     void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries) override;
     void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries) override;
+    [[nodiscard]] raw_buffer_handle raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built) override;
+    [[nodiscard]] blas_handle raytracing_compact_blas(sg::blas const& source,
+                                                      isize size_in_bytes,
+                                                      allocation_info const& storage) override;
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
@@ -499,6 +504,9 @@ private:
     /// Draws recorded on the open render encoder since it opened.
     /// None means every fragment-stage write is in an earlier encoder, which the boundary pair already ordered.
     isize _draws_in_render_encoder = 0;
+
+    /// What the open render encoder's GPU-counted draws run from, each over the one before; empty until the first.
+    metal_draw_count_lease _encoder_draw_commands;
 
     /// The pipeline of the open rendering scope, for the primitive type a draw is issued with.
     metal_raster_pipeline const* _bound_raster = nullptr;

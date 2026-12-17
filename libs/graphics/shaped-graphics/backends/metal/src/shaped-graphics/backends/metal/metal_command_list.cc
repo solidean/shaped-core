@@ -1552,6 +1552,7 @@ void metal_command_list::open_render_encoder(bool force_load)
     descriptor->release();
     CC_ASSERT(_render_encoder != nullptr, "metal refused a render command encoder");
     _draws_in_render_encoder = 0;
+    _encoder_draw_commands = {};
 
     // Several views per draw: amplification `i` renders into layer `i` of every target, which the mapping adds to
     // the layer the vertex function writes, none, so that a stage need not write it.

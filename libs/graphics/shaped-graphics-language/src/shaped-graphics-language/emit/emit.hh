@@ -110,11 +110,14 @@ struct sgl::emit::bound_name
     bool operator==(bound_name const&) const = default;
 };
 
-/// One value of GPU memory as the text declares it: its name, dotted into a nested struct, and its offset from the start.
+/// One value of GPU memory as the text declares it: its names, dotted into a nested struct, and its offset from the start.
 struct sgl::emit::emitted_field
 {
-    /// `l.t.color`, each step as the text spells the member.
+    /// `l.t.color`, each step as the text spells the member, so `bias` is `bias_` in MSL: what a compiler reflects.
     cc::string name;
+    /// The same value as the program spells it, the same on every target: what a host binds by (EMIT-312).
+    /// Every scalar of a value written as its scalars carries that value's; empty where the program names none.
+    cc::string source_name;
     i32 offset = 0;
 
     bool operator==(emitted_field const&) const = default;

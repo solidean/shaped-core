@@ -27,7 +27,7 @@ struct point_grid
     sg::buffer<shaders::draws::indexed_point::per_vertex> vertices;
     sg::buffer<shaders::draws::indexed_point::per_instance> instances;
 
-    explicit point_grid(sg::context& ctx)
+    explicit point_grid(sg::context& ctx, int columns = ::columns, int rows = ::rows)
     {
         auto v = cc::vector<shaders::draws::indexed_point::per_vertex>();
         for (auto c = 0; c < columns; ++c)
@@ -243,6 +243,67 @@ ASYNC_INVOCABLE_TEST("sg - an indirect draw count read from a buffer runs that m
             auto const expected = drawn ? tg::vec2f(float(c), float(r)) : tg::vec2f(-1, -1);
             CHECK(indices_at(pixels, c, r) == expected).context(cc::format("pixel ({}, {})", c, r));
         }
+}
+
+ASYNC_INVOCABLE_TEST("sg - an indirect draw count runs thousands of records, every one up to the count and none past "
+                     "it",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::indirect_draw_count))
+        SKIP("this device has no indirect draw count");
+    if (!ctx->supports(sg::feature::indirect_first_instance))
+        SKIP("this device has no indirect first instance");
+
+    // A record a pixel, so each one that ran, and each that did not, shows on its own.
+    constexpr auto wide = 250;
+    constexpr auto high = 160;
+    auto const pipeline = co_await ctx->cached.acquire_raster_pipeline(shaders::draws::indexed_points);
+    auto const grid = point_grid(*ctx, wide, high);
+    auto const index_buffer
+        = ctx->persistent.create_buffer_from_data(cc::vector<u32>{0u}, sg::buffer_usage::index_buffer);
+    auto records = cc::vector<sg::draw_indexed_args>();
+    for (auto r = 0; r < high; ++r)
+        for (auto c = 0; c < wide; ++c)
+            records.push_back(
+                {.index_count = 1, .instance_count = 1, .first_index = 0, .vertex_offset = c, .first_instance = u32(r)});
+    auto const args
+        = ctx->persistent.create_buffer_from_data(cc::move(records), sg::buffer_usage::indirect_command_buffer);
+
+    // Metal runs more than 16384 records in chunks, so the first draw's count ends inside its third chunk of three.
+    // The second's is past its maximum, which runs all of it, and the third, over records the first left out, runs none.
+    constexpr auto first_max = 36000;
+    constexpr auto first_count = 34000;
+    auto const count = ctx->persistent.create_buffer_from_data(cc::vector<u32>{u32(first_count), 99999u, 0u},
+                                                               sg::buffer_usage::indirect_command_buffer);
+
+    auto target = grid_target();
+    target.width = wide;
+    target.height = high;
+    auto const pixels = co_await sg_test::draw_offscreen(
+        *ctx, target,
+        [&](sg::rendering_scope& scope)
+        {
+            scope.bind_pipeline(*pipeline);
+            grid.bind(scope);
+            scope.bind_index_buffer(index_buffer.as_index_buffer());
+            scope.draw_indexed_indirect_count(args, count, first_max, 0, 0);
+            scope.draw_indexed_indirect_count(args, count, wide * high - first_max, first_max, 1);
+            scope.draw_indexed_indirect_count(args, count, wide * high, 0, 2);
+        });
+
+    auto wrong = 0;
+    for (auto r = 0; r < high; ++r)
+        for (auto c = 0; c < wide; ++c)
+        {
+            auto const record = r * wide + c;
+            auto const drawn = record < first_count || record >= first_max;
+            auto const expected = drawn ? tg::vec2f(float(c), float(r)) : tg::vec2f(-1, -1);
+            wrong += indices_at(pixels, c, r) != expected ? 1 : 0;
+        }
+    CHECK(wrong == 0);
 }
 
 ASYNC_INVOCABLE_TEST("sg - a culling pass compacts the records it keeps and counts them, and the draw reads both in "

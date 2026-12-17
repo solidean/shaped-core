@@ -825,6 +825,9 @@ protected:
     /// A backend that cannot place textures returns an error for a `textures` heap.
     [[nodiscard]] virtual cc::result<memory_heap_handle> try_create_memory_heap(isize size_in_bytes,
                                                                                 memory_heap_contents contents) = 0;
+    /// Asks the OS to evict other video memory before `heap`, which is this context's: the transient heaps', written and read every epoch.
+    /// A hint, so a backend without one does nothing.
+    virtual void keep_resident_longest(memory_heap const& heap) { (void)heap; }
 
     /// Allocates a dedicated persistent buffer in device memory the CPU writes through a lasting mapping, reached through ctx.persistent.create_rebar_buffer.
     /// Size must be >= 0, and an empty buffer has a null mapping.

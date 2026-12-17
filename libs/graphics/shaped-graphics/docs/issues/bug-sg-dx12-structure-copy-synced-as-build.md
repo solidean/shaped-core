@@ -14,7 +14,7 @@ Two operations that are no builds are tracked as builds all the same:
 
 - `raytracing_compact_blas` tracks `CopyRaytracingAccelerationStructure`'s source and result at `accel_build`;
   the enhanced-barrier spec runs that copy in `D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE`.
-- `raytracing_write_compacted_size` tracks `EmitRaytracingAccelerationStructurePostbuildInfo`'s structure and destination at `accel_build`;
+- `raytracing_write_compacted_sizes` tracks `EmitRaytracingAccelerationStructurePostbuildInfo`'s structure and destination at `accel_build`;
   the spec runs it in `D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO`.
 
 A barrier after either then waits on the build scope, which the spec does not promise covers the copy or the emit.

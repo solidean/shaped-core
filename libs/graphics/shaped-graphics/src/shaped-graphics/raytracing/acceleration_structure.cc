@@ -142,10 +142,12 @@ void impl::set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps
     const_cast<sg::blas&>(blas)._micromaps = cc::move(micromaps);
 }
 
-void impl::set_compacted_size(blas const& blas, bytes_future size)
+void impl::set_compacted_size(blas const& blas, bytes_future sizes, isize index)
 {
     // Only ever called on a structure nobody else holds yet, and never on one created const.
-    const_cast<sg::blas&>(blas)._compacted_size = cc::move(size);
+    auto& to = const_cast<sg::blas&>(blas);
+    to._compacted_sizes = cc::move(sizes);
+    to._compacted_size_index = index;
 }
 
 void impl::copy_build_records(blas const& source, blas const& copy)
@@ -160,11 +162,12 @@ void impl::copy_build_records(blas const& source, blas const& copy)
 
 cc::optional<isize> blas::compacted_size_in_bytes() const
 {
-    auto const bytes = _compacted_size.try_get_bytes();
-    if (!bytes.has_value() || bytes.value().size() < isize(sizeof(u64)))
+    auto const bytes = _compacted_sizes.try_get_bytes();
+    auto const offset = _compacted_size_index * isize(sizeof(u64));
+    if (!bytes.has_value() || bytes.value().size() < offset + isize(sizeof(u64)))
         return {};
     auto size = u64(0);
-    cc::memcpy(&size, bytes.value().data(), sizeof(u64));
+    cc::memcpy(&size, bytes.value().data() + offset, sizeof(u64));
     return isize(size);
 }
 

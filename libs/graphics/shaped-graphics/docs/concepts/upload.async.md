@@ -30,6 +30,7 @@ The copy runs on the transfer queue, and nothing orders it against the epoch bou
 The staged copy runs **later**, asynchronously, on a queue the caller never sees.
 For the CPU timeline `submit → async upload → submit` to just work — no future to poll, no manual barrier — the system needs sync in **both directions**.
 Each direction is a **cross-queue GPU wait**, never a CPU stall, and both ride on two per-resource stamps reserved synchronously at the record call.
+Metal's GPU ends such a wait after about 4 s, so there a copy behind an unfinished list runs on the direct queue instead, right behind that list.
 
 **Forward — a later reader waits on the copy.** A command list that reads the buffer after the upload must not execute until the copy has run, or it reads stale bytes.
 

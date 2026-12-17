@@ -117,4 +117,18 @@ cc::result<dx12_memory_heap_handle> dx12_context::create_dx12_memory_heap(isize 
 
     return dx12_memory_heap::create(_device.Get(), size_in_bytes, contents, _committed_memory);
 }
+
+void dx12_context::keep_resident_longest(sg::memory_heap const& heap)
+{
+    auto const& h = static_cast<dx12_memory_heap const&>(heap);
+    if (h._heap == nullptr)
+        return;
+    // Where VRAM runs short the OS moves heaps of lower priority to system memory first, and one moved there tends to stay.
+    ComPtr<ID3D12Device1> device1;
+    if (FAILED(_device.As(&device1)))
+        return;
+    ID3D12Pageable* const pageable = h._heap.Get();
+    auto const priority = D3D12_RESIDENCY_PRIORITY_HIGH;
+    (void)device1->SetResidencyPriority(1, &pageable, &priority); // a hint, whose failure changes nothing
+}
 } // namespace sg::backend::dx12

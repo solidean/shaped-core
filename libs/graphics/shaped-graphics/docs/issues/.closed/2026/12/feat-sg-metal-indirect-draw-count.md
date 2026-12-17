@@ -6,6 +6,8 @@ refs:
   - file: libs/graphics/shaped-graphics/backends/metal/src/shaped-graphics/backends/metal/metal_command_list.cc
   - issue: feat-sg-indirect-draws
   - issue: feat-sg-device-generated-commands
+closed: 2026-12-16
+resolution: fixed
 ---
 
 # A GPU-written indirect draw count on metal, through an indirect command buffer
@@ -28,4 +30,4 @@ What is open:
 - Whether inheriting the bound buffers covers argument buffers and the bindings sg's metal backend binds, which needs checking against its binding model.
 - It needs a Mac to develop and test on.
 
-[feat-sg-device-generated-commands](feat-sg-device-generated-commands.md) wants indirect command buffers on metal too, there with a pipeline per command, so the two may share the encoding.
+[feat-sg-device-generated-commands](../../../feat-sg-device-generated-commands.md) wants indirect command buffers on metal too, there with a pipeline per command, so the two may share the encoding.

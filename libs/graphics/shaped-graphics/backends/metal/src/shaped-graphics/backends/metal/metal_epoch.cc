@@ -177,12 +177,11 @@ sg::submission_token metal_epoch_system::claim_submission_token()
 void metal_epoch_system::signal_submission(sg::submission_token token)
 {
     _queue->signalEvent(_submission_event, u64(token));
-    _committed_submission.store(u64(token), cc::memory_order_release);
 }
 
-bool metal_epoch_system::is_submission_committed(u64 token) const
+bool metal_epoch_system::has_submission_finished(u64 token) const
 {
-    return _committed_submission.load(cc::memory_order_acquire) >= token;
+    return token == 0 || is_submission_complete(sg::submission_token(token));
 }
 
 sg::submission_token metal_epoch_system::last_issued_submission() const

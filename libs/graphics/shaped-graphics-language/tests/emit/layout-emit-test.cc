@@ -1043,3 +1043,112 @@ TEST("sgl emit layout - a packed block and a packed array hold an affine3 apart 
         CHECK(text->contains(".xfs[12 * 1 + 11] = stored_2[2][3];\n")).dump("text", *text);
     }
 }
+
+namespace
+{
+/// The layout of `global`, a field a line: `name < source_name @ offset`.
+cc::string layout_of(sgl::emit::emitted_text const& e, cc::string_view global)
+{
+    auto result = cc::string();
+    for (auto const& l : e.layouts)
+        if (l.global == global)
+            for (auto const& f : l.fields)
+                result.appendf("{} < {} @ {}\n", f.name, f.source_name, f.offset);
+    return result;
+}
+} // namespace
+
+TEST("sgl emit layout - a layout names a value as the output spells it and as the program does (EMIT-312)")
+{
+    // `bias` is reserved in MSL alone, `sample` in HLSL alone and `target` in WGSL alone (EMIT-18)
+    constexpr cc::string_view source = "struct tone:\n"
+                                       "    bias: float\n"
+                                       "    sample: float\n"
+                                       "    target: float\n"
+                                       "\n"
+                                       "struct item:\n"
+                                       "    bias: float\n"
+                                       "    sample: float\n"
+                                       "    target: float\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    curve: tone\n"
+                                       "    bias: float\n"
+                                       "    items: buffer[item]\n"
+                                       "    plain: buffer[float]\n"
+                                       "    sums: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun main(@thread_id id: int3){work}:\n"
+                                       "    let t = work.items[id.x]\n"
+                                       "    work.sums[id.x] = work.curve.bias + work.curve.sample + work.curve.target\n"
+                                       "        + work.bias + t.bias + t.sample + t.target + work.plain[id.x]\n";
+    for (auto const t : sgl::emit::all_targets())
+    {
+        auto const e = emit_source(source, 0, t);
+        REQUIRE(sgl::emit::dump_errors(e) == "");
+        auto const is_hlsl = t == target::hlsl_dx12 || t == target::hlsl_vulkan;
+        cc::string_view const bias = t == target::msl ? "bias_" : "bias";
+        cc::string_view const sample = is_hlsl ? "sample_" : "sample";
+        cc::string_view const aim = t == target::wgsl ? "target_" : "target";
+        // what the text declares is the first name
+        CHECK(e.text.contains(cc::format(" {}", bias))).dump("text", e.text);
+        CHECK(layout_of(e, "work_items")
+              == cc::format("{} < bias @ 0\n{} < sample @ 4\n{} < target @ 8\n", bias, sample, aim));
+        CHECK(layout_of(e, "work")
+              == cc::format("curve.{} < curve.bias @ 0\ncurve.{} < curve.sample @ 4\ncurve.{} < curve.target @ 8\n"
+                            "{} < bias @ 16\n",
+                            bias, sample, aim, bias))
+            .dump("text", e.text);
+        // a buffer of a builtin has no field
+        CHECK(layout_of(e, "work_plain") == "");
+    }
+}
+
+TEST("sgl emit layout - every scalar of a split value has the value's source name, and padding has none (EMIT-312)")
+{
+    // a `@padding(.none)` block is one flat struct on every target, a vector that crosses a row written as its scalars
+    constexpr cc::string_view source = "struct lens:\n"
+                                       "    bias: float3\n"
+                                       "    sample: float3\n"
+                                       "\n"
+                                       "struct view:\n"
+                                       "    one: lens\n"
+                                       "\n"
+                                       "@padding(.none)\n"
+                                       "binding look:\n"
+                                       "    near: float2\n"
+                                       "    at: float3\n"
+                                       "    bias: float\n"
+                                       "\n"
+                                       "binding work:\n"
+                                       "    @padding(.none) views: buffer[view]\n"
+                                       "    @padding(.natural) dirs: buffer[float3]\n"
+                                       "    sums: mut buffer[float]\n"
+                                       "\n"
+                                       "@compute(64) fun main(@thread_id id: int3){look, work}:\n"
+                                       "    let v = work.views[id.x]\n"
+                                       "    work.sums[id.x] = look.near.x + look.at.x + look.bias + v.one.bias.x + "
+                                       "v.one.sample.x + work.dirs[id.x].x\n";
+    for (auto const t : sgl::emit::all_targets())
+    {
+        auto const e = emit_source(source, 0, t);
+        REQUIRE(sgl::emit::dump_errors(e) == "");
+        CHECK(layout_of(e, "look")
+              == cc::format("near < near @ 0\nat_x < at @ 8\nat_y < at @ 12\nat_z < at @ 16\n{} < bias @ 20\n",
+                            t == target::msl ? "bias_" : "bias"))
+            .dump("text", e.text);
+        auto const views = layout_of(e, "work_views");
+        if (t == target::wgsl)
+            CHECK(views
+                  == "one_bias_x < one.bias @ 0\none_bias_y < one.bias @ 4\none_bias_z < one.bias @ 8\n"
+                     "one_sample_x < one.sample @ 12\none_sample_y < one.sample @ 16\none_sample_z < one.sample @ "
+                     "20\n");
+        else if (t == target::msl)
+            CHECK(views == "one_bias < one.bias @ 0\none_sample < one.sample @ 12\n");
+        else
+            CHECK(views == "one.bias < one.bias @ 0\none.sample_ < one.sample @ 12\n");
+        // HLSL pads a 3-vector's element to its stride, and the program names neither the value nor the padding
+        if (t == target::hlsl_dx12 || t == target::hlsl_vulkan)
+            CHECK(layout_of(e, "work_dirs") == "value <  @ 0\n_pad0 <  @ 12\n");
+    }
+}

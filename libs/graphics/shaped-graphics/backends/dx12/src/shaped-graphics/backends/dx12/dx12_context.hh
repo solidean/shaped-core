@@ -532,6 +532,8 @@ public:
             cc::result<sg::memory_heap_handle>(create_dx12_memory_heap(size_in_bytes, contents)), "create_memory_heap");
     }
 
+    void keep_resident_longest(sg::memory_heap const& heap) override;
+
     [[nodiscard]] cc::result<sg::swapchain_handle> try_create_swapchain(sg::swapchain_description const& desc) override
     {
         return note_device_loss_on_error(cc::result<sg::swapchain_handle>(create_dx12_swapchain(desc)), "create_"

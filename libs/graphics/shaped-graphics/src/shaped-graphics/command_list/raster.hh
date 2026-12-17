@@ -236,7 +236,11 @@ public:
     /// Records up to `max_count` indexed draws as `draw_indexed_indirect` does, of which the GPU runs as many as `count[count_index]` says, at most `max_count`.
     ///
     /// This is how a culling pass compacts what it keeps: it appends a record per kept draw and counts them, and the rest of `args` is never read.
+    /// The records draw in their order in `args`.
     /// It needs `sg::feature::indirect_draw_count`; WebGPU has none, and sg emulates none.
+    /// **Metal has no such call and sg lowers it**, encoding the records on the GPU in the same pass, so there `max_count` costs time past 16384, drawn or not.
+    /// A static sampler in the pipeline layout makes that a draw per `max_count` record.
+    /// The lowering and its cost: libs/graphics/shaped-graphics/docs/concepts/indirect-draws.md
     /// `count` needs `buffer_usage::indirect_command_buffer` as `args` does, and must not be bound writable to the same draw either.
     void draw_indexed_indirect_count(buffer<draw_indexed_args> const& args,
                                      buffer<u32> const& count,

@@ -538,6 +538,8 @@ cmd.raster.draw_indexed_indirect(args, first = 0, count = 1)  // void — `count
 cmd.raster.draw_indexed_indirect_count(args, count, max_count, first = 0, count_index = 0)  // void — the same, running min(count[count_index], max_count) records
 //   the count is the GPU's (buffer<u32>, indirect_command_buffer usage): a culling pass appends what it keeps and counts it
 //   needs sg::feature::indirect_draw_count — dx12 and metal always, vulkan with drawIndirectCount + multiDrawIndirect; webgpu never, and nothing emulates it
+//   GOTCHA: metal has no such call and lowers it, so a max_count past 16384 costs time there, drawn or not, and a static sampler in the pipeline LAYOUT costs a draw per
+//   max_count record (one in a binding group does not) — docs/concepts/indirect-draws.md
 //   NO non-indexed draw_indirect, on purpose: procedural geometry draws indexed from one repeating index buffer, which shades shared vertices once
 //   sg::is_aligned_index_fetch(format, view_offset, first_index) -> bool   // ask instead of asserting
 ```
@@ -1253,6 +1255,8 @@ sg::micromap_special_index  // fully_transparent -1 | fully_opaque -2 | fully_un
 cmd.raytracing.is_supported()                    // bool — ray_query OR raytracing_pipeline, i.e. structures build here; gate on the feature you trace with
 cmd.raytracing.build_blas(span<blas_triangles const>, flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle
 cmd.raytracing.build_blas(span<blas_aabbs const>,     flags=fast_trace, int hit_record_stride=1, allocation_info storage={})  // -> blas_handle  (triangles OR aabbs)
+cmd.raytracing.build_blases(span<blas_build const>)  // -> vector<blas_handle>: many triangle BLASes the GPU builds side by side;
+                                                   // blas_build = {geometries, flags, hit_record_stride, storage}, as build_blas takes them
 // storage: dedicated by default; placed in a memory_heap as a buffer of accel_structure_storage is, sized by
 ctx.blas_build_sizes_for(span<blas_triangles|blas_aabbs const>, flags=fast_trace)  // -> blas_build_sizes{storage_in_bytes, build_scratch_in_bytes, update_scratch_in_bytes}; any thread
 // a placement is the caller's until the blas is released: blas->add_finalizer(f) runs f once it is free to place again (webgpu ignores placements)
@@ -1261,7 +1265,7 @@ cmd.raytracing.refit_blas(blas, span<blas_triangles|blas_aabbs const>)  // in pl
                                                    //   the build's layout (counts, stride, formats, flags, micromap) asserted, index contents not;
                                                    //   a tlas built before it asserts when traced: build_tlas again; webgpu rebuilds into its region
 blas->compacted_size_in_bytes()                    // -> optional<isize>: built with allow_compaction, once the build ran and its size downloaded
-                                                   //   (an epoch or so); empty before, and always on metal and webgpu
+                                                   //   (an epoch or so); empty before, and always on webgpu
 cmd.raytracing.compact_blas(blas, storage = {})    // -> blas_handle: a new BLAS of that size, the source untouched: swap it in, drop the source;
                                                    //   keeps geometries, flags, stride, micromaps (refit still works); no software_trace
 //   hit_record_stride = shader-table records per geometry = the ray count of the pipelines that trace it;

@@ -308,8 +308,8 @@ void check_current(tlas const& tlas, cc::string_view what);
 /// Records the micromaps a BLAS was built from, which it then holds.
 void set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps);
 
-/// Records the download of a BLAS's compacted size, a u64, which `blas::compacted_size_in_bytes` reads once it lands.
-void set_compacted_size(blas const& blas, bytes_future size);
+/// Records the download a BLAS's compacted size is in, the u64 at `index`, which `blas::compacted_size_in_bytes` reads once it lands.
+void set_compacted_size(blas const& blas, bytes_future sizes, isize index);
 
 /// Gives `copy`, a compacted copy of `source` nobody else holds yet, what its build recorded: its kind, its stride, its
 /// micromaps and its layouts.
@@ -387,7 +387,7 @@ public:
     /// The bytes a compacted copy of it takes (`cmd.raytracing.compact_blas`), once its build has run on the GPU and the
     /// size has reached the host, which is an epoch or so after the build is submitted.
     /// Empty before that, and always where it was built without `allow_compaction` or its backend compacts nothing:
-    /// metal and webgpu, today.
+    /// webgpu, today.
     /// A copy compact_blas made reports none.
     [[nodiscard]] cc::optional<isize> compacted_size_in_bytes() const;
 
@@ -438,7 +438,7 @@ protected:
 private:
     friend void impl::set_build_record(blas const& blas, blas_geometry geometry, int hit_record_stride);
     friend void impl::set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps);
-    friend void impl::set_compacted_size(blas const& blas, bytes_future size);
+    friend void impl::set_compacted_size(blas const& blas, bytes_future sizes, isize index);
     friend void impl::copy_build_records(blas const& source, blas const& copy);
     friend void impl::set_clusters(blas const& blas, cluster_set_handle clusters);
     friend void impl::set_instance_records(tlas const& tlas, cc::vector<impl::tlas_instance_record> records);
@@ -455,8 +455,9 @@ private:
     mutable std::atomic<u64> _refits = {0};     // refits recorded, which a TLAS keeps at its build
     blas_geometry _geometry = blas_geometry::triangles;
     int _hit_record_stride = 1;
-    cc::vector<micromap_handle> _micromaps;   // the ownership edge: keeps every micromap a geometry named alive
-    bytes_future _compacted_size;             // a u64, downloaded where the build allows compaction
+    cc::vector<micromap_handle> _micromaps; // the ownership edge: keeps every micromap a geometry named alive
+    bytes_future _compacted_sizes; // the u64s of every BLAS built with it, downloaded where the build allows compaction
+    isize _compacted_size_index = 0;          // which of them is its own
     cluster_set_handle _clusters;             // the ownership edge of a cluster BLAS: keeps the clusters it lists alive
     u64 _cluster_generation = 0;              // the generation of `_clusters` the BLAS was built from
     mutable std::atomic<u64> _taken_by = {0}; // the TLAS build that last took it, as impl::first_take marks it

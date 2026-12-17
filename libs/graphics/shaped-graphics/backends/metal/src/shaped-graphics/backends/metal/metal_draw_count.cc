@@ -18,6 +18,17 @@ namespace
 /// The fewest commands a pooled buffer holds, so small draws of varying counts share one size.
 constexpr isize k_min_capacity = 64;
 
+/// The most commands one holds; a draw of more records runs them in chunks of as many, each encoded over the last.
+/// Metal keeps about 700 bytes a command, and `max_count` is often a worst case far above the count, so a buffer holding all of it
+/// would take 700 MB for a million records that never draw.
+constexpr isize k_max_capacity = 16384;
+static_assert((k_max_capacity & (k_max_capacity - 1)) == 0, "a pooled buffer's capacity is a power of two");
+
+/// What `sg_plan_draw_count` writes: each chunk's execution range, then each chunk's encoding draw.
+constexpr isize k_range_stride = sizeof(MTL::IndirectCommandBufferExecutionRange);
+constexpr isize k_chunk_draw_stride = sizeof(MTL::DrawPrimitivesIndirectArguments);
+static_assert(k_range_stride == 8 && k_chunk_draw_stride == 16, "the encoder's source writes both as 32-bit fields");
+
 /// What the encoding draw reads at the debug window's slot, which the draw restores before the commands run.
 /// The MSL twin is `sg_draw_count_params` below, field for field.
 struct encode_params
@@ -25,21 +36,23 @@ struct encode_params
     u64 commands; // the indirect command buffer's gpuResourceID
     u64 args;     // the first record
     u64 count;    // the count
-    u64 written;  // the execution range, or the records copied
+    u64 written;  // the execution range, the chunks' plan, or the records copied
     u64 indices;  // the bound index view
     u32 max_count;
     u32 index_is_32;
     u32 primitive; // an MTLPrimitiveType, which MSL's primitive_type numbers alike
-    u32 padding;
+    u32 capacity;  // the commands `commands` holds
 };
 static_assert(sizeof(encode_params) == 56);
 static_assert(k_debug_window_buffer_index == 30, "the encoder's source names the debug window's slot");
 
-/// Two vertex functions, run one vertex a record with rasterization off.
-/// `sg_encode_draw_count` writes each record's command and, at vertex 0, the range.
+/// Three vertex functions, rasterization off, the first two run one vertex a record.
+/// `sg_encode_draw_count` writes each record's command and, where the buffer holds every record, the range at vertex 0.
 /// A record with no index or no instance is reset rather than encoded, which draws nothing, as on every backend.
 /// The base vertex crosses as `uint`, which wraps to the same vertex for a negative one.
 /// `sg_copy_draw_count` copies the records the count runs and writes one drawing nothing in place of each of the rest.
+/// `sg_plan_draw_count` runs one vertex a chunk of `capacity` records and writes the chunk's range and the draw encoding it,
+/// both empty past the count.
 constexpr char const* k_encoder_source = R"msl(
 #include <metal_stdlib>
 using namespace metal;
@@ -63,13 +76,13 @@ struct sg_draw_count_params
     uint max_count;
     uint index_is_32;
     uint primitive;
-    uint padding;
+    uint capacity;
 };
 
 vertex void sg_encode_draw_count(constant sg_draw_count_params& p [[buffer(30)]], uint i [[vertex_id]])
 {
     uint const n = min(p.count[0], p.max_count);
-    if (i == 0)
+    if (i == 0 && p.max_count <= p.capacity)
     {
         p.written[0] = 0;
         p.written[1] = n;
@@ -77,7 +90,7 @@ vertex void sg_encode_draw_count(constant sg_draw_count_params& p [[buffer(30)]]
     if (i >= n)
         return;
 
-    render_command command(p.commands, i);
+    render_command command(p.commands, i % p.capacity);
     sg_draw_indexed_args const a = p.args[i];
     if (a.index_count == 0 || a.instance_count == 0)
     {
@@ -102,6 +115,24 @@ vertex void sg_copy_draw_count(constant sg_draw_count_params& p [[buffer(30)]], 
     else if (i < p.max_count)
         copies[i] = sg_draw_indexed_args{0, 0, 0, 0, 0};
 }
+
+vertex void sg_plan_draw_count(constant sg_draw_count_params& p [[buffer(30)]], uint chunk [[vertex_id]])
+{
+    uint const chunks = (p.max_count + p.capacity - 1) / p.capacity;
+    uint const n = min(p.count[0], p.max_count);
+    uint const first = chunk * p.capacity;
+    uint const held = n > first ? min(n - first, p.capacity) : 0;
+
+    device uint* const range = p.written + 2 * chunk;
+    range[0] = 0;
+    range[1] = held;
+
+    device uint* const draw = p.written + 2 * chunks + 4 * chunk;
+    draw[0] = held;
+    draw[1] = 1;
+    draw[2] = first;
+    draw[3] = 0;
+}
 )msl";
 } // namespace
 
@@ -109,13 +140,13 @@ cc::result<MTL::RenderPipelineState*> metal_draw_count_system::encoder(MTL::Devi
                                                                        MTL4::Compiler* compiler,
                                                                        int sample_count,
                                                                        int view_count,
-                                                                       bool into_commands)
+                                                                       metal_draw_count_stage stage)
 {
     return _state.lock(
         [&](state& s) -> cc::result<MTL::RenderPipelineState*>
         {
             for (auto const& e : s.encoders)
-                if (e.sample_count == sample_count && e.view_count == view_count && e.into_commands == into_commands)
+                if (e.sample_count == sample_count && e.view_count == view_count && e.stage == stage)
                     return e.state;
 
             auto const scope = autorelease_scope();
@@ -128,7 +159,9 @@ cc::result<MTL::RenderPipelineState*> metal_draw_count_system::encoder(MTL::Devi
 
             auto* const function = MTL4::LibraryFunctionDescriptor::alloc()->init();
             function->setLibrary(library);
-            function->setName(ns_string(into_commands ? "sg_encode_draw_count" : "sg_copy_draw_count"));
+            function->setName(ns_string(stage == metal_draw_count_stage::encode ? "sg_encode_draw_count"
+                                        : stage == metal_draw_count_stage::copy ? "sg_copy_draw_count"
+                                                                                : "sg_plan_draw_count"));
 
             // No attachment is named, which MTL4 leaves to the pass, and no primitive reaches the rasterizer.
             auto* const descriptor = MTL4::RenderPipelineDescriptor::alloc()->init();
@@ -151,10 +184,14 @@ cc::result<MTL::RenderPipelineState*> metal_draw_count_system::encoder(MTL::Devi
             if (state == nullptr)
                 return metal_error(pipeline_error, "the draw-count encoder's pipeline could not be built");
 
-            s.encoders.push_back(
-                {.sample_count = sample_count, .view_count = view_count, .into_commands = into_commands, .state = state});
+            s.encoders.push_back({.sample_count = sample_count, .view_count = view_count, .stage = stage, .state = state});
             return state;
         });
+}
+
+isize metal_draw_count_system::capacity_for(isize max_count)
+{
+    return isize(cc::bit_ceil(u64(cc::clamp(max_count, k_min_capacity, k_max_capacity))));
 }
 
 cc::result<metal_draw_count_lease> metal_draw_count_system::lease(MTL::Device* device,
@@ -162,7 +199,7 @@ cc::result<metal_draw_count_lease> metal_draw_count_system::lease(MTL::Device* d
                                                                   isize max_count)
 {
     CC_ASSERT(max_count > 0, "a lease holds at least one command");
-    auto const capacity = isize(cc::bit_ceil(u64(cc::max(max_count, k_min_capacity))));
+    auto const capacity = capacity_for(max_count);
 
     auto pooled = _state.lock(
         [&](state& s) -> metal_draw_count_lease
@@ -259,27 +296,42 @@ void metal_command_list::raster_draw_indexed_indirect_count(raw_buffer_handle co
     auto const into_commands = _bound_raster->runs_indirect_command_buffers();
     auto& counts = _metal_context.draw_counts();
     auto encoder = counts.encoder(_metal_context.device(), _metal_context.compiler(), sample_count, info.view_count,
-                                  into_commands);
+                                  into_commands ? metal_draw_count_stage::encode : metal_draw_count_stage::copy);
     if (encoder.has_error())
     {
         _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, encoder.error().to_string());
         return;
     }
 
+    // The encoding draw reads both in the vertex stage, which is where `draw_indirect` lands on metal.
+    declare_buffer(args, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    declare_buffer(count, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
+    declare_raster_draw(true);
+    resume_render_encoder();
+
     auto lease = metal_draw_count_lease{};
+    // whether a draw of this pass ran from the lease already, whose commands the encoding then overwrites
+    auto is_reused = false;
     auto copies = raw_buffer_handle();
     auto written = u64(0);
+    auto chunk_count = isize(1);
     if (into_commands)
     {
-        auto leased = counts.lease(_metal_context.device(), _metal_context.residency(), max_count);
-        if (leased.has_error())
+        is_reused = _encoder_draw_commands.capacity >= metal_draw_count_system::capacity_for(max_count);
+        if (!is_reused)
         {
-            _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, leased.error().to_string());
-            return;
+            auto leased = counts.lease(_metal_context.device(), _metal_context.residency(), max_count);
+            if (leased.has_error())
+            {
+                _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, leased.error().to_string());
+                return;
+            }
+            _encoder_draw_commands = leased.value();
+            _metal_context.epochs().defer([&counts, given = leased.value()] { counts.give_back(given); });
         }
-        lease = leased.value();
-        _metal_context.epochs().defer([&counts, lease] { counts.give_back(lease); });
+        lease = _encoder_draw_commands;
         written = lease.range->gpuAddress();
+        chunk_count = (max_count + lease.capacity - 1) / lease.capacity;
     }
     else
     {
@@ -287,6 +339,26 @@ void metal_command_list::raster_draw_indexed_indirect_count(raw_buffer_handle co
             max_count * isize(sizeof(sg::draw_indexed_args)),
             sg::buffer_usage::readwrite_buffer | sg::buffer_usage::indirect_command_buffer);
         written = static_cast<metal_buffer const&>(*copies).gpu_address();
+    }
+
+    // More records than the buffer holds run in chunks, whose ranges and encoding draws the GPU plans from the count,
+    // so a chunk past it encodes and draws nothing.
+    auto planner = static_cast<MTL::RenderPipelineState*>(nullptr);
+    auto plan = raw_buffer_handle();
+    if (chunk_count > 1)
+    {
+        auto planning = counts.encoder(_metal_context.device(), _metal_context.compiler(), sample_count,
+                                       info.view_count, metal_draw_count_stage::plan);
+        if (planning.has_error())
+        {
+            _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, planning.error().to_string());
+            return;
+        }
+        planner = planning.value();
+        plan = _metal_context.transient.create_raw_buffer(
+            chunk_count * (k_range_stride + k_chunk_draw_stride),
+            sg::buffer_usage::readwrite_buffer | sg::buffer_usage::indirect_command_buffer);
+        written = static_cast<metal_buffer const&>(*plan).gpu_address();
     }
 
     auto const params = encode_params{
@@ -298,7 +370,7 @@ void metal_command_list::raster_draw_indexed_indirect_count(raw_buffer_handle co
         .max_count = u32(max_count),
         .index_is_32 = _index_format == sg::index_format::uint32 ? 1u : 0u,
         .primitive = u32(primitive_type_of(_bound_raster->topology())),
-        .padding = 0,
+        .capacity = u32(lease.capacity),
     };
     auto const staging = _metal_context.upload_ring().reserve(isize(sizeof(params)));
     if (!staging.is_valid())
@@ -311,24 +383,50 @@ void metal_command_list::raster_draw_indexed_indirect_count(raw_buffer_handle co
     adopt_overflow_staging(staging);
     cc::memcpy(staging.bytes().data(), &params, sizeof(params));
 
-    // The encoding draw reads both in the vertex stage, which is where `draw_indirect` lands on metal.
-    declare_buffer(args, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
-    declare_buffer(count, sg::pipeline_stage_flag::draw_indirect, sg::access_flag::indirect_read);
-    declare_raster_draw(true);
-    resume_render_encoder();
-
     // **The encoding is a draw in this pass, not a dispatch before it**, so the scope is not split.
     // It borrows the debug window's slot, given back before the draws inherit the table.
     auto* const table = argument_table();
-    table->setAddress(staging.buffer->gpuAddress() + u64(staging.offset), NS::UInteger(k_debug_window_buffer_index));
+    auto const bind_params = [&]
+    { table->setAddress(staging.buffer->gpuAddress() + u64(staging.offset), NS::UInteger(k_debug_window_buffer_index)); };
+    // What one of these draws' vertex stage wrote is read where the next draw starts, which no barrier here orders otherwise:
+    // without it, the draws read the commands or records of the call before.
+    auto const order_vertex_stages = [&]
+    {
+        _render_encoder->barrierAfterEncoderStages(MTL::StageVertex, k_render_encoder_destination_stages,
+                                                   MTL4::VisibilityOptionDevice);
+    };
+
+    bind_params();
+    if (planner != nullptr)
+    {
+        _render_encoder->setRenderPipelineState(planner);
+        _render_encoder->drawPrimitives(MTL::PrimitiveTypePoint, NS::UInteger(0), NS::UInteger(chunk_count),
+                                        NS::UInteger(1), NS::UInteger(0));
+        for (auto c = isize(0); c < chunk_count; ++c)
+        {
+            // It orders the plan before the first chunk reads it, and the commands the vertex stage read last,
+            // an earlier chunk's or an earlier draw's, before this chunk is encoded over them.
+            order_vertex_stages();
+            bind_params();
+            _render_encoder->setRenderPipelineState(encoder.value());
+            _render_encoder->drawPrimitives(
+                MTL::PrimitiveTypePoint,
+                MTL::GPUAddress(written + u64(chunk_count * k_range_stride + c * k_chunk_draw_stride)));
+            order_vertex_stages();
+            _render_encoder->setRenderPipelineState(_bound_raster->state());
+            bind_debug_window(_bound_raster->footprint());
+            _render_encoder->executeCommandsInBuffer(lease.commands, MTL::GPUAddress(written + u64(c * k_range_stride)));
+            ++_draws_in_render_encoder;
+        }
+        return;
+    }
+
+    if (is_reused)
+        order_vertex_stages();
     _render_encoder->setRenderPipelineState(encoder.value());
     _render_encoder->drawPrimitives(MTL::PrimitiveTypePoint, NS::UInteger(0), NS::UInteger(max_count), NS::UInteger(1),
                                     NS::UInteger(0));
-
-    // What that vertex stage wrote is read where the next draw starts, which no barrier here orders otherwise:
-    // without it, the draws read the commands or records of the call before.
-    _render_encoder->barrierAfterEncoderStages(MTL::StageVertex, k_render_encoder_destination_stages,
-                                               MTL4::VisibilityOptionDevice);
+    order_vertex_stages();
 
     _render_encoder->setRenderPipelineState(_bound_raster->state());
     bind_debug_window(_bound_raster->footprint());

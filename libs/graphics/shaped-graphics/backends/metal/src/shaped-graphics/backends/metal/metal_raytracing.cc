@@ -240,6 +240,37 @@ using motion_table_fn
             .build_scratch_in_bytes = isize(sizes.buildScratchBufferSize),
             .update_scratch_in_bytes = isize(sizes.refitScratchBufferSize)};
 }
+
+/// An empty structure of `size_in_bytes`, its own or placed at `storage`, resident from here on.
+[[nodiscard]] MTL::AccelerationStructure* create_accel(metal_context& ctx,
+                                                       isize size_in_bytes,
+                                                       sg::allocation_info const& storage)
+{
+    auto* const device = ctx.device();
+
+    // A placed structure is one of its placement heap's own, which is how Metal suballocates one: a structure is no buffer here.
+    auto* accel = static_cast<MTL::AccelerationStructure*>(nullptr);
+    if (storage.is_placed())
+    {
+        auto const placed = device->heapAccelerationStructureSizeAndAlign(NS::UInteger(size_in_bytes));
+        CC_ASSERT(storage.size_in_bytes >= isize(placed.size), "the storage placed for an acceleration structure holds "
+                                                               "less than the heap's requirements for its size");
+        auto const& heap = static_cast<metal_memory_heap const&>(*storage.heap);
+        accel = heap.heap()->newAccelerationStructure(NS::UInteger(size_in_bytes), NS::UInteger(storage.offset));
+        CC_ASSERT(accel != nullptr, "the metal heap refused a placed acceleration structure — check the offset's "
+                                    "alignment and room");
+    }
+    else
+    {
+        accel = device->newAccelerationStructure(NS::UInteger(size_in_bytes));
+        CC_ASSERT(accel != nullptr, "the metal device refused an acceleration structure");
+    }
+
+    // Residency is declared rather than inferred: MTL4 removed useResource, and a structure outside every residency
+    // set the queue knows about is simply not there when the build runs — with no validation message to say so.
+    ctx.residency().add(accel);
+    return accel;
+}
 } // namespace
 
 bool metal_command_list::raytracing_is_supported() const
@@ -264,29 +295,7 @@ MTL::AccelerationStructure* metal_command_list::build_accel_common(MTL4::Acceler
     out_build_scratch = isize(sizes.buildScratchBufferSize);
     out_update_scratch = isize(sizes.refitScratchBufferSize);
 
-    // A placed structure is one of its placement heap's own, which is how Metal suballocates one: a structure is no buffer here.
-    auto* accel = static_cast<MTL::AccelerationStructure*>(nullptr);
-    if (storage.is_placed())
-    {
-        auto const placed = device->heapAccelerationStructureSizeAndAlign(NS::UInteger(sizes.accelerationStructureSize));
-        CC_ASSERT(storage.size_in_bytes >= isize(placed.size), "build_blas: the storage placed for it holds less than "
-                                                               "blas_build_sizes_for reports");
-        auto const& heap = static_cast<metal_memory_heap const&>(*storage.heap);
-        accel = heap.heap()->newAccelerationStructure(NS::UInteger(sizes.accelerationStructureSize),
-                                                      NS::UInteger(storage.offset));
-        CC_ASSERT(accel != nullptr, "the metal heap refused a placed acceleration structure — check the offset's "
-                                    "alignment and room");
-    }
-    else
-    {
-        accel = device->newAccelerationStructure(NS::UInteger(sizes.accelerationStructureSize));
-        CC_ASSERT(accel != nullptr, "the metal device refused an acceleration structure");
-    }
-
-    // Residency is declared rather than inferred: MTL4 removed useResource, and a structure outside every residency
-    // set the queue knows about is simply not there when the build runs — with no validation message to say so.
-    _metal_context.residency().add(accel);
-    return accel;
+    return create_accel(_metal_context, out_size, storage);
 }
 
 sg::blas_handle metal_command_list::build_blas_common(MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
@@ -421,6 +430,54 @@ void metal_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc:
     auto* const descriptor = describe_aabbs(geometries, target.build_flags(), target.hit_record_stride(), inputs);
     refit_blas_common(target, descriptor, inputs);
     descriptor->release();
+}
+
+sg::raw_buffer_handle metal_command_list::raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built)
+{
+    auto const scope = autorelease_scope();
+
+    auto const sizes_raw = _metal_context.transient.create_raw_buffer(
+        built.size() * isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+
+    // the encoder reads the structures the builds just wrote, so all of it is ordered after them, by one barrier
+    for (auto const& b : built)
+    {
+        CC_ASSERT(dynamic_cast<metal_blas const*>(b.get()) != nullptr, "the BLAS is not a metal blas");
+        declare_accel(b, static_cast<metal_blas const&>(*b).storage(), sg::pipeline_stage_flag::accel_build,
+                      sg::access_flag::accel_read);
+    }
+    declare_buffer(sizes_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    flush_barriers();
+
+    auto const& sizes = static_cast<metal_buffer const&>(*sizes_raw);
+    for (auto i = isize(0); i < built.size(); ++i)
+        compute_encoder()->writeCompactedAccelerationStructureSize(
+            static_cast<metal_blas const&>(*built[i]).storage().accel(),
+            range_of(sizes, i * isize(sizeof(u64)), isize(sizeof(u64))));
+    return sizes_raw;
+}
+
+sg::blas_handle metal_command_list::raytracing_compact_blas(sg::blas const& source,
+                                                            isize size_in_bytes,
+                                                            allocation_info const& storage)
+{
+    CC_ASSERT(dynamic_cast<metal_blas const*>(&source) != nullptr, "compact_blas: the BLAS is not a metal blas");
+    auto const scope = autorelease_scope();
+    auto const& from = static_cast<metal_blas const&>(source);
+
+    auto* const accel = create_accel(_metal_context, size_in_bytes, storage);
+    auto const result
+        = std::make_shared<metal_blas>(_metal_context, accel, size_in_bytes, source.build_scratch_size_in_bytes(),
+                                       source.update_scratch_size_in_bytes(), source.build_flags(),
+                                       source.geometry_count(), from.is_moving(), storage.heap);
+
+    declare_accel(source.shared_from_this(), from.storage(), sg::pipeline_stage_flag::accel_build,
+                  sg::access_flag::accel_read);
+    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    flush_barriers();
+
+    compute_encoder()->copyAndCompactAccelerationStructure(from.storage().accel(), accel);
+    return result;
 }
 
 sg::blas_build_sizes metal_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,

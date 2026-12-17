@@ -10,6 +10,7 @@
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
 #include <shaped-graphics/context/known_issues.hh>
+#include <shaped-graphics/memory/memory_heap.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 
 using namespace cc::primitive_defines;
@@ -230,10 +231,11 @@ ASYNC_INVOCABLE_TEST("sg - a refit asserts on a BLAS it cannot update, and a tra
 
 namespace
 {
-/// Whether `ctx`'s backend writes a compacted size, which dx12 and vulkan do.
+/// Whether `ctx`'s backend writes a compacted size, which every native one does.
 [[nodiscard]] bool compacts(sg::context const& ctx)
 {
-    return ctx.backend() == sg::backend_kind::dx12 || ctx.backend() == sg::backend_kind::vulkan;
+    return ctx.backend() == sg::backend_kind::dx12 || ctx.backend() == sg::backend_kind::vulkan
+        || ctx.backend() == sg::backend_kind::metal;
 }
 
 constexpr int triangles_aside = 1000;
@@ -276,6 +278,47 @@ cc::shared_async<sg::blas_handle> built_square(sg::context_handle const& ctx,
     co_return blas;
 }
 } // namespace
+
+ASYNC_INVOCABLE_TEST("sg - BLASes built together report each its own compacted size", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!ctx->supports(sg::feature::ray_query) || !compacts(*ctx))
+        SKIP("the backend compacts no structure");
+
+    constexpr auto compacting = sg::accel_build_flag::fast_trace | sg::accel_build_flag::allow_compaction;
+    auto const input
+        = ctx->persistent.create_buffer_from_data(crowded_square(0.0f), sg::buffer_usage::accel_structure_build_input);
+    // each of a size of its own, the last one with no size to report
+    int const counts[] = {6, 600, crowded_vertex_count, 1500};
+    auto geometries = cc::vector<sg::blas_triangles>();
+    for (auto const n : counts)
+        geometries.push_back({.vertices = input.raw(), .vertex_count = n});
+    auto builds = cc::vector<sg::blas_build>();
+    for (auto i = 0; i < 4; ++i)
+        builds.push_back({.geometries = cc::span<sg::blas_triangles const>(&geometries[i], 1),
+                          .flags = i < 3 ? sg::accel_build_flags(compacting) : sg::accel_build_flag::fast_trace});
+
+    auto cmd = ctx->create_command_list();
+    CHECK(cmd->raytracing.build_blases({}).empty());
+    auto const together = cmd->raytracing.build_blases(builds);
+    REQUIRE(together.size() == 4);
+    CHECK(!together[0]->compacted_size_in_bytes().has_value());
+    ctx->submit_command_list(cc::move(cmd));
+    co_await ctx->idle_completion();
+
+    for (auto i = 0; i < 3; ++i)
+    {
+        auto const alone = co_await built_square(ctx, input, compacting, counts[i]);
+        REQUIRE(together[i]->compacted_size_in_bytes().has_value());
+        // metal's builds differ by a few dozen bytes from run to run, and these structures by several times their size
+        auto const size = together[i]->compacted_size_in_bytes().value();
+        auto const expected = alone->compacted_size_in_bytes().value();
+        CHECK(size * 10 > expected * 9).dump("structure", i);
+        CHECK(size * 9 < expected * 10).dump("structure", i);
+    }
+    CHECK(!together[3]->compacted_size_in_bytes().has_value());
+    ctx->advance_epoch();
+}
 
 ASYNC_INVOCABLE_TEST("sg - a compacted BLAS traces as its source in no more memory, and its source traces on",
                      (sg::context_handle const& ctx))
@@ -349,6 +392,40 @@ ASYNC_INVOCABLE_TEST("sg - a compacted BLAS built to be refit is refit as its so
     auto const after = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
     ctx->submit_command_list(cc::move(cmd));
     co_await check_square_at(after, 3.0f);
+}
+
+ASYNC_INVOCABLE_TEST("sg - a BLAS compacts into storage the caller placed in a heap", (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::ray_query))
+        SKIP("this device has no ray queries");
+    if (!compacts(*ctx))
+        SKIP("this backend compacts nothing");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    if (auto* const home = ctx->device_home())
+        co_await cc::async_resume_on(*home);
+
+    auto const input
+        = ctx->persistent.create_buffer_from_data(crowded_square(0.0f), sg::buffer_usage::accel_structure_build_input);
+    auto const source = co_await built_square(
+        ctx, input, sg::accel_build_flag::fast_trace | sg::accel_build_flag::allow_compaction, crowded_vertex_count);
+    auto const size = source->compacted_size_in_bytes();
+    REQUIRE(size.has_value());
+    // past the heap's start, so the offset counts
+    auto const usage = sg::buffer_usage::accel_structure_storage;
+    auto const heap = ctx->persistent.create_memory_heap(isize(4) << 20, sg::memory_heap_contents::buffers);
+    auto const needs = heap->memory_requirements_for_buffer(size.value(), usage);
+    auto const storage = heap->acquire_allocation_for_buffer(size.value(), usage, needs.alignment_in_bytes);
+
+    auto cmd = ctx->create_command_list();
+    auto const copy = cmd->raytracing.compact_blas(*source, storage);
+    REQUIRE(copy != nullptr);
+    sg::tlas_instance const instances[] = {{.blas = copy, .instance_id = 10}};
+    auto const traced = record_trace(ctx, *cmd, *pipeline, cmd->raytracing.build_tlas(instances));
+    ctx->submit_command_list(cc::move(cmd));
+    co_await check_square_at(traced, 1.0f);
 }
 
 ASYNC_INVOCABLE_TEST("sg - a BLAS built without allow_compaction reports no compacted size",

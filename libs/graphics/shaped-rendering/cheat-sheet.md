@@ -598,6 +598,7 @@ auto const settings = sr::reconstruct_settings{
     .upscaler = sr::upscale_method::automatic,             // metalfx, else fsr, where supported; none while the scale is native
     .scale = sr::render_scale_preset::performance,         // named ratios only: 1, 1.5, 1.7, 2
     .fresh_samples = true,                                 // true only when feeding this frame's own samples + motion
+    .pre_exposure = exposure_scale,                        // what the color is ALREADY multiplied by, each frame; default 1; metalfx_rr only
     .upscale_sharpness = 0.3f,                             // [0, 1], 0 = off; fsr's RCAS on the upscaled image
     .frame_time_ms = dt_ms};                               // time since the previous call; fsr decays its history by it
 auto const traced = sr::reconstruct_input_extent(ctx, settings, out_extent, guides);  // -> tg::vec2i to trace; ALWAYS ask
@@ -630,6 +631,7 @@ sr::dlss_rr_routine::execute(cmd, inputs, history, {.quality = sr::denoise_quali
 sr::dlss_rr_routine::prepare(ctx, sizes)               // -> shared_async<unit>; makes the sr::dlss_feature_size features the cache lacks, on a worker; a size never made costs a call 30-90 ms
 sr::dlss_rr_routine::is_available(ctx)                 // -> bool; SDK fetched (extern/dlss/fetch-dlss.py) + dx12 + RTX adapter. SR_HAS_DLSS
 sr::metalfx_rr_routine::execute(cmd, inputs, history)  // MetalFX's denoised scaler; temporal, UPSCALES; dlss_rr's guides + guides.world_to_view / view_to_clip
+sr::metalfx_rr_routine::prepare(ctx, scaler_desc)      // -> shared_async<unit>; makes ONE sr::metalfx_rr_scaler_desc (extents + formats) on a worker for the call that needs it next; another drops it; unprepared, a new size costs a call 30-60 ms
 sr::nrd_denoise_routine::execute(cmd, inputs, history)  // NRD/REBLUR; temporal, split-signal, NO upscaling; needs hit_distance + specular + BOTH albedos (de-modulation)
 sr::nrd_denoise_routine::is_available(ctx)             // -> bool; sources fetched (extern/nrd/fetch-nrd.py). No device requirement at all. SR_HAS_NRD
 sr::oidn_denoise_routine::execute(cmd, inputs, history, {.network = sr::oidn_network_size::small})  // trained, spatial: albedo+normal REQUIRED; ~0.2 s/MP base, small ~1.6x faster; never `automatic`

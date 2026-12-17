@@ -2,6 +2,7 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics/binding/binding_group.hh>
 #include <shaped-graphics/command_list/command_list.hh>
@@ -125,13 +126,6 @@ void record_layouts(blas const& blas, cc::span<Geometry const> geometries, accel
     impl::set_layouts(blas, cc::move(layouts));
 }
 
-/// Downloads the compacted size of `built`, where its build allows compaction and its backend compacts.
-void record_compacted_size(command_list& cmd, raw_buffer_handle size, blas const& built)
-{
-    if (size != nullptr)
-        impl::set_compacted_size(built, cmd.download.bytes_from_buffer(cc::move(size), 0, isize(sizeof(u64))));
-}
-
 /// The first field `refit` gives otherwise than `built`, which an update may not change; empty where none.
 [[maybe_unused]] cc::string_view first_difference(impl::geometry_layout const& refit, impl::geometry_layout const& built)
 {
@@ -188,6 +182,41 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
                                                       int hit_record_stride,
                                                       allocation_info const& storage)
 {
+    auto blas = record_build(
+        {.geometries = geometries, .flags = flags, .hit_record_stride = hit_record_stride, .storage = storage});
+    write_compacted_sizes(cc::span<blas_handle const>(&blas, 1));
+    return blas;
+}
+
+cc::vector<blas_handle> command_list_raytracing_scope::build_blases(cc::span<blas_build const> builds)
+{
+    auto built = cc::vector<blas_handle>();
+    built.reserve(builds.size());
+    for (auto const& b : builds)
+        built.push_back(record_build(b));
+    write_compacted_sizes(built);
+    return built;
+}
+
+void command_list_raytracing_scope::write_compacted_sizes(cc::span<blas_handle const> built)
+{
+    auto compacting = cc::vector<blas_handle>();
+    for (auto const& b : built)
+        if (b != nullptr && b->build_flags().has(accel_build_flag::allow_compaction))
+            compacting.push_back(b);
+    if (compacting.empty())
+        return;
+    auto sizes = _cmd.raytracing_write_compacted_sizes(compacting);
+    if (sizes == nullptr)
+        return;
+    auto const bytes = _cmd.download.bytes_from_buffer(cc::move(sizes), 0, compacting.size() * isize(sizeof(u64)));
+    for (auto i = isize(0); i < compacting.size(); ++i)
+        impl::set_compacted_size(*compacting[i], bytes, i);
+}
+
+blas_handle command_list_raytracing_scope::record_build(blas_build const& build)
+{
+    auto const& [geometries, flags, hit_record_stride, storage] = build;
     CC_ASSERT(hit_record_stride >= 1, "build_blas: hit_record_stride must be >= 1");
     CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_blas: a BLAS is persistent, and so is its storage");
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
@@ -224,8 +253,6 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         if (!micromaps.empty())
             impl::set_micromaps(*blas, cc::move(micromaps));
         record_layouts(*blas, geometries, flags);
-        if (flags.has(accel_build_flag::allow_compaction))
-            record_compacted_size(_cmd, _cmd.raytracing_write_compacted_size(*blas), *blas);
     }
     return blas;
 }
@@ -261,8 +288,7 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const>
             impl::set_software_region(*blas, impl::build_software_blas(*pool, geometries));
         impl::set_build_record(*blas, blas_geometry::aabbs, hit_record_stride);
         record_layouts(*blas, geometries, flags);
-        if (flags.has(accel_build_flag::allow_compaction))
-            record_compacted_size(_cmd, _cmd.raytracing_write_compacted_size(*blas), *blas);
+        write_compacted_sizes(cc::span<blas_handle const>(&blas, 1));
     }
     return blas;
 }
@@ -525,7 +551,7 @@ void command_list::raytracing_update_partitioned_tlas_indirect(partitioned_tlas 
                      "raytracing_update_partitioned_tlas_indirect");
 }
 
-raw_buffer_handle command_list::raytracing_write_compacted_size(blas const&)
+raw_buffer_handle command_list::raytracing_write_compacted_sizes(cc::span<blas_handle const>)
 {
     return nullptr;
 }

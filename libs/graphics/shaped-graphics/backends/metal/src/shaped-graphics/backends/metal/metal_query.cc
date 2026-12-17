@@ -5,17 +5,13 @@
 
 namespace sg::backend::metal
 {
-namespace
-{
-/// Metal reports GPU timestamps on the CPU's timebase, in nanoseconds.
-/// Measured rather than assumed — see metal_query_system::timestamp_tick_to_seconds.
-constexpr double k_tick_to_seconds = 1e-9;
-} // namespace
-
 cc::result<cc::unit> metal_query_system::create(metal_context& ctx)
 {
     _ctx = &ctx;
-    _tick_to_seconds = k_tick_to_seconds;
+    auto const frequency = ctx.device()->queryTimestampFrequency();
+    if (frequency == 0)
+        return cc::unit{}; // no unit to read a tick in, so timestamps stay unsupported
+    _tick_to_seconds = 1.0 / double(frequency);
 
     // Not probed with a real heap, for the reason `sg::feature::ray_query` is not probed either: a timestamp counter
     // heap is core to Metal 4, so every device above this backend's floor has one.
@@ -81,11 +77,9 @@ void metal_query_system::release_lease(cc::unique_ptr<metal_counter_heap_lease> 
     if (lease == nullptr)
         return;
 
-    // Invalidated rather than left as they are: a resolve of a slot never written reads whatever the last leaseholder
-    // put there, and a range is reused across lists that have nothing to do with each other.
-    if (lease->next_slot > 0)
-        lease->heap->invalidateCounterRange(NS::Range(NS::UInteger(lease->first_slot), NS::UInteger(lease->next_slot)));
-
+    // **Never invalidated**: `invalidateCounterRange` needs the whole heap idle, and other lists stamp their ranges of it.
+    // A call while they do loses the timestamp being taken, which then reads 0.
+    // The old ticks left in the slots are never seen, since a list resolves only the slots it wrote.
     lease->next_slot = 0;
     lease->shared_future = std::make_shared<sg::data_future<u64>>();
 

@@ -14,6 +14,7 @@
 #include <clean-core/record/system.hh>
 #include <clean-core/record/trace.hh>
 #include <clean-core/streams/file_stream.hh>
+#include <clean-core/string/format.hh>
 #include <clean-core/string/string.hh>
 #include <clean-core/thread/native_thread.hh>
 #include <clean-core/thread/thread.hh>
@@ -563,6 +564,29 @@ REC_TEST("record/crash - an arena too small truncates the dump and says so")
 
     // Leave a usable arena behind for whatever runs next.
     cc::rec::install_crash_dump({.path = path, .arena_bytes = 2 << 20});
+}
+
+REC_TEST("record/serialize - more modules than the table holds cost names, never the recording")
+{
+    rec_fixture const fixture(deterministic_config());
+
+    auto r = capture(&record_everything);
+    auto const event_count = r.event_count();
+
+    auto modules = cc::vector<cc::loaded_module>();
+    for (auto i = 0; i < 10'000; ++i)
+        modules.push_back({.base = u64(i + 1) << 20, .size = 1 << 20, .path = cc::format("module-{}", i)});
+    r.set_modules(cc::move(modules));
+
+    auto const loaded = cc::rec::deserialize(cc::rec::serialize(r));
+    REQUIRE(loaded.has_value());
+    CHECK(!loaded.value().is_truncated());
+    CHECK(loaded.value().events().event_count() == event_count);
+
+    // The first ones are kept.
+    auto const kept = loaded.value().events().modules();
+    REQUIRE(!kept.empty());
+    CHECK(kept[0].path == "module-0");
 }
 
 REC_TEST("record/serialize - a recording carries the modules its addresses mean")

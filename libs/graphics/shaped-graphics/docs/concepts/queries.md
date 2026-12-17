@@ -51,9 +51,9 @@ The handles it already handed out keep their still-invalid future forever, so th
 ## How the metal backend implements it (what differs)
 
 The shape above is the shared one.
-A [`metal_query_system`](../../backends/metal/src/shaped-graphics/backends/metal/metal_query.hh) pools 4096-slot heaps, and a list leases one and bump-allocates slots.
+A [`metal_query_system`](../../backends/metal/src/shaped-graphics/backends/metal/metal_query.hh) pools 4096-slot heaps, and a list leases a range of one and bump-allocates its slots.
 The shared per-heap future is assigned in place at submit, exactly as above.
-Metal needs neither of dx12's and vulkan's awkward steps, and it gains one small constant of its own.
+Metal needs neither of dx12's and vulkan's awkward steps.
 
 **A timestamp is written at command-buffer level.**
 `MTL4::CommandBuffer::writeTimestampIntoHeap` is not an encoder call, so `metal_command_list` closes the open encoder before each one.
@@ -64,14 +64,16 @@ That removes vulkan's problem rather than replacing it: there is no render-pass 
 Vulkan copies into a transient buffer first and reads that back.
 The readback is then an ordinary entry in the list's `_pending_downloads`, settled from the commit's feedback handler like every other inline download.
 
-**A heap is invalidated when it goes back, not when it comes out.**
-`invalidateCounterRange` has no recording restriction, so release is the natural place: a pooled heap always comes out clean, and a resolve can never read what a previous leaseholder wrote.
-The leases themselves go back through the epoch, since the resolve recorded above still names each heap until that epoch's work has finished.
+**A list leases a range of 64 slots, never a whole heap, and no range is ever invalidated.**
+Metal grants a process 32 counter heaps, so lists in flight share one.
+`invalidateCounterRange` needs the whole heap idle, not only the range it names: called while the GPU stamps another range, it loses the timestamp being taken, which then resolves to 0.
+Measured on an M5 Max on 2026-12-16, with three lists in flight: the first timestamp of 26% of them.
+A returned range keeps its old ticks, and no list sees them, since each resolves only the slots it wrote.
+The leases go back through the epoch, since the resolve recorded above still names each range until that epoch's work has finished.
 
-**The tick-to-seconds factor is a constant, because Metal offers nothing to query.**
-Metal reports GPU and CPU timestamps on one timebase, in nanoseconds.
-`MTL::Device::sampleTimestamps` shows it directly: over a measured interval the two deltas are equal.
-`tests/metal-query-test.cc` pins both halves of that, so a device that ever counted on its own clock would be caught rather than silently scaling every measurement.
+**The tick-to-seconds factor comes from `MTL::Device::queryTimestampFrequency`**, 24 MHz on an M5 Max.
+`MTL::Device::sampleTimestamps` counts in nanoseconds instead, so it says nothing about a heap's ticks.
+`tests/metal-query-test.cc` holds the seconds between two timestamps to the wall clock.
 
 ## Extending to other query types
 

@@ -9,6 +9,7 @@
 #include <shaped-graphics/all.hh>
 #include <shaped-rendering/atrous_denoise_routine.hh>
 #include <shaped-rendering/blit_routine.hh>
+#include <shaped-rendering/impl/metalfx_backend.hh>
 #include <shaped-rendering/metalfx_rr_routine.hh>
 #include <shaped-rendering/metalfx_upscale_routine.hh>
 #include <shaped-rendering/reconstruct.hh>
@@ -446,6 +447,61 @@ ASYNC_INVOCABLE_TEST("sr - metalfx_rr denoises and upscales a noisy stream throu
     co_await ctx.idle_completion();
 }
 
+ASYNC_INVOCABLE_TEST("sr - metalfx_rr takes the scaler prepared for it, and only the last one prepared waits",
+                     (sg::context_handle const& ctx_h),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx_h != nullptr);
+    sg::context& ctx = *ctx_h;
+    if (auto const why = why_metalfx_rr_cannot_run(ctx); why.has_value())
+        SKIP(why.value());
+
+    (void)sr_test::shader_fixtures();
+    co_await prewarm(ctx);
+
+    // run_denoised's stream: every texture rgba32_float but the roughness wall_guides makes.
+    auto const guides = wall_guides::make(ctx, k_in).guides(tg::vec2f(0, 0));
+    auto const upscaling = sr::metalfx_rr_scaler_desc{
+        .input_extent = tg::vec2i(k_in, k_in),
+        .output_extent = tg::vec2i(k_out, k_out),
+        .color_format = sg::pixel_format::rgba32_float,
+        .albedo_format = guides.albedo.raw()->format(),
+        .specular_albedo_format = guides.specular_albedo.raw()->format(),
+        .normal_format = guides.normal.raw()->format(),
+        .roughness_format = guides.roughness.raw()->format(),
+        .output_format = sg::pixel_format::rgba32_float,
+    };
+    auto native = upscaling;
+    native.output_extent = native.input_extent;
+
+    co_await sr::metalfx_rr_routine::prepare(ctx, native);
+    CHECK(sr::impl::metalfx_denoised_stream_waits(ctx, native));
+
+    auto const job = sr::metalfx_rr_routine::prepare(ctx, upscaling);
+    CHECK(sr::metalfx_rr_routine::prepare(ctx, upscaling) == job);
+    co_await job;
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, native));
+    REQUIRE(sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+
+    // A stream of another size leaves it waiting; its own takes it.
+    auto const other = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 1, 0.0f, k_in);
+    CHECK(other.last.status == sr::reconstruct_status::denoised);
+    CHECK(sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+    auto const taking = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 4, 0.0f, k_out);
+    CHECK(taking.last.status == sr::reconstruct_status::denoised);
+    CHECK(taking.first.restarted);
+    CHECK(!taking.last.restarted);
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+
+    // Needed before it is made, the call makes its own, and nothing is left waiting.
+    auto const late = sr::metalfx_rr_routine::prepare(ctx, upscaling);
+    auto const hurried = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 1, 0.0f, k_out);
+    CHECK(hurried.last.status == sr::reconstruct_status::denoised);
+    co_await late;
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+    co_await ctx.idle_completion();
+}
+
 ASYNC_INVOCABLE_TEST("sr - metalfx_rr runs at the native extent too",
                      (sg::context_handle const& ctx_h),
                      exclusive("sg-reload-generation"))
@@ -460,5 +516,78 @@ ASYNC_INVOCABLE_TEST("sr - metalfx_rr runs at the native extent too",
 
     auto const result = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 8, 0.3f, k_in);
     CHECK(result.last.status == sr::reconstruct_status::denoised);
+    co_await ctx.idle_completion();
+}
+
+namespace
+{
+/// The error metalfx_rr ends 40 frames of a still, noisy scene with, against the scene at the last frame's exposure.
+/// The color is multiplied by an exposure that climbs `stops_per_frame` and ends at `last_stops`.
+cc::shared_async<f32> error_under_exposure(sg::context& ctx, f32 last_stops, f32 stops_per_frame, bool told)
+{
+    constexpr auto frames = 40;
+    auto const color = make_image(ctx, k_in, sg::pixel_format::rgba32_float);
+    auto const wall = wall_guides::make(ctx, k_in);
+    auto const output = make_image(ctx, k_out, sg::pixel_format::rgba32_float);
+    auto history = sr::reconstruct_history();
+    auto readback = sg::data_future<tg::vec4f>();
+    // the scene is as bright as the last exposure shows it well, so the color handed in is always near display range
+    auto const scene_scale = tg::pow(2.0f, -last_stops);
+    for (auto frame = 0; frame < frames; ++frame)
+    {
+        auto const exposure = tg::pow(2.0f, last_stops + stops_per_frame * f32(frame + 1 - frames));
+        auto const jitter = sr::impl::halton_jitter(u32(frame), tg::vec2i(k_in, k_in), tg::vec2i(k_out, k_out));
+        auto lit = trace_noisy(jitter, frame, 0.3f);
+        for (auto& p : lit)
+        {
+            auto const v = p[0] * scene_scale * exposure;
+            p = tg::vec4f(v, v, v, 1);
+        }
+        auto cmd = ctx.create_command_list();
+        wall.upload_to(*cmd, k_in, jitter);
+        upload(*cmd, color, lit);
+        auto const outcome = sr::reconstruct_routine::execute(
+            *cmd, {.color = color, .guides = wall.guides(jitter), .output = output}, history,
+            {.denoiser = sr::denoise_method::metalfx_rr, .fresh_samples = true, .pre_exposure = told ? exposure : 1.0f});
+        CHECK(outcome.status == sr::reconstruct_status::denoised);
+        if (frame + 1 == frames)
+            readback = sg::data_future<tg::vec4f>(cmd->download.bytes_from_texture(output.raw()));
+        ctx.submit_command_list(cc::move(cmd));
+        co_await ctx.epochs_in_flight_completion(2);
+        ctx.advance_epoch();
+    }
+    co_return rmse_against_scene(co_await readback.data(), 0.0f);
+}
+} // namespace
+
+ASYNC_INVOCABLE_TEST("sr - metalfx_rr keeps its history through a changing exposure it is told of",
+                     (sg::context_handle const& ctx_h),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx_h != nullptr);
+    sg::context& ctx = *ctx_h;
+    if (auto const why = why_metalfx_rr_cannot_run(ctx); why.has_value())
+        SKIP(why.value());
+
+    (void)sr_test::shader_fixtures();
+    co_await prewarm(ctx);
+
+    auto const steady = co_await error_under_exposure(ctx, 0.0f, 0.0f, false);
+
+    // from a sunlit scene's exposure to a dark cave's, the scale is undone whole
+    for (auto const last_stops : {-20.0f, -15.0f, 0.0f, 12.0f})
+    {
+        auto const error = co_await error_under_exposure(ctx, last_stops, 0.0f, true);
+        CHECK(error < steady + 0.02f).context(cc::format("at {} stops {}, unscaled {}", last_stops, error, steady));
+    }
+
+    // 3 stops a second at 60 Hz, as an eye adapts
+    for (auto const per_frame : {0.05f, -0.05f})
+    {
+        auto const untold = co_await error_under_exposure(ctx, -15.0f, per_frame, false);
+        auto const told = co_await error_under_exposure(ctx, -15.0f, per_frame, true);
+        CHECK(told < 0.6f * untold).context(cc::format("{} stops a frame: told {}, untold {}", per_frame, told, untold));
+        CHECK(told < steady + 0.03f).context(cc::format("{} stops a frame: told {}, steady {}", per_frame, told, steady));
+    }
     co_await ctx.idle_completion();
 }
