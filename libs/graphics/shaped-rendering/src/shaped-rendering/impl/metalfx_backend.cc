@@ -1,6 +1,9 @@
 #include <MetalFX/MetalFX.hpp>
 #include <clean-core/common/assert.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/record/log.hh>
+#include <clean-core/thread/async.hh>
+#include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/all.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
 #include <shaped-graphics/backends/metal/metal_context.hh>
@@ -8,6 +11,7 @@
 #include <shaped-graphics/backends/metal/metal_native_scope.hh>
 #include <shaped-graphics/backends/metal/metal_texture.hh>
 #include <shaped-rendering/impl/metalfx_backend.hh>
+#include <shaped-rendering/metalfx_rr_routine.hh>
 
 namespace mtl = sg::backend::metal;
 
@@ -182,12 +186,13 @@ f32 metalfx_denoised_max_scale(sg::context const& ctx)
     return MTLFX::TemporalDenoisedScalerDescriptor::supportedInputContentMaxScale(metal_of(ctx)->device());
 }
 
-std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(sg::context& ctx,
-                                                                        metalfx_denoised_stream_desc const& desc)
+namespace
 {
-    auto const* const metal = metal_of(ctx);
-    CC_ASSERT(metal != nullptr, "MetalFX needs a metal context");
-
+/// Null, logged, when MetalFX refuses `desc`; touches no context, so it runs on any thread.
+[[nodiscard]] std::unique_ptr<metalfx_denoised_stream> make_denoised_stream(MTL::Device* device,
+                                                                            MTL4::Compiler* compiler,
+                                                                            metalfx_rr_scaler_desc const& desc)
+{
     auto const scope = mtl::autorelease_scope();
     auto* const d = MTLFX::TemporalDenoisedScalerDescriptor::alloc()->init();
     d->setColorTextureFormat(mtl::pixel_format_of(desc.color_format));
@@ -204,7 +209,7 @@ std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(sg::cont
     d->setOutputHeight(NS::UInteger(desc.output_extent[1]));
     d->setAutoExposureEnabled(false);
 
-    auto* const scaler = d->newTemporalDenoisedScaler(metal->device(), metal->compiler());
+    auto* const scaler = d->newTemporalDenoisedScaler(device, compiler);
     d->release();
     if (scaler == nullptr)
     {
@@ -216,9 +221,132 @@ std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(sg::cont
         return nullptr;
     }
 
-    auto* const stream = new metalfx_denoised_stream(scaler);
+    return std::make_unique<metalfx_denoised_stream>(scaler);
+}
+
+/// The release waits for every frame that encoded the scaler.
+[[nodiscard]] std::shared_ptr<metalfx_denoised_stream> released_by(sg::context& ctx,
+                                                                   std::unique_ptr<metalfx_denoised_stream> stream)
+{
+    if (stream == nullptr)
+        return nullptr;
     return std::shared_ptr<metalfx_denoised_stream>(
-        stream, [ctx = &ctx](metalfx_denoised_stream* s) { ctx->defer_until_retired([s] { delete s; }); });
+        stream.release(), [ctx = &ctx](metalfx_denoised_stream* s) { ctx->defer_until_retired([s] { delete s; }); });
+}
+
+/// The scaler prepared on a context, from when it is asked for until a call takes it or another replaces it.
+/// No command buffer has used it, so dropping it waits for nothing.
+struct prepared_scaler
+{
+    /// Only ever compared, so a context gone meanwhile is never reached through it.
+    sg::context const* ctx = nullptr;
+    metalfx_rr_scaler_desc desc;
+    cc::shared_async<cc::unit> job;
+
+    /// Null while the job runs, and after one MetalFX refused; guarded by `g_prepared`'s lock.
+    std::unique_ptr<metalfx_denoised_stream> stream;
+};
+using prepared_scalers = cc::vector<std::shared_ptr<prepared_scaler>>;
+
+/// Beside the routine rather than in it, which is out of reach before its init ran, when a loading screen prepares.
+cc::mutex<prepared_scalers> g_prepared;
+
+[[nodiscard]] prepared_scaler* entry_of(prepared_scalers const& entries, sg::context const& ctx)
+{
+    for (auto const& e : entries)
+        if (e->ctx == &ctx)
+            return e.get();
+    return nullptr;
+}
+
+/// Removes and returns `ctx`'s entry, null where it has none, for the caller to destroy outside the lock.
+[[nodiscard]] std::shared_ptr<prepared_scaler> remove_entry(prepared_scalers& entries, sg::context const& ctx)
+{
+    for (auto i = isize(0); i < entries.size(); ++i)
+        if (entries[i]->ctx == &ctx)
+        {
+            auto out = cc::move(entries[i]);
+            entries.remove_at(i);
+            return out;
+        }
+    return nullptr;
+}
+} // namespace
+
+cc::shared_async<cc::unit> metalfx_prepare_denoised_stream(sg::context& ctx, metalfx_rr_scaler_desc const& desc)
+{
+    auto const* const metal = metal_of(ctx);
+    CC_ASSERT(metal != nullptr, "MetalFX needs a metal context");
+
+    auto dropped = std::shared_ptr<prepared_scaler>();
+    return g_prepared.lock(
+        [&](prepared_scalers& entries)
+        {
+            if (auto const* const e = entry_of(entries, ctx); e != nullptr && e->desc == desc)
+                return e->job;
+            dropped = remove_entry(entries, ctx);
+
+            auto entry = std::make_shared<prepared_scaler>();
+            entry->ctx = &ctx;
+            entry->desc = desc;
+            // Weak, so an entry dropped before its job starts is never made, and one dropped meanwhile frees what was made.
+            entry->job = cc::make_async_scheduled(
+                [weak = std::weak_ptr<prepared_scaler>(entry), desc, device = NS::RetainPtr(metal->device()),
+                 compiler = NS::RetainPtr(metal->compiler())]
+                {
+                    if (weak.expired())
+                        return cc::unit{};
+                    auto stream = make_denoised_stream(device.get(), compiler.get(), desc);
+                    g_prepared.lock(
+                        [&](prepared_scalers&)
+                        {
+                            if (auto const e = weak.lock())
+                                e->stream = cc::move(stream);
+                        });
+                    return cc::unit{};
+                });
+            auto job = entry->job;
+            entries.push_back(cc::move(entry));
+            return job;
+        });
+}
+
+std::shared_ptr<metalfx_denoised_stream> metalfx_take_denoised_stream(sg::context& ctx, metalfx_rr_scaler_desc const& desc)
+{
+    auto taken = std::shared_ptr<prepared_scaler>();
+    auto stream = std::unique_ptr<metalfx_denoised_stream>();
+    g_prepared.lock(
+        [&](prepared_scalers& entries)
+        {
+            if (auto const* const e = entry_of(entries, ctx); e == nullptr || e->desc != desc)
+                return;
+            taken = remove_entry(entries, ctx);
+            stream = cc::move(taken->stream);
+        });
+    return released_by(ctx, cc::move(stream));
+}
+
+bool metalfx_denoised_stream_waits(sg::context const& ctx, metalfx_rr_scaler_desc const& desc)
+{
+    return g_prepared.lock(
+        [&](prepared_scalers& entries)
+        {
+            auto const* const e = entry_of(entries, ctx);
+            return e != nullptr && e->desc == desc && e->stream != nullptr;
+        });
+}
+
+void metalfx_drop_prepared(sg::context const& ctx)
+{
+    auto const dropped = g_prepared.lock([&](prepared_scalers& entries) { return remove_entry(entries, ctx); });
+}
+
+std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(sg::context& ctx,
+                                                                        metalfx_rr_scaler_desc const& desc)
+{
+    auto const* const metal = metal_of(ctx);
+    CC_ASSERT(metal != nullptr, "MetalFX needs a metal context");
+    return released_by(ctx, make_denoised_stream(metal->device(), metal->compiler(), desc));
 }
 
 bool metalfx_denoised_dispatch(metalfx_denoised_stream& stream,

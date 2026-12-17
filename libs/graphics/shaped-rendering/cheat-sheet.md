@@ -631,6 +631,7 @@ sr::dlss_rr_routine::execute(cmd, inputs, history, {.quality = sr::denoise_quali
 sr::dlss_rr_routine::prepare(ctx, sizes)               // -> shared_async<unit>; makes the sr::dlss_feature_size features the cache lacks, on a worker; a size never made costs a call 30-90 ms
 sr::dlss_rr_routine::is_available(ctx)                 // -> bool; SDK fetched (extern/dlss/fetch-dlss.py) + dx12 + RTX adapter. SR_HAS_DLSS
 sr::metalfx_rr_routine::execute(cmd, inputs, history)  // MetalFX's denoised scaler; temporal, UPSCALES; dlss_rr's guides + guides.world_to_view / view_to_clip
+sr::metalfx_rr_routine::prepare(ctx, scaler_desc)      // -> shared_async<unit>; makes ONE sr::metalfx_rr_scaler_desc (extents + formats) on a worker for the call that needs it next; another drops it; unprepared, a new size costs a call 30-60 ms
 sr::nrd_denoise_routine::execute(cmd, inputs, history)  // NRD/REBLUR; temporal, split-signal, NO upscaling; needs hit_distance + specular + BOTH albedos (de-modulation)
 sr::nrd_denoise_routine::is_available(ctx)             // -> bool; sources fetched (extern/nrd/fetch-nrd.py). No device requirement at all. SR_HAS_NRD
 sr::oidn_denoise_routine::execute(cmd, inputs, history, {.network = sr::oidn_network_size::small})  // trained, spatial: albedo+normal REQUIRED; ~0.2 s/MP base, small ~1.6x faster; never `automatic`

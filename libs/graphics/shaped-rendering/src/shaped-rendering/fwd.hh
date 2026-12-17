@@ -82,13 +82,14 @@ class fsr_upscale_routine;           // AMD FSR 3.1's upscaler, run through sg (
 class metalfx_upscale_routine;       // Apple MetalFX's temporal upscaler, on Metal (metalfx_upscale_routine.hh)
 struct fsr_options;                  // its own options
 
-class dlss_rr_routine;     // the NVIDIA Ray Reconstruction member (dlss_rr_routine.hh)
-struct dlss_options;       // its own options
-struct dlss_feature_size;  // what one of its features is made for
-class metalfx_rr_routine;  // the Apple MetalFX denoised scaler member (metalfx_rr_routine.hh)
-struct metalfx_rr_options; // its own options
-class nrd_denoise_routine; // the NRD split-signal member (nrd_denoise_routine.hh)
-struct nrd_options;        // its own options
+class dlss_rr_routine;         // the NVIDIA Ray Reconstruction member (dlss_rr_routine.hh)
+struct dlss_options;           // its own options
+struct dlss_feature_size;      // what one of its features is made for
+class metalfx_rr_routine;      // the Apple MetalFX denoised scaler member (metalfx_rr_routine.hh)
+struct metalfx_rr_options;     // its own options
+struct metalfx_rr_scaler_desc; // what one of its scalers is made for
+class nrd_denoise_routine;     // the NRD split-signal member (nrd_denoise_routine.hh)
+struct nrd_options;            // its own options
 
 class mix_routine; // one image faded into another, in place (mix_routine.hh)
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/thread/async.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/pixel_format.hh>
 #include <shaped-graphics/resource/texture.hh>
@@ -70,24 +71,25 @@ struct metalfx_dispatch_desc
 /// One stream's denoised scaler.
 class metalfx_denoised_stream;
 
-/// What a denoised stream is created for: the extents and every texture's format.
-struct metalfx_denoised_stream_desc
-{
-    tg::vec2i input_extent;
-    tg::vec2i output_extent;
-    sg::pixel_format color_format = sg::pixel_format::undefined;
-    sg::pixel_format albedo_format = sg::pixel_format::undefined;
-    sg::pixel_format specular_albedo_format = sg::pixel_format::undefined;
-    sg::pixel_format normal_format = sg::pixel_format::undefined;
-    sg::pixel_format roughness_format = sg::pixel_format::undefined;
-    sg::pixel_format output_format = sg::pixel_format::undefined;
-};
-
 /// Creates a stream's denoised scaler; null, logged, when MetalFX refuses the descriptor.
 /// Its release waits for the GPU, as `metalfx_create_stream`'s does.
-[[nodiscard]] std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(
-    sg::context& ctx,
-    metalfx_denoised_stream_desc const& desc);
+[[nodiscard]] std::shared_ptr<metalfx_denoised_stream> metalfx_create_denoised_stream(sg::context& ctx,
+                                                                                      metalfx_rr_scaler_desc const& desc);
+
+/// Makes `desc`'s scaler on a worker, to wait for `metalfx_take_denoised_stream`; one waits per context, so another's is dropped.
+/// It holds the device and its compiler itself, so the context may go before it is done.
+[[nodiscard]] cc::shared_async<cc::unit> metalfx_prepare_denoised_stream(sg::context& ctx,
+                                                                         metalfx_rr_scaler_desc const& desc);
+
+/// The stream of the waiting scaler made for `desc`; null where none waits, and where it is still being made, which drops it.
+[[nodiscard]] std::shared_ptr<metalfx_denoised_stream> metalfx_take_denoised_stream(sg::context& ctx,
+                                                                                    metalfx_rr_scaler_desc const& desc);
+
+/// Whether a scaler made for `desc` waits to be taken.
+[[nodiscard]] bool metalfx_denoised_stream_waits(sg::context const& ctx, metalfx_rr_scaler_desc const& desc);
+
+/// Drops whatever scaler waits on `ctx`.
+void metalfx_drop_prepared(sg::context const& ctx);
 
 /// One denoise's textures and camera, at the stream's extents and formats.
 struct metalfx_denoised_dispatch_desc

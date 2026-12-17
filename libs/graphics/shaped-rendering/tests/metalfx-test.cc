@@ -9,6 +9,7 @@
 #include <shaped-graphics/all.hh>
 #include <shaped-rendering/atrous_denoise_routine.hh>
 #include <shaped-rendering/blit_routine.hh>
+#include <shaped-rendering/impl/metalfx_backend.hh>
 #include <shaped-rendering/metalfx_rr_routine.hh>
 #include <shaped-rendering/metalfx_upscale_routine.hh>
 #include <shaped-rendering/reconstruct.hh>
@@ -443,6 +444,61 @@ ASYNC_INVOCABLE_TEST("sr - metalfx_rr denoises and upscales a noisy stream throu
     auto const flipped_error = rmse_against_scene(flipped.output, 0.0f);
     CHECK(clean_error < 0.8f * flipped_error)
         .context(cc::format("metalfx_rr {}, flipped jitter {}", clean_error, flipped_error));
+    co_await ctx.idle_completion();
+}
+
+ASYNC_INVOCABLE_TEST("sr - metalfx_rr takes the scaler prepared for it, and only the last one prepared waits",
+                     (sg::context_handle const& ctx_h),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx_h != nullptr);
+    sg::context& ctx = *ctx_h;
+    if (auto const why = why_metalfx_rr_cannot_run(ctx); why.has_value())
+        SKIP(why.value());
+
+    (void)sr_test::shader_fixtures();
+    co_await prewarm(ctx);
+
+    // run_denoised's stream: every texture rgba32_float but the roughness wall_guides makes.
+    auto const guides = wall_guides::make(ctx, k_in).guides(tg::vec2f(0, 0));
+    auto const upscaling = sr::metalfx_rr_scaler_desc{
+        .input_extent = tg::vec2i(k_in, k_in),
+        .output_extent = tg::vec2i(k_out, k_out),
+        .color_format = sg::pixel_format::rgba32_float,
+        .albedo_format = guides.albedo.raw()->format(),
+        .specular_albedo_format = guides.specular_albedo.raw()->format(),
+        .normal_format = guides.normal.raw()->format(),
+        .roughness_format = guides.roughness.raw()->format(),
+        .output_format = sg::pixel_format::rgba32_float,
+    };
+    auto native = upscaling;
+    native.output_extent = native.input_extent;
+
+    co_await sr::metalfx_rr_routine::prepare(ctx, native);
+    CHECK(sr::impl::metalfx_denoised_stream_waits(ctx, native));
+
+    auto const job = sr::metalfx_rr_routine::prepare(ctx, upscaling);
+    CHECK(sr::metalfx_rr_routine::prepare(ctx, upscaling) == job);
+    co_await job;
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, native));
+    REQUIRE(sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+
+    // A stream of another size leaves it waiting; its own takes it.
+    auto const other = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 1, 0.0f, k_in);
+    CHECK(other.last.status == sr::reconstruct_status::denoised);
+    CHECK(sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+    auto const taking = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 4, 0.0f, k_out);
+    CHECK(taking.last.status == sr::reconstruct_status::denoised);
+    CHECK(taking.first.restarted);
+    CHECK(!taking.last.restarted);
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
+
+    // Needed before it is made, the call makes its own, and nothing is left waiting.
+    auto const late = sr::metalfx_rr_routine::prepare(ctx, upscaling);
+    auto const hurried = co_await run_denoised(ctx, sr::denoise_method::metalfx_rr, 1, 0.0f, k_out);
+    CHECK(hurried.last.status == sr::reconstruct_status::denoised);
+    co_await late;
+    CHECK(!sr::impl::metalfx_denoised_stream_waits(ctx, upscaling));
     co_await ctx.idle_completion();
 }
 

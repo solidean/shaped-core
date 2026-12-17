@@ -21,14 +21,14 @@ namespace
 struct metalfx_rr_state
 {
     std::shared_ptr<impl::metalfx_denoised_stream> stream;
-    impl::metalfx_denoised_stream_desc desc;
+    metalfx_rr_scaler_desc desc;
     impl::metalfx_images images;
 
     /// A dispatch refused this stream since it last encoded, so its next encode resets: MetalFX holds no history yet.
     bool reset_pending = false;
 };
 
-[[nodiscard]] bool same_formats(impl::metalfx_denoised_stream_desc const& a, impl::metalfx_denoised_stream_desc const& b)
+[[nodiscard]] bool same_formats(metalfx_rr_scaler_desc const& a, metalfx_rr_scaler_desc const& b)
 {
     return a.color_format == b.color_format && a.albedo_format == b.albedo_format
         && a.specular_albedo_format == b.specular_albedo_format && a.normal_format == b.normal_format
@@ -49,6 +49,22 @@ bool metalfx_rr_routine::is_available(sg::context const& ctx)
     return asset != nullptr && asset->can_acquire(ctx);
 }
 
+metalfx_rr_routine::~metalfx_rr_routine()
+{
+    if (_ctx != nullptr)
+        impl::metalfx_drop_prepared(*_ctx);
+}
+
+cc::shared_async<cc::unit> metalfx_rr_routine::prepare(sg::context& ctx, metalfx_rr_scaler_desc const& desc)
+{
+    CC_ASSERT(desc.input_extent[0] > 0 && desc.input_extent[1] > 0, "a scaler needs an input extent");
+    CC_ASSERT(desc.output_extent[0] >= desc.input_extent[0] && desc.output_extent[1] >= desc.input_extent[1],
+              "MetalFX upscales: the output must be at least the input's extent");
+    if (!is_available(ctx))
+        return cc::make_async_from_value(cc::unit{});
+    return impl::metalfx_prepare_denoised_stream(ctx, desc);
+}
+
 cc::shared_async<cc::unit> metalfx_rr_routine::init(sg::routine_init_scope scope)
 {
     auto& ctx = scope.context();
@@ -57,6 +73,7 @@ cc::shared_async<cc::unit> metalfx_rr_routine::init(sg::routine_init_scope scope
         fail_init(scope);
         co_return;
     }
+    _ctx = &ctx;
     _passes = {};
     if (!co_await impl::metalfx_build_passes(ctx, _passes))
         fail_init(scope);
@@ -126,7 +143,7 @@ reconstruct_outcome metalfx_rr_routine::execute(sg::command_list& cmd,
     auto restarted = history._prepare(denoise_method::metalfx_rr, input_extent, output_extent);
 
     // The scaler is created for every texture's format as well as the extents, so another format is another stream.
-    auto const desc = impl::metalfx_denoised_stream_desc{
+    auto const desc = metalfx_rr_scaler_desc{
         .input_extent = input_extent,
         .output_extent = output_extent,
         .color_format = in.color.raw()->format(),
@@ -145,7 +162,9 @@ reconstruct_outcome metalfx_rr_routine::execute(sg::command_list& cmd,
 
     if (state == nullptr)
     {
-        auto stream = impl::metalfx_create_denoised_stream(ctx, desc);
+        auto stream = impl::metalfx_take_denoised_stream(ctx, desc);
+        if (stream == nullptr)
+            stream = impl::metalfx_create_denoised_stream(ctx, desc);
         if (stream == nullptr)
             return outcome(reconstruct_status::failed, restarted);
 

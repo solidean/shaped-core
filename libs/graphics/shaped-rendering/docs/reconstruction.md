@@ -243,6 +243,12 @@ MetalFX keeps its history in the color's own scale, so a factor that moves leave
 It goes into the scaler's `preExposure`, and the exposure texel holds it times `exposure`, the whole way to the display:
 `preExposure` without the matching exposure has MetalFX judge brightness by the undone scale, far worse than leaving both out.
 
+**A new size costs the call that meets it 30 to 60 ms, so a caller changing its render scale prepares the scaler first.**
+The denoised scaler has no content size to change within one scaler, as the upscaler has, so each input extent is a scaler of its own.
+`sr::metalfx_rr_routine::prepare` makes one on a worker, and the first call with its extents and formats takes it.
+It holds one at a time, since one takes 200 to 540 MB at a 1600x900 output: ask for the next scale, keep drawing at the old one until the job is ready, then switch.
+`sr::reconstruct_routine::prepare` makes none of them, as it is told no texture's format.
+
 **The scene's detail belongs in the albedo.**
 On metalfx-test's stripes as albedo under lighting that is off by up to 30% per sample, 32 frames upscaled 2x end at an error of 0.091 against the scene, and 0.088 without the noise.
 The same stripes as lighting under a white albedo come out at 0.235: it takes detail the albedo does not explain for noise.
