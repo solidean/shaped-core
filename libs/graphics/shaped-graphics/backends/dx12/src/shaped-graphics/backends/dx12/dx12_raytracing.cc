@@ -439,36 +439,40 @@ void dx12_command_list::refit_blas_common(sg::blas const& target,
     }
 }
 
-sg::raw_buffer_handle dx12_command_list::raytracing_write_compacted_size(sg::blas const& built)
+sg::raw_buffer_handle dx12_command_list::raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built)
 {
-    CC_ASSERT(dynamic_cast<dx12_blas const*>(&built) != nullptr, "the BLAS is not a dx12 blas");
-    auto const& structure = static_cast<dx12_blas const&>(built)._dx12_storage;
-
     ComPtr<ID3D12GraphicsCommandList4> list4;
     [[maybe_unused]] HRESULT const list4_hr = _list.As(&list4);
     CC_ASSERT(SUCCEEDED(list4_hr) && list4, "ID3D12GraphicsCommandList4 unavailable (SDK/driver too old for DXR)");
 
-    // D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC is one u64, written as a UAV
-    auto const size_raw = _ctx.transient.create_raw_buffer(
-        isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
-    auto const size = std::dynamic_pointer_cast<dx12_buffer const>(size_raw);
-    CC_ASSERT(size != nullptr, "the compacted size's buffer is not a dx12 buffer");
+    // one D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC a structure, a u64 each, written as a UAV
+    auto const sizes_raw = _ctx.transient.create_raw_buffer(
+        built.size() * isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+    auto const sizes = std::dynamic_pointer_cast<dx12_buffer const>(sizes_raw);
+    CC_ASSERT(sizes != nullptr, "the compacted sizes' buffer is not a dx12 buffer");
 
-    // the query reads the structure the build just wrote, so it is ordered after it
-    track_buffer_access(structure, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
-    track_buffer_access(size, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    // the query reads the structures the builds just wrote, so it is ordered after all of them, by one flush
+    auto sources = cc::vector<D3D12_GPU_VIRTUAL_ADDRESS>();
+    sources.reserve(built.size());
+    for (auto const& b : built)
+    {
+        CC_ASSERT(dynamic_cast<dx12_blas const*>(b.get()) != nullptr, "the BLAS is not a dx12 blas");
+        auto const& structure = static_cast<dx12_blas const&>(*b)._dx12_storage;
+        track_buffer_access(structure, sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+        sources.push_back(structure->gpu_virtual_address());
+    }
+    track_buffer_access(sizes, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
     flush_barriers();
 
     auto const desc = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC{
-        .DestBuffer = size->gpu_virtual_address(),
+        .DestBuffer = sizes->gpu_virtual_address(),
         .InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
     };
-    auto const source = structure->gpu_virtual_address();
     {
         sg::impl::raytracing_driver_hold const driver_guard;
-        list4->EmitRaytracingAccelerationStructurePostbuildInfo(&desc, 1, &source);
+        list4->EmitRaytracingAccelerationStructurePostbuildInfo(&desc, UINT(sources.size()), sources.data());
     }
-    return size_raw;
+    return sizes_raw;
 }
 
 sg::blas_handle dx12_command_list::raytracing_compact_blas(sg::blas const& source,

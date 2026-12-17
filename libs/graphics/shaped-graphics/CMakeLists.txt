@@ -517,6 +517,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/ray-query-carried-test.cc
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
+            tests/raytracing/blas-build-benchmark.cc
             tests/raytracing/blas-cost-benchmark.cc
             tests/buffer/rebar_buffer-benchmark.cc
         )

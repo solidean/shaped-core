@@ -249,7 +249,7 @@ private:
                                                           allocation_info const& storage) override;
     void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries) override;
     void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries) override;
-    [[nodiscard]] raw_buffer_handle raytracing_write_compacted_size(sg::blas const& built) override;
+    [[nodiscard]] raw_buffer_handle raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built) override;
     [[nodiscard]] blas_handle raytracing_compact_blas(sg::blas const& source,
                                                       isize size_in_bytes,
                                                       allocation_info const& storage) override;

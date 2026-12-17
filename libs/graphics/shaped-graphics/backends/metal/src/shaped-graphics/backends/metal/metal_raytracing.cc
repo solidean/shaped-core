@@ -432,25 +432,29 @@ void metal_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc:
     descriptor->release();
 }
 
-sg::raw_buffer_handle metal_command_list::raytracing_write_compacted_size(sg::blas const& built)
+sg::raw_buffer_handle metal_command_list::raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built)
 {
-    CC_ASSERT(dynamic_cast<metal_blas const*>(&built) != nullptr, "the BLAS is not a metal blas");
     auto const scope = autorelease_scope();
-    auto const& blas = static_cast<metal_blas const&>(built);
 
-    auto const size_raw = _metal_context.transient.create_raw_buffer(
-        isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+    auto const sizes_raw = _metal_context.transient.create_raw_buffer(
+        built.size() * isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
 
-    // the encoder reads the structure the build just wrote, so it is ordered after it
-    declare_accel(built.shared_from_this(), blas.storage(), sg::pipeline_stage_flag::accel_build,
-                  sg::access_flag::accel_read);
-    declare_buffer(size_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    // the encoder reads the structures the builds just wrote, so all of it is ordered after them, by one barrier
+    for (auto const& b : built)
+    {
+        CC_ASSERT(dynamic_cast<metal_blas const*>(b.get()) != nullptr, "the BLAS is not a metal blas");
+        declare_accel(b, static_cast<metal_blas const&>(*b).storage(), sg::pipeline_stage_flag::accel_build,
+                      sg::access_flag::accel_read);
+    }
+    declare_buffer(sizes_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
     flush_barriers();
 
-    auto const& size = static_cast<metal_buffer const&>(*size_raw);
-    compute_encoder()->writeCompactedAccelerationStructureSize(blas.storage().accel(),
-                                                               range_of(size, 0, isize(sizeof(u64))));
-    return size_raw;
+    auto const& sizes = static_cast<metal_buffer const&>(*sizes_raw);
+    for (auto i = isize(0); i < built.size(); ++i)
+        compute_encoder()->writeCompactedAccelerationStructureSize(
+            static_cast<metal_blas const&>(*built[i]).storage().accel(),
+            range_of(sizes, i * isize(sizeof(u64)), isize(sizeof(u64))));
+    return sizes_raw;
 }
 
 sg::blas_handle metal_command_list::raytracing_compact_blas(sg::blas const& source,
