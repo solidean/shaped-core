@@ -80,6 +80,19 @@ sgl::text_request                          // source, source_name ("<sgl>"), lib
 r.value().options                          // the options the entry point reaches, by name: each set of their values is one text
 r.value().library_files                    // the names of the library files the source reached: what an edit of it depends on
 
+r.value().modules                          // the modules those files are of, and the source's own: a file joining one changes it too
+
+#include <shaped-graphics-language/driver/dependencies.hh>
+sgl::dependencies_of(r.value(), request, manifest_dir)  // -> vector<dependency> { path, optional hash }: the source, the
+                                           // library files reached, and each reached module's manifest, whose hash is none:
+                                           // hash that file yourself, BEFORE the compile; what SGL ships has no path, left out
+sgl::dependencies_of(linked, link_request, manifest_dir)  // the same for a link group: every entry depends on all of them
+sgl::request_hash(request)                 // -> hash128: the compiler, the source and every field but the library; what a
+                                           // cache keeps the last compile's dependencies under. Valid while each still hashes alike
+sgl::request_hash(link_request, entry, target, options)  // the same for one entry of a group
+sgl::content_hash(bytes)                   // -> hash128: a file's, to compare with `dependency::hash`
+sgl::depfile_text(output, dependencies)    // -> string: the gcc-style depfile ninja reads; join several compiles' inputs freely
+
 #include <shaped-graphics-language/driver/library_file.hh>
 sgl::library_file{.name = "modules/view.sgl", .source = text}
                                            // a file the source may `use` a module of; every request takes a span of them
@@ -173,6 +186,12 @@ sgl::keep_module_artifacts(true)           // off by default; off again drops wh
 sgl::offer_module_artifacts(artifacts)     // span<module_artifact{key, bytes}>: a compile loads a link from them where it
                                            // would check it, if it loads over the modules before it as they stand
 sgl::take_module_artifacts()               // -> vector<module_artifact>: made since the last call, for the host to keep
+
+#include <shaped-graphics-language/driver/module_manifest.hh>
+sgl::module_manifests(library)             // -> vector<module_manifest> { module, file_name, text }: each module's files, `accel`'s
+                                           // too; the text changes when a file joins or leaves, never for an edit inside one
+                                           // `sgl scan` writes them, for a build with one step per shader to depend on
+sgl::module_manifest_name("sv.scene")      // -> "sgl-module.sv.scene.manifest"; distinct per module, case ignored or not
 
 #include <shaped-graphics-language/check/artifact.hh>
 sgl::check::save_artifact(layer, key)      // -> optional<vector<byte>>: the prelude's layer or one of modules as bytes
@@ -948,8 +967,9 @@ ops[i](mut v)                                            // raygen, miss, closes
 - **`t.lod(uv, smp)` is the level a `sample` would read, clamped to `t`'s levels, and `t.lod_unclamped(uv, smp)` the same unclamped** (CHK-535): pixel stage, derivatives as `sample`'s.
   `texture_2d` and `texture_2d_array` of floats, an array's without a layer; WebGPU's is a polyfill from `dpdx`/`dpdy` that ignores the sampler's bias and clamps.
 - **A `sampler name:` at file scope is a static sampler of the pipeline layout** (CHK-314), handed to a builtin by its name: `tex.sample(uv, name)`.
-  It joins the layout of every entry point whose inlined code reaches it, at its position among the file's samplers (EMIT-133).
-  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers declared above it count.
+  It joins the layout of every entry point whose inlined code reaches it, at its position among the samplers of the modules the program reaches (EMIT-133).
+  Those come in the callable section's module order (CHK-562): a module after the modules it uses, ties by name, the program's own last.
+  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers before it count.
 - **Still `unsupported-yet`:** `mut self`, lambdas beyond `x => value`, nested functions, `use`,
   a `const` whose value is no literal, enum case or const, a `for` over anything but `a ..< b`, a `let` without a value,
   an expression statement that is no call outside a `test`, an `assert` message, and an `assert` whose condition writes.

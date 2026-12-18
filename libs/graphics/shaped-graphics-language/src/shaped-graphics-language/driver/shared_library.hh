@@ -44,6 +44,9 @@ struct sgl::shared_library
     cc::vector<i32> late_files;
     /// The library made before it under the same names, whose chain an edit's links are relocated from.
     cc::weak_ptr<shared_library const> previous;
+    /// Whether the process made a library under the same names before it: an edit, as an editor makes, which takes the
+    /// chain of every module at once, however long `previous` lives.
+    bool is_edit = false;
 
     struct layers
     {
@@ -87,6 +90,11 @@ namespace sgl
 
 /// The link `program` continues from behind `checked_prelude()`: the whole library's chain, or else a layer of the
 /// modules it reaches, made on first need and kept in `library`.
+/// The chain checks every module, so it is made once the library serves several programs.
+/// That is from a second set of reached modules on, for an edit of a library the process made before (`is_edit`), for
+/// a module's option, while the process keeps or was handed artifacts, and from the first program on in a process that
+/// asked for whole libraries (`check_whole_libraries`).
+/// Until then a process compiling one shader checks only the modules that shader reaches, and either way it checks alike.
 /// A compile that sets a module's option continues from a chain checked with its values, which shares every link
 /// before that module's with the others; a layer of the modules a program reaches serves the defaults alone.
 /// Null where none serves: no checked prelude, a program reaching no module or its own module's files, a failed layer.
@@ -102,6 +110,11 @@ namespace sgl
 [[nodiscard]] cc::vector<cc::string> module_artifact_keys(cc::span<library_file const> library,
                                                           cc::string_view source_name,
                                                           cc::string_view source = {});
+
+/// Whether every library is checked whole from its first program on, as a process that compiles many programs against
+/// one library wants: an editor above all, whose edits then check a module and those after it, and nothing else.
+/// Off by default, so a process compiling one shader checks only the modules it reaches (`layer_of`).
+void check_whole_libraries(bool is_on);
 
 /// Whether the process makes artifacts of the modules it checks, for a host to keep; off by default, and turning it
 /// off drops every artifact handed in or made.

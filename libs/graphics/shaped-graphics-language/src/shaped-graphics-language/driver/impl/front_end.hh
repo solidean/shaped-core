@@ -41,6 +41,8 @@ struct front_end
     /// The names of the library files the program reaches through `use`, which an edit of any of them changes it for.
     /// `library_names` unless the compile continued from a layer of the whole library, which checks every file.
     cc::vector<cc::string_view> reached_library_names;
+    /// The modules those files are of, each once, and then the program's own where it names one.
+    cc::vector<cc::string> reached_modules;
     /// Every error of every phase, one formatted diagnostic per line and its notes under it; empty when there is none.
     /// A diagnostic a test's `@expect` names is in neither this nor `warnings`, and neither is one of `entry_diagnostics`.
     cc::string errors;

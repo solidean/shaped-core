@@ -193,8 +193,8 @@ struct validator
                                   m.qualified_name_of(smp->sampler), slot, k_max_file_samplers));
             else
                 report(error_kind::too_many_samplers, smp->sampler,
-                       cc::format("'{}' reaches sampler '{}' at index {}, and a stage holds {}; every sampler declared "
-                                  "above it counts toward its index, whether reached or not",
+                       cc::format("'{}' reaches sampler '{}' at index {}, and a stage holds {}; every sampler placed "
+                                  "before it counts toward its index, whether reached or not",
                                   e.name, m.at(smp->sampler).name, slot, k_max_file_samplers));
         }
     }
@@ -752,7 +752,7 @@ struct planner
         }
     }
 
-    /// EMIT-133: each file-scope sampler the code reaches, once, at the index its declaration order gives it.
+    /// EMIT-133: each file-scope sampler the code reaches, once, at its index in `file_samplers`.
     void file_samplers()
     {
         for (auto const& x : p.e.exprs)
@@ -920,11 +920,10 @@ sgl::i32 sgl::emit::impl::sampler_of(plan const& p, check::symbol_id symbol)
 
 sgl::i32 sgl::emit::impl::file_sampler_index(check::checked_module const& m, check::symbol_id symbol)
 {
-    // a sampler of a module the program does not use takes no index, as it would not exist beside its modules alone
-    auto index = 0;
-    for (auto i = isize(0); i < index_of(symbol); ++i)
-        index += m.symbols[i].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[i].file) ? 1 : 0;
-    return index;
+    for (auto i = isize(0); i < m.file_samplers.size(); ++i)
+        if (m.file_samplers[i] == symbol)
+            return i32(i);
+    return -1;
 }
 
 sgl::i32 sgl::emit::impl::resource_of(plan const& p, check::symbol_id binding, i32 member)

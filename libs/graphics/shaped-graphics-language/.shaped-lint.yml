@@ -26,8 +26,13 @@ rules:
 
   - kind: allow-include
     value: <filesystem>
-    reason: the sgl tool lists the .sgl files of a --module-dir; temporary until clean-core has a directory listing
+    reason: the sgl tool lists the .sgl files of a --module-dir, and `sgl scan` makes its output directory and lists it; temporary until clean-core has a directory listing
     files: tools/sgl/module_dirs.cc
+
+  - kind: allow-include
+    value: <filesystem>
+    reason: the test of `sgl scan` reads and sets a manifest's write time, which is what a build compares, and deletes its scratch directory; clean-core has neither
+    files: tools/sgl/tests/module-scan-test.cc
 
   - kind: allow-include
     value: [<fcntl.h>, <io.h>]

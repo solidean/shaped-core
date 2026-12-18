@@ -102,7 +102,7 @@ cc::vector<interface_binding> interface_of(check::checked_module const& m,
         }
         ++group;
     }
-    for (auto const id : driver::impl::file_samplers_of(legal))
+    for (auto const id : driver::impl::file_samplers_of(m, legal))
     {
         auto const described = driver::impl::describe_file_sampler(m, id);
         // LINK-6: under a link, the host binds it by the name the group's map gives it, a program file's own too
@@ -606,6 +606,7 @@ void sgl::driver::impl::add_source_facts(cc::result<emitted_source, cc::string>&
         return;
     for (auto const name : front.reached_library_names)
         text.value().library_files.push_back(cc::string(name));
+    text.value().modules = front.reached_modules;
     // the program's warnings come before what the compile of `e` itself warned of
     auto warnings = front.warnings_of(e.function);
     for (auto& w : text.value().warnings)

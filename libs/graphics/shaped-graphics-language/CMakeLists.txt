@@ -203,6 +203,8 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/driver/signatures.cc
     src/shaped-graphics-language/driver/format.cc
     src/shaped-graphics-language/driver/outline.cc
+    src/shaped-graphics-language/driver/module_manifest.cc
+    src/shaped-graphics-language/driver/dependencies.cc
     src/shaped-graphics-language/driver/completions.cc
 )
 
@@ -439,6 +441,7 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
         tools/sgl/emit_command.cc
         tools/sgl/link_command.cc
         tools/sgl/prelude_command.cc
+        tools/sgl/scan_command.cc
         tools/sgl/test_command.cc
         tools/sgl/format_command.cc
         tools/sgl/lsp_command.cc
@@ -456,12 +459,13 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
         tools/sgl/lsp/run_tests.cc
         tools/sgl/lsp/server.hh
         tools/sgl/lsp/server.cc
-        # the tests of the language server, both halves; `sgl` carries them as a nexus binary of kind `tests`
+        # the tests of the language server, both halves, and of the commands; `sgl` carries them as a nexus binary of kind `tests`
         tools/sgl/lsp/tests/lsp-test-support.hh
         tools/sgl/lsp/tests/protocol-test.cc
         tools/sgl/lsp/tests/server-test.cc
         tools/sgl/lsp/tests/language-server-test.cc
         tools/sgl/lsp/tests/language-server-benchmark.cc
+        tools/sgl/tests/module-scan-test.cc
     )
     # The language server's tests are compiled in either way, but run only where this build runs ours:
     # as a subdirectory of another project (SC_BUILD_TESTS off) `sgl` is a tool, and that project's test runs must not reach it.
@@ -651,6 +655,8 @@ if(SC_BUILD_TESTS)
         tests/driver/references-test.cc
         tests/driver/format-test.cc
         tests/driver/outline-test.cc
+        tests/driver/module-manifest-test.cc
+        tests/driver/dependencies-test.cc
         tests/driver/compile-to-text-test.cc
         tests/driver/link-test.cc
         tests/driver/compile-profile-test.cc
@@ -663,6 +669,8 @@ if(SC_BUILD_TESTS)
         tests/driver/target-layout-test.cc
         tests/driver/describe-test.cc
         tests/driver/callable-section-test.cc
+        tests/driver/file-sampler-order-test.cc
+        tests/driver/first-program-layer-test.cc
         tests/driver/entry-interface-test.cc
         tests/driver/source-differential-test.cc
         tests/driver/test-source-test.cc

@@ -16,8 +16,9 @@ namespace sgl::driver::impl
 /// What `sgl describe` says of one file-scope sampler, which must have checked.
 [[nodiscard]] described_file_sampler describe_file_sampler(check::checked_module const& m, check::symbol_id id);
 
-/// The file-scope samplers the code of `legal` reaches, in index order.
-[[nodiscard]] cc::vector<check::symbol_id> file_samplers_of(check::flat_entry_point const& legal);
+/// The file-scope samplers the code of `legal`, an entry point of `m`, reaches, in index order (EMIT-133).
+[[nodiscard]] cc::vector<check::symbol_id> file_samplers_of(check::checked_module const& m,
+                                                            check::flat_entry_point const& legal);
 
 /// The host name of `type`, which is how the description names every struct (`describe.hh`'s rule): a struct as the
 /// target text names it, `pair_float_int` for an instance of a generic one (EMIT-179), and `m.name` for another

@@ -200,6 +200,9 @@ struct sgl::link_result::state
     check::float_level float_floor = check::float_level::fast;
     cc::vector<cc::unique_ptr<linked_file>> files;
     cc::vector<linked_entry> entries;
+    /// What every file of the group reached, each once.
+    cc::vector<cc::string> library_files;
+    cc::vector<cc::string> modules;
 };
 
 sgl::link_result::link_result(cc::unique_ptr<state> s) : _state(cc::move(s))
@@ -229,6 +232,16 @@ sgl::u64 sgl::link_result::numbering_hash(isize entry) const
 {
     CC_ASSERT(entry >= 0 && entry < _state->entries.size(), "entry must be a position in the request's entries");
     return _state->entries[entry].hash;
+}
+
+cc::span<cc::string const> sgl::link_result::library_files() const
+{
+    return _state->library_files;
+}
+
+cc::span<cc::string const> sgl::link_result::modules() const
+{
+    return _state->modules;
 }
 
 cc::result<sgl::emitted_source, cc::string> sgl::link_result::emit(isize entry,
@@ -378,6 +391,17 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
                 = driver::impl::run_front_end(source->source, made->source_name, request.library, made->options, {});
             if (!made->numbered.errors.empty())
                 return cc::error(made->numbered.errors);
+            auto const reach = [](cc::vector<cc::string>& list, cc::string_view name)
+            {
+                if (!list.values().contains(name))
+                    list.push_back(cc::string(name));
+            };
+            // as the library spells it, which the entry may not
+            reach(s->library_files, source->name);
+            for (auto const name : made->numbered.reached_library_names)
+                reach(s->library_files, name);
+            for (auto const& module : made->numbered.reached_modules)
+                reach(s->modules, module);
             for (auto const t : request.targets)
             {
                 made->written.push_back(
@@ -478,14 +502,13 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         if (rank_of(e.stage) == leading)
         {
             // EMIT-133's whole table and CHK-562's whole section, so the first such file numbers as compiled alone
-            for (auto k = isize(0); k < m.symbols.size(); ++k)
-                if (m.symbols[k].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[k].file))
-                    n.sampler(m, file.source_name, check::symbol_id(k));
+            for (auto const id : m.file_samplers)
+                n.sampler(m, file.source_name, id);
             for (auto const t : m.callable_tables)
                 n.table(m, file.source_name, t);
             continue;
         }
-        for (auto const id : driver::impl::file_samplers_of(legal))
+        for (auto const id : driver::impl::file_samplers_of(m, legal))
             n.sampler(m, file.source_name, id);
         for (auto const t : tables_called(m, legal))
             n.table(m, file.source_name, t);
@@ -508,7 +531,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
     for (auto i = isize(0); i < s->entries.size(); ++i)
     {
         auto const& file = *s->files[s->entries[i].file];
-        for (auto const id : driver::impl::file_samplers_of(found[i].legal))
+        for (auto const id : driver::impl::file_samplers_of(file.numbered.module, found[i].legal))
             if (auto const slot = n.slot_of(key_of(file.numbered.module, file.source_name, id));
                 slot >= emit::impl::k_max_file_samplers)
                 return cc::error(refusal(group, "too-many-samplers",
@@ -627,7 +650,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         auto hashed = cc::vector<cc::string>();
         auto const reach = [&](check::checked_module const& tree, check::flat_entry_point const& legal)
         {
-            for (auto const id : driver::impl::file_samplers_of(legal))
+            for (auto const id : driver::impl::file_samplers_of(tree, legal))
             {
                 auto key = key_of(tree, file.source_name, id);
                 auto const slot = n.slot_of(key);

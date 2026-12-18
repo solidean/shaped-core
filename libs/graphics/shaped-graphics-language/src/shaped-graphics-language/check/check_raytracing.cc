@@ -1184,11 +1184,12 @@ type_id checker::check_callable_call(function_scope& scope,
     return checked_module::void_type;
 }
 
-void checker::order_callables()
+void checker::order_reached_modules()
 {
     out.callable_tables = {};
+    out.file_samplers = {};
     // Modules by name, the program's own first: a library file of the program's module is one of its files (CHK-346).
-    // The names, and nothing of the order a check placed the modules in, decide the section.
+    // The names, and nothing of the order a check placed the modules in, decide the section and the samplers' indices.
     auto const program = i32(out.file_modules.size()) - 1;
     if (program < prelude_count)
         return;
@@ -1230,6 +1231,20 @@ void checker::order_callables()
         is_reached[m] = 1;
         pending.push_back_range(cc::span<i32 const>(used[m]));
     }
+    // every file-scope sampler of a module's file, its files in the library's order and the program's last, and each
+    // file's in source order, which is the order of their symbols
+    auto samplers = cc::vector<symbol_id>();
+    for (auto i = isize(0); i < out.symbols.size(); ++i)
+        if (out.symbols[i].kind == symbol_kind::sampler && out.symbols[i].file >= prelude_count
+            && out.symbols[i].file <= program)
+            samplers.push_back(symbol_id(i));
+    cc::sort(cc::span<symbol_id>(samplers),
+             [&](symbol_id a, symbol_id b)
+             {
+                 auto const fa = out.at(a).file;
+                 auto const fb = out.at(b).file;
+                 return fa != fb ? fa < fb : index_of(a) < index_of(b);
+             });
     // Each module after those it uses; of those that may come next, the first by name.
     // The program's own module uses every other one it reaches, so it comes last.
     auto is_placed = cc::vector<u8>::create_filled(names.size(), 0);
@@ -1266,6 +1281,10 @@ void checker::order_callables()
                      auto const fb = out.at(b).file;
                      return fa != fb ? fa < fb : index_of(a) < index_of(b);
                  });
+        // EMIT-133: its samplers take the indices after those of the modules placed before it
+        for (auto const s : samplers)
+            if (out.file_modules[out.at(s).file] == names[best])
+                out.file_samplers.push_back(s);
     }
 }
 

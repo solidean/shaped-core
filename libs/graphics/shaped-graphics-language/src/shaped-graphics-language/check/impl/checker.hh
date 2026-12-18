@@ -1442,9 +1442,10 @@ struct checker
                                 ast::call const& call,
                                 ast::index const& index,
                                 symbol_id table);
-    /// CHK-562: `out.callable_tables`, the tables of the modules the program reaches in the order of its callable
-    /// section, made from the files' `module` and `use` lines alone, so every way of checking the program agrees.
-    void order_callables();
+    /// CHK-562, EMIT-133: `out.callable_tables` and `out.file_samplers`, the callables tables and the file-scope
+    /// samplers of the modules the program reaches, in one order of those modules made from the files' `module` and
+    /// `use` lines alone, so every way of checking the program agrees.
+    void order_reached_modules();
     /// CHK-343: at most one table of the callable section takes the host's callables, and it is the section's last.
     void judge_callables();
     /// CHK-331: a `@raytracing pipeline`.

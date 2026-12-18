@@ -370,7 +370,8 @@ struct plan
 
 /// The position in `samplers` of the file-scope sampler `symbol`, or -1 where the entry point reaches none of it.
 [[nodiscard]] i32 sampler_of(plan const& p, check::symbol_id symbol);
-/// The position of the file-scope sampler `symbol` among the module's, in declaration order: its index in every layout.
+/// The index of the file-scope sampler `symbol` in every layout, its position in `m.file_samplers` (EMIT-133); -1 for
+/// a sampler of a module the program does not reach.
 [[nodiscard]] i32 file_sampler_index(check::checked_module const& m, check::symbol_id symbol);
 
 /// The block member `member` of `binding` is read through: the `@inline` one, its group's, or its own where it is a
