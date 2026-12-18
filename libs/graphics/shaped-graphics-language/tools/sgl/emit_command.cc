@@ -7,7 +7,7 @@
 #include <nexus/args/args.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
-#include <shaped-graphics-language/driver/depfile.hh>
+#include <shaped-graphics-language/driver/dependencies.hh>
 #include <shaped-graphics-language/driver/module_manifest.hh>
 #include <shaped-graphics-language/emit/emit.hh>
 
@@ -232,27 +232,29 @@ COMMAND("emit")
         return exit_usage;
     }
 
-    auto const text = sgl::compile_to_text(
-        {.source = source.value(),
-         .source_name = path,
-         .library = sgl_tool::files_but(library.value(), path),
-         .entry_point = entry,
-         .target = target,
-         .options = options.value(),
-         .run_tests = run_tests,
-         .line_directives = line_directives,
-         .diagnostics = diagnostics,
-         .guards_undefined = guards_undefined,
-         .software_trace = software_trace,
-         .weakens_float = weaken_float,
-         .float_floor = float_floor,
-         .device_features = device_features,
-         .native = is_spirv || is_dxil ? sgl::emit::native_route::require : sgl::emit::native_route::text,
-         .native_debug_info = native_debug_info,
-         .mesh = mesh,
-         .polyfill_vertex = polyfill_vertex,
-         .polyfill_control = polyfill_control,
-         .polyfill_task = polyfill_task});
+    auto const used_library = sgl_tool::files_but(library.value(), path);
+    auto const request = sgl::text_request{
+        .source = source.value(),
+        .source_name = path,
+        .library = used_library,
+        .entry_point = entry,
+        .target = target,
+        .options = options.value(),
+        .run_tests = run_tests,
+        .line_directives = line_directives,
+        .diagnostics = diagnostics,
+        .guards_undefined = guards_undefined,
+        .software_trace = software_trace,
+        .weakens_float = weaken_float,
+        .float_floor = float_floor,
+        .device_features = device_features,
+        .native = is_spirv || is_dxil ? sgl::emit::native_route::require : sgl::emit::native_route::text,
+        .native_debug_info = native_debug_info,
+        .mesh = mesh,
+        .polyfill_vertex = polyfill_vertex,
+        .polyfill_control = polyfill_control,
+        .polyfill_task = polyfill_task};
+    auto const text = sgl::compile_to_text(request);
     if (text.has_error())
     {
         cc::eprint(text.error());
@@ -286,7 +288,7 @@ COMMAND("emit")
                                  manifest_dir, module);
                     return exit_usage;
                 }
-        auto const inputs = sgl::dependencies_of(text.value(), path, library.value().files, manifest_dir);
+        auto const inputs = sgl::dependencies_of(text.value(), request, manifest_dir);
         if (!write(depfile_path, cc::as_bytes(cc::string_view(sgl::depfile_text(depfile_target, inputs)))))
             return exit_usage;
     }

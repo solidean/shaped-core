@@ -82,10 +82,16 @@ r.value().library_files                    // the names of the library files the
 
 r.value().modules                          // the modules those files are of, and the source's own: a file joining one changes it too
 
-#include <shaped-graphics-language/driver/depfile.hh>
-sgl::dependencies_of(r.value(), source_name, library, manifest_dir)  // -> vector<string>: the source, the library files
-                                           // reached, and each reached module's manifest; what SGL ships has no path, left out
-sgl::depfile_text(output, inputs)          // -> string: the gcc-style depfile ninja reads; join several compiles' inputs freely
+#include <shaped-graphics-language/driver/dependencies.hh>
+sgl::dependencies_of(r.value(), request, manifest_dir)  // -> vector<dependency> { path, optional hash }: the source, the
+                                           // library files reached, and each reached module's manifest, whose hash is none:
+                                           // hash that file yourself, BEFORE the compile; what SGL ships has no path, left out
+sgl::dependencies_of(linked, link_request, manifest_dir)  // the same for a link group: every entry depends on all of them
+sgl::request_hash(request)                 // -> hash128: the compiler, the source and every field but the library; what a
+                                           // cache keeps the last compile's dependencies under. Valid while each still hashes alike
+sgl::request_hash(link_request, entry, target, options)  // the same for one entry of a group
+sgl::content_hash(bytes)                   // -> hash128: a file's, to compare with `dependency::hash`
+sgl::depfile_text(output, dependencies)    // -> string: the gcc-style depfile ninja reads; join several compiles' inputs freely
 
 #include <shaped-graphics-language/driver/library_file.hh>
 sgl::library_file{.name = "modules/view.sgl", .source = text}

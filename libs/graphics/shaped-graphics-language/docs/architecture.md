@@ -291,6 +291,8 @@ uv run dev.py run sgl -- bench <list> [--rounds N]   # compile speed in-process;
 In ninja that is a step with `restat`, whose unchanged outputs build nothing again, and an order-only dependency of each shader step.
 A shader step then runs `sgl emit --depfile <file> --manifest-dir <dir>`, or a host calls `sgl::dependencies_of`, and depends on what that names.
 It also depends on the `sgl` binary itself, which no depfile names.
+A build that also keeps a cache, for a checkout whose files' times changed and bytes did not, keeps each compile's dependencies and their hashes under `sgl::request_hash`.
+The kept result stands while every file still hashes alike, and finding that out reads those files alone, never the library.
 A manifest the build does not declare still works, one build late: ninja reads a file's time before the scan rewrites it.
 
 A further tool of the toolchain is one more file with one more `COMMAND`, and `sgl` alone lists what the binary holds.

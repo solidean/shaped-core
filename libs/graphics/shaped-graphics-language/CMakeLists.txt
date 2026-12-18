@@ -204,7 +204,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/driver/format.cc
     src/shaped-graphics-language/driver/outline.cc
     src/shaped-graphics-language/driver/module_manifest.cc
-    src/shaped-graphics-language/driver/depfile.cc
+    src/shaped-graphics-language/driver/dependencies.cc
     src/shaped-graphics-language/driver/completions.cc
 )
 
@@ -656,7 +656,7 @@ if(SC_BUILD_TESTS)
         tests/driver/format-test.cc
         tests/driver/outline-test.cc
         tests/driver/module-manifest-test.cc
-        tests/driver/depfile-test.cc
+        tests/driver/dependencies-test.cc
         tests/driver/compile-to-text-test.cc
         tests/driver/link-test.cc
         tests/driver/compile-profile-test.cc

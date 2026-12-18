@@ -44,6 +44,7 @@ struct library_file;
 struct shared_library;
 struct module_artifact;
 struct module_manifest;
+struct dependency;
 struct parsed_prelude_file;
 
 enum class token_class : u8;
