@@ -948,8 +948,9 @@ ops[i](mut v)                                            // raygen, miss, closes
 - **`t.lod(uv, smp)` is the level a `sample` would read, clamped to `t`'s levels, and `t.lod_unclamped(uv, smp)` the same unclamped** (CHK-535): pixel stage, derivatives as `sample`'s.
   `texture_2d` and `texture_2d_array` of floats, an array's without a layer; WebGPU's is a polyfill from `dpdx`/`dpdy` that ignores the sampler's bias and clamps.
 - **A `sampler name:` at file scope is a static sampler of the pipeline layout** (CHK-314), handed to a builtin by its name: `tex.sample(uv, name)`.
-  It joins the layout of every entry point whose inlined code reaches it, at its position among the file's samplers (EMIT-133).
-  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers declared above it count.
+  It joins the layout of every entry point whose inlined code reaches it, at its position among the samplers of the modules the program reaches (EMIT-133).
+  Those come in the callable section's module order (CHK-562): a module after the modules it uses, ties by name, the program's own last.
+  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers before it count.
 - **Still `unsupported-yet`:** `mut self`, lambdas beyond `x => value`, nested functions, `use`,
   a `const` whose value is no literal, enum case or const, a `for` over anything but `a ..< b`, a `let` without a value,
   an expression statement that is no call outside a `test`, an `assert` message, and an `assert` whose condition writes.

@@ -478,14 +478,13 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         if (rank_of(e.stage) == leading)
         {
             // EMIT-133's whole table and CHK-562's whole section, so the first such file numbers as compiled alone
-            for (auto k = isize(0); k < m.symbols.size(); ++k)
-                if (m.symbols[k].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[k].file))
-                    n.sampler(m, file.source_name, check::symbol_id(k));
+            for (auto const id : m.file_samplers)
+                n.sampler(m, file.source_name, id);
             for (auto const t : m.callable_tables)
                 n.table(m, file.source_name, t);
             continue;
         }
-        for (auto const id : driver::impl::file_samplers_of(legal))
+        for (auto const id : driver::impl::file_samplers_of(m, legal))
             n.sampler(m, file.source_name, id);
         for (auto const t : tables_called(m, legal))
             n.table(m, file.source_name, t);
@@ -508,7 +507,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
     for (auto i = isize(0); i < s->entries.size(); ++i)
     {
         auto const& file = *s->files[s->entries[i].file];
-        for (auto const id : driver::impl::file_samplers_of(found[i].legal))
+        for (auto const id : driver::impl::file_samplers_of(file.numbered.module, found[i].legal))
             if (auto const slot = n.slot_of(key_of(file.numbered.module, file.source_name, id));
                 slot >= emit::impl::k_max_file_samplers)
                 return cc::error(refusal(group, "too-many-samplers",
@@ -627,7 +626,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         auto hashed = cc::vector<cc::string>();
         auto const reach = [&](check::checked_module const& tree, check::flat_entry_point const& legal)
         {
-            for (auto const id : driver::impl::file_samplers_of(legal))
+            for (auto const id : driver::impl::file_samplers_of(tree, legal))
             {
                 auto key = key_of(tree, file.source_name, id);
                 auto const slot = n.slot_of(key);

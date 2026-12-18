@@ -106,7 +106,7 @@ void checker::run(resume_point from)
     instantiate_generics(from.call_records, from.types);
     prepare_target_layouts();
     // CHK-562: a call of a callable is flattened at its table's place in the section
-    order_callables();
+    order_reached_modules();
     // A compile of some entry points builds those alone, and every ray-tracing stage where it builds one: a pipeline's
     // recursion depth and a payload's access are judged over all of them.
     // One expecting a diagnostic is built all the same, since its expectation is judged of every compile (CHK-403).
@@ -760,7 +760,7 @@ void checker::declare(i32 file, ast::decl_id decl)
         },
         [&](ast::sampler_decl const& s)
         {
-            // EMIT-133: a module's sampler takes an index after the samplers declared before it, whatever their module
+            // EMIT-133: its index is its place in `file_samplers`, ordered once every module is declared
             if (!s.name.empty())
                 add_symbol(named(symbol_kind::sampler, s.name), s.name);
         },

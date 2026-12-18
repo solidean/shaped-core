@@ -364,7 +364,9 @@ A binding that is not `@inline` is a group.
 * **EMIT-105** An entry point that lists more than three groups is `too-many-groups` on every target, since sg binds three besides the inline constants.
   Only the entry point's list counts: a function that is no entry point takes the groups its caller hands it, which are no addresses of their own.
 * **EMIT-133** A file-scope sampler the entry point's code reaches is one global named as the sampler is, and one the code does not reach is not declared.
-  Its index i is its position among every file-scope sampler the program and the modules it uses declare, in declaration order with the modules' files first.
+  Its index i is its position among every file-scope sampler the program and the modules it reaches declare ([why](why/emitting.md#emit-133)).
+  The modules stand in the order of its callable section's (CHK-562), each module's samplers in declaration order, so the program's own come last.
+  How the program is checked, and the modules of the library it does not reach, change no index.
   So every entry point and every stage states the same one, and a module's is described to the host beside the program's, by its qualified name.
   Under a link, the group's numbering ([LINK-6](linking.md#the-numbering)) replaces the program's.
   It stands where sg binds a pipeline layout's static sampler of index i: `register(s<i>, space10)` in `hlsl-dx12`, and `[[vk::binding(i + 1, 3)]]` in `hlsl-vulkan`.
@@ -373,7 +375,7 @@ A binding that is not `@inline` is a group.
   A `mip_lod_bias` other than 0 is `unsupported` there, since a `constexpr sampler` has no bias.
   Its type is EMIT-99's, and its settings reach the layout from `sgl describe` as a group's static sampler's do.
   An entry point that reaches one of index 16 or more is `too-many-samplers` on every target, since Metal's argument table and WebGPU's default `maxSamplersPerShaderStage` hold 16.
-  Every sampler declared above it counts toward that index, reached or not, so the limit is on the file and not on what one stage uses.
+  Every sampler placed before it counts toward that index, reached or not, so the limit is on the program and not on what one stage uses.
   So a library file holding more than 16 samplers splits into several, or whatever reaches its seventeenth is refused.
 
 | SGL | HLSL | WGSL | MSL |

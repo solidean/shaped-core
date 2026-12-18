@@ -102,7 +102,7 @@ cc::vector<interface_binding> interface_of(check::checked_module const& m,
         }
         ++group;
     }
-    for (auto const id : driver::impl::file_samplers_of(legal))
+    for (auto const id : driver::impl::file_samplers_of(m, legal))
     {
         auto const described = driver::impl::describe_file_sampler(m, id);
         // LINK-6: under a link, the host binds it by the name the group's map gives it, a program file's own too

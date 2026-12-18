@@ -445,6 +445,13 @@ A payload, a ray set's payloads and a memory struct named bare would then name t
 The module's name, not the program's alias, is what the host knows a module by, which is how `vertex_input` and `target_struct` already named a module's struct.
 An instance of a generic struct takes EMIT-179's name, since that is what the host's C++ calls it, and SGL's own spelling, `pair[float]`, is no identifier.
 
+## EMIT-133
+
+A sampler's index is compiled into every entry point that reads it, and the host builds its pipeline layout to the same indices, so an index depends on what the program reaches and on nothing else.
+The order of the modules is CHK-562's, for the reasons given there: it needs only the program's `use` lines and the modules' names.
+Numbering in the order a check placed the modules in made an index follow the whole library: a `use` line, an option or a file of a module the program never reaches moved its samplers.
+A host that keys a built shader by the files the shader reaches then served a stale one, its samplers bound at the wrong indices.
+
 ## EMIT-135
 
 WebGPU has no ray query, and a portable shader that traces is worth more than one refused on a whole platform.
