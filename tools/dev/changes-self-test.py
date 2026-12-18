@@ -35,7 +35,7 @@ from tools.dev.lib.quality.changes import (  # noqa: E402
 )
 from tools.dev.lib.quality.checks import Check, CheckRegistryError  # noqa: E402
 from tools.dev.lib.quality.memo import CheckMemo, file_ids  # noqa: E402
-from tools.dev.lib.quality.test_selection import select_test_binaries_for_change  # noqa: E402
+from tools.dev.lib.quality.test_selection import read_by_tests, select_test_binaries_for_change  # noqa: E402
 from tools.dev.lib.quality.watch import Watch  # noqa: E402
 from tools.dev.lib.project.graph import TargetGraph  # noqa: E402
 
@@ -277,6 +277,17 @@ def test_test_selection_narrows_and_never_guesses(root: Path) -> None:
     both = Watch.of(["tools/dev/run.py"])
     sel = select_test_binaries_for_change(g, ["tools/dev/run.py"], cands, build_inputs=both, prose=prose)
     assert sel.everything, "a build input wins over prose"
+
+
+def test_a_change_of_prose_alone_is_read_by_no_test(root: Path) -> None:
+    inputs = Watch.of(["**/CMakeLists.txt", "tools/dev/cmd/check.py"])
+    prose = Watch.of(["**/*.md", "tools/dev/**"])
+    assert read_by_tests(["docs/a.md", "libs/geo/readme.md", "tools/dev/x.py"], build_inputs=inputs, prose=prose) == [], \
+        "nothing to build"
+    assert read_by_tests([], build_inputs=inputs, prose=prose) == []
+    assert read_by_tests(["docs/a.md", "libs/geo/src/g.cc"], build_inputs=inputs, prose=prose) == ["libs/geo/src/g.cc"]
+    assert read_by_tests(["tools/dev/cmd/check.py"], build_inputs=inputs, prose=prose) == ["tools/dev/cmd/check.py"], \
+        "a build input that is also prose is still read"
 
 
 def test_memo_keys_a_gate_on_what_it_watches_and_nothing_else(root: Path) -> None:

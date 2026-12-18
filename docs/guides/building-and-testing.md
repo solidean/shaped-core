@@ -665,6 +665,7 @@ It is an `always` gate: which binaries a change selects is its own question, ans
 
 **Which test binaries run comes from the CMake File API, not from paths anyone writes down.**
 Every preset is built in full, so a compile break anywhere still fails; the selection is what *runs*.
+A change that touches only prose, as below, builds nothing at all: what a merge brought in was gated by whoever pushed it.
 A changed file belongs to the targets that list it as a source, or else to every target defined in the deepest directory whose CMakeLists contains it.
 The directory fallback is what catches a shader file or a corpus no target lists.
 The test binaries among those targets' transitive dependents are the ones that run, and the rest are named as skipped.
@@ -679,6 +680,7 @@ A changed file that is neither and that no target owns runs everything, and the 
 **A thorough test runs when the change touches what it declared with `rerun_on`.**
 `check` never runs a thorough test on the graph's say-so, since a clean-core edit would then run every thorough test in the repo.
 A test opts in with `nx::config::rerun_on("<glob>")`, written by its author: a fuzzer names the one file implementing what it exercises, a viewer sweep names its surface tree.
+Prose never triggers one, so a glob over a library's directory does not rerun on its readme.
 dev.py reads the triggers from each binary's `--list-tests-json` listing, runs the matching tests by name with `--thorough` on the default preset alone, and fails if fewer ran than were selected.
 A glob matching no tracked file is an error, so a moved file cannot silently disarm the rule.
 A project whose own test gate replaces `check`'s runs that leg through `thorough_gate` (tools/dev/cmd/check.py), as `ship` does after a proof.

@@ -31,6 +31,14 @@ class TestSelection:
         return bool(self.reasons)
 
 
+def read_by_tests(paths: list[str], *, build_inputs: Watch, prose: Watch) -> list[str]:
+    """The paths a test can read: every one but the prose, a build input counted even where `prose` names it too.
+
+    Empty means no test binary can be affected, so none needs building either.
+    """
+    return [p for p in paths if build_inputs.matches(p) or not prose.matches(p)]
+
+
 def select_test_binaries_for_change(
     graph: TargetGraph,
     paths: list[str],
@@ -45,11 +53,9 @@ def select_test_binaries_for_change(
     """
     reasons: list[str] = []
     owners: set[str] = set()
-    for p in paths:
+    for p in read_by_tests(paths, build_inputs=build_inputs, prose=prose):
         if build_inputs.matches(p):
             reasons.append(f"{p} is a build input")
-            continue
-        if prose.matches(p):
             continue
         here = graph.owners_of(p)
         if here is None:

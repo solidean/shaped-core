@@ -232,6 +232,12 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
                 specs.append(sibling)
         presets = ctx.resolve_presets(specs)
 
+        # A change no test reads builds nothing: what the merge brought in was gated by whoever pushed it.
+        touched = dev.touched_paths(ctx.root, scope) if scope is not None else None
+        if touched is not None and not dev.read_by_tests(touched, build_inputs=_BUILD_INPUTS, prose=_PROSE):
+            dev.ui.write_line("test: the change touches no file a test reads, so nothing is built or run")
+            return True
+
         results = dev.build(presets, None, root=ctx.root, auto_configure=True, mirror=mirror, verbose=verbose,
                             server=ctx.build_server(gate=True))
         if not all(r.ok for r in results):
@@ -876,7 +882,8 @@ def _thorough_triggers(ctx: Context, preset: dev.Preset, scope: dev.ChangeScope 
     """
     if scope is None:
         return {}
-    paths = dev.touched_paths(ctx.root, scope)
+    # Prose is read by no test, so a glob reaching a readme beside the code it names does not rerun on it.
+    paths = dev.read_by_tests(dev.touched_paths(ctx.root, scope), build_inputs=_BUILD_INPUTS, prose=_PROSE)
     tracked = dev.tracked_files(ctx.root)
     targets = {t.name: t for t in ctx.discover(preset)}
     launcher = jsr.LazyLauncher(None, None)
