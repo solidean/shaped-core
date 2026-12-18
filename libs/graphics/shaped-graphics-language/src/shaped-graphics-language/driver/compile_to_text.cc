@@ -606,6 +606,7 @@ void sgl::driver::impl::add_source_facts(cc::result<emitted_source, cc::string>&
         return;
     for (auto const name : front.reached_library_names)
         text.value().library_files.push_back(cc::string(name));
+    text.value().modules = front.reached_modules;
     // the program's warnings come before what the compile of `e` itself warned of
     auto warnings = front.warnings_of(e.function);
     for (auto& w : text.value().warnings)

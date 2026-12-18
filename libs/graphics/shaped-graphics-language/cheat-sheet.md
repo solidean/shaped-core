@@ -80,6 +80,13 @@ sgl::text_request                          // source, source_name ("<sgl>"), lib
 r.value().options                          // the options the entry point reaches, by name: each set of their values is one text
 r.value().library_files                    // the names of the library files the source reached: what an edit of it depends on
 
+r.value().modules                          // the modules those files are of, and the source's own: a file joining one changes it too
+
+#include <shaped-graphics-language/driver/depfile.hh>
+sgl::dependencies_of(r.value(), source_name, library, manifest_dir)  // -> vector<string>: the source, the library files
+                                           // reached, and each reached module's manifest; what SGL ships has no path, left out
+sgl::depfile_text(output, inputs)          // -> string: the gcc-style depfile ninja reads; join several compiles' inputs freely
+
 #include <shaped-graphics-language/driver/library_file.hh>
 sgl::library_file{.name = "modules/view.sgl", .source = text}
                                            // a file the source may `use` a module of; every request takes a span of them

@@ -46,6 +46,8 @@ cc::string observed(cc::span<sgl::library_file const> library,
         out.appendf("\nwarning {}", w);
     for (auto const& f : r.value().library_files)
         out.appendf("\nfile {}", f);
+    for (auto const& x : r.value().modules)
+        out.appendf("\nmodule {}", x);
     auto const d = sgl::describe({.source = source, .source_name = "program.sgl", .library = library});
     if (d.has_error())
         out.appendf("\ndescribe error {}", d.error());

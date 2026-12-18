@@ -4,6 +4,7 @@
 #include <shaped-graphics-language/ast/build.hh>
 #include <shaped-graphics-language/builtins/registry.hh>
 #include <shaped-graphics-language/check/check.hh>
+#include <shaped-graphics-language/check/impl/checker.hh>
 #include <shaped-graphics-language/source/format_diagnostic.hh>
 #include <shaped-graphics-language/test/run_tests.hh>
 
@@ -102,8 +103,17 @@ sgl::driver::impl::front_end sgl::driver::impl::run_front_end(cc::string_view so
     CC_RECORD_SCOPE_END("sgl.check");
 
     // The files as the check placed them: the prelude, the library files the source reached, then the source.
+    auto const reach = [&](check::module_file const& f)
+    {
+        if (auto name = check::impl::module_name_of(f); !name.empty() && !result.reached_modules.values().contains(name))
+            result.reached_modules.push_back(cc::move(name));
+    };
     for (auto const i : result.module.reached_library_files)
+    {
         result.reached_library_names.push_back(library_names[i]);
+        reach(library_files[i]);
+    }
+    reach(user);
     for (auto const i : result.module.library_files)
     {
         result.files.push_back(&library_files[i].file);
