@@ -174,6 +174,12 @@ sgl::offer_module_artifacts(artifacts)     // span<module_artifact{key, bytes}>:
                                            // would check it, if it loads over the modules before it as they stand
 sgl::take_module_artifacts()               // -> vector<module_artifact>: made since the last call, for the host to keep
 
+#include <shaped-graphics-language/driver/module_manifest.hh>
+sgl::module_manifests(library)             // -> vector<module_manifest> { module, file_name, text }: each module's files, `accel`'s
+                                           // too; the text changes when a file joins or leaves, never for an edit inside one
+                                           // `sgl scan` writes them, for a build with one step per shader to depend on
+sgl::module_manifest_name("sv.scene")      // -> "sgl-module.sv.scene.manifest"; distinct per module, case ignored or not
+
 #include <shaped-graphics-language/check/artifact.hh>
 sgl::check::save_artifact(layer, key)      // -> optional<vector<byte>>: the prelude's layer or one of modules as bytes
 sgl::check::load_modules_artifact(bytes, key, prelude, library, program, registry)  // -> optional<checked_prelude>:
