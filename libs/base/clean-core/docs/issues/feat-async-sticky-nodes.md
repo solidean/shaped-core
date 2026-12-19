@@ -1,5 +1,7 @@
 ---
 created: 2026-12-19
+claimed-by: Philip Trettner
+claimed-at: 2026-12-19T20:18Z
 ---
 
 # A sticky node homed on a pool runs every segment on the one worker it was bound to, which nobody names
