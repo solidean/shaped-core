@@ -748,7 +748,7 @@ Threads off, a hop still re-queues, so the rest of the body runs at that home's 
 ### Options
 
 The home word carries a node's options beside the home, so they cost nothing that is not homed.
-`async_scheduler` is 64-aligned — free, since a process holds a handful — which leaves six bits; three are used, and the rest are room for later options.
+`async_scheduler` is 64-aligned — free, since a process holds a handful — which leaves six bits; four are used, and the rest are room for later options.
 
 - **`inline_deps`** — whether a homed node drives a not-yet-started dependency on its own stack.
   `any` is the throughput choice; `same_home_only` sends every unhomed cold dependency to compute and parks, so a main-thread body never decodes on main by accident.
@@ -763,6 +763,15 @@ The home word carries a node's options beside the home, so they cost nothing tha
   A type whose destructor is thread-bound has to handle that itself.
   A deferred teardown needs a live pump: a node abandoned after its home stopped pumping keeps its captures rather than releasing them on the wrong thread.
   So a loop that stops ends with `home.drain()` — `cc::main_thread_scheduler().drain()` for the main loop, which nexus does at the end of every run.
+
+- **`sticky`** — the node is bound, as it is homed, to one thread of its home, which runs every segment of it.
+  A pool binds each sticky node to one of its workers in turn, through a home it keeps for that worker: nobody names a worker.
+  Only that worker takes from it, never a thief and never a foreign thread participating, which would strand the node once it left.
+  A home that runs everything on one thread is sticky already, and binding it keeps it.
+  **It is for a frame whose thread-bound state outlives a segment**, as a fiber's does.
+  A compiler computes a thread-local's address once in a function and keeps it across calls, clean-core's own per-thread allocator included.
+  clang-cl ignores MSVC's `/GT`, which would stop that.
+  The price is balance: a woken node waits for its own worker even while others are idle, so many sticky nodes per worker balance better than a few.
 
 ### Well-known homes
 

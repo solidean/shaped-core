@@ -1102,6 +1102,7 @@ cc::async_thread_pool rpool(2);  int r = rpool.blocking_get(root2);   // or root
 // HOMES (#include <clean-core/thread/thread_bound_scheduler.hh>) — a node pinned to a scheduler runs EVERY segment
 // of its frame there: first poll, each resume after a wake, each yield. Unhomed nodes pay nothing (docs "Homes").
 auto p = cc::make_async_scheduled_on_main([&] { present(); });            // homed factory; also _lazy_on_main
+auto s = cc::make_async_lazy_on(pool, {.sticky = true}, f);              // every segment on one worker of pool, bound in turn; for thread-bound frames
 auto q = cc::make_async_lazy_on(home, {.inline_deps = cc::async_inline_deps::any}, f, deps...); // any scheduler
 co_await cc::async_resume_on_main();     // coroutine hop: STICKY rehome (options reset); no suspend if already there
 co_await cc::async_resume_on_compute();  // / _io() / async_resume_on(h, opts)

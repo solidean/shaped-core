@@ -493,6 +493,7 @@ rules:
       - tests/thread/async-test.cc
       - tests/thread/async-pool-test.cc
       - tests/thread/async-home-test.cc
+      - tests/thread/async-sticky-test.cc
       - tests/thread/thread_pump-test.cc
 
   - kind: allow-blocking-wait
