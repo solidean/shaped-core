@@ -48,6 +48,9 @@ class Policy:
     companions: tuple[dev.Companion, ...] = ()
     # The optional local build server `build` and `test` build through when opted in (lib/pipeline/build_server.py).
     build_server: dev.BuildServer | None = None
+    # Whether `ship` merges the remote before its gate, and gates again what it merges when the remote moved meanwhile.
+    # False gates the change as it was made, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
+    ship_gates_merges: bool = True
     # The `check` registry, `(ctx, standard, *, memo, all_presets) -> list[Check]` over cmd/check.py's standard gates by name.
     # None runs every standard gate in order, which is what a project with no gates of its own wants.
     checks: Callable[..., list] | None = None
