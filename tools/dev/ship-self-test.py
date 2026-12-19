@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -168,6 +169,47 @@ def test_live_a_declining_hook_is_final(base: Path) -> None:
     text = pushed.stdout + pushed.stderr
     assert pushed.returncode != 0 and "pushes to main are closed" in text, text
     assert "[remote rejected]" in text and not ship._is_rejected(text), text
+
+
+def _ship_while_main_moves(base: Path, gates_merges: bool) -> tuple[list[str], str]:
+    """The gates `ship` ran while another push landed during the first, and the remote's commits after it."""
+    remote, mine = _world(base)
+    other = _clone(base, remote, "other")
+    _commit(mine, "mine")
+    gates: list[str] = []
+
+    def fake_dev(ctx, *argv: str) -> int:
+        if argv[0] == "check":
+            gates.append(" ".join(argv))
+            if len(gates) == 1:
+                _commit(other, "theirs")
+                _git(other, "push", "-q", "origin", "main")
+        return 0
+
+    def die(message: str) -> None:
+        raise AssertionError(message)
+
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=gates_merges, build_server=None))
+    real, ship._dev = ship._dev, fake_dev
+    try:
+        ship.run(parser.parse_args(["ship"]), ctx)
+    finally:
+        ship._dev = real
+    return gates, _git(remote, "log", "--format=%s", "main")
+
+
+def test_live_a_project_that_trusts_merges_gates_its_change_once(base: Path) -> None:
+    gates, log = _ship_while_main_moves(base, gates_merges=False)
+    assert gates == ["check --fix --no-test", "check test --memo"], gates
+    assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
+
+
+def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
+    gates, log = _ship_while_main_moves(base, gates_merges=True)
+    assert gates == ["check --fix --no-test", "check test --memo", "check --fix --no-test"], gates
+    assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
 
 
 # ---------------------------------------------------------------------------

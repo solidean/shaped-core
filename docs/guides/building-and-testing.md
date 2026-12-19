@@ -737,6 +737,9 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
    Any other refusal — a protected branch, a declined server hook, a missing permission, an unreachable remote — stops at once with git's own output, since no merge answers it.
    The tests do not rerun: they passed on this change, and what came in was gated by whoever pushed it.
 
+**A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, as it was made, before step 3's merge of this repository.
+It is then merged and pushed, and merged again where the remote moved, with no gate run on a merge.
+
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
 That question is asked right after the static gates and before the test tail, so a formatter's rewrite costs a minute rather than the whole run.
 The gate is `check --fix --no-test`, then the dirty check, then `check test`.

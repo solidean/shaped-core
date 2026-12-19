@@ -8,6 +8,7 @@ so `ship` is the only command that pushes.
 The gate is the project's own `dev.py check`, whatever registry the project wired, so its extra roots already cover the submodules' prose and links.
 A push the remote rejected because it moved merges again and re-runs the static gates on top of what came in, up to three rounds;
 the tests ran on this change already, and what came in was gated by whoever pushed it.
+A project whose `Policy.ship_gates_merges` is False gates its change as it was made, then merges and pushes, and gates nothing of a merge.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
 
 The gate builds and tests through the build server when it is opted in, as `check` does; `--no-server` keeps every gate off it.
@@ -41,6 +42,8 @@ NAME = "ship"
 
 # Rounds before a busy remote wins: each one pulls what came in and gates again.
 _ROUNDS = 3
+# Where a round is only a merge and a push, seconds apart.
+_ROUNDS_UNGATED = 20
 
 
 def closed_ids(values: list[str]) -> list[str]:
@@ -502,7 +505,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
 
     for s in shipping:
         _merge_upstream(ctx, ctx.root / s.path, s.branch, s.path)
-    _merge_upstream(ctx, ctx.root, branch, "this repository")
+    gates_merges = ctx.policy.ship_gates_merges
+    if gates_merges:
+        _merge_upstream(ctx, ctx.root, branch, "this repository")
     _dev(ctx, "submodules", "sync")  # brings the others to what a pull recorded; never touches the ones ahead
 
     # A submodule with a driver of its own has a gate of its own, which its rules require before its push; the parent's gate does not run it.
@@ -513,9 +518,14 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     if closes := closed_ids(args.closes):
         _commit_closes(ctx, closes, args.resolution, subs)
 
-    for round_no in range(1, _ROUNDS + 1):
+    rounds = _ROUNDS if gates_merges else _ROUNDS_UNGATED
+    for round_no in range(1, rounds + 1):
         # A later round follows a merge the remote forced: the static gates see what it broke, and the tests ran on this change already.
-        _gate(ctx, tests=round_no == 1, prover=prover)
+        if gates_merges or round_no == 1:
+            _gate(ctx, tests=round_no == 1, prover=prover)
+        if not gates_merges:
+            _merge_upstream(ctx, ctx.root, branch, "this repository")
+            _dev(ctx, "submodules", "sync")
         # Submodules first, so the pointers the parent pushes always name commits their remotes have.
         # One whose remote moved merges what came in, gates it statically and is bumped again, and the round starts over.
         moved = None
@@ -545,7 +555,10 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         text = pushed.stdout + pushed.stderr
         if not _is_rejected(text):
             ctx.die(f"ship: git push failed:\n{text.strip()}")
+        if not gates_merges:
+            _say(f"origin/{branch} moved before the push (round {round_no}); merging it")
+            continue
         _say(f"origin/{branch} moved during the gate (round {round_no}); merging it and gating again")
         _merge_upstream(ctx, ctx.root, branch, "this repository")
         _dev(ctx, "submodules", "sync")
-    ctx.die(f"ship: a remote moved {_ROUNDS} times while gating; it is busy, ship again in a moment")
+    ctx.die(f"ship: a remote moved {rounds} times before the push; it is busy, ship again in a moment")
