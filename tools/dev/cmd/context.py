@@ -26,6 +26,16 @@ from . import args as a
 
 
 @dataclass(frozen=True)
+class Generated:
+    """Committed files a command of the project writes from others of the tree, as an overview of measurements."""
+
+    # Repository-relative, with forward slashes; the command writes every one of them, and nothing else.
+    paths: tuple[str, ...]
+    # Run at the root.
+    command: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Policy:
     """Project policy: which presets each command uses, keyed by platform.system(), and where the project keeps its files."""
 
@@ -51,6 +61,8 @@ class Policy:
     # Whether `ship` merges the remote before its gate, and gates again what it merges when the remote moved meanwhile.
     # False gates the change as it was made, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
     ship_gates_merges: bool = True
+    # What `ship` writes again where its merge conflicts in nothing else, instead of stopping at a conflict nobody has to judge.
+    generated: tuple[Generated, ...] = ()
     # The `check` registry, `(ctx, standard, *, memo, all_presets) -> list[Check]` over cmd/check.py's standard gates by name.
     # None runs every standard gate in order, which is what a project with no gates of its own wants.
     checks: Callable[..., list] | None = None

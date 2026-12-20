@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 
-"""Self-test for tools/dev/cmd/ship.py's reading of a failed push.
+"""Self-test for tools/dev/cmd/ship.py's reading of a failed push, and of a merge that conflicts in generated files.
 
 Only a remote that moved is answered by merging and gating again; a refusal by the server is final, and ship must stop with git's own words.
 Captured git output pins the classification, and live pushes against local bare repositories check it against the git on this machine.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.dev.cmd import ship  # noqa: E402
+from tools.dev.cmd import Generated, ship  # noqa: E402
 
 VERBOSE = "-v" in sys.argv
 
@@ -191,7 +191,7 @@ def _ship_while_main_moves(base: Path, gates_merges: bool) -> tuple[list[str], s
 
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
-    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=gates_merges, build_server=None))
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=gates_merges, build_server=None, generated=()))
     real, ship._dev = ship._dev, fake_dev
     try:
         ship.run(parser.parse_args(["ship"]), ctx)
@@ -210,6 +210,89 @@ def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=True)
     assert gates == ["check --fix --no-test", "check test --memo", "check --fix --no-test"], gates
     assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
+
+
+# Writes total.txt from the files under parts/, as an overview is written from measurements; `stray` writes another file too.
+GENERATOR = """\
+import pathlib, sys
+if "fail" in sys.argv: sys.exit("no such measurement")
+parts = sorted(p.read_text() for p in pathlib.Path("parts").iterdir())
+assert not any("<<<<" in p.read_text() for p in pathlib.Path(".").glob("*.txt")), "markers"
+pathlib.Path("total.txt").write_text("".join(parts), newline="\\n")
+if "stray" in sys.argv: pathlib.Path("README").write_text("changed", newline="\\n")
+"""
+
+
+def _ship_over_generated(base: Path, *flags: str, also: bool = False) -> tuple[Path, Path, str]:
+    """Ships while the remote has gained a commit that conflicts in the generated total.txt, and in hand.txt with `also`:
+    this clone, the remote, and what ship died of."""
+    remote, mine = _world(base)
+
+    def put(repo: Path, part: str) -> None:
+        (repo / "parts").mkdir(exist_ok=True)
+        (repo / "parts" / part).write_text(f"{part}\n", encoding="utf-8", newline="\n")
+        subprocess.run([sys.executable, "generate.py"], cwd=repo, check=True)
+        if also:
+            (repo / "hand.txt").write_text(f"by hand, {part}\n", encoding="utf-8", newline="\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", part)
+
+    (mine / "generate.py").write_text(GENERATOR, encoding="utf-8", newline="\n")
+    (mine / "README").write_text("as it was", encoding="utf-8", newline="\n")
+    put(mine, "first")
+    _git(mine, "push", "-q", "origin", "main")
+    other = _clone(base, remote, "other")
+    put(other, "theirs")
+    _git(other, "push", "-q", "origin", "main")
+    put(mine, "mine")
+
+    class Died(Exception):
+        pass
+
+    def die(message: str) -> None:
+        raise Died(message)
+
+    generated = Generated(paths=("total.txt",), command=(sys.executable, "generate.py", *flags))
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=False, build_server=None, generated=(generated,)))
+    real, ship._dev = ship._dev, lambda ctx, *argv: 0
+    died = ""
+    try:
+        ship.run(parser.parse_args(["ship"]), ctx)
+    except Died as e:
+        died = str(e)
+    finally:
+        ship._dev = real
+    return mine, remote, died
+
+
+def test_live_a_conflict_in_generated_files_alone_is_written_again(base: Path) -> None:
+    mine, remote, died = _ship_over_generated(base)
+    assert not died, died
+    assert _git(remote, "show", "main:total.txt") == "first\nmine\ntheirs\n", _git(remote, "show", "main:total.txt")
+    assert len(_git(remote, "log", "-1", "--format=%P", "main").split()) == 2, "the merge is a merge commit"
+    assert not _git(mine, "status", "--porcelain")
+
+
+def test_live_a_conflict_beside_generated_files_stops_ship(base: Path) -> None:
+    mine, remote, died = _ship_over_generated(base, also=True)
+    assert "resolve it" in died and "hand.txt" in died, died
+    assert "<<<<" in (mine / "hand.txt").read_text(encoding="utf-8") and "<<<<" in (mine / "total.txt").read_text(encoding="utf-8")
+    assert "mine" not in _git(remote, "log", "--format=%s", "main").split("\n")
+
+
+def test_live_a_generator_that_fails_leaves_the_merge_open(base: Path) -> None:
+    mine, remote, died = _ship_over_generated(base, "fail")
+    assert "no such measurement" in died and "left open" in died, died
+    assert (mine / ".git" / "MERGE_HEAD").exists()
+    assert "mine" not in _git(remote, "log", "--format=%s", "main").split("\n")
+
+
+def test_live_a_generator_that_writes_another_file_stops_ship(base: Path) -> None:
+    _, remote, died = _ship_over_generated(base, "stray")
+    assert "README" in died, died
+    assert "mine" not in _git(remote, "log", "--format=%s", "main").split("\n")
 
 
 # ---------------------------------------------------------------------------

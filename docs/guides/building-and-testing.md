@@ -740,6 +740,11 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
 **A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, as it was made, before step 3's merge of this repository.
 It is then merged and pushed, and merged again where the remote moved, with no gate run on a merge.
 
+**A project names the files it generates in `Policy.generated`**, each set with the command that writes it, as an overview made of measurements:
+where a merge of this repository conflicts in those alone, ship runs the command on the merged tree and commits the merge.
+A conflict in any other file stops it as before, and so does a command that fails or changes another file, with the merge left open.
+The command runs between the merge and the push, so it has to be quick, and its output the same in every checkout with the same commits.
+
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
 That question is asked right after the static gates and before the test tail, so a formatter's rewrite costs a minute rather than the whole run.
 The gate is `check --fix --no-test`, then the dirty check, then `check test`.

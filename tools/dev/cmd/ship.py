@@ -9,6 +9,7 @@ The gate is the project's own `dev.py check`, whatever registry the project wire
 A push the remote rejected because it moved merges again and re-runs the static gates on top of what came in, up to three rounds;
 the tests ran on this change already, and what came in was gated by whoever pushed it.
 A project whose `Policy.ship_gates_merges` is False gates its change as it was made, then merges and pushes, and gates nothing of a merge.
+A merge that conflicts only in files the project generates (`Policy.generated`) is finished by writing them again; any other conflict stops ship.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
 
 The gate builds and tests through the build server when it is opted in, as `check` does; `--no-server` keeps every gate off it.
@@ -116,8 +117,42 @@ def _merge_upstream(ctx: Context, repo: Path, branch: str, label: str) -> None:
         return
     _say(f"merging origin/{branch} into {label}")
     merged = _git(repo, "merge", "--no-edit", f"origin/{branch}")
-    if merged.returncode != 0:
-        ctx.die(f"ship: the merge in {label} did not go through; resolve it, commit, and ship again:\n{(merged.stdout + merged.stderr).strip()}")
+    if merged.returncode == 0:
+        return
+    if repo == ctx.root and _regenerate(ctx):
+        return
+    ctx.die(f"ship: the merge in {label} did not go through; resolve it, commit, and ship again:\n{(merged.stdout + merged.stderr).strip()}")
+
+
+def _regenerate(ctx: Context) -> bool:
+    """Finishes a merge whose conflicts are all in generated files by writing those again from what the merge brought together.
+    False, the conflicts left as they are, where another file conflicts too."""
+    root = ctx.root
+    conflicted = _git(root, "diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+    generated = {path: g for g in ctx.policy.generated for path in g.paths}
+    if not conflicted or any(path not in generated for path in conflicted):
+        return False
+    # One side stands in for each meanwhile, so that no command reads conflict markers; a side that deleted the file has none.
+    for path in conflicted:
+        if all(_git(root, "checkout", side, "--", path).returncode != 0 for side in ("--ours", "--theirs")):
+            return False
+    _git(root, "add", "--", *conflicted)
+    _dev(ctx, "submodules", "sync")  # the command is the merged tree's, and may read the submodules it records
+    written: list[str] = []
+    for g in dict.fromkeys(generated[path] for path in conflicted):
+        _say(f"only generated files conflict; writing them again: {' '.join(g.command)}")
+        done = subprocess.run(list(g.command), cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if done.returncode != 0:
+            ctx.die(f"ship: `{' '.join(g.command)}` failed in the middle of a merge, which is left open; "
+                    f"mend it, write the files again, commit, and ship again:\n{(done.stdout + done.stderr).strip()[-2000:]}")
+        written += g.paths
+    if stray := [line for line in _dirty(root) if line[1] != " " and line[3:] not in written]:
+        ctx.die("ship: writing the generated files again changed others, in the middle of a merge, which is left open:\n  " + "\n  ".join(stray[:10]))
+    _git(root, "add", "--", *written)
+    committed = _git(root, "commit", "--no-edit")
+    if committed.returncode != 0:
+        ctx.die(f"ship: committing the merge failed:\n{(committed.stdout + committed.stderr).strip()}")
+    return True
 
 
 def _commit_closes(ctx: Context, ids: list[str], resolution: str, subs: list[lib.Submodule]) -> None:
