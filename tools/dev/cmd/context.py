@@ -82,7 +82,7 @@ class Context:
 
     def __post_init__(self) -> None:
         # every consumer's dev.py builds one before running a command, so the guard is everyone's default (lib/core/memory_guard.py)
-        memory_guard.install()
+        memory_guard.install(self.root)
         # and none runs on a nearly full system or repository drive (lib/core/disk_guard.py)
         disk_guard.check(self.root)
         # Every binary a command starts finds the source tree's data here (nexus/source_root.hh), not in a path compiled in;
