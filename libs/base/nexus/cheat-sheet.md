@@ -599,6 +599,8 @@ auto const m = nx::bench::measure_hw_counters([&] { work(); });   // ONE invocat
 if (auto const ins = m.value_of(nx::bench::hw_counter::instructions_retired); ins.has_value())
     cc::println("retired {} instructions", ins.value());          // nullopt = not requested, or unreadable this run
 
+auto const p = nx::bench::measure_process_hw_counters("\"x.exe\" --tests", "C:/dir");  // a child run to its end,
+p.value().exit_code;  p.value().counts.value_of(nx::bench::hw_counter::instructions_retired);  // all its threads counted
 nx::bench::available_hw_counters();      // what THIS machine can measure right now (the runtime source of truth)
 nx::bench::print_hw_counters();          // the same, printed;  `uv run dev.py profiling counters` is the CLI
 ```
@@ -606,6 +608,8 @@ nx::bench::print_hw_counters();          // the same, printed;  `uv run dev.py p
 - **Best-effort, never fails as a whole** — elapsed time always comes back, and reference cycles wherever a cheap counter exists (x86).
 - An unreadable counter is `nullopt`, so gate on `has_value()` rather than on a machine assumption.
 - **`core_cycles` against `reference_cycles` is the clock the core really ran at**; the reference count tracks wall time.
+- **`measure_process_hw_counters` counts another program's whole run**, every thread of it, on Windows only so far:
+  its instructions are what a loaded machine leaves alike, where its wall time and even its cycles are not.
 - **Only a few PMU counters fit at once**, and how many cannot be queried.
   `hw_measure_config::measure_all` re-runs the body over subsets, narrowing until they fit, so the budget never leaves a counter unmeasured — only unavailability does.
   The body must be deterministic for that.

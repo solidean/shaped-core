@@ -1,7 +1,9 @@
 #include <clean-core/common/time.hh>
 #include <clean-core/container/fixed_vector.hh>
+#include <clean-core/container/map.hh>
 #include <clean-core/platform/impl/cpuid.hh>
 #include <clean-core/platform/win32_sanitized.hh>
+#include <clean-core/string/format.hh>
 #include <evntcons.h>
 #include <evntrace.h>
 #include <nexus/bench/impl/hardware_counters_backend.hh>
@@ -52,6 +54,9 @@ constexpr GUID s_session_guid = {0x6b3c9a10, 0x2f4d, 0x4e8a, {0x9c, 0x1b, 0x7d, 
 // Kernel Thread-provider GUID and its context-switch opcode: the event PMC counters are stamped onto.
 constexpr GUID s_thread_guid = {0x3d6fa8d1, 0xfe05, 0x11d0, {0x9d, 0xda, 0x00, 0xc0, 0x4f, 0xd7, 0xba, 0x7c}};
 constexpr u8 s_cswitch_opcode = 36;
+// Its thread start and the rundown of the threads already running as the session starts.
+constexpr u8 s_thread_start_opcode = 1;
+constexpr u8 s_thread_rundown_opcode = 3;
 
 // A properties buffer big enough for EVENT_TRACE_PROPERTIES plus the trailing logger name.
 constexpr auto s_props_size = isize(sizeof(EVENT_TRACE_PROPERTIES) + 256);
@@ -324,9 +329,10 @@ ULONG start_session(TRACEHANDLE& session, unsigned char* props)
 // Attach the PMC counters to context-switch events; returns true when both calls succeed.
 // Both TraceSetInformation calls are required.
 // Without the event-list call the counters are configured but attached to no event, so every CSwitch arrives with no PMC extended-data item.
-bool configure_session_pmc(TRACEHANDLE session, ULONG const* source_ids, isize count)
+bool configure_session_pmc(TRACEHANDLE session, ULONG const* source_ids, isize count, bool threads)
 {
-    auto flags = ULONG(EVENT_TRACE_FLAG_CSWITCH);
+    // With `threads`, the thread starts too, which say what process each thread is of.
+    auto flags = ULONG(EVENT_TRACE_FLAG_CSWITCH | (threads ? EVENT_TRACE_FLAG_THREAD : 0));
     ::TraceSetInformation(session, TraceSystemTraceEnableFlagsInfo, &flags, sizeof(flags));
 
     auto const pmc_status = ::TraceSetInformation(session, TracePmcCounterListInfo, const_cast<ULONG*>(source_ids),
@@ -374,6 +380,12 @@ struct pmc_state
     static constexpr int max_cpus = 256;
 
     u32 target_tid = 0;
+    /// Where it is set, every thread of this process is counted instead of `target_tid`: each switch-out of one of
+    /// its threads folds in the interval since that thread's switch-in on the same CPU.
+    std::atomic<u32> const* target_pid = nullptr;
+    /// The process of each thread a thread event named, by thread id; only the consumer thread uses it.
+    cc::map<u32, u32> process_of;
+    u32 running_tid[max_cpus] = {};
     isize counter_count = 0;
     std::atomic<i64> t_arm = {0};
     std::atomic<i64> t_disarm = {INT64_MAX};
@@ -394,7 +406,20 @@ struct pmc_state
 void WINAPI on_event(EVENT_RECORD* rec)
 {
     auto* st = static_cast<pmc_state*>(rec->UserContext);
-    if (st == nullptr || rec->EventHeader.EventDescriptor.Opcode != s_cswitch_opcode)
+    if (st == nullptr)
+        return;
+    // A thread's start, or one running as the session began (Thread_TypeGroup1: ProcessId, then TThreadId).
+    if (auto const op = rec->EventHeader.EventDescriptor.Opcode;
+        st->target_pid != nullptr && (op == s_thread_start_opcode || op == s_thread_rundown_opcode))
+    {
+        if (rec->UserDataLength >= 8)
+        {
+            auto const* ids = static_cast<u32 const*>(rec->UserData);
+            st->process_of[ids[1]] = ids[0];
+        }
+        return;
+    }
+    if (rec->EventHeader.EventDescriptor.Opcode != s_cswitch_opcode)
         return;
 
     // The PMC counter values ride along as an extended-data item.
@@ -425,6 +450,25 @@ void WINAPI on_event(EVENT_RECORD* rec)
         return;
 
     auto const n = pmc_count < st->counter_count ? pmc_count : st->counter_count;
+
+    // A process: the thread that leaves this CPU is counted where it is one of the process's, whichever of its events
+    // came first; every switch-in is snapshot, as its thread's start may be delivered after it.
+    if (st->target_pid != nullptr)
+    {
+        auto const pid = st->target_pid->load(std::memory_order_relaxed);
+        auto const* of = st->process_of.get_ptr(old_tid);
+        if (st->running[cpu] && st->running_tid[cpu] == old_tid && pid != 0 && of != nullptr && *of == pid)
+        {
+            for (auto i = isize(0); i < n; ++i)
+                st->totals[i] += pmc[i] - st->last_in[cpu][i];
+            ++st->folds;
+        }
+        for (auto i = isize(0); i < n; ++i)
+            st->last_in[cpu][i] = pmc[i];
+        st->running[cpu] = true;
+        st->running_tid[cpu] = new_tid;
+        return;
+    }
 
     // Our thread ran from its switch-in on this CPU until now: fold in the per-CPU delta.
     if (old_tid == st->target_tid && st->running[cpu])
@@ -471,11 +515,17 @@ struct source_run
 
 // Runs `body` once with `count` profile sources attached to the context switches that bracket it, and reads the baseline tightly around it.
 // Only a limited number of sources can be programmed at once, so `configured` may come back short of `count`.
-source_run run_with_sources(cc::function_ref<void()> body, ULONG const* source_ids, isize count)
+/// With `target_pid`, every thread of the process it names once `body` sets it is counted, over the whole session,
+/// rather than this thread over `body`.
+source_run run_with_sources(cc::function_ref<void()> body,
+                            ULONG const* source_ids,
+                            isize count,
+                            std::atomic<u32> const* target_pid = nullptr)
 {
     auto run = source_run{};
     auto state = pmc_state{};
     state.target_tid = ::GetCurrentThreadId();
+    state.target_pid = target_pid;
 
     auto trace_session = TRACEHANDLE(0);
     auto consumer_handle = TRACEHANDLE(0);
@@ -492,7 +542,7 @@ source_run run_with_sources(cc::function_ref<void()> body, ULONG const* source_i
         for (auto want = count; want >= 1; --want)
         {
             if (start_session(trace_session, session_props) == ERROR_SUCCESS
-                && configure_session_pmc(trace_session, source_ids, want))
+                && configure_session_pmc(trace_session, source_ids, want, target_pid != nullptr))
             {
                 run.configured = want;
                 break;
@@ -533,7 +583,7 @@ source_run run_with_sources(cc::function_ref<void()> body, ULONG const* source_i
         return i64((u64(ft.dwHighDateTime) << 32) | u64(ft.dwLowDateTime));
     };
 
-    if (run.live)
+    if (run.live && target_pid == nullptr)
     {
         state.t_arm.store(now_ts(), std::memory_order_relaxed);
         force_context_switch(); // switch out + back in -> a switch-in event snapshots the start counters
@@ -545,7 +595,7 @@ source_run run_with_sources(cc::function_ref<void()> body, ULONG const* source_i
     auto const secs_end = cc::current_time_steady_secs();
     auto const cycles_end = cc::current_cycles();
 
-    if (run.live)
+    if (run.live && target_pid == nullptr)
     {
         force_context_switch(); // switch out -> a switch-out event folds in the region delta
         state.t_disarm.store(now_ts(), std::memory_order_relaxed);
@@ -691,7 +741,12 @@ cc::string backend_setup_hint()
     return {};
 }
 
-cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc::span<hw_counter const> counters)
+namespace
+{
+/// `counters` over one run of `body`, of this thread or, with `target_pid`, of the process it names.
+cc::vector<hw_counter_sample> measure_with(cc::function_ref<void()> body,
+                                          cc::span<hw_counter const> counters,
+                                          std::atomic<u32> const* target_pid)
 {
     // Map each requested PMU counter to a profile source (in request order, up to the hardware limit).
     struct mapped_counter
@@ -722,7 +777,7 @@ cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc:
     ULONG source_ids[MAX_HW_COUNTERS] = {};
     for (auto i = isize(0); i < mapped.size(); ++i)
         source_ids[i] = mapped[i].source;
-    auto const run = run_with_sources(body, source_ids, mapped.size());
+    auto const run = run_with_sources(body, source_ids, mapped.size(), target_pid);
 
     // A request whose counters all lack a counting source programs nothing, which is not missing access.
     if (pmu_requested && !mapped.empty() && !run.live)
@@ -766,5 +821,52 @@ cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc:
         out.push_back({.id = c, .name = name, .value = value, .valid = valid});
     }
     return out;
+}
+} // namespace
+
+cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc::span<hw_counter const> counters)
+{
+    return measure_with(body, counters, nullptr);
+}
+
+cc::result<backend_process_run> backend_measure_process(cc::string_view command_line,
+                                                        cc::string_view directory,
+                                                        cc::span<hw_counter const> counters)
+{
+    auto const wide = [](cc::string_view text)
+    {
+        auto out = cc::vector<wchar_t>::create_filled(text.size() + 1, 0);
+        if (!text.empty())
+            ::MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), int(text.size()));
+        return out;
+    };
+    auto line = wide(command_line);
+    auto const folder = wide(directory);
+    auto pid = std::atomic<u32>(0);
+    auto failure = DWORD(0);
+    auto exit_code = DWORD(0);
+    auto const samples = measure_with(
+        [&]
+        {
+            // Suspended until its id is known, so that none of its threads runs uncounted.
+            auto startup = STARTUPINFOW{.cb = sizeof(STARTUPINFOW)};
+            auto info = PROCESS_INFORMATION{};
+            if (!::CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
+                                  directory.empty() ? nullptr : folder.data(), &startup, &info))
+            {
+                failure = ::GetLastError();
+                return;
+            }
+            pid.store(info.dwProcessId, std::memory_order_relaxed);
+            ::ResumeThread(info.hThread);
+            ::WaitForSingleObject(info.hProcess, INFINITE);
+            ::GetExitCodeProcess(info.hProcess, &exit_code);
+            ::CloseHandle(info.hThread);
+            ::CloseHandle(info.hProcess);
+        },
+        counters, &pid);
+    if (failure != 0)
+        return cc::error(cc::format("the process did not start: error {}", failure));
+    return backend_process_run{.samples = samples, .exit_code = int(exit_code)};
 }
 } // namespace nx::bench::impl
