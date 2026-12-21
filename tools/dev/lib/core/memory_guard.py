@@ -192,10 +192,10 @@ if platform.system() == "Windows":
         return bool(_kernel32.SetInformationJobObject(handle, _JobObjectExtendedLimitInformation, ctypes.byref(limits),
                                                       ctypes.sizeof(limits)))
 
-    def _end_everything(job) -> None:
+    def _end_everything(job, code: int = 3) -> None:
         if job is not None:
-            _kernel32.TerminateJobObject(job, 3)
-        os._exit(3)
+            _kernel32.TerminateJobObject(job, code)
+        os._exit(code)
 
 else:
 
@@ -251,14 +251,21 @@ else:
                 pending.append(pid)
         return found
 
-    def _end_everything(job) -> None:
+    def _end_everything(job, code: int = 3) -> None:
         # only what dev.py started: its process group can hold its callers, a CI runner's worker among them
         for pid in _descendants():
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        os._exit(3)
+        os._exit(code)
+
+
+def end_everything(code: int) -> None:
+    """Ends this process and everything it started under the guard with exit code `code`, as the guard does below its floor:
+    what a caller ends that ran too long, say.
+    Without a guard installed, this process alone."""
+    _end_everything(_job_state[0] if _job_state is not None else None, code)
 
 
 def allow_breakaway() -> bool:
