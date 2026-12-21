@@ -212,7 +212,8 @@ TEST("nexus bench - a child process is counted over its whole run", exclusive("n
     using nx::bench::hw_counter;
     char self[1024] = {};
     REQUIRE(::GetModuleFileNameA(nullptr, self, sizeof(self)) > 0);
-    auto const config = nx::bench::hw_measure_config{.counters = cc::vector<hw_counter>{hw_counter::instructions_retired}};
+    auto const config
+        = nx::bench::hw_measure_config{.counters = cc::vector<hw_counter>{hw_counter::instructions_retired}};
     auto const run = [&](cc::string_view spins)
     {
         auto m = nx::bench::measure_process_hw_counters(cc::format("\"{}\" nexus/spin {}", self, spins), {}, config);

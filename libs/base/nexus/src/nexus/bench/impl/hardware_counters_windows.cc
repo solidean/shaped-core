@@ -745,8 +745,8 @@ namespace
 {
 /// `counters` over one run of `body`, of this thread or, with `target_pid`, of the process it names.
 cc::vector<hw_counter_sample> measure_with(cc::function_ref<void()> body,
-                                          cc::span<hw_counter const> counters,
-                                          std::atomic<u32> const* target_pid)
+                                           cc::span<hw_counter const> counters,
+                                           std::atomic<u32> const* target_pid)
 {
     // Map each requested PMU counter to a profile source (in request order, up to the hardware limit).
     struct mapped_counter
