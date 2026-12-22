@@ -1052,7 +1052,8 @@ constexpr auto bound_spelling = body_spelling{.explicit_level = false, .mark = "
                       "    let ctx = hybrid.quadric_context_of(p)\n"
                       "    let surface = sv_evaluate_material(ctx)\n"
                       "    let face = hybrid.quadric_face(p, hit, surface, {})\n"
-                      "    let lit = hybrid.shade_face(float2(p.position.x, p.position.y), hit.world, face, surface, "
+                      "    let lit = hybrid.shade_face(float2(p.position.x, p.position.y), hit.world, hit.world, face, "
+                      "surface, "
                       "{})\n"
                       "    return raster.with_surface_depth(lit, hybrid.quadric_depth(hit))\n",
                       supplied_frame, supplied_frame);
@@ -1082,7 +1083,8 @@ constexpr auto bound_spelling = body_spelling{.explicit_level = false, .mark = "
     cc::format_append(src,
                       "    let surface = sv_evaluate_material(ctx)\n"
                       "    let face = hybrid.pixel_face(p, ctx, surface, {})\n"
-                      "    return hybrid.shade_face(float2(p.position.x, p.position.y), p.world, face, surface, {})\n",
+                      "    return hybrid.shade_face(float2(p.position.x, p.position.y), p.world, p.previous_world, "
+                      "face, surface, {})\n",
                       supplied_frame, supplied_frame);
     return src;
 }

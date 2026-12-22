@@ -49,8 +49,10 @@ cc::shared_async<f32> captured_middle(sg::context& ctx, f32 sky, u32 samples)
                                .material = gray};
 
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/auto-exposure"))
+    auto loop = sv::interactive_async(ctx, "sv-test/auto-exposure");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(sv::camera::looking_at(tg::pos3d(0, 0, -3), tg::pos3d(0, 0, 0)));
         f.register_capture("front", [](sv::capture_context const&) {});

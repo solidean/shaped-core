@@ -1,12 +1,14 @@
 #include "files.hh"
 #include "module_dirs.hh"
 
-#include <clean-core/streams/file_stream.hh>
+#include <clean-core/string/format.hh>
 #include <clean-core/string/print.hh>
 #include <nexus/args/ambient.hh>
 #include <nexus/args/args.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics-language/driver/compile_to_text.hh>
+#include <shaped-graphics-language/driver/dependencies.hh>
+#include <shaped-graphics-language/driver/module_manifest.hh>
 #include <shaped-graphics-language/emit/emit.hh>
 
 using namespace cc::primitive_defines;
@@ -98,6 +100,19 @@ COMMAND("emit")
     args.arg({"control"}, polyfill_control,
              {.desc = "the control stage a tessellation evaluation entry point's compute half reads, its pipeline's",
               .metavar = "NAME"});
+    auto depfile_path = cc::string();
+    args.arg({"depfile"}, depfile_path,
+             {.desc = "write what the output depends on here, as gcc -MD does: the source, the library files it "
+                      "reached "
+                      "and, with --manifest-dir, their modules' manifests",
+              .metavar = "FILE"});
+    auto depfile_target = cc::string();
+    args.arg({"depfile-target"}, depfile_target,
+             {.desc = "the output the depfile names, as the build spells it; the --spirv or --dxil file by default",
+              .metavar = "NAME"});
+    auto manifest_dir = cc::string();
+    args.arg({"manifest-dir"}, manifest_dir,
+             {.desc = "where `sgl scan` wrote the manifests of the module directories", .metavar = "DIR"});
     if (auto const r = args.parse(nx::test_args()); r.should_exit())
         return r.exit_code();
     auto const library = sgl_tool::read_module_dirs(module_dirs);
@@ -202,6 +217,14 @@ COMMAND("emit")
         return exit_usage;
     }
 
+    if (depfile_target.empty())
+        depfile_target = is_spirv ? spirv_path : is_dxil ? dxil_path : cc::string();
+    if (!depfile_path.empty() && depfile_target.empty())
+    {
+        cc::eprintln("sgl emit: --depfile needs the output's name, and the text goes to stdout: give --depfile-target");
+        return exit_usage;
+    }
+
     auto const source = sgl_tool::read_file(path);
     if (source.has_error())
     {
@@ -209,27 +232,29 @@ COMMAND("emit")
         return exit_usage;
     }
 
-    auto const text = sgl::compile_to_text(
-        {.source = source.value(),
-         .source_name = path,
-         .library = sgl_tool::files_but(library.value(), path),
-         .entry_point = entry,
-         .target = target,
-         .options = options.value(),
-         .run_tests = run_tests,
-         .line_directives = line_directives,
-         .diagnostics = diagnostics,
-         .guards_undefined = guards_undefined,
-         .software_trace = software_trace,
-         .weakens_float = weaken_float,
-         .float_floor = float_floor,
-         .device_features = device_features,
-         .native = is_spirv || is_dxil ? sgl::emit::native_route::require : sgl::emit::native_route::text,
-         .native_debug_info = native_debug_info,
-         .mesh = mesh,
-         .polyfill_vertex = polyfill_vertex,
-         .polyfill_control = polyfill_control,
-         .polyfill_task = polyfill_task});
+    auto const used_library = sgl_tool::files_but(library.value(), path);
+    auto const request = sgl::text_request{
+        .source = source.value(),
+        .source_name = path,
+        .library = used_library,
+        .entry_point = entry,
+        .target = target,
+        .options = options.value(),
+        .run_tests = run_tests,
+        .line_directives = line_directives,
+        .diagnostics = diagnostics,
+        .guards_undefined = guards_undefined,
+        .software_trace = software_trace,
+        .weakens_float = weaken_float,
+        .float_floor = float_floor,
+        .device_features = device_features,
+        .native = is_spirv || is_dxil ? sgl::emit::native_route::require : sgl::emit::native_route::text,
+        .native_debug_info = native_debug_info,
+        .mesh = mesh,
+        .polyfill_vertex = polyfill_vertex,
+        .polyfill_control = polyfill_control,
+        .polyfill_task = polyfill_task};
+    auto const text = sgl::compile_to_text(request);
     if (text.has_error())
     {
         cc::eprint(text.error());
@@ -238,30 +263,34 @@ COMMAND("emit")
     }
     for (auto const& w : text.value().warnings)
         cc::eprintln("{}", w);
-    if (is_spirv && !spirv_path.empty())
+    auto const write = [](cc::string_view file, cc::span<byte const> bytes)
     {
-        auto written = cc::file_write_stream_adapter::create(spirv_path);
+        auto const written = sgl_tool::write_bytes(file, bytes);
         if (written.has_error())
-        {
-            cc::eprintln("sgl emit: cannot write {}", spirv_path);
-            return exit_usage;
-        }
-        auto stream = written.value().stream();
-        auto const& words = text.value().spirv;
-        (void)stream.write(cc::span<byte const>(reinterpret_cast<byte const*>(words.data()), words.size() * 4));
-        (void)stream.flush();
-    }
-    if (is_dxil && !dxil_path.empty())
+            cc::eprintln("sgl emit: cannot write {}: {}", file, written.error());
+        return written.has_value();
+    };
+    auto const& words = text.value().spirv;
+    if (is_spirv && !spirv_path.empty()
+        && !write(spirv_path, cc::span<byte const>(reinterpret_cast<byte const*>(words.data()), words.size() * 4)))
+        return exit_usage;
+    if (is_dxil && !dxil_path.empty() && !write(dxil_path, text.value().dxil))
+        return exit_usage;
+    if (!depfile_path.empty())
     {
-        auto written = cc::file_write_stream_adapter::create(dxil_path);
-        if (written.has_error())
-        {
-            cc::eprintln("sgl emit: cannot write {}", dxil_path);
+        if (!manifest_dir.empty())
+            for (auto const& module : text.value().modules)
+                // a build would find the missing file changed every time, and never be done
+                if (sgl_tool::read_file(cc::format("{}/{}", manifest_dir, sgl::module_manifest_name(module))).has_error())
+                {
+                    cc::eprintln("sgl emit: {} holds no manifest of module {}: run `sgl scan` over the directories of "
+                                 "its files first",
+                                 manifest_dir, module);
+                    return exit_usage;
+                }
+        auto const inputs = sgl::dependencies_of(text.value(), request, manifest_dir);
+        if (!write(depfile_path, cc::as_bytes(cc::string_view(sgl::depfile_text(depfile_target, inputs)))))
             return exit_usage;
-        }
-        auto stream = written.value().stream();
-        (void)stream.write(text.value().dxil);
-        (void)stream.flush();
     }
     cc::print(text.value().text);
     cc::flush();

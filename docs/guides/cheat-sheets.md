@@ -26,7 +26,12 @@ Before doing code work, skim the cheat sheet for the library you're touching and
 ## Format
 
 - **Header block** — title, a one-line purpose, then namespace, dependencies and include convention.
-- **Topic sections** — one fenced `cpp` block per topic.
+- **Concepts** — a `##` heading groups a few topics, with one line under it saying what they share: `## Data Structures`, then `Owning containers, the views over them, and text.`
+  A sheet has a handful of them, ordered as a reader meets the library: vocabulary first, the specialized last.
+  A sheet of four or five topics with no natural seam stays flat, its topics `##`.
+- **Topic sections** — a `###` heading under its concept, with one fenced `cpp` block.
+  A `##` heading with no `###` under it is a topic of its own, which is what Gotchas and Umbrellas are; a heading inside a topic is `####`.
+  Tools that map the API read this structure, so a concept is a heading, never bold text or a comment.
   Lead with the `#include`, then list symbols **one per line**, each with a trailing `// …` comment giving the return type and/or a one-line intuition.
   Show the real names, the key constructors and factories, and the most-used members — not the whole header.
 - **Gotchas section** at the end — the sharp edges: ownership, move-only types, zero and empty handling, signed vs unsigned, when something is gated off, what is still a stub.
@@ -51,6 +56,28 @@ o.value_or(fallback);                     // value or fallback
   A capability that replaces something — a `std::` header, a platform call, an older helper — usually has a shaped-linter entry saying there is no replacement yet.
   Search the `.shaped-lint.yml` files for the header or call it replaces, and update the entry's `reason`, or move it to the deny block once the call sites have moved.
   A stale allow reason is worse than none: it tells the next author, human or agent, to keep using what you just replaced.
+
+## Migration guides
+
+A migration guide maps what a reader already knows onto the library: `libs/<category>/<lib>/docs/migrate-from-<source>.md`.
+It exists for the grep an agent runs with the name it knows, `erase` or `vkCmdPipelineBarrier`: that grep must land on a line naming ours.
+An API that looks missing is often there under another name, or absent on purpose, and the guide says which.
+
+- **One mapping per line**, in a fenced block: `<familiar spelling>  -> <ours>  // note`, the familiar name spelled exactly as its users write it.
+- **No equivalent** is written as plain words on the right, `-> none: …`, naming what to do instead.
+- **A closing `Deliberately absent` list** gives the few omissions that need a sentence.
+- **The `migration-guides` gate** in `dev.py check` looks up every qualified name, `.member(` call and macro on the right in the library's sources, so a rename that strands a guide fails the check.
+- **The cheat sheet's header names its guides**, so a reader who starts there finds them too.
+
+The guides so far:
+
+- [clean-core from the standard library](../../libs/base/clean-core/docs/migrate-from-stdlib.md)
+- [shaped-graphics from Vulkan](../../libs/graphics/shaped-graphics/docs/migrate-from-vulkan.md)
+- [shaped-graphics from Direct3D 12](../../libs/graphics/shaped-graphics/docs/migrate-from-d3d12.md)
+- [SGL from HLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-hlsl.md)
+- [SGL from GLSL](../../libs/graphics/shaped-graphics-language/docs/migrate-from-glsl.md)
+- [nexus from Catch2 and GoogleTest](../../libs/base/nexus/docs/migrate-from-catch2-and-googletest.md)
+- [typed-geometry from GLM](../../libs/base/typed-geometry/docs/migrate-from-glm.md)
 
 ## Related
 

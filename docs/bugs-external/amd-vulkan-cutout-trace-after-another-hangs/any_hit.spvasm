@@ -1,0 +1,1131 @@
+; SPIR-V
+; Version: 1.6
+; Generator: Unknown(83); 71
+; Bound: 731
+; Schema: 0
+               OpCapability Shader
+               OpCapability ShaderNonUniform
+               OpCapability SampledImageArrayNonUniformIndexing
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+        %721 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint AnyHitKHR %sv_any_hit "sv_any_hit" %ray_t_current %world_ray_origin %world_ray_direction %ray_t_min %hit_instance_id %hit_instance_index %hit_geometry_index %hit_primitive_index %hit_is_front_face %object_to_world %world_to_object %p %sgl_attributes %traced_instances_0 %bindless_buffers_0 %bindless_textures_2d %bindless_palette_nearest_repeat_repeat %bindless_palette_nearest_repeat_mirror %bindless_palette_nearest_repeat_clamp %bindless_palette_nearest_mirror_repeat %bindless_palette_nearest_mirror_mirror %bindless_palette_nearest_mirror_clamp %bindless_palette_nearest_clamp_repeat %bindless_palette_nearest_clamp_mirror %bindless_palette_nearest_clamp_clamp %bindless_palette_linear_repeat_repeat %bindless_palette_linear_repeat_mirror %bindless_palette_linear_repeat_clamp %bindless_palette_linear_mirror_repeat %bindless_palette_linear_mirror_mirror %bindless_palette_linear_mirror_clamp %bindless_palette_linear_clamp_repeat %bindless_palette_linear_clamp_mirror %bindless_palette_linear_clamp_clamp
+               OpName %surface_payload "surface_payload"
+               OpMemberName %surface_payload 0 "rng"
+               OpMemberName %surface_payload 1 "medium_sigma_t"
+               OpMemberName %surface_payload 2 "medium_albedo"
+               OpMemberName %surface_payload 3 "medium_g"
+               OpMemberName %surface_payload 4 "channel"
+               OpMemberName %surface_payload 5 "emission_only"
+               OpMemberName %surface_payload 6 "guide"
+               OpMemberName %surface_payload 7 "direct_diffuse"
+               OpMemberName %surface_payload 8 "direct_specular"
+               OpMemberName %surface_payload 9 "emission"
+               OpMemberName %surface_payload 10 "throughput"
+               OpMemberName %surface_payload 11 "direction"
+               OpMemberName %surface_payload 12 "normal"
+               OpMemberName %surface_payload 13 "albedo"
+               OpMemberName %surface_payload 14 "specular_albedo"
+               OpMemberName %surface_payload 15 "roughness"
+               OpMemberName %surface_payload 16 "lobe"
+               OpMemberName %surface_payload 17 "bsdf_pdf"
+               OpMemberName %surface_payload 18 "hit_t"
+               OpMemberName %surface_payload 19 "rounding"
+               OpMemberName %surface_payload 20 "nee_reachable"
+               OpMemberName %surface_payload 21 "light_pdf"
+               OpMemberName %surface_payload 22 "cone_width"
+               OpMemberName %surface_payload 23 "cone_spread"
+               OpName %instance_record "instance_record"
+               OpMemberName %instance_record 0 "param_buffer"
+               OpMemberName %instance_record 1 "param_offset"
+               OpMemberName %instance_record 2 "vertices"
+               OpMemberName %instance_record 3 "indices"
+               OpMemberName %instance_record 4 "base_vertex"
+               OpMemberName %instance_record 5 "first_index"
+               OpMemberName %instance_record 6 "link_mask"
+               OpMemberName %instance_record 7 "opacity_kind"
+               OpMemberName %instance_record 8 "opacity_offset"
+               OpMemberName %instance_record 9 "opacity_uv_offset"
+               OpMemberName %instance_record 10 "opacity_frequency"
+               OpMemberName %instance_record 11 "opacity_channel"
+               OpMemberName %instance_record 12 "opacity_sampler"
+               OpMemberName %instance_record 13 "opacity_transform"
+               OpMemberName %instance_record 14 "opacity_cutoff"
+               OpMemberName %instance_record 15 "shade_group"
+               OpMemberName %instance_record 16 "emitter"
+               OpMemberName %instance_record 17 "base_kind"
+               OpMemberName %instance_record 18 "base_offset"
+               OpMemberName %instance_record 19 "base_uv_offset"
+               OpMemberName %instance_record 20 "base_frequency"
+               OpMemberName %instance_record 21 "base_channels"
+               OpMemberName %instance_record 22 "base_sampler"
+               OpMemberName %instance_record 23 "base_transform"
+               OpMemberName %instance_record 24 "rough_kind"
+               OpMemberName %instance_record 25 "rough_offset"
+               OpMemberName %instance_record 26 "rough_uv_offset"
+               OpMemberName %instance_record 27 "rough_frequency"
+               OpMemberName %instance_record 28 "rough_channels"
+               OpMemberName %instance_record 29 "rough_sampler"
+               OpMemberName %instance_record 30 "rough_transform"
+               OpMemberName %instance_record 31 "metal_kind"
+               OpMemberName %instance_record 32 "metal_offset"
+               OpMemberName %instance_record 33 "metal_uv_offset"
+               OpMemberName %instance_record 34 "metal_frequency"
+               OpMemberName %instance_record 35 "metal_channels"
+               OpMemberName %instance_record 36 "metal_sampler"
+               OpMemberName %instance_record 37 "metal_transform"
+               OpMemberName %instance_record 38 "spec_kind"
+               OpMemberName %instance_record 39 "spec_offset"
+               OpMemberName %instance_record 40 "spec_uv_offset"
+               OpMemberName %instance_record 41 "spec_frequency"
+               OpMemberName %instance_record 42 "spec_channels"
+               OpMemberName %instance_record 43 "spec_sampler"
+               OpMemberName %instance_record 44 "spec_transform"
+               OpMemberName %instance_record 45 "frame_offset"
+               OpMemberName %instance_record 46 "frame_frequency"
+               OpMemberName %instance_record 47 "glass"
+               OpMemberName %instance_record 48 "to_world_x"
+               OpMemberName %instance_record 49 "to_world_y"
+               OpMemberName %instance_record 50 "to_world_z"
+               OpMemberName %instance_record 51 "previous_to_world_x"
+               OpMemberName %instance_record 52 "previous_to_world_y"
+               OpMemberName %instance_record 53 "previous_to_world_z"
+               OpName %instance_record_0 "instance_record"
+               OpMemberName %instance_record_0 0 "param_buffer"
+               OpMemberName %instance_record_0 1 "param_offset"
+               OpMemberName %instance_record_0 2 "vertices"
+               OpMemberName %instance_record_0 3 "indices"
+               OpMemberName %instance_record_0 4 "base_vertex"
+               OpMemberName %instance_record_0 5 "first_index"
+               OpMemberName %instance_record_0 6 "link_mask"
+               OpMemberName %instance_record_0 7 "opacity_kind"
+               OpMemberName %instance_record_0 8 "opacity_offset"
+               OpMemberName %instance_record_0 9 "opacity_uv_offset"
+               OpMemberName %instance_record_0 10 "opacity_frequency"
+               OpMemberName %instance_record_0 11 "opacity_channel"
+               OpMemberName %instance_record_0 12 "opacity_sampler"
+               OpMemberName %instance_record_0 13 "opacity_transform"
+               OpMemberName %instance_record_0 14 "opacity_cutoff"
+               OpMemberName %instance_record_0 15 "shade_group"
+               OpMemberName %instance_record_0 16 "emitter"
+               OpMemberName %instance_record_0 17 "base_kind"
+               OpMemberName %instance_record_0 18 "base_offset"
+               OpMemberName %instance_record_0 19 "base_uv_offset"
+               OpMemberName %instance_record_0 20 "base_frequency"
+               OpMemberName %instance_record_0 21 "base_channels"
+               OpMemberName %instance_record_0 22 "base_sampler"
+               OpMemberName %instance_record_0 23 "base_transform"
+               OpMemberName %instance_record_0 24 "rough_kind"
+               OpMemberName %instance_record_0 25 "rough_offset"
+               OpMemberName %instance_record_0 26 "rough_uv_offset"
+               OpMemberName %instance_record_0 27 "rough_frequency"
+               OpMemberName %instance_record_0 28 "rough_channels"
+               OpMemberName %instance_record_0 29 "rough_sampler"
+               OpMemberName %instance_record_0 30 "rough_transform"
+               OpMemberName %instance_record_0 31 "metal_kind"
+               OpMemberName %instance_record_0 32 "metal_offset"
+               OpMemberName %instance_record_0 33 "metal_uv_offset"
+               OpMemberName %instance_record_0 34 "metal_frequency"
+               OpMemberName %instance_record_0 35 "metal_channels"
+               OpMemberName %instance_record_0 36 "metal_sampler"
+               OpMemberName %instance_record_0 37 "metal_transform"
+               OpMemberName %instance_record_0 38 "spec_kind"
+               OpMemberName %instance_record_0 39 "spec_offset"
+               OpMemberName %instance_record_0 40 "spec_uv_offset"
+               OpMemberName %instance_record_0 41 "spec_frequency"
+               OpMemberName %instance_record_0 42 "spec_channels"
+               OpMemberName %instance_record_0 43 "spec_sampler"
+               OpMemberName %instance_record_0 44 "spec_transform"
+               OpMemberName %instance_record_0 45 "frame_offset"
+               OpMemberName %instance_record_0 46 "frame_frequency"
+               OpMemberName %instance_record_0 47 "glass"
+               OpMemberName %instance_record_0 48 "to_world_x"
+               OpMemberName %instance_record_0 49 "to_world_y"
+               OpMemberName %instance_record_0 50 "to_world_z"
+               OpMemberName %instance_record_0 51 "previous_to_world_x"
+               OpMemberName %instance_record_0 52 "previous_to_world_y"
+               OpMemberName %instance_record_0 53 "previous_to_world_z"
+               OpName %traced_instances "traced_instances"
+               OpMemberName %traced_instances 0 "data"
+               OpName %bindless_buffers "bindless_buffers"
+               OpMemberName %bindless_buffers 0 "data"
+               OpName %ray_t_current "ray_t_current"
+               OpName %world_ray_origin "world_ray_origin"
+               OpName %world_ray_direction "world_ray_direction"
+               OpName %ray_t_min "ray_t_min"
+               OpName %hit_instance_id "hit_instance_id"
+               OpName %hit_instance_index "hit_instance_index"
+               OpName %hit_geometry_index "hit_geometry_index"
+               OpName %hit_primitive_index "hit_primitive_index"
+               OpName %hit_is_front_face "hit_is_front_face"
+               OpName %object_to_world "object_to_world"
+               OpName %world_to_object "world_to_object"
+               OpName %p "p"
+               OpName %sgl_attributes "sgl_attributes"
+               OpName %traced_instances_0 "traced_instances"
+               OpName %bindless_buffers_0 "bindless_buffers"
+               OpName %bindless_textures_2d "bindless_textures_2d"
+               OpName %bindless_palette_nearest_repeat_repeat "bindless_palette_nearest_repeat_repeat"
+               OpName %bindless_palette_nearest_repeat_mirror "bindless_palette_nearest_repeat_mirror"
+               OpName %bindless_palette_nearest_repeat_clamp "bindless_palette_nearest_repeat_clamp"
+               OpName %bindless_palette_nearest_mirror_repeat "bindless_palette_nearest_mirror_repeat"
+               OpName %bindless_palette_nearest_mirror_mirror "bindless_palette_nearest_mirror_mirror"
+               OpName %bindless_palette_nearest_mirror_clamp "bindless_palette_nearest_mirror_clamp"
+               OpName %bindless_palette_nearest_clamp_repeat "bindless_palette_nearest_clamp_repeat"
+               OpName %bindless_palette_nearest_clamp_mirror "bindless_palette_nearest_clamp_mirror"
+               OpName %bindless_palette_nearest_clamp_clamp "bindless_palette_nearest_clamp_clamp"
+               OpName %bindless_palette_linear_repeat_repeat "bindless_palette_linear_repeat_repeat"
+               OpName %bindless_palette_linear_repeat_mirror "bindless_palette_linear_repeat_mirror"
+               OpName %bindless_palette_linear_repeat_clamp "bindless_palette_linear_repeat_clamp"
+               OpName %bindless_palette_linear_mirror_repeat "bindless_palette_linear_mirror_repeat"
+               OpName %bindless_palette_linear_mirror_mirror "bindless_palette_linear_mirror_mirror"
+               OpName %bindless_palette_linear_mirror_clamp "bindless_palette_linear_mirror_clamp"
+               OpName %bindless_palette_linear_clamp_repeat "bindless_palette_linear_clamp_repeat"
+               OpName %bindless_palette_linear_clamp_mirror "bindless_palette_linear_clamp_mirror"
+               OpName %bindless_palette_linear_clamp_clamp "bindless_palette_linear_clamp_clamp"
+               OpName %sv_any_hit "sv_any_hit"
+               OpMemberDecorate %instance_record_0 0 Offset 0
+               OpMemberDecorate %instance_record_0 1 Offset 4
+               OpMemberDecorate %instance_record_0 2 Offset 8
+               OpMemberDecorate %instance_record_0 3 Offset 12
+               OpMemberDecorate %instance_record_0 4 Offset 16
+               OpMemberDecorate %instance_record_0 5 Offset 20
+               OpMemberDecorate %instance_record_0 6 Offset 24
+               OpMemberDecorate %instance_record_0 7 Offset 28
+               OpMemberDecorate %instance_record_0 8 Offset 32
+               OpMemberDecorate %instance_record_0 9 Offset 36
+               OpMemberDecorate %instance_record_0 10 Offset 40
+               OpMemberDecorate %instance_record_0 11 Offset 44
+               OpMemberDecorate %instance_record_0 12 Offset 48
+               OpMemberDecorate %instance_record_0 13 Offset 52
+               OpMemberDecorate %instance_record_0 14 Offset 56
+               OpMemberDecorate %instance_record_0 15 Offset 60
+               OpMemberDecorate %instance_record_0 16 Offset 64
+               OpMemberDecorate %instance_record_0 17 Offset 68
+               OpMemberDecorate %instance_record_0 18 Offset 72
+               OpMemberDecorate %instance_record_0 19 Offset 76
+               OpMemberDecorate %instance_record_0 20 Offset 80
+               OpMemberDecorate %instance_record_0 21 Offset 84
+               OpMemberDecorate %instance_record_0 22 Offset 88
+               OpMemberDecorate %instance_record_0 23 Offset 92
+               OpMemberDecorate %instance_record_0 24 Offset 96
+               OpMemberDecorate %instance_record_0 25 Offset 100
+               OpMemberDecorate %instance_record_0 26 Offset 104
+               OpMemberDecorate %instance_record_0 27 Offset 108
+               OpMemberDecorate %instance_record_0 28 Offset 112
+               OpMemberDecorate %instance_record_0 29 Offset 116
+               OpMemberDecorate %instance_record_0 30 Offset 120
+               OpMemberDecorate %instance_record_0 31 Offset 124
+               OpMemberDecorate %instance_record_0 32 Offset 128
+               OpMemberDecorate %instance_record_0 33 Offset 132
+               OpMemberDecorate %instance_record_0 34 Offset 136
+               OpMemberDecorate %instance_record_0 35 Offset 140
+               OpMemberDecorate %instance_record_0 36 Offset 144
+               OpMemberDecorate %instance_record_0 37 Offset 148
+               OpMemberDecorate %instance_record_0 38 Offset 152
+               OpMemberDecorate %instance_record_0 39 Offset 156
+               OpMemberDecorate %instance_record_0 40 Offset 160
+               OpMemberDecorate %instance_record_0 41 Offset 164
+               OpMemberDecorate %instance_record_0 42 Offset 168
+               OpMemberDecorate %instance_record_0 43 Offset 172
+               OpMemberDecorate %instance_record_0 44 Offset 176
+               OpMemberDecorate %instance_record_0 45 Offset 180
+               OpMemberDecorate %instance_record_0 46 Offset 184
+               OpMemberDecorate %instance_record_0 47 Offset 188
+               OpMemberDecorate %instance_record_0 48 Offset 192
+               OpMemberDecorate %instance_record_0 49 Offset 208
+               OpMemberDecorate %instance_record_0 50 Offset 224
+               OpMemberDecorate %instance_record_0 51 Offset 240
+               OpMemberDecorate %instance_record_0 52 Offset 256
+               OpMemberDecorate %instance_record_0 53 Offset 272
+               OpDecorate %_runtimearr_instance_record_0 ArrayStride 288
+               OpDecorate %traced_instances Block
+               OpMemberDecorate %traced_instances 0 Offset 0
+               OpDecorate %_runtimearr_uint ArrayStride 4
+               OpDecorate %bindless_buffers Block
+               OpMemberDecorate %bindless_buffers 0 Offset 0
+               OpDecorate %ray_t_current BuiltIn RayTmaxKHR
+               OpDecorate %world_ray_origin BuiltIn WorldRayOriginKHR
+               OpDecorate %world_ray_direction BuiltIn WorldRayDirectionKHR
+               OpDecorate %ray_t_min BuiltIn RayTminKHR
+               OpDecorate %hit_instance_id BuiltIn InstanceCustomIndexKHR
+               OpDecorate %hit_instance_index BuiltIn InstanceId
+               OpDecorate %hit_geometry_index BuiltIn RayGeometryIndexKHR
+               OpDecorate %hit_primitive_index BuiltIn PrimitiveId
+               OpDecorate %hit_is_front_face BuiltIn HitKindKHR
+               OpDecorate %object_to_world BuiltIn ObjectToWorldKHR
+               OpDecorate %world_to_object BuiltIn WorldToObjectKHR
+               OpDecorate %traced_instances_0 DescriptorSet 0
+               OpDecorate %traced_instances_0 Binding 3
+               OpDecorate %traced_instances_0 NonWritable
+               OpDecorate %bindless_buffers_0 DescriptorSet 1
+               OpDecorate %bindless_buffers_0 Binding 4656
+               OpDecorate %bindless_buffers_0 NonWritable
+               OpDecorate %bindless_textures_2d DescriptorSet 1
+               OpDecorate %bindless_textures_2d Binding 96
+               OpDecorate %bindless_palette_nearest_repeat_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_repeat_repeat Binding 21040
+               OpDecorate %bindless_palette_nearest_repeat_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_repeat_mirror Binding 21041
+               OpDecorate %bindless_palette_nearest_repeat_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_repeat_clamp Binding 21042
+               OpDecorate %bindless_palette_nearest_mirror_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_mirror_repeat Binding 21043
+               OpDecorate %bindless_palette_nearest_mirror_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_mirror_mirror Binding 21044
+               OpDecorate %bindless_palette_nearest_mirror_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_mirror_clamp Binding 21045
+               OpDecorate %bindless_palette_nearest_clamp_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_clamp_repeat Binding 21046
+               OpDecorate %bindless_palette_nearest_clamp_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_clamp_mirror Binding 21047
+               OpDecorate %bindless_palette_nearest_clamp_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_nearest_clamp_clamp Binding 21048
+               OpDecorate %bindless_palette_linear_repeat_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_linear_repeat_repeat Binding 21049
+               OpDecorate %bindless_palette_linear_repeat_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_linear_repeat_mirror Binding 21050
+               OpDecorate %bindless_palette_linear_repeat_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_linear_repeat_clamp Binding 21051
+               OpDecorate %bindless_palette_linear_mirror_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_linear_mirror_repeat Binding 21052
+               OpDecorate %bindless_palette_linear_mirror_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_linear_mirror_mirror Binding 21053
+               OpDecorate %bindless_palette_linear_mirror_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_linear_mirror_clamp Binding 21054
+               OpDecorate %bindless_palette_linear_clamp_repeat DescriptorSet 1
+               OpDecorate %bindless_palette_linear_clamp_repeat Binding 21055
+               OpDecorate %bindless_palette_linear_clamp_mirror DescriptorSet 1
+               OpDecorate %bindless_palette_linear_clamp_mirror Binding 21056
+               OpDecorate %bindless_palette_linear_clamp_clamp DescriptorSet 1
+               OpDecorate %bindless_palette_linear_clamp_clamp Binding 21057
+               OpDecorate %141 NonUniform
+               OpDecorate %137 NonUniform
+               OpDecorate %144 NonUniform
+               OpDecorate %149 NonUniform
+               OpDecorate %154 NonUniform
+               OpDecorate %161 NonUniform
+               OpDecorate %159 NonUniform
+               OpDecorate %165 NonUniform
+               OpDecorate %173 NonUniform
+               OpDecorate %176 NonUniform
+               OpDecorate %179 NonUniform
+               OpDecorate %183 NonUniform
+               OpDecorate %181 NonUniform
+               OpDecorate %188 NonUniform
+               OpDecorate %201 NonUniform
+               OpDecorate %208 NonUniform
+               OpDecorate %216 NonUniform
+               OpDecorate %226 NonUniform
+               OpDecorate %229 NonUniform
+               OpDecorate %232 NonUniform
+               OpDecorate %236 NonUniform
+               OpDecorate %234 NonUniform
+               OpDecorate %241 NonUniform
+               OpDecorate %244 NonUniform
+               OpDecorate %258 NonUniform
+               OpDecorate %261 NonUniform
+               OpDecorate %270 NonUniform
+               OpDecorate %273 NonUniform
+               OpDecorate %283 NonUniform
+               OpDecorate %286 NonUniform
+               OpDecorate %297 NonUniform
+               OpDecorate %301 NonUniform
+               OpDecorate %299 NonUniform
+               OpDecorate %303 NonUniform
+               OpDecorate %305 NonUniform
+               OpDecorate %314 NonUniform
+               OpDecorate %316 NonUniform
+               OpDecorate %325 NonUniform
+               OpDecorate %327 NonUniform
+               OpDecorate %336 NonUniform
+               OpDecorate %338 NonUniform
+               OpDecorate %347 NonUniform
+               OpDecorate %349 NonUniform
+               OpDecorate %358 NonUniform
+               OpDecorate %360 NonUniform
+               OpDecorate %369 NonUniform
+               OpDecorate %371 NonUniform
+               OpDecorate %380 NonUniform
+               OpDecorate %382 NonUniform
+               OpDecorate %391 NonUniform
+               OpDecorate %393 NonUniform
+               OpDecorate %402 NonUniform
+               OpDecorate %404 NonUniform
+               OpDecorate %413 NonUniform
+               OpDecorate %415 NonUniform
+               OpDecorate %424 NonUniform
+               OpDecorate %426 NonUniform
+               OpDecorate %435 NonUniform
+               OpDecorate %437 NonUniform
+               OpDecorate %446 NonUniform
+               OpDecorate %448 NonUniform
+               OpDecorate %457 NonUniform
+               OpDecorate %459 NonUniform
+               OpDecorate %468 NonUniform
+               OpDecorate %470 NonUniform
+               OpDecorate %479 NonUniform
+               OpDecorate %481 NonUniform
+               OpDecorate %488 NonUniform
+               OpDecorate %490 NonUniform
+               OpDecorate %601 NonUniform
+               OpDecorate %606 NonUniform
+               OpDecorate %621 NonUniform
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+    %v3float = OpTypeVector %float 3
+%surface_payload = OpTypeStruct %uint %v3float %v3float %float %uint %uint %uint %v3float %v3float %v3float %v3float %v3float %v3float %v3float %v3float %float %uint %float %float %float %uint %float %float %float
+%_ptr_IncomingRayPayloadKHR_surface_payload = OpTypePointer IncomingRayPayloadKHR %surface_payload
+    %v2float = OpTypeVector %float 2
+%_ptr_HitAttributeKHR_v2float = OpTypePointer HitAttributeKHR %v2float
+    %v4float = OpTypeVector %float 4
+%mat4v3float = OpTypeMatrix %v3float 4
+%_ptr_Function_int = OpTypePointer Function %int
+%instance_record = OpTypeStruct %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %v4float %v4float %v4float %v4float %v4float %v4float
+%instance_record_0 = OpTypeStruct %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %uint %v4float %v4float %v4float %v4float %v4float %v4float
+%_runtimearr_instance_record_0 = OpTypeRuntimeArray %instance_record_0
+%traced_instances = OpTypeStruct %_runtimearr_instance_record_0
+%_ptr_StorageBuffer_traced_instances = OpTypePointer StorageBuffer %traced_instances
+%_ptr_StorageBuffer_instance_record_0 = OpTypePointer StorageBuffer %instance_record_0
+%_ptr_Function_float = OpTypePointer Function %float
+%_runtimearr_uint = OpTypeRuntimeArray %uint
+%bindless_buffers = OpTypeStruct %_runtimearr_uint
+ %uint_16384 = OpConstant %uint 16384
+%_arr_bindless_buffers_uint_16384 = OpTypeArray %bindless_buffers %uint_16384
+%_ptr_StorageBuffer__arr_bindless_buffers_uint_16384 = OpTypePointer StorageBuffer %_arr_bindless_buffers_uint_16384
+%_ptr_StorageBuffer_bindless_buffers = OpTypePointer StorageBuffer %bindless_buffers
+%_ptr_StorageBuffer_uint = OpTypePointer StorageBuffer %uint
+     %v3uint = OpTypeVector %uint 3
+%_ptr_Function_v3uint = OpTypePointer Function %v3uint
+%_ptr_Function_uint = OpTypePointer Function %uint
+%_ptr_Function_v2float = OpTypePointer Function %v2float
+     %v2uint = OpTypeVector %uint 2
+     %v2bool = OpTypeVector %bool 2
+%_ptr_Function_v4float = OpTypePointer Function %v4float
+         %34 = OpTypeImage %float 2D 0 0 0 1 Unknown
+  %uint_4096 = OpConstant %uint 4096
+%_arr_34_uint_4096 = OpTypeArray %34 %uint_4096
+%_ptr_UniformConstant__arr_34_uint_4096 = OpTypePointer UniformConstant %_arr_34_uint_4096
+%_ptr_UniformConstant_34 = OpTypePointer UniformConstant %34
+         %38 = OpTypeSampler
+%_ptr_UniformConstant_38 = OpTypePointer UniformConstant %38
+         %40 = OpTypeSampledImage %34
+        %723 = OpTypeFunction %void
+    %float_1 = OpConstant %float 1
+   %uint_254 = OpConstant %uint 254
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_2 = OpConstant %int 2
+     %int_n1 = OpConstant %int -1
+     %uint_0 = OpConstant %uint 0
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+     %uint_2 = OpConstant %uint 2
+     %uint_1 = OpConstant %uint 1
+    %float_0 = OpConstant %float 0
+     %uint_5 = OpConstant %uint 5
+     %uint_6 = OpConstant %uint 6
+     %uint_7 = OpConstant %uint 7
+     %uint_8 = OpConstant %uint 8
+     %uint_9 = OpConstant %uint 9
+    %uint_10 = OpConstant %uint 10
+    %uint_11 = OpConstant %uint 11
+    %uint_12 = OpConstant %uint 12
+    %uint_13 = OpConstant %uint 13
+    %uint_14 = OpConstant %uint 14
+    %uint_15 = OpConstant %uint 15
+    %uint_16 = OpConstant %uint 16
+%uint_4294967295 = OpConstant %uint 4294967295
+      %false = OpConstantFalse %bool
+%float_n1_00000002e_30 = OpConstant %float -1.00000002e+30
+%_ptr_Input_float = OpTypePointer Input %float
+%ray_t_current = OpVariable %_ptr_Input_float Input
+%_ptr_Input_v3float = OpTypePointer Input %v3float
+%world_ray_origin = OpVariable %_ptr_Input_v3float Input
+%world_ray_direction = OpVariable %_ptr_Input_v3float Input
+  %ray_t_min = OpVariable %_ptr_Input_float Input
+%_ptr_Input_uint = OpTypePointer Input %uint
+%hit_instance_id = OpVariable %_ptr_Input_uint Input
+%hit_instance_index = OpVariable %_ptr_Input_uint Input
+%hit_geometry_index = OpVariable %_ptr_Input_uint Input
+%hit_primitive_index = OpVariable %_ptr_Input_uint Input
+%hit_is_front_face = OpVariable %_ptr_Input_uint Input
+%_ptr_Input_mat4v3float = OpTypePointer Input %mat4v3float
+%object_to_world = OpVariable %_ptr_Input_mat4v3float Input
+%world_to_object = OpVariable %_ptr_Input_mat4v3float Input
+          %p = OpVariable %_ptr_IncomingRayPayloadKHR_surface_payload IncomingRayPayloadKHR
+%sgl_attributes = OpVariable %_ptr_HitAttributeKHR_v2float HitAttributeKHR
+%traced_instances_0 = OpVariable %_ptr_StorageBuffer_traced_instances StorageBuffer
+%bindless_buffers_0 = OpVariable %_ptr_StorageBuffer__arr_bindless_buffers_uint_16384 StorageBuffer
+%bindless_textures_2d = OpVariable %_ptr_UniformConstant__arr_34_uint_4096 UniformConstant
+%bindless_palette_nearest_repeat_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_repeat_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_repeat_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_mirror_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_mirror_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_mirror_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_clamp_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_clamp_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_nearest_clamp_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_repeat_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_repeat_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_repeat_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_mirror_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_mirror_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_mirror_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_clamp_repeat = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_clamp_mirror = OpVariable %_ptr_UniformConstant_38 UniformConstant
+%bindless_palette_linear_clamp_clamp = OpVariable %_ptr_UniformConstant_38 UniformConstant
+ %sv_any_hit = OpFunction %void None %723
+        %637 = OpLabel
+        %730 = OpLoad %surface_payload %p
+               OpStore %p %730
+        %102 = OpLoad %v2float %sgl_attributes
+        %103 = OpLoad %uint %hit_instance_id
+        %104 = OpBitcast %int %103
+        %105 = OpLoad %uint %hit_primitive_index
+        %106 = OpBitcast %int %105
+        %107 = OpCompositeExtract %float %102 0
+        %108 = OpFSub %float %float_1 %107
+        %109 = OpCompositeExtract %float %102 1
+        %110 = OpFSub %float %108 %109
+        %111 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_0
+        %112 = OpLoad %uint %111
+        %113 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_1
+        %114 = OpLoad %uint %113
+        %115 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_3
+        %116 = OpLoad %uint %115
+        %117 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_5
+        %118 = OpLoad %uint %117
+        %119 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_7
+        %120 = OpLoad %uint %119
+        %121 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_8
+        %122 = OpLoad %uint %121
+        %123 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_9
+        %124 = OpLoad %uint %123
+        %125 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_10
+        %126 = OpLoad %uint %125
+        %127 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_11
+        %128 = OpLoad %uint %127
+        %129 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_12
+        %130 = OpLoad %uint %129
+        %131 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_13
+        %132 = OpLoad %uint %131
+        %133 = OpAccessChain %_ptr_StorageBuffer_uint %traced_instances_0 %uint_0 %104 %uint_14
+        %134 = OpLoad %uint %133
+               OpBranch %638
+        %638 = OpLabel
+               OpLoopMerge %718 %717 None
+               OpBranch %639
+        %639 = OpLabel
+        %137 = OpBitcast %int %116
+        %138 = OpBitcast %uint %106
+        %139 = OpIMul %uint %138 %uint_3
+        %140 = OpIAdd %uint %118 %139
+        %141 = OpAccessChain %_ptr_StorageBuffer_bindless_buffers %bindless_buffers_0 %137
+        %142 = OpShiftLeftLogical %uint %140 %uint_2
+        %143 = OpShiftRightLogical %uint %142 %uint_2
+        %144 = OpAccessChain %_ptr_StorageBuffer_uint %141 %uint_0 %143
+        %145 = OpLoad %uint %144
+        %146 = OpIAdd %uint %140 %uint_1
+        %147 = OpShiftLeftLogical %uint %146 %uint_2
+        %148 = OpShiftRightLogical %uint %147 %uint_2
+        %149 = OpAccessChain %_ptr_StorageBuffer_uint %141 %uint_0 %148
+        %150 = OpLoad %uint %149
+        %151 = OpIAdd %uint %140 %uint_2
+        %152 = OpShiftLeftLogical %uint %151 %uint_2
+        %153 = OpShiftRightLogical %uint %152 %uint_2
+        %154 = OpAccessChain %_ptr_StorageBuffer_uint %141 %uint_0 %153
+        %155 = OpLoad %uint %154
+        %156 = OpIEqual %bool %120 %uint_0
+               OpSelectionMerge %641 None
+               OpBranchConditional %156 %640 %641
+        %640 = OpLabel
+               OpBranch %718
+        %641 = OpLabel
+        %159 = OpBitcast %int %112
+        %160 = OpIEqual %bool %120 %uint_1
+        %161 = OpAccessChain %_ptr_StorageBuffer_bindless_buffers %bindless_buffers_0 %159
+               OpSelectionMerge %712 None
+               OpBranchConditional %160 %642 %643
+        %642 = OpLabel
+        %163 = OpIAdd %uint %114 %122
+        %164 = OpShiftRightLogical %uint %163 %uint_2
+        %165 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %164
+        %166 = OpLoad %uint %165
+        %167 = OpBitcast %float %166
+               OpBranch %712
+        %643 = OpLabel
+        %169 = OpIEqual %bool %120 %uint_2
+               OpSelectionMerge %711 None
+               OpBranchConditional %169 %644 %648
+        %644 = OpLabel
+        %171 = OpIAdd %uint %114 %122
+        %172 = OpShiftRightLogical %uint %171 %uint_2
+        %173 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %172
+        %174 = OpLoad %uint %173
+        %175 = OpIAdd %uint %172 %uint_1
+        %176 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %175
+        %177 = OpLoad %uint %176
+        %178 = OpIAdd %uint %172 %uint_2
+        %179 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %178
+        %180 = OpLoad %uint %179
+        %181 = OpBitcast %int %174
+        %182 = OpIEqual %bool %126 %uint_0
+        %183 = OpAccessChain %_ptr_StorageBuffer_bindless_buffers %bindless_buffers_0 %181
+               OpSelectionMerge %647 None
+               OpBranchConditional %182 %645 %646
+        %645 = OpLabel
+        %185 = OpIMul %uint %138 %180
+        %186 = OpIAdd %uint %177 %185
+        %187 = OpShiftRightLogical %uint %186 %uint_2
+        %188 = OpAccessChain %_ptr_StorageBuffer_uint %183 %uint_0 %187
+        %189 = OpLoad %uint %188
+        %190 = OpBitcast %float %189
+               OpBranch %647
+        %646 = OpLabel
+        %192 = OpIEqual %bool %126 %uint_2
+        %193 = OpIAdd %uint %139 %uint_1
+        %194 = OpIAdd %uint %139 %uint_2
+        %195 = OpSelect %uint %192 %139 %145
+        %196 = OpSelect %uint %192 %193 %150
+        %197 = OpSelect %uint %192 %194 %155
+        %198 = OpIMul %uint %195 %180
+        %199 = OpIAdd %uint %177 %198
+        %200 = OpShiftRightLogical %uint %199 %uint_2
+        %201 = OpAccessChain %_ptr_StorageBuffer_uint %183 %uint_0 %200
+        %202 = OpLoad %uint %201
+        %203 = OpBitcast %float %202
+        %204 = OpFMul %float %203 %110
+        %205 = OpIMul %uint %196 %180
+        %206 = OpIAdd %uint %177 %205
+        %207 = OpShiftRightLogical %uint %206 %uint_2
+        %208 = OpAccessChain %_ptr_StorageBuffer_uint %183 %uint_0 %207
+        %209 = OpLoad %uint %208
+        %210 = OpBitcast %float %209
+        %211 = OpFMul %float %210 %107
+        %212 = OpFAdd %float %204 %211
+        %213 = OpIMul %uint %197 %180
+        %214 = OpIAdd %uint %177 %213
+        %215 = OpShiftRightLogical %uint %214 %uint_2
+        %216 = OpAccessChain %_ptr_StorageBuffer_uint %183 %uint_0 %215
+        %217 = OpLoad %uint %216
+        %218 = OpBitcast %float %217
+        %219 = OpFMul %float %218 %109
+        %220 = OpFAdd %float %212 %219
+               OpBranch %647
+        %647 = OpLabel
+        %222 = OpPhi %float %190 %645 %220 %646
+               OpBranch %711
+        %648 = OpLabel
+        %224 = OpIAdd %uint %114 %124
+        %225 = OpShiftRightLogical %uint %224 %uint_2
+        %226 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %225
+        %227 = OpLoad %uint %226
+        %228 = OpIAdd %uint %225 %uint_1
+        %229 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %228
+        %230 = OpLoad %uint %229
+        %231 = OpIAdd %uint %225 %uint_2
+        %232 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %231
+        %233 = OpLoad %uint %232
+        %234 = OpBitcast %int %227
+        %235 = OpIEqual %bool %126 %uint_0
+        %236 = OpAccessChain %_ptr_StorageBuffer_bindless_buffers %bindless_buffers_0 %234
+               OpSelectionMerge %651 None
+               OpBranchConditional %235 %649 %650
+        %649 = OpLabel
+        %238 = OpIMul %uint %138 %233
+        %239 = OpIAdd %uint %230 %238
+        %240 = OpShiftRightLogical %uint %239 %uint_2
+        %241 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %240
+        %242 = OpLoad %uint %241
+        %243 = OpIAdd %uint %240 %uint_1
+        %244 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %243
+        %245 = OpLoad %uint %244
+        %246 = OpCompositeConstruct %v2uint %242 %245
+        %247 = OpBitcast %v2float %246
+               OpBranch %651
+        %650 = OpLabel
+        %249 = OpIEqual %bool %126 %uint_2
+        %250 = OpIAdd %uint %139 %uint_1
+        %251 = OpIAdd %uint %139 %uint_2
+        %252 = OpSelect %uint %249 %139 %145
+        %253 = OpSelect %uint %249 %250 %150
+        %254 = OpSelect %uint %249 %251 %155
+        %255 = OpIMul %uint %252 %233
+        %256 = OpIAdd %uint %230 %255
+        %257 = OpShiftRightLogical %uint %256 %uint_2
+        %258 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %257
+        %259 = OpLoad %uint %258
+        %260 = OpIAdd %uint %257 %uint_1
+        %261 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %260
+        %262 = OpLoad %uint %261
+        %263 = OpCompositeConstruct %v2uint %259 %262
+        %264 = OpBitcast %v2float %263
+        %266 = OpVectorTimesScalar %v2float %264 %110
+        %267 = OpIMul %uint %253 %233
+        %268 = OpIAdd %uint %230 %267
+        %269 = OpShiftRightLogical %uint %268 %uint_2
+        %270 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %269
+        %271 = OpLoad %uint %270
+        %272 = OpIAdd %uint %269 %uint_1
+        %273 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %272
+        %274 = OpLoad %uint %273
+        %275 = OpCompositeConstruct %v2uint %271 %274
+        %276 = OpBitcast %v2float %275
+        %278 = OpVectorTimesScalar %v2float %276 %107
+        %279 = OpFAdd %v2float %266 %278
+        %280 = OpIMul %uint %254 %233
+        %281 = OpIAdd %uint %230 %280
+        %282 = OpShiftRightLogical %uint %281 %uint_2
+        %283 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %282
+        %284 = OpLoad %uint %283
+        %285 = OpIAdd %uint %282 %uint_1
+        %286 = OpAccessChain %_ptr_StorageBuffer_uint %236 %uint_0 %285
+        %287 = OpLoad %uint %286
+        %288 = OpCompositeConstruct %v2uint %284 %287
+        %289 = OpBitcast %v2float %288
+        %291 = OpVectorTimesScalar %v2float %289 %109
+        %292 = OpFAdd %v2float %279 %291
+               OpBranch %651
+        %651 = OpLabel
+        %294 = OpPhi %v2float %247 %649 %292 %650
+        %295 = OpIAdd %uint %114 %122
+        %296 = OpShiftRightLogical %uint %295 %uint_2
+        %297 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %296
+        %298 = OpLoad %uint %297
+        %299 = OpBitcast %int %298
+        %300 = OpIEqual %bool %130 %uint_0
+        %301 = OpAccessChain %_ptr_UniformConstant_34 %bindless_textures_2d %299
+               OpSelectionMerge %702 None
+               OpBranchConditional %300 %652 %653
+        %652 = OpLabel
+        %303 = OpLoad %34 %301
+        %304 = OpLoad %38 %bindless_palette_nearest_repeat_repeat
+        %305 = OpSampledImage %40 %303 %304
+        %306 = OpImageSampleExplicitLod %v4float %305 %294 Lod %float_0
+        %307 = OpCompositeExtract %float %306 0
+        %308 = OpCompositeExtract %float %306 1
+        %309 = OpCompositeExtract %float %306 2
+        %310 = OpCompositeExtract %float %306 3
+               OpBranch %702
+        %653 = OpLabel
+        %312 = OpIEqual %bool %130 %uint_1
+               OpSelectionMerge %701 None
+               OpBranchConditional %312 %654 %655
+        %654 = OpLabel
+        %314 = OpLoad %34 %301
+        %315 = OpLoad %38 %bindless_palette_nearest_repeat_mirror
+        %316 = OpSampledImage %40 %314 %315
+        %317 = OpImageSampleExplicitLod %v4float %316 %294 Lod %float_0
+        %318 = OpCompositeExtract %float %317 0
+        %319 = OpCompositeExtract %float %317 1
+        %320 = OpCompositeExtract %float %317 2
+        %321 = OpCompositeExtract %float %317 3
+               OpBranch %701
+        %655 = OpLabel
+        %323 = OpIEqual %bool %130 %uint_2
+               OpSelectionMerge %700 None
+               OpBranchConditional %323 %656 %657
+        %656 = OpLabel
+        %325 = OpLoad %34 %301
+        %326 = OpLoad %38 %bindless_palette_nearest_repeat_clamp
+        %327 = OpSampledImage %40 %325 %326
+        %328 = OpImageSampleExplicitLod %v4float %327 %294 Lod %float_0
+        %329 = OpCompositeExtract %float %328 0
+        %330 = OpCompositeExtract %float %328 1
+        %331 = OpCompositeExtract %float %328 2
+        %332 = OpCompositeExtract %float %328 3
+               OpBranch %700
+        %657 = OpLabel
+        %334 = OpIEqual %bool %130 %uint_3
+               OpSelectionMerge %699 None
+               OpBranchConditional %334 %658 %659
+        %658 = OpLabel
+        %336 = OpLoad %34 %301
+        %337 = OpLoad %38 %bindless_palette_nearest_mirror_repeat
+        %338 = OpSampledImage %40 %336 %337
+        %339 = OpImageSampleExplicitLod %v4float %338 %294 Lod %float_0
+        %340 = OpCompositeExtract %float %339 0
+        %341 = OpCompositeExtract %float %339 1
+        %342 = OpCompositeExtract %float %339 2
+        %343 = OpCompositeExtract %float %339 3
+               OpBranch %699
+        %659 = OpLabel
+        %345 = OpIEqual %bool %130 %uint_4
+               OpSelectionMerge %698 None
+               OpBranchConditional %345 %660 %661
+        %660 = OpLabel
+        %347 = OpLoad %34 %301
+        %348 = OpLoad %38 %bindless_palette_nearest_mirror_mirror
+        %349 = OpSampledImage %40 %347 %348
+        %350 = OpImageSampleExplicitLod %v4float %349 %294 Lod %float_0
+        %351 = OpCompositeExtract %float %350 0
+        %352 = OpCompositeExtract %float %350 1
+        %353 = OpCompositeExtract %float %350 2
+        %354 = OpCompositeExtract %float %350 3
+               OpBranch %698
+        %661 = OpLabel
+        %356 = OpIEqual %bool %130 %uint_5
+               OpSelectionMerge %697 None
+               OpBranchConditional %356 %662 %663
+        %662 = OpLabel
+        %358 = OpLoad %34 %301
+        %359 = OpLoad %38 %bindless_palette_nearest_mirror_clamp
+        %360 = OpSampledImage %40 %358 %359
+        %361 = OpImageSampleExplicitLod %v4float %360 %294 Lod %float_0
+        %362 = OpCompositeExtract %float %361 0
+        %363 = OpCompositeExtract %float %361 1
+        %364 = OpCompositeExtract %float %361 2
+        %365 = OpCompositeExtract %float %361 3
+               OpBranch %697
+        %663 = OpLabel
+        %367 = OpIEqual %bool %130 %uint_6
+               OpSelectionMerge %696 None
+               OpBranchConditional %367 %664 %665
+        %664 = OpLabel
+        %369 = OpLoad %34 %301
+        %370 = OpLoad %38 %bindless_palette_nearest_clamp_repeat
+        %371 = OpSampledImage %40 %369 %370
+        %372 = OpImageSampleExplicitLod %v4float %371 %294 Lod %float_0
+        %373 = OpCompositeExtract %float %372 0
+        %374 = OpCompositeExtract %float %372 1
+        %375 = OpCompositeExtract %float %372 2
+        %376 = OpCompositeExtract %float %372 3
+               OpBranch %696
+        %665 = OpLabel
+        %378 = OpIEqual %bool %130 %uint_7
+               OpSelectionMerge %695 None
+               OpBranchConditional %378 %666 %667
+        %666 = OpLabel
+        %380 = OpLoad %34 %301
+        %381 = OpLoad %38 %bindless_palette_nearest_clamp_mirror
+        %382 = OpSampledImage %40 %380 %381
+        %383 = OpImageSampleExplicitLod %v4float %382 %294 Lod %float_0
+        %384 = OpCompositeExtract %float %383 0
+        %385 = OpCompositeExtract %float %383 1
+        %386 = OpCompositeExtract %float %383 2
+        %387 = OpCompositeExtract %float %383 3
+               OpBranch %695
+        %667 = OpLabel
+        %389 = OpIEqual %bool %130 %uint_8
+               OpSelectionMerge %694 None
+               OpBranchConditional %389 %668 %669
+        %668 = OpLabel
+        %391 = OpLoad %34 %301
+        %392 = OpLoad %38 %bindless_palette_nearest_clamp_clamp
+        %393 = OpSampledImage %40 %391 %392
+        %394 = OpImageSampleExplicitLod %v4float %393 %294 Lod %float_0
+        %395 = OpCompositeExtract %float %394 0
+        %396 = OpCompositeExtract %float %394 1
+        %397 = OpCompositeExtract %float %394 2
+        %398 = OpCompositeExtract %float %394 3
+               OpBranch %694
+        %669 = OpLabel
+        %400 = OpIEqual %bool %130 %uint_9
+               OpSelectionMerge %693 None
+               OpBranchConditional %400 %670 %671
+        %670 = OpLabel
+        %402 = OpLoad %34 %301
+        %403 = OpLoad %38 %bindless_palette_linear_repeat_repeat
+        %404 = OpSampledImage %40 %402 %403
+        %405 = OpImageSampleExplicitLod %v4float %404 %294 Lod %float_0
+        %406 = OpCompositeExtract %float %405 0
+        %407 = OpCompositeExtract %float %405 1
+        %408 = OpCompositeExtract %float %405 2
+        %409 = OpCompositeExtract %float %405 3
+               OpBranch %693
+        %671 = OpLabel
+        %411 = OpIEqual %bool %130 %uint_10
+               OpSelectionMerge %692 None
+               OpBranchConditional %411 %672 %673
+        %672 = OpLabel
+        %413 = OpLoad %34 %301
+        %414 = OpLoad %38 %bindless_palette_linear_repeat_mirror
+        %415 = OpSampledImage %40 %413 %414
+        %416 = OpImageSampleExplicitLod %v4float %415 %294 Lod %float_0
+        %417 = OpCompositeExtract %float %416 0
+        %418 = OpCompositeExtract %float %416 1
+        %419 = OpCompositeExtract %float %416 2
+        %420 = OpCompositeExtract %float %416 3
+               OpBranch %692
+        %673 = OpLabel
+        %422 = OpIEqual %bool %130 %uint_11
+               OpSelectionMerge %691 None
+               OpBranchConditional %422 %674 %675
+        %674 = OpLabel
+        %424 = OpLoad %34 %301
+        %425 = OpLoad %38 %bindless_palette_linear_repeat_clamp
+        %426 = OpSampledImage %40 %424 %425
+        %427 = OpImageSampleExplicitLod %v4float %426 %294 Lod %float_0
+        %428 = OpCompositeExtract %float %427 0
+        %429 = OpCompositeExtract %float %427 1
+        %430 = OpCompositeExtract %float %427 2
+        %431 = OpCompositeExtract %float %427 3
+               OpBranch %691
+        %675 = OpLabel
+        %433 = OpIEqual %bool %130 %uint_12
+               OpSelectionMerge %690 None
+               OpBranchConditional %433 %676 %677
+        %676 = OpLabel
+        %435 = OpLoad %34 %301
+        %436 = OpLoad %38 %bindless_palette_linear_mirror_repeat
+        %437 = OpSampledImage %40 %435 %436
+        %438 = OpImageSampleExplicitLod %v4float %437 %294 Lod %float_0
+        %439 = OpCompositeExtract %float %438 0
+        %440 = OpCompositeExtract %float %438 1
+        %441 = OpCompositeExtract %float %438 2
+        %442 = OpCompositeExtract %float %438 3
+               OpBranch %690
+        %677 = OpLabel
+        %444 = OpIEqual %bool %130 %uint_13
+               OpSelectionMerge %689 None
+               OpBranchConditional %444 %678 %679
+        %678 = OpLabel
+        %446 = OpLoad %34 %301
+        %447 = OpLoad %38 %bindless_palette_linear_mirror_mirror
+        %448 = OpSampledImage %40 %446 %447
+        %449 = OpImageSampleExplicitLod %v4float %448 %294 Lod %float_0
+        %450 = OpCompositeExtract %float %449 0
+        %451 = OpCompositeExtract %float %449 1
+        %452 = OpCompositeExtract %float %449 2
+        %453 = OpCompositeExtract %float %449 3
+               OpBranch %689
+        %679 = OpLabel
+        %455 = OpIEqual %bool %130 %uint_14
+               OpSelectionMerge %688 None
+               OpBranchConditional %455 %680 %681
+        %680 = OpLabel
+        %457 = OpLoad %34 %301
+        %458 = OpLoad %38 %bindless_palette_linear_mirror_clamp
+        %459 = OpSampledImage %40 %457 %458
+        %460 = OpImageSampleExplicitLod %v4float %459 %294 Lod %float_0
+        %461 = OpCompositeExtract %float %460 0
+        %462 = OpCompositeExtract %float %460 1
+        %463 = OpCompositeExtract %float %460 2
+        %464 = OpCompositeExtract %float %460 3
+               OpBranch %688
+        %681 = OpLabel
+        %466 = OpIEqual %bool %130 %uint_15
+               OpSelectionMerge %687 None
+               OpBranchConditional %466 %682 %683
+        %682 = OpLabel
+        %468 = OpLoad %34 %301
+        %469 = OpLoad %38 %bindless_palette_linear_clamp_repeat
+        %470 = OpSampledImage %40 %468 %469
+        %471 = OpImageSampleExplicitLod %v4float %470 %294 Lod %float_0
+        %472 = OpCompositeExtract %float %471 0
+        %473 = OpCompositeExtract %float %471 1
+        %474 = OpCompositeExtract %float %471 2
+        %475 = OpCompositeExtract %float %471 3
+               OpBranch %687
+        %683 = OpLabel
+        %477 = OpIEqual %bool %130 %uint_16
+               OpSelectionMerge %686 None
+               OpBranchConditional %477 %684 %685
+        %684 = OpLabel
+        %479 = OpLoad %34 %301
+        %480 = OpLoad %38 %bindless_palette_linear_clamp_mirror
+        %481 = OpSampledImage %40 %479 %480
+        %482 = OpImageSampleExplicitLod %v4float %481 %294 Lod %float_0
+        %483 = OpCompositeExtract %float %482 0
+        %484 = OpCompositeExtract %float %482 1
+        %485 = OpCompositeExtract %float %482 2
+        %486 = OpCompositeExtract %float %482 3
+               OpBranch %686
+        %685 = OpLabel
+        %488 = OpLoad %34 %301
+        %489 = OpLoad %38 %bindless_palette_linear_clamp_clamp
+        %490 = OpSampledImage %40 %488 %489
+        %491 = OpImageSampleExplicitLod %v4float %490 %294 Lod %float_0
+        %492 = OpCompositeExtract %float %491 0
+        %493 = OpCompositeExtract %float %491 1
+        %494 = OpCompositeExtract %float %491 2
+        %495 = OpCompositeExtract %float %491 3
+               OpBranch %686
+        %686 = OpLabel
+        %497 = OpPhi %float %483 %684 %492 %685
+        %498 = OpPhi %float %484 %684 %493 %685
+        %499 = OpPhi %float %485 %684 %494 %685
+        %500 = OpPhi %float %486 %684 %495 %685
+               OpBranch %687
+        %687 = OpLabel
+        %502 = OpPhi %float %472 %682 %497 %686
+        %503 = OpPhi %float %473 %682 %498 %686
+        %504 = OpPhi %float %474 %682 %499 %686
+        %505 = OpPhi %float %475 %682 %500 %686
+               OpBranch %688
+        %688 = OpLabel
+        %507 = OpPhi %float %461 %680 %502 %687
+        %508 = OpPhi %float %462 %680 %503 %687
+        %509 = OpPhi %float %463 %680 %504 %687
+        %510 = OpPhi %float %464 %680 %505 %687
+               OpBranch %689
+        %689 = OpLabel
+        %512 = OpPhi %float %450 %678 %507 %688
+        %513 = OpPhi %float %451 %678 %508 %688
+        %514 = OpPhi %float %452 %678 %509 %688
+        %515 = OpPhi %float %453 %678 %510 %688
+               OpBranch %690
+        %690 = OpLabel
+        %517 = OpPhi %float %439 %676 %512 %689
+        %518 = OpPhi %float %440 %676 %513 %689
+        %519 = OpPhi %float %441 %676 %514 %689
+        %520 = OpPhi %float %442 %676 %515 %689
+               OpBranch %691
+        %691 = OpLabel
+        %522 = OpPhi %float %428 %674 %517 %690
+        %523 = OpPhi %float %429 %674 %518 %690
+        %524 = OpPhi %float %430 %674 %519 %690
+        %525 = OpPhi %float %431 %674 %520 %690
+               OpBranch %692
+        %692 = OpLabel
+        %527 = OpPhi %float %417 %672 %522 %691
+        %528 = OpPhi %float %418 %672 %523 %691
+        %529 = OpPhi %float %419 %672 %524 %691
+        %530 = OpPhi %float %420 %672 %525 %691
+               OpBranch %693
+        %693 = OpLabel
+        %532 = OpPhi %float %406 %670 %527 %692
+        %533 = OpPhi %float %407 %670 %528 %692
+        %534 = OpPhi %float %408 %670 %529 %692
+        %535 = OpPhi %float %409 %670 %530 %692
+               OpBranch %694
+        %694 = OpLabel
+        %537 = OpPhi %float %395 %668 %532 %693
+        %538 = OpPhi %float %396 %668 %533 %693
+        %539 = OpPhi %float %397 %668 %534 %693
+        %540 = OpPhi %float %398 %668 %535 %693
+               OpBranch %695
+        %695 = OpLabel
+        %542 = OpPhi %float %384 %666 %537 %694
+        %543 = OpPhi %float %385 %666 %538 %694
+        %544 = OpPhi %float %386 %666 %539 %694
+        %545 = OpPhi %float %387 %666 %540 %694
+               OpBranch %696
+        %696 = OpLabel
+        %547 = OpPhi %float %373 %664 %542 %695
+        %548 = OpPhi %float %374 %664 %543 %695
+        %549 = OpPhi %float %375 %664 %544 %695
+        %550 = OpPhi %float %376 %664 %545 %695
+               OpBranch %697
+        %697 = OpLabel
+        %552 = OpPhi %float %362 %662 %547 %696
+        %553 = OpPhi %float %363 %662 %548 %696
+        %554 = OpPhi %float %364 %662 %549 %696
+        %555 = OpPhi %float %365 %662 %550 %696
+               OpBranch %698
+        %698 = OpLabel
+        %557 = OpPhi %float %351 %660 %552 %697
+        %558 = OpPhi %float %352 %660 %553 %697
+        %559 = OpPhi %float %353 %660 %554 %697
+        %560 = OpPhi %float %354 %660 %555 %697
+               OpBranch %699
+        %699 = OpLabel
+        %562 = OpPhi %float %340 %658 %557 %698
+        %563 = OpPhi %float %341 %658 %558 %698
+        %564 = OpPhi %float %342 %658 %559 %698
+        %565 = OpPhi %float %343 %658 %560 %698
+               OpBranch %700
+        %700 = OpLabel
+        %567 = OpPhi %float %329 %656 %562 %699
+        %568 = OpPhi %float %330 %656 %563 %699
+        %569 = OpPhi %float %331 %656 %564 %699
+        %570 = OpPhi %float %332 %656 %565 %699
+               OpBranch %701
+        %701 = OpLabel
+        %572 = OpPhi %float %318 %654 %567 %700
+        %573 = OpPhi %float %319 %654 %568 %700
+        %574 = OpPhi %float %320 %654 %569 %700
+        %575 = OpPhi %float %321 %654 %570 %700
+               OpBranch %702
+        %702 = OpLabel
+        %577 = OpPhi %float %307 %652 %572 %701
+        %578 = OpPhi %float %308 %652 %573 %701
+        %579 = OpPhi %float %309 %652 %574 %701
+        %580 = OpPhi %float %310 %652 %575 %701
+        %581 = OpIEqual %bool %128 %uint_0
+               OpSelectionMerge %708 None
+               OpBranchConditional %581 %703 %704
+        %703 = OpLabel
+               OpBranch %708
+        %704 = OpLabel
+        %584 = OpIEqual %bool %128 %uint_1
+               OpSelectionMerge %707 None
+               OpBranchConditional %584 %705 %706
+        %705 = OpLabel
+               OpBranch %707
+        %706 = OpLabel
+        %587 = OpIEqual %bool %128 %uint_2
+        %588 = OpIEqual %bool %128 %uint_3
+        %589 = OpIEqual %bool %128 %uint_4
+        %590 = OpSelect %float %589 %float_0 %float_1
+        %591 = OpSelect %float %588 %580 %590
+        %592 = OpSelect %float %587 %579 %591
+               OpBranch %707
+        %707 = OpLabel
+        %594 = OpPhi %float %578 %705 %592 %706
+               OpBranch %708
+        %708 = OpLabel
+        %596 = OpPhi %float %577 %703 %594 %707
+        %597 = OpINotEqual %bool %132 %uint_4294967295
+               OpSelectionMerge %710 None
+               OpBranchConditional %597 %709 %710
+        %709 = OpLabel
+        %599 = OpIAdd %uint %114 %132
+        %600 = OpShiftRightLogical %uint %599 %uint_2
+        %601 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %600
+        %602 = OpLoad %uint %601
+        %603 = OpBitcast %float %602
+        %604 = OpIAdd %uint %599 %uint_16
+        %605 = OpShiftRightLogical %uint %604 %uint_2
+        %606 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %605
+        %607 = OpLoad %uint %606
+        %608 = OpBitcast %float %607
+        %609 = OpFMul %float %596 %603
+        %610 = OpFAdd %float %609 %608
+               OpBranch %710
+        %710 = OpLabel
+        %612 = OpPhi %float %596 %708 %610 %709
+               OpBranch %711
+        %711 = OpLabel
+        %614 = OpPhi %float %222 %647 %612 %710
+               OpBranch %712
+        %712 = OpLabel
+        %616 = OpPhi %float %167 %642 %614 %711
+        %617 = OpINotEqual %bool %134 %uint_4294967295
+               OpSelectionMerge %716 None
+               OpBranchConditional %617 %713 %716
+        %713 = OpLabel
+        %619 = OpIAdd %uint %114 %134
+        %620 = OpShiftRightLogical %uint %619 %uint_2
+        %621 = OpAccessChain %_ptr_StorageBuffer_uint %161 %uint_0 %620
+        %622 = OpLoad %uint %621
+        %623 = OpBitcast %float %622
+        %624 = OpFOrdGreaterThan %bool %623 %float_0
+               OpSelectionMerge %715 None
+               OpBranchConditional %624 %714 %715
+        %714 = OpLabel
+        %626 = OpExtInst %float %721 Step %623 %616
+               OpBranch %718
+        %715 = OpLabel
+               OpBranch %716
+        %716 = OpLabel
+        %629 = OpExtInst %float %721 FClamp %616 %float_0 %float_1
+               OpBranch %717
+        %717 = OpLabel
+               OpBranchConditional %false %638 %718
+        %718 = OpLabel
+        %632 = OpPhi %float %629 %717 %float_1 %640 %626 %714
+        %633 = OpFOrdLessThan %bool %632 %float_n1_00000002e_30
+               OpSelectionMerge %720 None
+               OpBranchConditional %633 %719 %720
+        %719 = OpLabel
+               OpIgnoreIntersectionKHR
+        %720 = OpLabel
+               OpReturn
+               OpFunctionEnd

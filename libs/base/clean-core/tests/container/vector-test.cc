@@ -2150,3 +2150,12 @@ TEST("vector - push_back_range_stable appends into reserved capacity")
     CHECK(v[0] == 10);
     CHECK(v[3] == 40);
 }
+
+TEST("vector - contains")
+{
+    auto const v = cc::vector<int>{3, 1, 4, 1, 5};
+    CHECK(v.contains(4));
+    CHECK(v.contains(5));
+    CHECK(!v.contains(2));
+    CHECK(!cc::vector<int>{}.contains(0));
+}

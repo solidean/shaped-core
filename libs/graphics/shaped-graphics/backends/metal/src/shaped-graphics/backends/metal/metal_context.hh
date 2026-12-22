@@ -13,9 +13,12 @@
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
 #include <shaped-graphics/backends/metal/metal_compute_pipeline.hh>
+#include <shaped-graphics/backends/metal/metal_direct_queue.hh>
+#include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_epoch.hh>
 #include <shaped-graphics/backends/metal/metal_feedback.hh>
 #include <shaped-graphics/backends/metal/metal_memory_heap.hh>
+#include <shaped-graphics/backends/metal/metal_offset_gather.hh>
 #include <shaped-graphics/backends/metal/metal_query.hh>
 #include <shaped-graphics/backends/metal/metal_raster_pipeline.hh>
 #include <shaped-graphics/backends/metal/metal_residency.hh>
@@ -87,6 +90,9 @@ public:
 
     [[nodiscard]] MTL::Device* device() const { return _device; }
     [[nodiscard]] MTL4::CommandQueue* queue() const { return _queue; }
+
+    /// The order of what goes onto `queue()`, which anything put there has to go through.
+    [[nodiscard]] metal_direct_queue& direct() { return _direct; }
     [[nodiscard]] metal_epoch_system& epochs() { return _epochs; }
 
     /// Hands each open command list its index into every resource's concurrent access tracking.
@@ -98,6 +104,15 @@ public:
     /// The off-frame transfer queue and its ordering timeline.
     [[nodiscard]] metal_transfer_system& transfers() { return _transfers; }
 
+    /// Holds the order all three kinds of work take their place in: a list's submission, an async transfer, a stream.
+    ///
+    /// **Taking a place and reading what came before are one step under this lock.**
+    /// Every wait then names earlier work, so no two can wait for each other.
+    /// Apart, a list submitted in between waits for the transfer's value while the transfer waits for that list, until
+    /// the GPU's watchdog ends the list as timed out.
+    /// Taken before the transfer system's own state, never while holding it.
+    [[nodiscard]] cc::mutex_guard<int> lock_submission_order() { return _submission.lock_scoped(); }
+
     [[nodiscard]] metal_stream_system& streams() { return _streams; }
 
     /// The GPU-timestamp tier behind cmd.query, and what says whether this device has one.
@@ -108,6 +123,9 @@ public:
 
     /// MTLTextures for bound texture views, shared context-wide and keyed on sg view identity.
     [[nodiscard]] metal_texture_view_cache& texture_views() { return _texture_views; }
+
+    [[nodiscard]] metal_draw_count_system& draw_counts() { return _draw_counts; }
+    [[nodiscard]] metal_offset_gather& offset_gather() { return _offset_gather; }
 
     /// The MTL4 compiler every pipeline is built through.
     /// One per context: MTL4 makes compilation an explicit object where Metal 3 hid it behind the device.
@@ -131,9 +149,11 @@ public:
     [[nodiscard]] bool draws_geometry_mesh_route() const override { return true; }
 
     /// The backend-typed buffer create, which the sg::context virtual forwards to.
+    /// `options` are a dedicated buffer's alone; a placed one takes k_buffer_options, as its heap was sized for.
     [[nodiscard]] cc::result<metal_buffer_handle> create_metal_buffer(isize size_in_bytes,
                                                                       sg::buffer_usages usage,
-                                                                      sg::allocation_info const& alloc);
+                                                                      sg::allocation_info const& alloc,
+                                                                      MTL::ResourceOptions options = k_buffer_options);
 
     [[nodiscard]] cc::result<metal_texture_handle> create_metal_texture(sg::texture_description const& desc,
                                                                         sg::allocation_info const& alloc);
@@ -186,14 +206,16 @@ public:
     /// Called once by create_metal_context, before the context is handed out.
     [[nodiscard]] cc::result<cc::unit> create_systems(isize upload_bytes, isize download_bytes);
 
-    /// Resize an inline staging ring, which metal does by replacing it.
-    /// The drain is what makes that safe: a ring's bytes are named by copies recorded into command buffers, so the old
-    /// storage cannot go until everything holding a reservation has run.
+    /// Records the capacity an inline staging ring takes at the next `advance_epoch`, and no sooner.
+    /// A list being recorded already names spans of the ring, and only between epochs is there no such list.
     void set_inline_upload_budget(isize bytes) override;
     void set_inline_download_budget(isize bytes) override;
 
-    /// The half both budget setters share.
-    void resize_ring(metal_staging_ring& ring, isize bytes, cc::string_view label, cc::string_view kind);
+    /// Gives each ring the capacity asked for since the last advance; called with the new epoch open and no list recording.
+    void apply_pending_inline_budgets();
+
+    /// Replaces the storage of `ring`, the old one released once the epoch just opened retires.
+    void resize_ring(metal_staging_ring& ring, isize bytes);
 
 
     /// The transfer-timeline value `list` must wait for before it may run, or 0 when none of its resources has a
@@ -215,7 +237,7 @@ public:
     ///
     /// The wait is what makes a stream as safe as an async transfer rather than a documented data race, and it is
     /// also a stall — so the first list it costs is told, unless `promote_to_async` already declared it intended.
-    void wait_for_streams(metal_command_list& list);
+    void hold_for_streams(metal_command_list& list);
 
     /// The detachable end every commit feedback handler routes through.
     /// The transfer and stream handlers capture it to report a drain reaching zero, the same way the submit handler
@@ -239,6 +261,13 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _epochs.current(); }
     [[nodiscard]] sg::epoch completed_epoch() const override { return _epochs.completed(); }
     void do_advance_epoch() override;
+    // From the same descriptors the build records, in metal_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    /// A BLAS's `gpuResourceID`, which an indirect instance descriptor names it by.
+    [[nodiscard]] u64 blas_address_of(sg::blas const& blas) const override;
     [[nodiscard]] int in_flight_epoch_count() override { return _epochs.in_flight_count(); }
     [[nodiscard]] bool is_submission_complete(sg::submission_token token) const override
     {
@@ -341,6 +370,7 @@ private:
     [[nodiscard]] cc::result<raw_buffer_handle> try_create_raw_buffer(isize size_in_bytes,
                                                                       buffer_usages usage,
                                                                       allocation_info const& alloc) override;
+    [[nodiscard]] cc::result<rebar_allocation> try_create_rebar_buffer(isize size_in_bytes, buffer_usages usage) override;
     [[nodiscard]] cc::result<raw_texture_handle> try_create_raw_texture(texture_description const& desc,
                                                                         allocation_info const& alloc) override;
     [[nodiscard]] cc::result<memory_heap_handle> try_create_memory_heap(isize size_in_bytes,
@@ -377,6 +407,7 @@ private:
 
     MTL::Device* _device = nullptr;
     MTL4::CommandQueue* _queue = nullptr;
+    metal_direct_queue _direct; // before the epochs, which signal through it
     metal_epoch_system _epochs;
 
     /// Shared with every commit-feedback handler still in flight; detached at shutdown.
@@ -389,6 +420,8 @@ private:
     metal_stream_system _streams;
     metal_query_system _queries;
     metal_texture_view_cache _texture_views;
+    metal_draw_count_system _draw_counts;
+    metal_offset_gather _offset_gather;
     metal_software_pool _software_pool = metal_software_pool(*this);
     MTL4::Compiler* _compiler = nullptr;
     /// Serializes finalize, commit and signal on the direct queue, so a token's order is the order its work is
@@ -404,6 +437,11 @@ private:
 
     metal_staging_ring _upload_ring;
     metal_staging_ring _download_ring;
+
+    /// What the rings are resized to at the next advance, 0 where nothing was asked for.
+    cc::atomic<isize> _pending_upload_budget = 0;
+    cc::atomic<isize> _pending_download_budget = 0;
+
     MTL::Fence* _native_scope_fence = nullptr;
 
     /// What a completion-signal waiter parks on, and what the GPU's notification handlers wake it through.

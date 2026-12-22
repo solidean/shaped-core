@@ -5,6 +5,7 @@
 
 #include <clean-core/error/result.hh>
 #include <clean-core/platform/win32_sanitized.hh>
+#include <clean-core/string/conversion.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics/fwd.hh> // also what puts the bare sized aliases in scope inside sg
 
@@ -49,6 +50,16 @@ struct sg::backend::dx12::dx12_mapped_buffer
 
 namespace sg::backend::dx12
 {
+
+/// Names `object` for PIX, RenderDoc and the debug layer's messages; a null `object` is ignored.
+inline void set_dx12_debug_name(ID3D12Object* object, cc::string_view name)
+{
+    if (object == nullptr)
+        return;
+    auto wide = cc::utf8_to_utf16(name);
+    wide.push_back(u'\0');
+    object->SetName(reinterpret_cast<wchar_t const*>(wide.data()));
+}
 
 /// Creates a `size`-byte committed BUFFER on `heap_type`, left in `initial_state`, and persistently maps it.
 /// Used for the inline UPLOAD / READBACK ring buffers.

@@ -1,9 +1,11 @@
 // vulkan_command_list: allocation, submission, drop, and teardown.
 // The list type itself is header-only, so its create / submit / drop bodies and its destructor live here.
 
+#include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/string/print.hh>
+#include <clean-core/string/string.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_barrier.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_context.hh>
 #include <shaped-graphics/backends/vulkan/vulkan_record.hh>
@@ -192,6 +194,27 @@ sg::submission_token vulkan_context::submit_vulkan_command_list(std::unique_ptr<
 
     CC_ASSERT(cmd->_pending_image_barriers.empty(), "a declared access was never flushed by a GPU op");
 
+    // A list recorded after this one finds what it froze frozen, and reads it with no barrier of its own.
+    // So this list ends with one barrier that every later read is behind: whatever wrote those resources, here or in a
+    // list before this one, and whichever stage reads them later, a ray-tracing one included.
+    // Set directly rather than through sg's flag set, which would name ray-tracing stages a device may lack.
+    if (sg::impl::has_freezes(*cmd))
+    {
+        auto const settled = VkMemoryBarrier2{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT,
+        };
+        auto const dependency = VkDependencyInfo{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &settled,
+        };
+        vkCmdPipelineBarrier2(cmd->_buffer, &dependency);
+    }
+
     VkResult const end = vkEndCommandBuffer(cmd->_buffer);
     CC_ASSERT(end == VK_SUCCESS, "vkEndCommandBuffer failed");
 
@@ -370,14 +393,25 @@ sg::submission_token vulkan_context::submit_vulkan_command_list(std::unique_ptr<
                 .signalSemaphoreCount = signal_count,
                 .pSignalSemaphores = signal_semaphores,
             };
+            // A device with no transfer family of its own runs the transfer actors on this queue too, and their signals
+            // must then be queued ahead of the waits on them, or a wait blocks the queue in front of its signal.
+            bool const transfers_share_this_queue = _queue == upload_queue() || _queue == download_queue();
             for (isize i = 0; i < async_wait_groups.size(); ++i)
+            {
+                if (transfers_share_this_queue)
+                    sg::impl::wait_for_signal_submitted(async_wait_groups[i]->forward_waits, async_wait_values[i]);
                 sg::impl::before_forward_wait(async_wait_groups[i]->forward_waits, async_wait_values[i]);
+            }
 
             VkResult const sr
                 = _queue_guard.lock([&](int&) { return vkQueueSubmit(_queue, 1, &submit, VK_NULL_HANDLE); });
             // Record device loss here but don't throw inside the lock; the throw happens after it releases.
             if (sr != VK_SUCCESS && !note_device_lost_if_lost(sr, "vkQueueSubmit"))
                 CC_ASSERT(false, "vkQueueSubmit failed");
+
+            // Under this lock and past vkQueueSubmit, so a list that finds a resource frozen is submitted after this
+            // one, behind the barrier it ends with.
+            sg::impl::complete_freezes_at_submit(*cmd);
 
             // The reverse half of async sync: a later async transfer on any of these resources defers behind this
             // token, so it never overwrites bytes this list still reads — nor, for a texture, transitions away from
@@ -501,6 +535,16 @@ sg::impl::member_track vulkan_command_list::track_buffer_access(vulkan_buffer co
     if (buffer._buffer == VK_NULL_HANDLE)
         return {};
 
+    // A frozen buffer's writes are all ordered before this list, by the barrier its freezing list ends with.
+    // Nothing writes it any more, so a read needs no barrier, no transfer wait and no entry in this list's sets.
+    if (buffer.is_frozen())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen buffer, which nothing may write");
+        return {};
+    }
+    CC_ASSERT(!sg::has_write_access(access) || !buffer.freezing().is_declared(), "a command list writes a frozen "
+                                                                                 "buffer, which nothing may write");
+
     auto const found = buffer.declare_access(_slot, stages, access, from_array_application);
     if (found.member_write)
         ++_member_writes;
@@ -533,6 +577,20 @@ vulkan_command_list::texture_track vulkan_command_list::track_texture(vulkan_tex
 {
     if (texture._image == VK_NULL_HANDLE)
         return {.layout = layout, .found = {}};
+
+    // A frozen texture stays in its layout, so a read in it is ordered by its freeze as a frozen buffer's is.
+    // A texture frozen in `general` is read there whatever layout the access names, since that layout serves them all.
+    auto const& freezing = texture.freezing();
+    if (freezing.is_declared())
+    {
+        CC_ASSERT(!sg::has_write_access(access), "a command list writes a frozen texture, which nothing may write");
+        CC_ASSERTF(layout == freezing.layout() || freezing.layout() == sg::texture_layout::general,
+                   "a command list reads a texture frozen in layout {} in layout {}", u32(freezing.layout()),
+                   u32(layout));
+        layout = freezing.layout();
+        if (freezing.is_frozen())
+            return {.layout = layout, .found = {}};
+    }
 
     // The subresources a transfer in flight covers stay in its layout where this access allows: see sg::impl::transfer_pin.
     layout = texture.transfer_layout(range, layout);
@@ -570,6 +628,27 @@ void vulkan_command_list::transition_texture_layout(sg::raw_texture_handle textu
     auto const whole = sg::subresource_range::whole(subresource_extent_of(t->description()));
     (void)track_texture_access(*t, range.has_value() ? range.value() : whole, {}, {}, layout);
     flush_barriers();
+}
+
+void vulkan_command_list::freeze_texture_layout(sg::raw_texture_handle texture,
+                                                sg::texture_layout layout,
+                                                sg::pipeline_stage_flags stages,
+                                                sg::access_flags access)
+{
+    auto const t = std::dynamic_pointer_cast<vulkan_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a vulkan texture");
+    (void)track_texture_access(*t, sg::subresource_range::whole(subresource_extent_of(t->description())), stages,
+                               access, layout);
+    flush_barriers();
+}
+
+void vulkan_command_list::touch_for_freeze(sg::raw_buffer_handle const& buffer)
+{
+    // Recorded without a declaration, which leaves nothing behind at finalize, and folds the transfer waits at submit.
+    auto const b = std::dynamic_pointer_cast<vulkan_buffer const>(buffer);
+    CC_ASSERT(b != nullptr, "buffer is not a vulkan buffer");
+    if (b->_buffer != VK_NULL_HANDLE && b->mark_recorded(_slot))
+        _touched_buffers.push_back(b);
 }
 
 void vulkan_command_list::flush_barriers()
@@ -980,6 +1059,76 @@ void vulkan_command_list::copy_texture_to_texture(sg::raw_texture_handle src,
         .extent = {u32(region.size[0]), u32(region.size[1]), u32(region.size[2])},
     };
     vkCmdCopyImage(_buffer, s->_image, vk_layout_from(src_layout), d->_image, vk_layout_from(dst_layout), 1, &copy);
+}
+
+void vulkan_command_list::copy_fill_buffer(sg::raw_buffer_handle const& dst,
+                                           isize offset_in_bytes,
+                                           isize size_in_bytes,
+                                           u32 value)
+{
+    auto const d = std::dynamic_pointer_cast<vulkan_buffer const>(dst);
+    CC_ASSERT(d != nullptr, "buffer is not a vulkan buffer");
+
+    track_buffer_access(*d, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    suspend_rendering("a fill");
+    flush_barriers();
+    vkCmdFillBuffer(_buffer, d->_buffer, VkDeviceSize(offset_in_bytes), VkDeviceSize(size_in_bytes), value);
+}
+
+void vulkan_command_list::copy_clear_texture(sg::raw_texture_handle const& texture,
+                                             sg::subresource_range const& range,
+                                             sg::impl::texture_clear_value const& value)
+{
+    auto const t = std::dynamic_pointer_cast<vulkan_texture const>(texture);
+    CC_ASSERT(t != nullptr, "texture is not a vulkan texture");
+
+    auto const layout = track_texture_access(*t, range, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write,
+                                             sg::texture_layout::copy_dst);
+    suspend_rendering("a clear");
+    flush_barriers();
+
+    // The union's three arms share their bits, and the words are the float arm's bits where the format is not integer.
+    auto color = VkClearColorValue{};
+    for (auto c = 0; c < 4; ++c)
+        color.uint32[c] = value.words[c];
+    auto const vk_range = VkImageSubresourceRange{
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = u32(range.mip_range.start),
+        .levelCount = u32(range.mip_range.end - range.mip_range.start),
+        .baseArrayLayer = u32(range.array_range.start),
+        .layerCount = u32(range.array_range.end - range.array_range.start),
+    };
+    vkCmdClearColorImage(_buffer, t->_image, vk_layout_from(layout), &color, 1, &vk_range);
+}
+
+void vulkan_command_list::debug_marker_begin(cc::string_view name, bool)
+{
+    if (_ctx._debug_utils.begin_label == nullptr)
+        return;
+    auto text = cc::string(name);
+    auto const label = VkDebugUtilsLabelEXT{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+        .pLabelName = text.c_str_materialize(),
+    };
+    _ctx._debug_utils.begin_label(_buffer, &label);
+}
+
+void vulkan_command_list::debug_marker_end(bool)
+{
+    if (_ctx._debug_utils.end_label != nullptr)
+        _ctx._debug_utils.end_label(_buffer);
+}
+
+void vulkan_command_list::debug_marker_insert(cc::string_view name, bool)
+{
+    if (_ctx._debug_utils.insert_label == nullptr)
+        return;
+    auto text = cc::string(name);
+    auto const label = VkDebugUtilsLabelEXT{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+        .pLabelName = text.c_str_materialize(),
+    };
+    _ctx._debug_utils.insert_label(_buffer, &label);
 }
 
 // Now the device's own answer, since every build and dispatch seam is real.

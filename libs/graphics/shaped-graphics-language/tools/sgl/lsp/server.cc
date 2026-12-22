@@ -1,5 +1,7 @@
 #include "server.hh"
 
+#include "../build_stamp.hh"
+
 #include <clean-core/record/log.hh>
 #include <clean-core/thread/async_coroutine.hh>
 
@@ -118,7 +120,7 @@ cc::unique_ptr<sgl_lsp::language_server> sgl_lsp::language_server::create()
 sgl_lsp::language_server::language_server()
   : _server({
         .name = "sgl",
-        .version = "0.1",
+        .version = sgl_tool::version,
         .write_capabilities =
             [](lsp::json::writer& w)
         {

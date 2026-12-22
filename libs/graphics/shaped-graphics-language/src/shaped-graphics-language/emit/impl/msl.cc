@@ -78,7 +78,10 @@ public:
 
     void write_local(cc::string& out, local_declaration const& local) const override
     {
-        if (local.value.empty())
+        // EMIT-311: `{}` value-initializes a scalar, a vector, a struct and an array alike
+        if (local.value.empty() && local.is_zeroed)
+            out.appendf("{} {} = {{}};", local.type, local.name);
+        else if (local.value.empty())
             out.appendf("{} {};", local.type, local.name);
         else
             out.appendf("{}{} {} = {};", local.is_mut ? "" : "const ", local.type, local.name, local.value);
@@ -87,8 +90,9 @@ public:
     /// Without the brackets; empty for a member that carries no address.
     cc::string attribute_of(planned_struct const& s, planned_member const& member) const
     {
+        // EMIT-310: which holds only where the library is compiled preserving invariance
         if (member.is_position)
-            return "position";
+            return member.is_invariant ? "position, invariant" : "position";
         if (member.is_layer)
             return "render_target_array_index";
         if (member.is_viewport_index)
@@ -438,6 +442,9 @@ public:
         // that keeps no float guarantee compiles fast and one that keeps any compiles safe, whatever the compile asked
         out += p.float_guarantee == check::float_level::fast ? "#pragma METAL fp math_mode(fast)\n"
                                                              : "#pragma METAL fp math_mode(safe)\n";
+        // EMIT-281: safe math still fuses a multiply into an add, which only this forbids
+        if (p.float_guarantee >= check::float_level::precise)
+            out += "#pragma METAL fp contract(off)\n";
         out += "#include <metal_stdlib>\nusing namespace metal;\n\n";
         if (uses_ray_tracing(p))
         {

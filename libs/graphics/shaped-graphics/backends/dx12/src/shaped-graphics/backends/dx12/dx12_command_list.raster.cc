@@ -227,6 +227,7 @@ void dx12_command_list::raster_bind_pipeline(sg::raster_pipeline const& pipeline
     // The shader-visible heaps must be set before any root descriptor table is bound (as for compute).
     ID3D12DescriptorHeap* heaps[] = {_ctx._descriptor_heap.heap.Get(), _ctx._sampler_heap.heap.Get()};
     _list->SetDescriptorHeaps(2, heaps);
+    _descriptor_heaps_set = true;
     _list->SetGraphicsRootSignature(rp->layout->root_signature.Get());
     _list->SetPipelineState(rp->pipeline_state.Get());
     _bound_raster_pso = rp->pipeline_state.Get();

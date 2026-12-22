@@ -1,5 +1,6 @@
 #include "metal_staging_ring.hh"
 
+#include <clean-core/common/utility.hh>
 #include <clean-core/record/log.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics/context/metrics.hh>
@@ -53,6 +54,28 @@ cc::result<cc::unit> metal_staging_ring::create(MTL::Device* device,
             s.open_copies = cc::make_shared<cc::atomic<int>>(0);
         });
     return cc::unit{};
+}
+
+cc::result<MTL::Buffer*> metal_staging_ring::replace_storage(isize capacity_in_bytes)
+{
+    CC_ASSERT(_buffer != nullptr, "only a created staging ring has storage to replace");
+    CC_ASSERT(capacity_in_bytes > 0, "a staging ring needs a positive capacity");
+
+    auto* const buffer = _device->newBuffer(NS::UInteger(capacity_in_bytes), k_staging_options);
+    if (buffer == nullptr)
+        return cc::error(cc::format("the metal device refused a {} byte staging ring", capacity_in_bytes));
+    buffer->setLabel(_buffer->label());
+
+    auto* const previous = cc::exchange(_buffer, buffer);
+    _capacity = capacity_in_bytes;
+    _state.lock(
+        [](ring_state& s)
+        {
+            // Copies still owing hold their own count, and nothing of theirs lies in the new storage.
+            s = {.completed_epoch = s.completed_epoch};
+            s.open_copies = cc::make_shared<cc::atomic<int>>(0);
+        });
+    return previous;
 }
 
 metal_staging_ring::reservation metal_staging_ring::reserve(isize size)

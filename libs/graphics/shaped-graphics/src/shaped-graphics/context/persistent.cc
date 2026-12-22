@@ -7,6 +7,7 @@
 #include <shaped-graphics/context/context.hh>
 #include <shaped-graphics/context/persistent.hh>
 #include <shaped-graphics/exceptions.hh>
+#include <shaped-graphics/raytracing/blas_slots.hh>
 #include <shaped-graphics/raytracing/blas_table.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/partitioned_tlas.hh>
@@ -44,6 +45,19 @@ raw_buffer_handle context_persistent_scope::create_raw_buffer_from_pin(cc::pinne
     auto buffer = create_raw_buffer(bytes.size(), usage | buffer_usage::copy_dst, alloc);
     _ctx.upload.bytes_to_buffer(buffer, cc::move(bytes));
     return buffer;
+}
+
+rebar_allocation context_persistent_scope::create_rebar_allocation(isize size_in_bytes, buffer_usages usage)
+{
+    CC_ASSERT(_ctx.supports(feature::rebar), "create_rebar_buffer: this context has no sg::feature::rebar");
+    CC_ASSERT(size_in_bytes >= 0, "buffer size must be non-negative");
+    _ctx._stats.add(stat::buffers_created);
+    auto r = _ctx.try_create_rebar_buffer(size_in_bytes, usage);
+    if (r.has_value())
+        return cc::move(r.value());
+    if (_ctx.is_device_lost())
+        throw device_lost_exception(_ctx.device_loss_reason());
+    throw allocation_exception("rebar buffer allocation failed", size_in_bytes, r.error());
 }
 
 // textures
@@ -118,8 +132,8 @@ partitioned_tlas_handle context_persistent_scope::create_partitioned_tlas(partit
 
 blas_table_handle context_persistent_scope::create_blas_table(cc::span<blas_handle const> blases)
 {
-    CC_ASSERT(_ctx.supports(feature::partitioned_tlas), "create_blas_table: this context has no "
-                                                        "sg::feature::partitioned_tlas");
+    CC_ASSERT(_ctx.supports(feature::partitioned_tlas) || _ctx.supports(feature::gpu_written_tlas),
+              "create_blas_table: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
     CC_ASSERT(!blases.empty(), "create_blas_table: a table lists at least one blas");
     auto addresses = cc::vector<gpu_blas_ref>();
     for (auto const& blas : blases)
@@ -129,6 +143,13 @@ blas_table_handle context_persistent_scope::create_blas_table(cc::span<blas_hand
     }
     auto buffer = create_buffer_from_data(cc::span<gpu_blas_ref const>(addresses), buffer_usage::readonly_buffer);
     return std::make_shared<blas_table const>(cc::vector<blas_handle>::create_copy_of(blases), cc::move(buffer));
+}
+
+blas_slots_handle context_persistent_scope::create_blas_slots(isize capacity)
+{
+    CC_ASSERT(_ctx.supports(feature::partitioned_tlas) || _ctx.supports(feature::gpu_written_tlas),
+              "create_blas_slots: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
+    return std::make_shared<blas_slots>(_ctx, capacity);
 }
 
 buffer_table_handle context_persistent_scope::create_buffer_table(cc::span<raw_buffer_handle const> buffers)
@@ -194,6 +215,8 @@ cc::result<binding_group_handle> context_persistent_scope::try_create_binding_gr
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     auto const checked = _ctx.portability_checks();
     auto const traced = _ctx.hit_record_checks();
@@ -225,6 +248,8 @@ cc::result<binding_group_handle> context_persistent_scope::try_create_binding_gr
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     // Only a slot needs the layout to name its binding, and only where the checks are on.
     auto const checked = _ctx.portability_checks() ? layout : binding_group_layout_handle();

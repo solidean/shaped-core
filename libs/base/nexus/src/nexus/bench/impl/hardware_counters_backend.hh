@@ -2,6 +2,7 @@
 
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
+#include <clean-core/error/result.hh>
 #include <clean-core/function/function_ref.hh>
 #include <clean-core/string/string.hh>
 #include <nexus/bench/hardware_counters.hh>
@@ -31,6 +32,20 @@ cc::vector<backend_counter> backend_enumerate_counters();
 /// Each sample is fully populated: id, native name, value, valid.
 /// Baseline counters are always valid; a PMU counter degrades to `valid == false` when it cannot be read.
 cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc::span<hw_counter const> counters);
+
+/// What `backend_measure_process` saw of a process run to its end.
+struct backend_process_run
+{
+    cc::vector<hw_counter_sample> samples;
+    int exit_code = -1;
+};
+
+/// Runs `command_line` as a child process to its end, in `directory` unless empty, and measures `counters` over every
+/// thread of it; samples as `backend_measure` gives them.
+/// An error where the process cannot be started, or where the platform cannot count another process.
+cc::result<backend_process_run> backend_measure_process(cc::string_view command_line,
+                                                        cc::string_view directory,
+                                                        cc::span<hw_counter const> counters);
 
 /// A one-line hint on how to make the PMU readable, or empty when there is nothing to say.
 /// Non-empty exactly when this CPU has a PMU that the current process cannot read — missing privilege, missing setup, or a sandbox —

@@ -38,8 +38,9 @@ TEST("sgl emit - an array is WGSL's and MSL's array type, and HLSL's lengths aft
     CHECK(wgsl.contains("    stops: array<array<f32, 3>, 2>,\n"));
     CHECK(wgsl.contains("var r: ramp = ramp(array<array<f32, 3>, 2>(weights, filled));\n"));
     CHECK(wgsl.contains("r.stops[1][band] = weights[band];\n"));
-    // the length is a constant, and nothing of the array is read for it
-    CHECK(wgsl.contains("f32(3)"));
+    // the length is a constant, and nothing of the array is read for it: the float it converts to (LEGAL-58)
+    CHECK(!wgsl.contains("weights.length"));
+    CHECK(wgsl.contains(", 3.0, 1.0)")).dump("wgsl", wgsl);
 
     auto const hlsl = text_of(k_arrays, target::hlsl_dx12);
     CHECK(hlsl.contains("    float stops[2][3];\n"));

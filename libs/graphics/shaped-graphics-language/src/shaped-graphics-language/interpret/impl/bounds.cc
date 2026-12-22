@@ -91,6 +91,8 @@ struct call_shape
     i32 sum_sign = 0;
     /// A sum of products a GPU may round step by step and in any order: a `dot`, a matrix product.
     bool is_dot = false;
+    /// A float `%`, which EMIT-309 writes as its formula's rounded steps where the guarantee allows (EVAL-83).
+    bool is_remainder = false;
 };
 
 [[nodiscard]] call_shape shape_of(builtins::function_record const& record)
@@ -105,6 +107,7 @@ struct call_shape
     shape.is_product = is_times && !has_matrix;
     shape.is_quotient = signature.contains("@operator(\"/\")") && !has_matrix;
     shape.is_dot = record.name == "dot" || (is_times && has_matrix);
+    shape.is_remainder = signature.contains("@operator(\"%\")");
     if (record.parameters.size() == 2)
         shape.sum_sign = signature.contains("@operator(\"+\")") ? 1 : signature.contains("@operator(\"-\")") ? -1 : 0;
     return shape;
@@ -364,6 +367,7 @@ void impl::bound_call(builtins::function_record const& record,
     auto is_undecided = cc::vector<bool>::create_filled(results.size(), false);
     auto in = exact;
     auto out = cc::vector<scalar>();
+    auto wide = cc::vector<scalar>();
     auto const set = [&](varied const& end, f32 value)
     {
         for (auto const leaf : end.leaves)
@@ -374,6 +378,10 @@ void impl::bound_call(builtins::function_record const& record,
     {
         out.clear();
         record.evaluate(in, out);
+        // a target that keeps a half at a float's precision gives the float the same function rounds to (EVAL-6)
+        wide.clear();
+        if (licenses.keeps_half_at_float && record.at_float_precision != nullptr)
+            record.at_float_precision(in, wide);
         for (auto j = isize(0); j < results.size(); ++j)
         {
             if (j >= out.size())
@@ -387,7 +395,10 @@ void impl::bound_call(builtins::function_record const& record,
                                                       : cc::bit_cast<f64>(0x7ff8'0000'0000'0000ull);
                 auto const reciprocal = shape.is_quotient ? through_reciprocal(record, in, j, results.size())
                                                           : cc::bit_cast<f32>(0x7fc0'0000u);
-                add_result(into[j], out[j].as_float(), product, reciprocal, results[j].kind, shape, licenses);
+                // a half result some evaluators round once from the f64 themselves (EVAL-146, EVAL-153): its value
+                add_result(into[j], value_of(out[j]), product, reciprocal, results[j].kind, shape, licenses);
+                if (results[j].kind == value_kind::scalar_half && j < wide.size() && is_finite(wide[j].as_float()))
+                    into[j].add(wide[j].as_float());
             }
             else if (out[j].narrowed_to(results[j].kind) != results[j])
                 is_undecided[j] = true;
@@ -518,6 +529,33 @@ void impl::bound_call(builtins::function_record const& record,
             r.magnitude = float_above(chain.magnitude);
             r.sum_least = float_below(chain.least);
             r.sum_most = float_above(chain.most);
+        }
+        // EVAL-83: below `.ieee` a float `%` has no bound where its quotient may reach 2^22.
+        // Below that, `.precise` is exact where the divisor is at least 2^-102, so no step is a denormal it may flush.
+        // The rounded steps of `.fast` and `.specials` miss by a divisor and a dividend's ulp; the reach of three is a margin.
+        auto dividend = isize(0);
+        auto divisor = isize(0);
+        if (shape.is_remainder && (licenses.contracts || licenses.flushes_denormals)
+            && operands_of(record, args.size(), j, results.size(), dividend, divisor))
+        {
+            auto const magnitude = [](f32 x) { return x < 0 ? -x : x; };
+            auto const& n = args[dividend];
+            auto const& d = args[divisor];
+            auto const n_most
+                = cc::max(magnitude(n.is_ranged ? n.least : value_of(n)), magnitude(n.is_ranged ? n.most : value_of(n)));
+            auto const d_least_end = magnitude(d.is_ranged ? d.least : value_of(d));
+            auto const d_most_end = magnitude(d.is_ranged ? d.most : value_of(d));
+            auto const d_most = cc::max(d_least_end, d_most_end);
+            // a range across zero holds divisors as small as zero
+            auto const d_least = d.is_ranged && d.least <= 0 && d.most >= 0 ? 0.0f : cc::min(d_least_end, d_most_end);
+            if (d_least == 0 || f64(n_most) / f64(d_least) >= 0x1p22 || (!licenses.contracts && d_least < 0x1p-102f))
+                h.is_unbounded = true;
+            else if (licenses.contracts)
+            {
+                auto const reach = float_above(3.0 * f64(d_most) + f64(n_most) * 0x1p-22);
+                h.add(-reach);
+                h.add(reach);
+            }
         }
         if (h.is_unbounded)
         {

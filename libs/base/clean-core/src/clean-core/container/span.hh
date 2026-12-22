@@ -120,6 +120,13 @@ public:
         return cc::sequence<cc::impl::span_source<T>>(cc::impl::span_source<T>(_data, _data + _size));
     }
 
+    /// Whether some element equals v, by a linear scan; the same as values().contains(v).
+    template <class V>
+    [[nodiscard]] constexpr bool contains(V const& v) const
+    {
+        return values().contains(v);
+    }
+
     /// The index sequence 0 .. size(), whose contains(i) is a bounds check.
     [[nodiscard]] constexpr auto indices() const
     {
@@ -444,6 +451,13 @@ public:
                 cc::impl::non_empty_source<source>(source(_data, _data + N)));
         else
             return cc::sequence<source>(source(_data, _data + N));
+    }
+
+    /// Whether some element equals v, by a linear scan; the same as values().contains(v).
+    template <class V>
+    [[nodiscard]] constexpr bool contains(V const& v) const
+    {
+        return values().contains(v);
     }
 
     /// The index sequence 0 .. N, non-empty at compile time when N > 0.

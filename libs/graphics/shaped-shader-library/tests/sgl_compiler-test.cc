@@ -1,5 +1,8 @@
 #include "fake_compiler.hh"
 
+#include <babel-data/shader/dxil_container.hh>
+#include <babel-data/shader/llvm37.hh>
+#include <babel-data/shader/llvm_bitstream.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/thread/async.hh>
 #include <clean-core/thread/async_coroutine.hh>
@@ -480,6 +483,81 @@ ASYNC_TEST("slib sgl compiler - the short circuits DXC crashes on as && compile 
         co_await cc::async_settled(node);
         CHECK(value_of(node).bytecode.size() > 0);
     }
+}
+
+namespace
+{
+/// Loops summing a value the loop changes, of each integer width, nested and in a `while`: DXC writes each such sum
+/// as a closed form in an integer one bit wider, which DXIL lacks (docs/bugs-external/dxc-loop-sum-closed-form-emits-i33).
+constexpr auto k_loop_sums_source = cc::string_view("require shader_int64\n"
+                                                    "\n"
+                                                    "binding io:\n"
+                                                    "    input: buffer[uint]\n"
+                                                    "    output: mut buffer[uint]\n"
+                                                    "\n"
+                                                    "@compute(64) fun sums(@thread_id id: int3){io}:\n"
+                                                    "    let i = id.x\n"
+                                                    "    let n = reinterpret_as_int(io.input[i] & 255u)\n"
+                                                    "    let mut a = 0\n"
+                                                    "    for k in 0 ..< n:\n"
+                                                    "        a += k\n"
+                                                    "    let mut b = 0u\n"
+                                                    "    for k in 0 ..< n:\n"
+                                                    "        b = b + (k as uint) * 2u\n"
+                                                    "    let mut c = 0\n"
+                                                    "    let mut j = 0\n"
+                                                    "    while j < n:\n"
+                                                    "        c -= j\n"
+                                                    "        j += 1\n"
+                                                    "    let mut pairs = 0\n"
+                                                    "    for x in 0 ..= n:\n"
+                                                    "        for y in x ..= n:\n"
+                                                    "            pairs += y - x + 1\n"
+                                                    "    let mut wide = 0i64\n"
+                                                    "    for k in 0 ..< n:\n"
+                                                    "        wide += k as long\n"
+                                                    "    io.output[4 * i] = (a + c + pairs) as uint\n"
+                                                    "    io.output[4 * i + 1] = b\n"
+                                                    "    io.output[4 * i + 2] = (wide as ulong) as uint\n");
+
+/// The integer widths a DXIL module's type table holds that DXIL has no type of.
+cc::vector<u32> widths_dxil_lacks(cc::span<byte const> bytes)
+{
+    auto widths = cc::vector<u32>();
+    auto const c = babel::dxil::read(bytes);
+    REQUIRE(c.has_value());
+    auto const* const part = c.value().part_named("DXIL");
+    REQUIRE(part != nullptr);
+    auto const p = babel::dxil::program_of(*part);
+    REQUIRE(p.has_value());
+    auto const bc = babel::llvm::read_bitstream(p.value().bitcode);
+    REQUIRE(bc.has_value());
+    auto const m = babel::llvm37::read(bc.value());
+    REQUIRE(m.has_value());
+    for (auto const& t : m.value().types)
+        if (t.kind == babel::llvm37::type_kind::integer && t.width != 1 && t.width != 8 && t.width != 16
+            && t.width != 32 && t.width != 64)
+            widths.push_back(t.width);
+    return widths;
+}
+} // namespace
+
+ASYNC_TEST("slib sgl compiler - a loop's sum reaches DXIL through DXC in DXIL's integer types (EMIT-302)",
+           exclusive("slib-shader-library"))
+{
+    slib::shader_library lib;
+    add_sgl_compilers(lib);
+    auto has_dxil = false;
+    for (auto const format : lib.supported_formats(slib::shader_language::sgl))
+        has_dxil = has_dxil || format == sg::shader_format::dxil;
+    if (!has_dxil)
+        SKIP("this build compiles no SGL to DXIL through DXC");
+
+    auto const node = lib.compile_source(k_loop_sums_source, sg::shader_stage::compute, "sums", sg::shader_format::dxil,
+                                         {.language = slib::shader_language::sgl, .label = "loop-sums.sgl"});
+    co_await cc::async_settled(node);
+    auto const widths = widths_dxil_lacks(value_of(node).bytecode);
+    CHECK(widths.empty()).dump("widths", widths);
 }
 
 namespace

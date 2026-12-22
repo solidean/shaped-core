@@ -281,6 +281,28 @@ constexpr key_modifiers& operator|=(key_modifiers& a, key_modifiers b)
     return (held & query) == query;
 }
 
+/// The modifier the key at `code` is, either side's; none for every other key.
+[[nodiscard]] constexpr key_modifiers modifier_of(scancode code)
+{
+    switch (code)
+    {
+    case scancode::left_shift:
+    case scancode::right_shift:
+        return key_modifiers::shift;
+    case scancode::left_ctrl:
+    case scancode::right_ctrl:
+        return key_modifiers::ctrl;
+    case scancode::left_alt:
+    case scancode::right_alt:
+        return key_modifiers::alt;
+    case scancode::left_super:
+    case scancode::right_super:
+        return key_modifiers::super;
+    default:
+        return key_modifiers::none;
+    }
+}
+
 } // namespace sr
 
 /// A key going down or coming up.
@@ -459,6 +481,11 @@ struct sr::input_event
     /// The pixel density the event's positions and deltas were converted at: the window's as of the event's place in the stream, 1 for an event naming no window.
     /// Divide by it, not by window::pixel_density, to get logical units — the window's own changes mid-poll when it moves to another display.
     float pixel_density = 1.0f;
+
+    /// When the OS reported it, on clean-core's steady clock (cc::current_time_steady_secs), so it compares with the caller's own readings:
+    /// how long an input waited before a frame took it, and how long until the frame answering it was shown.
+    /// 0 for an event the backend could not time.
+    double time_secs = 0.0;
 
     /// What happened, as one of the nine event payloads.
     ///

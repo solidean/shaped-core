@@ -6,6 +6,7 @@ Real across the surface, presenting windowed and headless and recording GPU time
 The device, the queue, the epoch timelines, the command-list lifecycle, buffers, memory heaps, barriers, inline transfer and the bind path's layouts and groups are real.
 Staging binding groups work too, which is what makes bindless arrays work — they are pure sg on top of one.
 Compute pipelines build from a metallib and dispatch, textures create, bind and transfer, a swapchain presents, and raster draws — indexed and not, over vertex buffers, with inline constants.
+Indirect draws are real too, a GPU-written count of them included.
 Async transfer and streaming are real, and so is ray tracing — acceleration structures, a bound TLAS, and the DXR-shaped pipeline path.
 [docs/writing-a-backend.md](../../docs/writing-a-backend.md) is the milestone order it is being filled in along.
 [docs/concepts/backends.md](../../docs/concepts/backends.md) says what a backend is.
@@ -62,11 +63,31 @@ Each of these is a fact about Metal rather than a gap in the backend.
   So two command buffers are ordered by the submission timeline instead: a submit waits on the highest submission token any resource it touches was last named by.
   Per-resource, so lists sharing nothing still run concurrently.
   `tests/barrier/cross-list-ordering-test.cc` is the sequence that fails without it — and it passes on its own, without the transfer alongside, which is what made this invisible.
+- **A wait between queues may only name work that took its place earlier, or both sides wait for good.**
+  A list waits for the transfers of what it touches, and a transfer for the last list that touched its resource.
+  So taking a place and reading what came before are one step, under `metal_context::lock_submission_order`, for lists, async transfers and streams alike.
+  **A cycle surfaces as `MTL4CommandQueueErrorTimeout`, not as a hang**: after 4 s the GPU's watchdog lets the waiting list run, then reports it timed out.
+  Its GPU time is then an ordinary one, which tells it apart from a shader that ran too long; a list of a few commands may even pass without an error.
+- **No queue waits for a stream, nor a transfer queue for a list: the GPU's watchdog ends any wait between queues after about 4 s, and what waited runs as if it had been met.**
+  A stream lasts as long as its source does, and a list as long as everything queued ahead of it, so neither may be what another queue waits for.
+  Work behind a stream is held on the CPU and committed only once the stream has ended.
+  Nothing reports such a cut-off wait when the work behind it is short: the bytes are simply wrong.
+  The 4 s count from the commit of the waiting work, so many short lists ahead of one transfer cut it off as one long list does.
+  What still waits on a GPU queue waits for copies alone, or for an earlier list of the direct queue itself, which was measured to hold past 4 s.
+  **The direct queue holds its work in `metal_direct_queue`**, in order, and everything after the held list with it, which is what a queue wait would do.
+  So every commit, wait, signal and present on that queue goes through `metal_context::direct()`; one that does not overtakes what is held.
+  **An async transfer behind a list that has not finished is committed to the direct queue**, as a submission of its own behind that list.
+  So it runs in the frame's queue, after everything submitted before it, and costs no round trip through the CPU.
+  **An async transfer that would wait for a stream becomes a job of the stream actor**, in its resource's family.
+  It leaves its queue to unrelated transfers that way, and no other transfer pays for it.
+  `sg stream - work behind a stalled stream runs after it, however long it stalls` outlasts the watchdog under `--thorough`.
+  `sg metal - an async transfer waits for its resource's last list, however long the queue ahead of it is` does so behind a busy direct queue.
 - **The epoch fence says the GPU is done, not that the host has read the bytes back.**
   An inline download's copy out of the staging ring runs from the commit's feedback handler, on a queue Apple schedules, so the fence can pass first.
   Reclaiming the span on the fence alone then hands those bytes to the next epoch while a download still owes them.
   Each of the download ring's epoch checkpoints therefore counts the copies outstanding against it, and reclaim stops at the first that has any.
-  Same shape as dx12's download ring; the overflow buffer a large download gets instead is held by a retain of its own, released by the copy out rather than by the epoch.
+  Same shape as dx12's download ring; the staging buffer itself, the ring's or the overflow's, is held by a retain of its own, released by the copy out rather than by the epoch.
+  A budget set while lists record replaces a ring's buffer at the next `advance_epoch`, and the old one goes once that epoch retires.
 - **A binding group is one argument buffer, and the layout is `binding.index` directly.**
   Metal has no descriptor-set layout object and no root signature, so both layout types here are schema and make no device call at all.
   A group becomes one argument buffer whose 8-byte slot `n` is what `[[id(n)]]` addresses in MSL.
@@ -112,6 +133,15 @@ Each of these is a fact about Metal rather than a gap in the backend.
   **This backend is the reason `sg::index_buffer_offset_alignment` exists**, and the rule is sg-wide rather than metal's.
   Every backend asserts it, so the violation fails on whichever dev box the author has.
   [concepts/raster-pipeline.md](../../docs/concepts/raster-pipeline.md) is the rule, and `sg::is_aligned_index_fetch` answers it without asserting.
+- **A GPU-written draw count is a lowering, since Metal has no draw taking a count buffer.**
+  A draw of the backend's own, in the same pass, encodes the records into an indirect command buffer, whose counted range the pass then executes.
+  [concepts/indirect-draws.md](../../docs/concepts/indirect-draws.md#the-gpu-count-on-metal) is the lowering: its steps, its chunks, its memory and its measured cost.
+  What binds the backend's own code is below.
+  MTL4 spells the execution `executeCommandsInBuffer:indirectBuffer:` and takes the range's GPU address alone, where Metal 3 took a buffer and an offset.
+  **The commands inherit the pipeline, its depth-stencil and raster state, and the argument table**: the groups, the inline constants, the vertex buffers and the debug window.
+  The encoding borrows the debug window's slot and gives it back before the commands run.
+  Each command names the bound index buffer and its format, which Metal's indexed draw takes per draw, and its record's first index, base vertex, instance count and first instance.
+  A pipeline must be built for indirect command buffers, which Metal refuses where the pipeline layout has a static sampler; those take the one-draw-a-record path.
 - **A render encoder's barrier is asymmetric, where a compute encoder's is not.**
   `barrierAfterEncoderStages` on a render encoder refuses `MTLStageFragment` as its *source* by name, accepting only `MTLStageVertex | MTLStageObject | MTLStageMesh`.
   Inside one draw the fragment stage is last, so there is no later stage of that draw for work ordered after it to reach.
@@ -187,15 +217,17 @@ Each of these is a fact about Metal rather than a gap in the backend.
   `staging_layout_of` counts rows in blocks, so a BC1 row covers four texel rows — treating the two as one fills the top quarter of a compressed texture and overruns a 3D one.
   And a chunk that crosses `bytes_per_image` continues on the next z, which one copy of depth 1 cannot express.
   So a chunk is encoded as one copy per slice, with the last block row of each clamped to the region's height.
-- **A queue wait is FIFO, and that is what makes a stream waiting for a command list a cycle.**
+- **A queue wait is FIFO, and that is why the streaming queue waits on nothing.**
   `MTL4CommandQueue::wait` is an ordinary queue item: work committed before it is unaffected — measured, not assumed.
   What it does gate is everything committed *after*, which is the problem: a stream spans several batches, so its later batches are committed behind another stream's wait.
   A list waiting on stream J and also touching stream K's resource has K's wait park the queue on it, and J's remaining chunks then queue behind that park.
   Metal breaks the tie after about four seconds and runs the two in the wrong order, which is a hundredfold stall and stale bytes rather than a clean stop.
-  So the stream actor holds a job back until the host sees its `direct_wait` submission, and arms a `notifyListener` on the submission timeline to wake itself.
+  An async upload closes the same cycle: one to K's resource, queued behind one that waits for J, parks J's chunks just as well, and every unrelated stream.
+  So the stream actor holds a job back until the host sees its `direct_wait` submission and its `transfer_wait`, and arms a `notifyListener` on each timeline to wake itself.
   It has to arm one: the actor sleeps whenever a cycle stages nothing, and a gated job has no source waker and no batch in flight.
   A listener of its own, because the completion waiter's armed values live without a lock precisely because it is that listener's only caller.
   `sg stream - two streams and a list that touches both do not deadlock` is the shape, and it fails on the queue-wait version.
+  `sg stream - a stream behind an async upload that a stalled stream holds back parks no other stream` is the upload's.
 - **A device refusal is an error here, never an assert.**
   Metal answers a refused allocation with nil rather than a status, which reads like a contract violation and is not one.
   [docs/error-handling.md](../../../../../docs/error-handling.md) routes it to a `cc::result` instead.
@@ -207,8 +239,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
 - **A heap reports a size that is not a multiple of its own alignment.**
   `heapBufferSizeAndAlign` answers the two questions independently, and for a 1-byte buffer returns a size of 1 at an alignment of 256.
   D3D12 and Vulkan both round for you.
-  `sg::context_transient_scope`'s bump allocator advances its head by the reported size and never re-aligns, so the backend rounds before reporting.
-  Without that, every placement after the first lands unaligned.
+  The backend rounds the size before reporting it, as D3D12 and Vulkan do, and a caller still aligns each placement to the resource's own alignment.
   `sg metal - a heap's buffer requirements keep a bump allocator aligned` pins it.
 - **A staging ring needs a tail, not a reset.**
   Rewinding the head when an epoch retires is the obvious shape and is wrong.
@@ -258,7 +289,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
   `sg - an SGL ray-tracing pipeline traces host groups of both kinds in one scene` is the gate.
 - **Off-frame transfer needs three queues, and each one is correctness rather than tuning.**
   A wait blocks everything committed after it on that queue.
-  So an async transfer ordering behind an in-flight stream blocks the stream's own copies too when they share a queue, and the stream never finishes and the wait never clears.
+  So an async transfer waiting for a list blocks whatever shares its queue, and a stream that list waits for must not be among it.
   **Uploads and downloads are split for a second reason, found the hard way.**
   Sharing one queue reproduced a transfer race in the tier-1 fuzz about one run in four: an async download came back all zeroes while the buffer itself was correct.
   Splitting them took that to zero in sixty-five runs.
@@ -267,8 +298,11 @@ Each of these is a fact about Metal rather than a gap in the backend.
   One shared event cannot take signals from two queues: they complete independently, so a later value can land first, drive the event backwards and release a waiter early.
 - **A streaming transfer needs a timeline per resource, which the async tier does not.**
   A list touching a streamed resource waits for the *whole* transfer, including chunks the actor has not staged yet — so the value is reserved when the transfer is admitted and signalled when it ends.
+  A stream scoped to a region of a buffer makes no list wait, since the rest of the buffer stays free; async transfers and other streams are ordered against it all the same.
+  A texture's makes lists wait whatever its scope, as on dx12 and vulkan: [bug-sg-texture-stream-scope-still-waits](../../docs/issues/bug-sg-texture-stream-scope-still-waits.md).
   On one shared timeline that is unsound: transfers finish out of order, and a later one signalling its value would report an earlier one complete.
   Per resource it is sound, because sg runs two transfers of one resource in submission order.
+  A cancelled one may still end before its predecessor, so the timeline moves only over values whose predecessors have all ended.
   The event is signalled by the CPU rather than the queue, since what it reports is a job ending — which may be a cancellation with no GPU work at all.
 - **A streaming transfer's direct-queue wait is read once, at admission, and reading it per chunk deadlocks.**
   A list touching a streamed resource waits for the whole transfer, so a chunk staged after that list was submitted would wait for a list waiting for it.
@@ -278,7 +312,7 @@ Each of these is a fact about Metal rather than a gap in the backend.
   A list waiting on a streaming transfer reaches its fence only once the actor signals it, and in an unthreaded build that actor runs on whoever waits.
   So every wait in this backend pumps, and the singlethreaded preset is where forgetting it shows up as a hang rather than as a slow test.
 - **Metal orders the async tier against in-flight streams, where dx12 does not.**
-  The per-resource streaming timeline is what makes it cheap: an async transfer waits on the same value a command list would.
+  Such a transfer takes a place on the resource's streaming timeline itself, so whatever comes later waits for it as for a stream.
   `promote_to_async` is then purely the statement of intent it is documented to be — it suppresses the warning, and adds no wait, because the wait is already there.
   [bug-sg-dx12-async-transfer-ignores-stream](../../docs/issues/.closed/2026/11/bug-sg-dx12-async-transfer-ignores-stream.md) records the gap on the backend that still has it.
 - **An acceleration structure is not a buffer.**

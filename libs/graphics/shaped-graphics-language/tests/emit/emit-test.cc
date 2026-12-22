@@ -336,7 +336,8 @@ TEST("sgl emit - a float literal has a decimal point and reads back as the same 
     CHECK(hlsl.contains("b = saturate(1.0e+20);\n"));
     CHECK(hlsl.contains("c = saturate(2.5e-07);\n"));
     CHECK(hlsl.contains("d = saturate(0.1);\n"));
-    CHECK(hlsl.contains("e = saturate(16777217.0);\n"));
+    // a float literal is the float nearest its decimal (CHK-253), which the text spells, and 2^24 + 1 is none
+    CHECK(hlsl.contains("e = saturate(16777216.0);\n")).dump("hlsl", hlsl);
 
     auto const wgsl = text_of(source, target::wgsl);
     CHECK(wgsl.contains("b: f32 = saturate(1.0e+20);\n"));

@@ -21,6 +21,7 @@ add_library(shaped-graphics
     src/shaped-graphics/command_list/query.cc
     src/shaped-graphics/query/gpu_timestamp.cc
     src/shaped-graphics/raytracing/acceleration_structure.cc
+    src/shaped-graphics/raytracing/blas_slots.cc
     src/shaped-graphics/raytracing/partitioned_tlas.cc
     src/shaped-graphics/raytracing/impl/hit_record_check.cc
     src/shaped-graphics/raytracing/impl/software_trace.cc
@@ -121,10 +122,12 @@ target_sources(shaped-graphics
     src/shaped-graphics/query/gpu_timestamp.hh
     src/shaped-graphics/query/driver_statistic.hh
     src/shaped-graphics/raytracing/acceleration_structure.hh
+    src/shaped-graphics/raytracing/blas_slots.hh
     src/shaped-graphics/raytracing/impl/hit_record_check.hh
     src/shaped-graphics/raytracing/impl/software_trace.hh
     src/shaped-graphics/resource/raw_buffer.hh
     src/shaped-graphics/resource/buffer.hh
+    src/shaped-graphics/resource/rebar_buffer.hh
     src/shaped-graphics/resource/pixel_format.hh
     src/shaped-graphics/raster/primitive_topology.hh
     src/shaped-graphics/raster/rasterization_state.hh
@@ -339,9 +342,11 @@ if(SC_BUILD_TESTS)
             tests/context/native-debug-info-test.cc
             tests/context/gpu-selector-test.cc
             tests/buffer/buffer-test.cc
+            tests/buffer/rebar_buffer-test.cc
             tests/texture/texture-create-test.cc
             tests/texture/texture-feature-test.cc
             tests/command_list/command_list-test.cc
+            tests/command_list/debug-marker-test.cc
             tests/command_list/index_buffer_alignment-test.cc
             tests/command_list/parallel-rendering-test.cc
             tests/transfer/transfer-test.cc
@@ -353,13 +358,16 @@ if(SC_BUILD_TESTS)
             tests/transfer/overlapping-readback-test.cc
             tests/barrier/concurrent-layout-test.cc
             tests/barrier/cross-list-ordering-test.cc
+            tests/barrier/freeze-test.cc
             tests/transfer/stream-test.cc
             tests/copy/buffer-texture-copy-test.cc
             tests/copy/copy-test.cc
+            tests/copy/fill-clear-test.cc
             tests/copy/texture-texture-copy-test.cc
             tests/transient/transient-test.cc
             tests/binding/binding-group-array-test.cc
             tests/binding/staging-binding-group-test.cc
+            tests/binding/writable-null-test.cc
             tests/binding/bindless-array-test.cc
             tests/barrier/barrier-test.cc
             tests/error-handling/error-handling-test.cc
@@ -497,6 +505,7 @@ if(SC_BUILD_TESTS)
             tests/pipeline/stages-test.cc
             tests/pipeline/vertex-pipeline-atomics-test.cc
             tests/pipeline/ray-query-test.cc
+            tests/pipeline/refit-test.cc
             tests/pipeline/partitioned-tlas-test.cc
             tests/pipeline/sgl-mesh-test.cc
             tests/pipeline/mesh-polyfill-test.cc
@@ -508,6 +517,9 @@ if(SC_BUILD_TESTS)
             tests/pipeline/ray-query-carried-test.cc
             # Frame-shaped: what creating render targets every frame costs against keeping them, per backend.
             tests/transient/transient-benchmark.cc
+            tests/raytracing/blas-build-benchmark.cc
+            tests/raytracing/blas-cost-benchmark.cc
+            tests/buffer/rebar_buffer-benchmark.cc
         )
         sc_add_shader_package(
             TARGET     shaped-graphics-test
@@ -524,6 +536,7 @@ if(SC_BUILD_TESTS)
                 module_twin.sgl:*
                 double_values.sgl:*
                 affine_memory.sgl:*
+                affine_packed.sgl:*
                 constant_buffers.sgl:*
                 quads.sgl:*
                 textures.sgl:*

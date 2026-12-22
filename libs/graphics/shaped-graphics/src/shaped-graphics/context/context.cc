@@ -2,6 +2,7 @@
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/platform/file_access.hh>
 #include <clean-core/record/stamp.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/thread/async_coroutine.hh>
@@ -39,8 +40,34 @@ struct context::completion_signals
     cc::atomic<int> settlers = 0;
 };
 
+namespace
+{
+/// The API a context's GPU work goes through, as cc::file_access::note_gpu names it.
+cc::string_view api_name(backend_kind backend)
+{
+    switch (backend)
+    {
+    case backend_kind::dx12:
+        return "dx12";
+    case backend_kind::vulkan:
+        return "vulkan";
+    case backend_kind::metal:
+        return "metal";
+    case backend_kind::webgpu:
+        return "webgpu";
+    case backend_kind::opengl:
+        return "opengl";
+    case backend_kind::webgl:
+        return "webgl";
+    }
+    return "gpu";
+}
+} // namespace
+
 std::unique_ptr<command_list> context::create_command_list()
 {
+    // Every GPU command is recorded on a list from here, so a runner learns which tests use a GPU, a shared context's included.
+    cc::file_access::note_gpu(api_name(_backend));
     auto r = try_create_command_list();
     if (r.has_value())
         return cc::move(r.value());
@@ -121,6 +148,7 @@ context::context(backend_kind backend, thread_model threading, cc::span<shader_f
     _pipeline_cache(std::make_unique<pipeline_cache>())
 {
     CC_ASSERT(!accepted_shader_formats.empty(), "a context must accept at least one shader format");
+    cc::file_access::note_gpu(api_name(backend));
 
     // Made here rather than on the first completion: transfer actors read the pointer without the pending lock.
     _completion_signals = std::make_unique<completion_signals>();
@@ -672,6 +700,11 @@ cc::result<gpu_memory_usage> context::query_gpu_memory() const
     return cc::error("this backend does not report GPU memory");
 }
 
+cc::result<rebar_allocation> context::try_create_rebar_buffer(isize, buffer_usages)
+{
+    return cc::error("this context has no sg::feature::rebar");
+}
+
 cc::result<partitioned_tlas_handle> context::try_create_partitioned_tlas(partitioned_tlas_description const&)
 {
     return cc::error("this context has no sg::feature::partitioned_tlas");
@@ -688,9 +721,52 @@ cc::result<cluster_pool_handle> context::try_create_cluster_pool(cluster_pool_de
     return cc::error("this context has no sg::feature::clustered_geometry");
 }
 
+blas_build_sizes context::blas_build_sizes_for(cc::span<blas_triangles const> geometries, accel_build_flags flags) const
+{
+    CC_ASSERT(!geometries.empty(), "blas_build_sizes_for needs at least one geometry");
+    CC_ASSERT(supports(feature::ray_query) || supports(feature::raytracing_pipeline), "blas_build_sizes_for: this "
+                                                                                      "context has no ray tracing");
+    return query_blas_build_sizes(geometries, flags);
+}
+
+blas_build_sizes context::blas_build_sizes_for(cc::span<blas_aabbs const> geometries, accel_build_flags flags) const
+{
+    CC_ASSERT(!geometries.empty(), "blas_build_sizes_for needs at least one geometry");
+    CC_ASSERT(supports(feature::ray_query) || supports(feature::raytracing_pipeline), "blas_build_sizes_for: this "
+                                                                                      "context has no ray tracing");
+    return query_blas_build_sizes(geometries, flags);
+}
+
+micromap_build_sizes context::micromap_build_sizes_for(micromap_triangles const& triangles) const
+{
+    CC_ASSERT(supports(feature::opacity_micromap), "micromap_build_sizes_for: this context has no "
+                                                   "sg::feature::opacity_micromap");
+    CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "micromap_build_sizes_for: the states "
+                                                                               "and the descriptors are both required");
+    return query_micromap_build_sizes(triangles);
+}
+
+micromap_build_sizes context::query_micromap_build_sizes(micromap_triangles const&) const
+{
+    CC_ASSERT(false, "micromap_build_sizes_for: this backend builds no micromaps");
+    return {};
+}
+
+blas_build_sizes context::query_blas_build_sizes(cc::span<blas_triangles const>, accel_build_flags) const
+{
+    CC_ASSERT(false, "blas_build_sizes_for: this backend builds no acceleration structures");
+    return {};
+}
+
+blas_build_sizes context::query_blas_build_sizes(cc::span<blas_aabbs const>, accel_build_flags) const
+{
+    CC_ASSERT(false, "blas_build_sizes_for: this backend builds no acceleration structures");
+    return {};
+}
+
 u64 context::blas_address_of(blas const&) const
 {
-    CC_ASSERT(false, "blas_address_of: this context has no sg::feature::partitioned_tlas");
+    CC_ASSERT(false, "blas_address_of: this context has neither sg::feature::partitioned_tlas nor gpu_written_tlas");
     return 0;
 }
 

@@ -1,4 +1,5 @@
 // dx12_upload_async_system: the copy actor behind dx12_upload_async.hh — window packing, submission, and the staging memcpy.
+#include <clean-core/container/map.hh>
 // The shape and the two fences are on the class doc there.
 // Source bytes are read only during the memcpy into staging, so a job and its pin die as soon as it is fully staged — on the actor thread, off the submission path.
 // Why the acyclicity guard is required: libs/graphics/shaped-graphics/docs/concepts/upload.async.md.
@@ -97,9 +98,17 @@ struct active_upload
     // Cleared at the top of every cycle, which is what makes a wake re-poll.
     bool stalled = false;
 
+    // Its stream was cancelled, and its handle told so; it copies nothing more, but its completion value still
+    // signals in its family's order, so a readback waiting on it waits for the jobs ahead of it too.
+    bool cancelled = false;
+
     // A skipped job queued behind earlier jobs of its family: it copies nothing and only folds its completion value
     // once the scheduler reaches it in family order — see drop_job.
     bool dropped = false;
+
+    // Done and let go, its slot left in place until compact_active drops it.
+    // Only pack_until_stalled's loop ever sees one.
+    bool retired = false;
 };
 
 /// The async-upload copy actor: one thread that packs jobs into staging windows and submits copy work.
@@ -159,6 +168,7 @@ protected:
         for (auto& a : _active)
             cancel_stream(a.job);
         _active.clear();
+        _stream_jobs = 0;
 
         submit_window();
         drain_settles_blocking();
@@ -199,11 +209,11 @@ private:
         }
         active_upload a;
         a.family = family;
-        a.sequence = _next_sequence++;
+        a.sequence = job.sequence;
         a.admitted_at = admitted_at;
         a.dropped = true;
         a.job = cc::move(job);
-        _active.push_back(cc::move(a));
+        add_active(cc::move(a));
     }
 
     // Where an arriving job copies to, or null when its copy is skipped.
@@ -269,7 +279,7 @@ private:
                     a.packer = std::make_unique<dx12_buffer_upload>(a.resource, job.dst_offset, job.src.span());
                 a.keepalive = cc::move(strong);
             }
-            a.sequence = _next_sequence++;
+            a.sequence = job.sequence;
             a.admitted_at = admitted_at;
             a.source = cc::move(job.source);
             if (a.source)
@@ -283,9 +293,17 @@ private:
                     a.source->set_waker([waker = _sys._waker] { waker->wake(); });
             }
             a.job = cc::move(job);
-            _active.push_back(cc::move(a));
+            add_active(cc::move(a));
         }
         _pending.clear();
+    }
+
+    // Counts `job` into the open window's acyclicity bounds, as it is packed into it or its value folded there.
+    void note_joined(dx12_async_upload_job const& job)
+    {
+        if (u64(job.wait_token) > _sys._ctx._submission_fence->GetCompletedValue())
+            _open_max_pending_token = cc::max(_open_max_pending_token, u64(job.wait_token));
+        _open_min_reserved_after = cc::min(_open_min_reserved_after, job.reserved_after);
     }
 
     // Folds a job's completion value into the open window.
@@ -296,6 +314,8 @@ private:
         if (!job.completion.is_pending())
             return;
         ensure_open_window();
+        // its value may land in a later window than its last chunk, whose bounds must count it too
+        note_joined(job);
         for (auto& f : _open_finished)
             if (f.group == job.completion.group)
             {
@@ -432,19 +452,47 @@ private:
         WaitForSingleObject(_sys._wait_event, INFINITE);
     }
 
-    // Drops every active streaming job whose handle has cancelled it.
+    // Settles every active streaming job whose handle has cancelled it, and drops those no earlier job of their
+    // family is still ahead of.
     // Cancellation is a flag rather than queue surgery: the job simply stops being picked, and is reaped here when
     // the actor next looks.
     // Chunks already recorded still run — their staging bytes are committed.
+    // Its value is folded only once the jobs ahead of it are done: a fence's values are reached in order, so folding a
+    // later one first would let a readback waiting on it past a stalled stream that still fills the resource.
     void reap_cancelled()
     {
-        for (isize i = _active.size() - 1; i >= 0; --i)
+        for (auto& a : _active)
+            if (!a.retired && a.job.stream != nullptr && a.job.stream->cancelled.load(std::memory_order_relaxed))
+            {
+                a.job.ambient.reset();
+                a.job.stream->completion->push_error(cc::async_error::make_cancelled());
+                a.job.stream = nullptr;
+                --_stream_jobs; // only a streaming job is cancelled
+                a.cancelled = true;
+                ++_cancelled_held;
+            }
+        fold_cancelled();
+    }
+
+    // Folds the value of each cancelled job no earlier job of its family is still ahead of, and drops it.
+    // Asked again while packing, as a job ahead finishing there frees the ones behind it before the window goes.
+    void fold_cancelled()
+    {
+        if (_cancelled_held == 0)
+            return;
+        for (isize i = 0; i < _active.size(); ++i)
         {
             auto& a = _active[i];
-            if (a.job.stream == nullptr || !a.job.stream->cancelled.load(std::memory_order_relaxed))
+            if (a.retired || !a.cancelled)
+                continue;
+            auto behind = false;
+            for (auto const& b : _active)
+                behind = behind || (!b.retired && b.family == a.family && b.sequence < a.sequence);
+            if (behind)
                 continue;
             cancel_stream(a.job);
-            _active.remove_at(i);
+            --_cancelled_held;
+            retire(i);
         }
     }
 
@@ -454,16 +502,15 @@ private:
     // promise a completion V and carry a reverse wait that could depend on V.
     // The hoisted Wait would then sit ahead of the very copy whose signal it needs — the copy-actor deadlock.
     //
-    // Two eligibility rules keep that true INDEPENDENT of the order jobs are packed in, since that order is no
-    // longer submission order:
-    //  - a job whose reverse token is still pending may not join a window that has already finished an upload;
-    //  - once such a job IS in the open window, no other job may join, so no other job's completion can land beside
-    //    its wait.
-    // A job's own completion is safe beside its own wait: the token was read before the value was reserved, so
-    // nothing that token names can depend on that value.
-    // Under the old strictly-FIFO staging the first rule alone covered both cases; it stops sufficing once jobs
-    // interleave, because the pending-wait job can now be packed BEFORE the one that finishes.
-    [[nodiscard]] sg::impl::transfer_candidate candidate_for(active_upload const& a) const
+    // A direct-queue list waits only on upload values reserved before it was submitted.
+    // So a window may wait on a pending token as high as the lowest `reserved_after` of the jobs it holds, and no higher:
+    // a job joins only while that stays true with its own token and its own `reserved_after` counted in.
+    // A burst of uploads reserved after the lists they wait on therefore shares windows, however busy those lists are.
+    //
+    // A pending readback's wait has no such order to lean on, so a job owing one keeps the strict rules:
+    // it may not join a window that has already finished an upload, and once in one, no other job may join.
+    // `completed` is the submission fence's completed value, read once per pick rather than once per job.
+    [[nodiscard]] sg::impl::transfer_candidate candidate_for(active_upload const& a, u64 completed) const
     {
         sg::impl::transfer_candidate c;
         c.family = a.family;
@@ -476,14 +523,16 @@ private:
 
         c.age_seconds = float(_window_opened_at - a.admitted_at);
 
-        if (a.stalled) // its source has nothing right now; fill the window with other work rather than spin
+        if (a.stalled || a.cancelled) // a source with nothing right now, or none any more: other work fills the window
             c.eligible = false;
 
-        bool const pending_wait = u64(a.job.wait_token) > _sys._ctx._submission_fence->GetCompletedValue()
-                               || !a.job.download_wait_value.has_reached();
-        if (pending_wait && !_open_finished.empty())
+        auto const owes_readback = !a.job.download_wait_value.has_reached();
+        if (owes_readback && !_open_finished.empty())
             c.eligible = false;
         if (_open_risky_job.has_value() && _open_risky_job.value() != a.sequence)
+            c.eligible = false;
+        auto const pending_token = u64(a.job.wait_token) > completed ? u64(a.job.wait_token) : u64(0);
+        if (cc::max(_open_max_pending_token, pending_token) > cc::min(_open_min_reserved_after, a.job.reserved_after))
             c.eligible = false;
         return c;
     }
@@ -494,15 +543,41 @@ private:
     void pack_until_stalled()
     {
         reap_cancelled();
-        while (!_active.empty())
+        while (_active.size() > _retired)
         {
+            fold_cancelled();
+            if (_retired >= 32 && _retired * 2 >= _active.size())
+                compact_active();
             ensure_open_window();
 
+            // In an async window, or in any window while no streaming job is active, the pick is the first eligible async head
+            // in submission order, so the candidates stop there: everything before it is in, so every family's order is seen
+            // whole, and the scheduler's answer is the full list's.
+            // Built in full, a pick for every chunk over thousands of queued jobs made a burst of uploads quadratic.
             _candidates.clear();
-            for (auto const& a : _active)
-                _candidates.push_back(candidate_for(a));
+            _candidate_of.clear();
+            _families_seen.clear();
+            auto const completed = _sys._ctx._submission_fence->GetCompletedValue();
+            auto const stops_at_async_head
+                = _stream_jobs == 0 || _sys._scheduler.window_primary() == sg::impl::transfer_flavor::async;
+            for (isize i = 0; i < _active.size(); ++i)
+            {
+                auto const& a = _active[i];
+                if (a.retired)
+                    continue;
+                auto const c = candidate_for(a, completed);
+                _candidates.push_back(c);
+                _candidate_of.push_back(i);
+                auto head = _families_seen.entry(a.family);
+                auto const is_head = !head.exists();
+                if (is_head)
+                    head.emplace(true);
+                if (stops_at_async_head && is_head && c.eligible && c.flavor == sg::impl::transfer_flavor::async)
+                    break;
+            }
 
-            auto const pick = _sys._scheduler.pick_next(_candidates);
+            auto const picked = _sys._scheduler.pick_next(_candidates);
+            auto const pick = picked.has_value() ? cc::optional<isize>(_candidate_of[picked.value()]) : cc::nullopt;
             if (!pick.has_value())
             {
                 // Nothing fits THIS window.
@@ -523,8 +598,9 @@ private:
             if (_active[index].dropped)
             {
                 // Its turn in family order: everything ahead of it is packed, so its value may now join the window.
+                note_joined(_active[index].job);
                 fold_dropped_completion(_active[index].job);
-                _active.remove_at(index);
+                retire(index);
                 continue;
             }
             if (_active[index].packer == nullptr && !pull_next_chunk(index))
@@ -552,6 +628,7 @@ private:
                 submit_window();
         }
 
+        compact_active();
         // On a pristine window every job whose source can answer is eligible, so the loop only ends once each of
         // them is staged.
         // What may legitimately remain is a job waiting on a source — its own, or that of an earlier job in its
@@ -657,7 +734,33 @@ private:
         if (a.job.drain != nullptr && a.job.completion.is_pending())
             _pending_drains.push_back({.completion = a.job.completion, .drain = a.job.drain});
 
-        _active.remove_at(index); // releases the pins + keepalive, on the actor thread
+        retire(index); // releases the pins + keepalive, on the actor thread
+        _sys._jobs_finished.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    void add_active(active_upload a)
+    {
+        if (a.job.stream != nullptr)
+            ++_stream_jobs;
+        _active.push_back(cc::move(a));
+    }
+
+    // Lets go of the job at `index` in place; compact_active drops its slot.
+    void retire(isize index)
+    {
+        if (_active[index].job.stream != nullptr)
+            --_stream_jobs;
+        _active[index] = active_upload();
+        _active[index].retired = true;
+        ++_retired;
+    }
+
+    void compact_active()
+    {
+        if (_retired == 0)
+            return;
+        _active.remove_all_where([](active_upload const& a) { return a.retired; });
+        _retired = 0;
     }
 
     // Fails a job whose source gave up.
@@ -666,7 +769,7 @@ private:
     {
         auto& a = _active[index];
         cancel_stream(a.job);
-        _active.remove_at(index);
+        retire(index);
     }
 
     // Writes one chunk of `a` into the open window and records its copy.
@@ -697,8 +800,8 @@ private:
         if (u64(a.job.wait_token) > _open_max_wait_token)
             _open_max_wait_token = u64(a.job.wait_token);
         fold_open_download_wait(a.job.download_wait_value);
-        if (u64(a.job.wait_token) > _sys._ctx._submission_fence->GetCompletedValue()
-            || !a.job.download_wait_value.has_reached())
+        note_joined(a.job);
+        if (!a.job.download_wait_value.has_reached())
             _open_risky_job = a.sequence; // the window is now dedicated to it — see candidate_for
 
         // Completing is NOT this function's business, even when the packer just finished: one packer covers one
@@ -749,6 +852,8 @@ private:
         _open_max_wait_token = 0;
         _open_download_waits.clear();
         _open_risky_job = {};
+        _open_max_pending_token = 0;
+        _open_min_reserved_after = ~u64(0);
         _window_async_bytes = 0;
         _window_stream_bytes = 0;
         _window_opened_at = cc::current_time_steady_secs();
@@ -852,10 +957,15 @@ private:
 
     dx12_upload_async_system& _sys;
 
-    cc::vector<dx12_async_upload_job> _pending;           // received since the last cycle, resolved in admit_pending
-    cc::vector<active_upload> _active;                    // resolved and mid-pack, until the last chunk is recorded
+    cc::vector<dx12_async_upload_job> _pending; // received since the last cycle, resolved in admit_pending
+    cc::vector<active_upload> _active;
+    isize _retired = 0;
+    isize _cancelled_held = 0; // cancelled jobs whose value waits for an earlier job of their family
+    isize _stream_jobs
+        = 0; // how many of `_active` are streaming jobs, retired ones not counted                // how many of `_active` are retired, awaiting compact_active
+    cc::vector<isize> _candidate_of;   // the index in `_active` of each candidate of a pick
+    cc::map<u64, bool> _families_seen; // the families a pick's candidates met, each head's first                    // resolved and mid-pack, until the last chunk is recorded
     cc::vector<sg::impl::transfer_candidate> _candidates; // rebuilt per pick; a member only to reuse its storage
-    u64 _next_sequence = 0;
     cc::vector<pending_settle> _pending_settles;
 
     /// Drain tokens waiting on a completion value, so an upload counts as outstanding until its copy has run.
@@ -890,9 +1000,13 @@ private:
     // also the question the acyclicity guard asks — see candidate_for.
     cc::vector<open_completion> _open_finished;
 
-    // The one job with a still-pending reverse wait in the open window, if any.
+    // The one job owing a pending readback in the open window, if any.
     // While it is set the window admits nothing else, which is what keeps the acyclicity rule order-independent.
     cc::optional<u64> _open_risky_job;
+    // The highest direct-queue token the open window waits on that was still pending as its job joined,
+    // and the lowest `reserved_after` of the jobs it holds: the first must never pass the second — see candidate_for.
+    u64 _open_max_pending_token = 0;
+    u64 _open_min_reserved_after = ~u64(0);
 
     isize _window_async_bytes = 0; // what the open window has moved, per flavor, for the scheduler's deficit
     isize _window_stream_bytes = 0;
@@ -910,6 +1024,7 @@ cc::result<cc::unit> dx12_upload_async_system::initialize(isize window_bytes)
     copy_queue_desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
     if (HRESULT hr = _ctx._device->CreateCommandQueue(&copy_queue_desc, IID_PPV_ARGS(&_copy_queue)); FAILED(hr))
         return dx12_error(hr, "ID3D12Device::CreateCommandQueue (async upload copy) failed");
+    set_dx12_debug_name(_copy_queue.Get(), "sg upload copy");
 
     // UPLOAD heap, GENERIC_READ: the copy queue reads staged bytes from here via CopyBufferRegion.
     // Three windows back-to-back in one committed buffer, addressed by (window index % 3) * window_bytes.
@@ -977,6 +1092,13 @@ void dx12_upload_async_system::upload_buffer(sg::raw_buffer_handle buffer, cc::p
     // command list reading the buffer after this call already sees a value to wait on.
     // Per-destination is what keeps the value meaningful once jobs finish out of order — see dx12_completion_group.hh.
     CC_ASSERT(dst->_upload_group != nullptr, "an async upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const reserved_after = _ctx._last_submitted_token.load(std::memory_order_acquire);
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_async_upload_value, value);
 
@@ -990,7 +1112,9 @@ void dx12_upload_async_system::upload_buffer(sg::raw_buffer_handle buffer, cc::p
     job.src = cc::move(data);
     job.completion = dx12_group_value{dst->_upload_group, value};
     // Reverse sync: defer this copy behind the last direct-queue list that used the buffer, so it never overwrites bytes an earlier-submitted list still reads.
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.reserved_after = reserved_after;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.drain = _drain.start();
     job.ambient = {job.completion.group, job.completion.value};
@@ -1025,6 +1149,13 @@ void dx12_upload_async_system::upload_texture(sg::raw_texture_handle texture,
 
     // Reserve on the TEXTURE's own timeline and stamp before enqueuing — see upload_buffer.
     CC_ASSERT(dst->_upload_group != nullptr, "an async upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const reserved_after = _ctx._last_submitted_token.load(std::memory_order_acquire);
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_async_upload_value, value);
 
@@ -1036,7 +1167,9 @@ void dx12_upload_async_system::upload_texture(sg::raw_texture_handle texture,
     job.src = cc::move(data);
     job.completion = dx12_group_value{dst->_upload_group, value};
     // Reverse sync: defer the copy behind the last direct-queue list that used this texture.
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.reserved_after = reserved_after;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.drain = _drain.start();
     job.ambient = {job.completion.group, job.completion.value};
@@ -1107,6 +1240,13 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_buffer(sg::raw_
     // A region scope promises the caller keeps every list off the streamed range, so the rest of the buffer stays
     // free: it stamps the lifetime slot instead, which deferred deletion alone reads.
     CC_ASSERT(dst->_upload_group != nullptr, "a stream upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const reserved_after = _ctx._last_submitted_token.load(std::memory_order_acquire);
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(scope == sg::stream_scope::region ? dst->_pending_region_stream_copy_value : dst->_pending_stream_copy_value,
               value);
@@ -1119,7 +1259,9 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_buffer(sg::raw_
     job.storage = typed->_resource;
     job.dst_offset = offset;
     job.completion = dx12_group_value{dst->_upload_group, value};
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.reserved_after = reserved_after;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.stream = control;
     job.source = cc::move(source);
@@ -1156,6 +1298,13 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_texture(sg::raw
     dx12_texture_footprint const fp = compute_texture_footprint(dst->description(), subresource, region);
 
     CC_ASSERT(dst->_upload_group != nullptr, "a stream upload target must have been created with copy_dst");
+    // The wait token, then the sequence, then the value, as one step against every other upload, from any thread.
+    // Admitted in arrival order instead, a job whose token names a list could be taken before a job that list waits on,
+    // its window's wait then sitting ahead of that job's copy on the copy queue: both queues waiting on each other.
+    auto const ordered = _reservation_order.lock_scoped();
+    auto const wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    auto const reserved_after = _ctx._last_submitted_token.load(std::memory_order_acquire);
+    auto const sequence = _next_sequence++;
     u64 const value = dst->_upload_group->reserve();
     stamp_max(dst->_pending_stream_copy_value, value);
 
@@ -1168,7 +1317,9 @@ sg::stream_upload_handle dx12_upload_async_system::stream_source_texture(sg::raw
     job.footprint = fp;
     job.is_texture = true;
     job.completion = dx12_group_value{dst->_upload_group, value};
-    job.wait_token = sg::submission_token(dst->_last_used_submission_token.load(std::memory_order_acquire));
+    job.wait_token = wait_token;
+    job.reserved_after = reserved_after;
+    job.sequence = sequence;
     job.download_wait_value = pending_download_of(*dst);
     job.stream = control;
     job.source = cc::move(source);

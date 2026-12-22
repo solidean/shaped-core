@@ -91,6 +91,8 @@ struct virtual_datagram_inbox
 struct virtual_datagram_endpoint
 {
     endpoint where;
+    /// whether it may send to the broadcast address, datagram_options::broadcast
+    bool broadcast = false;
     cc::mutex<virtual_datagram_inbox> inbox;
 };
 
@@ -602,6 +604,11 @@ public:
                 refused = error{.code = error_code::invalid_argument,
                                 .native_code = 0,
                                 .message = cc::format("send: {} is not a destination", p.peer)};
+            else if (p.peer.address.is_broadcast() && !_self->broadcast)
+                refused = error{
+                    .code = error_code::permission_denied,
+                    .native_code = 0,
+                    .message = cc::format("send: {} is a broadcast, which the socket was not set up for", p.peer)};
             else if (p.bytes.size() > k_max_datagram_bytes)
                 refused = error{.code = error_code::invalid_argument,
                                 .native_code = 0,
@@ -616,7 +623,10 @@ public:
                 return cc::error(cc::move(refused.value()));
             }
 
-            deliver(p, now);
+            if (p.peer.address.is_broadcast())
+                broadcast(p, now);
+            else
+                deliver(p, now);
         }
         return packets.size();
     }
@@ -677,6 +687,22 @@ public:
     }
 
 private:
+    /// Hand a broadcast to every IPv4 socket bound to its port, this one included, as a real network loops it back.
+    void broadcast(outgoing_datagram const& p, i64 now)
+    {
+        auto const targets = _net->datagram_endpoints.lock(
+            [&](cc::vector<cc::shared_ptr<virtual_datagram_endpoint>> const& all)
+            {
+                auto out = cc::vector<cc::shared_ptr<virtual_datagram_endpoint>>();
+                for (auto const& e : all)
+                    if (e->where.port == p.peer.port && e->where.address.family() == ip_family::v4)
+                        out.push_back(e);
+                return out;
+            });
+        for (auto const& target : targets)
+            hand_over(target, p, now);
+    }
+
     /// Hand one datagram to whoever is bound at its destination, if anyone is.
     void deliver(outgoing_datagram const& p, i64 now)
     {
@@ -698,12 +724,18 @@ private:
 
         if (!target.is_valid())
             return;
+        hand_over(target, p, now);
+    }
 
+    /// Queue `p` at `target`, waking its wait.
+    void hand_over(cc::shared_ptr<virtual_datagram_endpoint> const& target, outgoing_datagram const& p, i64 now)
+    {
         // A socket bound to every interface has no single address to be seen from, so the receiver sees the one the
         // datagram was sent to, as it would on one machine.
         auto from = _self->where;
+        // A broadcast was sent to no one address, so it is seen as from this machine's loopback.
         if (from.address.is_unspecified())
-            from.address = p.peer.address;
+            from.address = p.peer.address.is_broadcast() ? ip_address::loopback(ip_family::v4) : p.peer.address;
 
         auto copy = virtual_datagram{.from = from, .bytes = {}, .arrived_at_ns = now};
         copy.bytes.resize_to_defaulted(p.bytes.size());
@@ -832,7 +864,7 @@ cc::shared_async<cc::shared_ptr<stream_connection>> virtual_network::connect(end
 }
 
 cc::result<cc::unique_ptr<datagram_socket>, error> virtual_network::bind_datagram(endpoint const& where,
-                                                                                  datagram_options const& /*options*/)
+                                                                                  datagram_options const& options)
 {
     if (!where.address.is_valid())
         return cc::error(error{.code = error_code::invalid_argument,
@@ -840,6 +872,7 @@ cc::result<cc::unique_ptr<datagram_socket>, error> virtual_network::bind_datagra
                                .message = cc::string("bind: the endpoint has no address")});
 
     auto self = cc::make_shared<virtual_datagram_endpoint>();
+    self->broadcast = options.broadcast;
     auto bound = where;
 
     // Checked and registered in one step, so two binds racing for one port cannot both win.

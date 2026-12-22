@@ -2,6 +2,7 @@
 
 #include <clean-core/common/flags.hh>
 #include <clean-core/common/time.hh>
+#include <clean-core/error/optional.hh>
 #include <clean-core/error/result.hh>
 #include <clean-core/record/stat.hh>
 #include <clean-core/string/string_view.hh>
@@ -17,34 +18,36 @@
 // The enum, the name table and the cc::rec bridge are all generated from this list, so they cannot drift apart.
 // The bridge needs the name as a literal at each site, which is why this is a macro rather than a table.
 // A comment cannot sit on one of its lines, since line splicing runs first, so what a stat counts is its last argument.
-#define SG_IMPL_STATS(X)                                                                                    \
-    X(draws, count, "every draw a submitted list recorded, indexed or not")                                 \
-    X(dispatches, count, "every compute dispatch a submitted list recorded")                                \
-    X(ray_dispatches, count, "every ray dispatch a submitted list recorded")                                \
-    X(blas_builds, count, "every bottom-level acceleration structure a submitted list built")               \
-    X(tlas_builds, count, "every top-level acceleration structure a submitted list built")                  \
-    X(command_lists_submitted, count, "every list submitted, the ones sg submits on its own included")      \
-    X(queue_waits, count, "cross-queue waits a submitted list's queue made on transfers before running it") \
-    X(epochs_advanced, count, "every advance_epoch")                                                        \
-    X(buffer_barriers, count, "one per buffer barrier record the backend emitted")                          \
-    X(texture_barriers, count, "one per texture barrier record the backend emitted, per subresource range") \
-    X(texture_transitions, count, "the texture barriers that also changed the layout")                      \
-    X(global_barriers, count, "barriers naming stages and no resource")                                     \
-    X(barrier_calls, count, "one per API call that submitted a batch of barriers")                          \
-    X(render_pass_splits, count, "a rendering scope ended and reopened mid-scope, whatever forced it")      \
-    X(array_element_tracks, count, "array elements fed to the tracker, declared or covered whole")          \
-    X(bytes_uploaded_inline, bytes, "cmd.upload bytes, counted on the list")                                \
-    X(bytes_uploaded_async, bytes, "async upload bytes, at enqueue")                                        \
-    X(bytes_uploaded_stream, bytes, "stream upload bytes, at enqueue, or per chunk for a buffer source")    \
-    X(bytes_downloaded_inline, bytes, "cmd.download bytes, counted on the list")                            \
-    X(bytes_downloaded_async, bytes, "async download bytes, at enqueue")                                    \
-    X(bytes_downloaded_stream, bytes, "stream download bytes, at enqueue")                                  \
-    X(bytes_inline_overflow, bytes, "inline bytes that missed their ring and got a one-off allocation")     \
-    X(async_layout_fixups, count, "async transfers that had to submit a texture transition of their own")   \
-    X(pipelines_created, count, "pipelines built by ctx.uncached, which a cache hit never reaches")         \
-    X(binding_groups_created, count, "binding groups created, and every staging-group snapshot minted")     \
-    X(buffers_created, count, "buffers created, persistent or transient")                                   \
-    X(textures_created, count, "textures created, persistent or transient")                                 \
+#define SG_IMPL_STATS(X)                                                                                             \
+    X(draws, count, "every draw a submitted list recorded, indexed or not")                                          \
+    X(dispatches, count, "every compute dispatch a submitted list recorded")                                         \
+    X(ray_dispatches, count, "every ray dispatch a submitted list recorded")                                         \
+    X(blas_builds, count, "every bottom-level acceleration structure a submitted list built")                        \
+    X(tlas_builds, count, "every top-level acceleration structure a submitted list built")                           \
+    X(command_lists_submitted, count, "every list submitted, the ones sg submits on its own included")               \
+    X(queue_waits, count, "cross-queue waits a submitted list's queue made on transfers before running it")          \
+    X(epochs_advanced, count, "every advance_epoch")                                                                 \
+    X(buffer_barriers, count, "one per buffer barrier record the backend emitted")                                   \
+    X(texture_barriers, count, "one per texture barrier record the backend emitted, per subresource range")          \
+    X(texture_transitions, count, "the texture barriers that also changed the layout")                               \
+    X(global_barriers, count, "barriers naming stages and no resource")                                              \
+    X(barrier_calls, count, "one per API call that submitted a batch of barriers")                                   \
+    X(render_pass_splits, count, "a rendering scope ended and reopened mid-scope, whatever forced it")               \
+    X(array_element_tracks, count, "array elements fed to the tracker, declared or covered whole")                   \
+    X(bytes_uploaded_inline, bytes, "cmd.upload bytes, counted on the list")                                         \
+    X(bytes_uploaded_async, bytes, "async upload bytes, at enqueue")                                                 \
+    X(bytes_uploaded_stream, bytes, "stream upload bytes, at enqueue, or per chunk for a buffer source")             \
+    X(bytes_downloaded_inline, bytes, "cmd.download bytes, counted on the list")                                     \
+    X(bytes_downloaded_async, bytes, "async download bytes, at enqueue")                                             \
+    X(bytes_downloaded_stream, bytes, "stream download bytes, at enqueue")                                           \
+    X(bytes_inline_overflow, bytes, "inline bytes that missed their ring and got a one-off allocation")              \
+    X(async_layout_fixups, count, "async transfers that had to submit a texture transition of their own")            \
+    X(pipelines_created, count, "pipelines built by ctx.uncached, which a cache hit never reaches")                  \
+    X(binding_groups_created, count, "binding groups created, and every staging-group snapshot minted")              \
+    X(buffers_created, count, "buffers created, persistent or transient")                                            \
+    X(textures_created, count, "textures created, persistent or transient")                                          \
+    X(transient_buffer_overflow_bytes, bytes, "transient buffers past their epoch's window, each allocated alone")   \
+    X(transient_texture_overflow_bytes, bytes, "transient textures past their epoch's window, each allocated alone") \
     X(gpu_wait_nanoseconds, nanoseconds, "time blocked on the GPU in the context's waits, which vary per backend")
 
 /// One monotone total a context counts: it only ever grows, so two readings subtract into "what happened between".
@@ -162,6 +165,32 @@ private:
     stat_set _counted = all_stats;
 };
 
+/// The device-local bytes a context holds in committed resources and heaps, which `ctx.metrics.committed_memory()` reads.
+///
+/// A backend adds where it creates one and releases once it is released and no longer in flight; a placed resource is its heap's.
+/// Shared with every resource counted into it, so one released after its context is gone still releases into a live count.
+class sg::impl::committed_memory
+{
+public:
+    void add(i64 bytes) { _bytes.fetch_add(bytes, cc::memory_order_relaxed); }
+    void release(i64 bytes) { _bytes.fetch_sub(bytes, cc::memory_order_relaxed); }
+    [[nodiscard]] i64 bytes() const { return _bytes.load(cc::memory_order_relaxed); }
+
+private:
+    cc::atomic<i64> _bytes = 0;
+};
+
+namespace sg::impl
+{
+/// Counts `bytes` of `resource`, a committed buffer, texture or structure storage, into `memory` until its finalizers run.
+template <class Resource>
+void count_committed(std::shared_ptr<committed_memory> const& memory, Resource const& resource, i64 bytes)
+{
+    memory->add(bytes);
+    resource.add_finalizer([memory, bytes] { memory->release(bytes); });
+}
+} // namespace sg::impl
+
 /// Adds the time from construction to destruction to `gpu_wait_nanoseconds`.
 /// Placed around a call that blocks the CPU on the GPU — a fence wait, a semaphore wait — and nothing else.
 class sg::impl::gpu_wait_scope
@@ -209,6 +238,14 @@ public:
     /// Every stat's total so far.
     /// Current as of each call that caused it: a list's counts once its submit returns, a transfer's bytes once its enqueue does.
     [[nodiscard]] sg::stats stats() const;
+
+    /// The bytes of device-local memory the context holds in committed resources and heaps, a placed resource counted in its heap.
+    ///
+    /// Read with one atomic load, so it suits a call every frame; it moves as resources are created, and back once
+    /// one is released and no longer in flight.
+    /// What the API allocates itself is left out: the swapchain's images, host-visible upload and readback memory.
+    /// None where the backend does not count it; dx12 does.
+    [[nodiscard]] cc::optional<i64> committed_memory() const;
 
     /// Whether a rendering scope that a backend has to close and reopen mid-scope says so, as a warning.
     /// **On by default**: a split stores and reloads every target, which on a tiler is the most expensive thing a frame does by accident.

@@ -12,10 +12,12 @@ constexpr f64 k_pi = 3.141592653589793238462643383279502884;
 constexpr f64 k_half_pi = k_pi / 2;
 constexpr f64 k_ln2 = 0.693147180559945309417232121458176568;
 constexpr f64 k_sqrt2 = 1.41421356237309504880168872420969808;
-// pi / 2 split in three, so that `x - n * pi / 2` loses nothing for the n a float argument can have
+// pi / 2 split in three parts of 33 bits, so `n * part` is exact for every `n` under 2^20, and a fourth of 53 bits:
+// the four sum to pi / 2 within 2^-160, so `x - n * pi / 2` loses nothing for the n a reduction by parts has
 constexpr f64 k_half_pi_1 = 1.57079632673412561417e+00;
-constexpr f64 k_half_pi_2 = 6.07710050650619224932e-11;
-constexpr f64 k_half_pi_3 = 2.02226624879595063154e-21;
+constexpr f64 k_half_pi_2 = 6.07710050630396597660e-11;
+constexpr f64 k_half_pi_3 = 2.02226624871116645580e-21;
+constexpr f64 k_half_pi_4 = 8.47842766036889956997e-32;
 /// 2^52: from here on every f64 is an integer.
 constexpr f64 k_integral = 4503599627370496.0;
 
@@ -91,16 +93,110 @@ f64 cos_series(f64 r)
     return sum;
 }
 
+/// Below this, the three parts of pi / 2 reduce `x` far below a float's last place: `n * k_half_pi_1` is exact for every
+/// `n` under 2^20.
+constexpr f64 k_reduced_by_parts = 524288.0;
+
+/// The bits of 2 / pi, 32 at a time, the first word holding 2^-1 to 2^-32: enough for any f64.
+constexpr u32 k_two_over_pi[] = {
+    0xa2f9836e, 0x4e441529, 0xfc2757d1, 0xf534ddc0, 0xdb629599, 0x3c439041, 0xfe5163ab, 0xdebbc561,
+    0xb7246e3a, 0x424dd2e0, 0x06492eea, 0x09d1921c, 0xfe1deb1c, 0xb129a73e, 0xe88235f5, 0x2ebb4484,
+    0xe99c7026, 0xb45f7e41, 0x3991d639, 0x835339f4, 0x9c845f8b, 0xbdf9283b, 0x1ff897ff, 0xde05980f,
+    0xef2f118b, 0x5a0a6d1f, 0x6d367ecf, 0x27cb09b7, 0x4f463f66, 0x9e5fea2d, 0x7527bac7, 0xebe5f17b,
+    0x3d0739f7, 0x8a5292ea, 0x6bfb5fb1, 0x1f8d5d08, 0x56033046, 0xfc7b6bab, 0xf0cfbc20, 0x9af4361d,
+};
+
+/// `x` less its nearest multiple `n` of pi / 2, and `n` mod 4.
+struct reduced
+{
+    f64 r = 0;
+    int quarter = 0;
+};
+
+/// Payne and Hanek's reduction of a finite `|x| >= k_reduced_by_parts`: `|x| * 2 / pi`, exactly, from the 192 bits of
+/// 2 / pi that reach below its units, so the remainder keeps 2^-100 of pi / 2 whatever the size of `x`.
+reduced reduced_exactly(f64 x)
+{
+    constexpr auto words = 6;
+    auto const bits = cc::bit_cast<u64>(x);
+    auto const mantissa = (bits & ((u64(1) << 52) - 1)) | (u64(1) << 52);
+    // |x| = mantissa * 2^e, and e >= -33 from k_reduced_by_parts on
+    auto const e = int((bits >> 52) & 0x7ff) - 1075;
+    // a word whose product with the mantissa lands at 2^2 or above adds whole turns, so it is left out
+    auto const first = e - 2 < 0 ? 0 : (e - 2) / 32;
+
+    // the mantissa times words `first` to `first + 5`, as 32-bit limbs, the lowest first
+    u32 product[words + 2] = {};
+    u32 const halves[2] = {u32(mantissa), u32(mantissa >> 32)};
+    for (auto j = 0; j < words; ++j)
+    {
+        auto const w = u64(k_two_over_pi[first + words - 1 - j]);
+        auto carry = u64(0);
+        for (auto k = 0; k < 2; ++k)
+        {
+            auto const t = w * halves[k] + product[j + k] + carry;
+            product[j + k] = u32(t);
+            carry = t >> 32;
+        }
+        for (auto k = j + 2; carry != 0 && k < words + 2; ++k)
+        {
+            auto const t = u64(product[k]) + carry;
+            product[k] = u32(t);
+            carry = t >> 32;
+        }
+    }
+    // the product is `|x| * 2 / pi` times 2^point, where 158 < point <= 225, 225 at e of -33
+    auto const point = 32 * (first + words) - e;
+    auto const bit = [&](int i) { return u32(product[i / 32] >> (i % 32)) & 1u; };
+    auto quarter = int(bit(point) | (bit(point + 1) << 1));
+    // past a half the nearest multiple is the next one, and the remainder is 2^point less the fraction, negated
+    auto const is_past_half = bit(point - 1) != 0;
+    if (is_past_half)
+    {
+        quarter = (quarter + 1) & 3;
+        auto carry = u64(1);
+        for (auto& limb : product)
+        {
+            auto const t = u64(~limb) + carry;
+            limb = u32(t);
+            carry = t >> 32;
+        }
+    }
+    // the fraction's 64 bits from its leading one, rounded to an f64 and scaled down to its place
+    auto top = point - 1;
+    while (top >= 0 && bit(top) == 0)
+        --top;
+    auto magnitude = 0.0;
+    if (top >= 0)
+    {
+        auto window = u64(0);
+        for (auto i = top; i > top - 64; --i)
+            window = (window << 1) | (i >= 0 ? bit(i) : 0u);
+        // two halves each exact in an f64, and one IEEE sum that rounds: C++ leaves a u64's rounding to the compiler
+        auto const rounded_window = f64(u32(window >> 32)) * 4294967296.0 + f64(u32(window));
+        magnitude = scaled(rounded_window, top - 63 - point) * k_half_pi;
+    }
+    // -x is -n turns less the same remainder
+    auto const is_remainder_negative = is_negative(x) != is_past_half;
+    return {.r = is_remainder_negative ? -magnitude : magnitude, .quarter = is_negative(x) ? (4 - quarter) & 3 : quarter};
+}
+
 /// sin of x shifted by `quarter_turns` quarter turns: 0 is sin, 1 is cos.
 f64 sin_by_quadrant(f64 x, int quarter_turns)
 {
     if (!is_finite(x))
         return quiet_nan();
-    auto const n = impl::soft_round(x / k_half_pi);
-    auto const r = ((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3;
-    // n mod 4, which the low bits of a huge n no longer hold exactly; that far out nothing is exact anyway
-    auto const quarter = n - 4.0 * impl::soft_floor(n / 4.0);
-    switch ((int(quarter) + quarter_turns) & 3)
+    auto reduction = reduced();
+    if (absolute(x) < k_reduced_by_parts)
+    {
+        auto const n = impl::soft_round(x / k_half_pi);
+        reduction.r = (((x - n * k_half_pi_1) - n * k_half_pi_2) - n * k_half_pi_3) - n * k_half_pi_4;
+        reduction.quarter = int(n - 4.0 * impl::soft_floor(n / 4.0));
+    }
+    else
+        reduction = reduced_exactly(x);
+    auto const r = reduction.r;
+    switch ((reduction.quarter + quarter_turns) & 3)
     {
     case 0:
         return sin_series(r);
@@ -128,13 +224,6 @@ f64 impl::soft_floor(f64 x)
     return t > x ? t - 1.0 : t;
 }
 
-i32 impl::multiplied_exponent(f64 y)
-{
-    if (!(y >= 0.0 && y <= f64(k_max_multiplied_exponent)) || soft_floor(y) != y)
-        return -1;
-    return i32(y);
-}
-
 f32 impl::multiplied_power(f32 x, i32 n, bool is_half)
 {
     auto const rounded = [&](f32 v) { return is_half ? float_of_half_bits(half_bits_of(v)) : v; };
@@ -151,6 +240,39 @@ f32 impl::multiplied_power(f32 x, i32 n, bool is_half)
             r = rounded(r * x);
     }
     return r;
+}
+
+impl::written_exponent impl::written_exponent_of(f64 y)
+{
+    auto const magnitude = y < 0.0 ? -y : y;
+    if (!(magnitude <= f64(k_max_multiplied_exponent) + 0.5))
+        return {};
+    auto const whole = soft_floor(magnitude);
+    if (whole != magnitude && magnitude - whole != 0.5)
+        return {};
+    auto const result = written_exponent{.n = i32(whole), .has_half = whole != magnitude, .is_negative = y < 0.0};
+    // `-0` is the `n` of 0, and 257 of no half lies past the chain
+    if (!result.has_half && result.n > k_max_multiplied_exponent)
+        return {};
+    return result;
+}
+
+f32 impl::written_power(f32 x, written_exponent w, bool is_half)
+{
+    auto const rounded = [&](f32 v) { return is_half ? float_of_half_bits(half_bits_of(v)) : v; };
+    if (!w.is_written())
+        return 0.0f;
+    auto r = multiplied_power(x, w.n, is_half);
+    if (w.has_half)
+    {
+        // the interpreter's `sqrt`, correctly rounded, which F1 folds a constant base's root with too (EVAL-153)
+        auto const root = rounded(f32(correctly_rounded_sqrt(f64(x))));
+        r = w.n == 0 ? root : rounded(r * root);
+        // `+ 0` makes the power of ±0 +0, as IEEE's pow is, and changes no other value; a negative power has none at 0
+        if (!w.is_negative)
+            r = rounded(r + 0.0f);
+    }
+    return w.is_negative ? rounded(1.0f / r) : r;
 }
 
 f64 impl::soft_round(f64 x)
@@ -336,6 +458,30 @@ f64 impl::soft_atan2(f64 y, f64 x)
     if (x > 0.0)
         return base;
     return y < 0.0 ? base - k_pi : base + k_pi;
+}
+
+f64 impl::soft_exp2(f64 x)
+{
+    return soft_exp(x * k_ln2);
+}
+
+f64 impl::soft_log2(f64 x)
+{
+    return soft_log(x) / k_ln2;
+}
+
+f64 impl::soft_inverse_sqrt(f64 x)
+{
+    return 1.0 / soft_sqrt(x);
+}
+
+f64 impl::soft_pow(f64 x, f64 y, bool is_half)
+{
+    if (auto const w = written_exponent_of(y); w.is_written())
+        return f64(written_power(f32(x), w, is_half));
+    if (x == 0.0)
+        return 0.0;
+    return soft_exp(y * soft_log(x));
 }
 
 u32 impl::half_bits_of(f32 x)

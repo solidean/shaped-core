@@ -269,6 +269,14 @@ cc::result<vulkan_binding_group_handle> vulkan_binding_group::create_resolved(vu
                 // dispatch — the structure object itself is not a resource the barrier vocabulary knows.
                 group->referenced.push_back(trace_target_of(*tv_as->tlas).storage);
                 group->hazard_views.push_back({group->referenced.back(), sg::view_class::acceleration_structure, slot});
+                // A BLAS a refit may rewrite is read by the trace too, which is what orders a refit against it.
+                for (auto const& u : sg::impl::updatable_blases_of(*tv_as->tlas))
+                    if (auto const blas = u.blas.lock())
+                    {
+                        group->referenced.push_back(static_cast<vulkan_blas const&>(*blas)._vulkan_storage);
+                        group->hazard_views.push_back(
+                            {group->referenced.back(), sg::view_class::acceleration_structure, slot});
+                    }
             }
             else if (is_array)
                 array_binding.elements.push_back({}); // vacant

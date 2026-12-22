@@ -12,14 +12,19 @@ namespace
 constexpr u32 k_nothing = 0xffffffffu;
 /// The most scalar operations one side of a branch may hold and still run whichever way the branch would have gone.
 constexpr u32 k_most_speculated = 4;
+/// The same of a side holding a load `load_speculation` lets it run either way: its address and its decoding besides.
+constexpr u32 k_most_speculated_with_loads = 64;
 constexpr int k_most_flatten_rounds = 16;
 
 class flattener
 {
 public:
-    flattener(program& p, control_flow flow, discard_form discards)
+    flattener(program& p, control_flow flow, discard_form discards, load_speculation loads)
       : _p(p), _structured(flow == control_flow::structured), _conditional_discards(discards == discard_form::conditional)
     {
+        if (loads == load_speculation::nonuniform_after_ray_query)
+            for (auto const& i : p.instructions)
+                _speculates_loads = _speculates_loads || i.code == op::ray_query_trace;
     }
 
     void run()
@@ -265,27 +270,191 @@ private:
         }
     }
 
-    [[nodiscard]] bool body_is_small(isize b) const
+    /// Whether `value` is computed from `of` by at most `depth` operations, none a load or a phi.
+    [[nodiscard]] bool is_computed_from(u32 value, u32 of, int depth) const
+    {
+        auto const v = current(value);
+        if (v == of)
+            return true;
+        auto const ref = value_ref(v);
+        if (depth == 0 || !is_operation(ref) || index_of(ref) >= u32(_p.instructions.size()))
+            return false;
+        auto const& from = _p.instructions[index_of(ref)];
+        if (from.code == op::load || from.code == op::phi)
+            return false;
+        for (auto k = u32(0); k < from.count; ++k)
+            if (is_computed_from(_p.operands[from.first + k], of, depth - 1))
+                return true;
+        return false;
+    }
+
+    /// Whether `i` is a load `load_speculation::nonuniform_after_ray_query` lets run whichever way the branch on
+    /// `condition` goes: of a buffer the shader cannot write, through a nonuniform element of a binding array.
+    /// D3D12 reads past a buffer's end as zeros, but an element that does not exist is no buffer, so a load keeps a
+    /// branch whose condition is computed from its element's index, which may test that the element exists.
+    [[nodiscard]] bool is_speculated_load(instruction const& i, u32 condition) const
+    {
+        if (!_speculates_loads || i.code != op::load)
+            return false;
+        auto nonuniform = false;
+        auto pointer = value_ref(current(_p.operands[i.first]));
+        while (is_operation(pointer))
+        {
+            auto const& from = _p.instructions[index_of(pointer)];
+            if (from.code != op::access_chain)
+                return false;
+            // the access into the binding array itself picks the element; those after it carry its mark too
+            if (from.aux == k_ir_nonuniform && is_global(value_ref(current(_p.operands[from.first]))))
+            {
+                if (from.count < 2 || is_computed_from(condition, current(_p.operands[from.first + 1]), 8))
+                    return false;
+                nonuniform = true;
+            }
+            pointer = value_ref(current(_p.operands[from.first]));
+        }
+        if (!nonuniform || !is_global(pointer))
+            return false;
+        auto const& g = _p.globals[index_of(pointer)];
+        return (g.kind == global_kind::buffer || g.kind == global_kind::bytes) && g.is_read_only;
+    }
+
+    /// Whether `b` holds a load is_speculated_load lets run whichever way the branch on `condition` goes.
+    [[nodiscard]] bool holds_speculated_load(isize b, u32 condition) const
+    {
+        for (auto i = _head[b]; i != _tail[b]; i = _next[i])
+            if (is_speculated_load(_p.instructions[i], condition))
+                return true;
+        return false;
+    }
+
+    /// Whether `b` may run whichever way its branch on `condition` goes; `roomy` where a side of that branch holds a
+    /// load is_speculated_load lets run either way, which gives both sides room for its address and its decoding.
+    [[nodiscard]] bool body_is_small(isize b, u32 condition, bool roomy) const
     {
         auto cost = u32(0);
+        auto const most = roomy ? k_most_speculated_with_loads : k_most_speculated;
         for (auto i = _head[b]; i != _tail[b]; i = _next[i])
         {
             auto const& inst = _p.instructions[i];
             // a variable's description costs nothing and decides nothing (EMIT-267)
             if (is_debug(inst.code))
                 continue;
-            if (inst.code == op::phi || !may_speculate(inst.code))
+            if (is_speculated_load(inst, condition))
+            {
+                if (!roomy)
+                    return false;
+            }
+            else if (inst.code == op::phi || !may_speculate(inst.code))
                 return false;
             cost += cost_of(inst);
-            if (cost > k_most_speculated)
+            if (cost > most)
                 return false;
         }
         return true;
     }
 
+    /// EMIT-296: work a pixel a discard lost would spend for nothing, which a branch around the discard may spare it.
+    [[nodiscard]] bool is_costly(instruction const& i) const
+    {
+        switch (i.code)
+        {
+        case op::sample_lod:
+        case op::sample_implicit:
+        case op::sample_bias:
+        case op::sample_grad:
+        case op::sample_compare:
+        case op::sample_compare_zero:
+        case op::image_fetch:
+        case op::image_gather:
+        case op::image_gather_compare:
+        case op::image_query_lod:
+        case op::image_read:
+        case op::atomic_load:
+        case op::atomic_store:
+        case op::atomic_exchange:
+        case op::atomic_compare_exchange:
+        case op::atomic_iadd:
+        case op::atomic_isub:
+        case op::atomic_smin:
+        case op::atomic_umin:
+        case op::atomic_smax:
+        case op::atomic_umax:
+        case op::atomic_and:
+        case op::atomic_or:
+        case op::atomic_xor:
+        case op::atomic_fadd:
+        case op::ray_query_begin:
+        case op::ray_query_trace:
+        case op::ray_query_proceed:
+        case op::ray_query_commit_triangle:
+        case op::ray_query_commit_procedural:
+        case op::ray_query_abort:
+        case op::ray_query_read:
+        case op::trace_ray:
+        case op::execute_callable:
+        case op::hit_object_trace:
+        case op::trace_reorder_execute:
+        case op::hit_object_invoke:
+            return true;
+        case op::load:
+        {
+            // a buffer's element or an image's texel, where a binding's plain member is constant data
+            auto const space = _p.at(_p.type_of(value_ref(current(_p.operands[i.first])))).space;
+            return space == storage::storage_buffer || space == storage::image;
+        }
+        default:
+            return false;
+        }
+    }
+
+    /// EMIT-296: whether what may run after the discard at `at`, in `b`, before the entry point ends holds an operation
+    /// `is_costly` names, or a loop, the one around the discard included.
+    [[nodiscard]] bool costly_follows(isize b, u32 at)
+    {
+        for (auto i = _next[at]; i != k_nothing; i = _next[i])
+            if (is_costly(_p.instructions[i]))
+                return true;
+        // the blocks `b` reaches, `b` itself among them
+        auto is_reached = cc::vector<bool>::create_filled(_block_count, false);
+        auto reached = cc::vector<u32>();
+        is_reached[b] = true;
+        reached.push_back(u32(b));
+        for (auto k = isize(0); k < reached.size(); ++k)
+            each_successor(isize(reached[k]),
+                           [&](u32 to)
+                           {
+                               if (!is_reached[to])
+                               {
+                                   is_reached[to] = true;
+                                   reached.push_back(to);
+                               }
+                           });
+        for (auto k = isize(1); k < reached.size(); ++k)
+            for (auto i = _head[reached[k]]; i != k_nothing; i = _next[i])
+                if (is_costly(_p.instructions[i]))
+                    return true;
+        // a loop among them: what peeling each block no other of them leads into leaves behind
+        auto ways_in = cc::vector<u32>::create_filled(_block_count, 0u);
+        for (auto const r : reached)
+            each_successor(isize(r), [&](u32 to) { ++ways_in[to]; });
+        auto peeled = cc::vector<u32>();
+        for (auto const r : reached)
+            if (ways_in[r] == 0)
+                peeled.push_back(r);
+        for (auto k = isize(0); k < peeled.size(); ++k)
+            each_successor(isize(peeled[k]),
+                           [&](u32 to)
+                           {
+                               if (--ways_in[to] == 0)
+                                   peeled.push_back(to);
+                           });
+        return peeled.size() < reached.size();
+    }
+
     /// EMIT-296: the one `discard` of `b`'s body, where a target writes a discard with its condition, the body holds
-    /// nothing else with an effect and the rest is as small as `body_is_small` asks; nothing otherwise.
-    [[nodiscard]] u32 lone_discard(isize b) const
+    /// nothing else with an effect, the rest is as small as `body_is_small` asks, and nothing costly may follow it
+    /// (`costly_follows`); nothing otherwise.
+    [[nodiscard]] u32 lone_discard(isize b)
     {
         if (!_conditional_discards)
             return k_nothing;
@@ -307,6 +476,8 @@ private:
             if (cost > k_most_speculated)
                 return k_nothing;
         }
+        if (found != k_nothing && costly_follows(b, found))
+            return k_nothing;
         return found;
     }
 
@@ -598,13 +769,19 @@ private:
 
     [[nodiscard]] outcome to_selects(isize b, u32 yes, u32 no, u32 condition)
     {
+        auto const roomy = holds_speculated_load(isize(yes), condition) || holds_speculated_load(isize(no), condition);
         auto const can_move = [&](u32 side, u32 past)
-        { return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past && body_is_small(isize(side)); };
-        // EMIT-296: an arm with no other side, whose one effect is a discard, which then takes the condition
-        auto const can_guard = [&](u32 side, u32 past)
         {
             return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past
-                && lone_discard(isize(side)) != k_nothing;
+                && body_is_small(isize(side), condition, roomy);
+        };
+        // EMIT-296: the discard of an arm with no other side, whose one effect it is, which then takes the condition;
+        // nothing for any other arm, so `costly_follows` runs once for it
+        auto const guard_of = [&](u32 side, u32 past)
+        {
+            if (_incoming[side] != 1 || ends_in_branch_to(isize(side)) != past)
+                return k_nothing;
+            return lone_discard(isize(side));
         };
         auto merge = k_nothing;
         auto is_yes = false;
@@ -628,17 +805,15 @@ private:
             is_yes = true;
             is_no = true;
         }
-        else if (can_guard(yes, no))
+        else if (guarded = guard_of(yes, no); guarded != k_nothing)
         {
             merge = no;
             is_yes = true;
-            guarded = lone_discard(isize(yes));
         }
-        else if (can_guard(no, yes))
+        else if (guarded = guard_of(no, yes); guarded != k_nothing)
         {
             merge = yes;
             is_no = true;
-            guarded = lone_discard(isize(no));
         }
         if (merge == k_nothing || i64(merge) == b)
             return outcome::nothing;
@@ -854,6 +1029,8 @@ private:
     program& _p;
     bool _structured = false;
     bool _conditional_discards = false;
+    /// Where `load_speculation::nonuniform_after_ray_query` applies: the program traces a ray query.
+    bool _speculates_loads = false;
     isize _block_count = 0;
     /// Parallel to the blocks, where structured: each one's construct, and how many constructs name it.
     cc::vector<merge_kind> _merges;
@@ -879,12 +1056,13 @@ private:
 };
 } // namespace
 
-void sgl::ir::flatten_branches(program& p, control_flow flow, discard_form discards)
+void sgl::ir::flatten_branches(program& p, control_flow flow, discard_form discards, load_speculation loads)
 {
-    flattener(p, flow, discards).run();
+    flattener(p, flow, discards, loads).run();
 }
 
 void sgl::ir::flatten_branches(program& p)
 {
-    flatten_branches(p, control_flow::unstructured, discard_form::conditional);
+    flatten_branches(p, control_flow::unstructured, discard_form::conditional,
+                     load_speculation::nonuniform_after_ray_query);
 }

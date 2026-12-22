@@ -14,5 +14,6 @@ auto const pose = sanim::blend(sanim::sample(model.skeleton, idle, t), sanim::sa
 auto const posed = sanim::skin(model.mesh, sanim::skinning_matrices(model.skeleton, sanim::model_matrices(model.skeleton, pose)));
 ```
 
+A blend by joint layers one clip over part of a body, as an upper body's gesture over the legs' walk: `sanim::blend(walking, waving, sanim::subtree_weights(s, s.find("spine")))`.
 Skinning runs on the CPU, which suits a handful of characters; a renderer that skins on the GPU takes the skinning matrices instead.
 [cheat-sheet.md](cheat-sheet.md) is the API at a glance.

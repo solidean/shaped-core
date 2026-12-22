@@ -180,7 +180,11 @@ private:
 struct sv::frame_mesh
 {
     cc::hash128 hash;
+    /// the positions, and behind them the previous ones where the geometry has them
     sg::buffer<tg::pos3f> vertices;
+    isize vertex_count = 0;
+    /// where the previous positions start in `vertices`: 0, the positions themselves, for a mesh that holds its shape
+    u32 previous_base_vertex = 0;
     sg::buffer<u32> indices;
     /// The same indices as a raster frame binds them to draw the mesh, a buffer of their own: `indices` is in the bindless tables,
     /// and on dx12 a buffer uploaded this frame and read both through them and as the index buffer inside one pass was refused its barrier.
@@ -386,7 +390,7 @@ public:
 
     /// `geometry` uploaded for this epoch: into transient buffers on `cmd`, with its BLAS built there when `build_blas` says so.
     ///
-    /// Deduplicated by content within the epoch, so a mesh placed in several views, or resolved twice for one trace, uploads once.
+    /// Deduplicated by content, the previous positions included, within the epoch, so a mesh placed in several views, or resolved twice for one trace, uploads once.
     /// The cache empties when the epoch advances, which is when the transient buffers die.
     /// The reference holds until the next call.
     [[nodiscard]] frame_mesh const& acquire_frame_mesh(sg::command_list& cmd,

@@ -5,6 +5,7 @@
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>
+#include <shaped-graphics/exceptions.hh>
 
 namespace sg::backend::dx12
 {
@@ -13,7 +14,7 @@ sg::context& ctx_base_of(dx12_context& ctx)
     return ctx;
 }
 
-D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages usage)
+D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages usage, bool is_marked)
 {
     CC_ASSERT(size_in_bytes > 0, "buffer resource desc requires a positive size");
 
@@ -35,12 +36,11 @@ D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages 
     bool const needs_uav
         = usage.has(sg::buffer_usage::readwrite_buffer) || usage.has(sg::buffer_usage::accel_structure_storage);
     desc.Flags = needs_uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-#if SG_HAS_AGILITY
-    // The Agility runtime marks an acceleration structure's buffer with a flag of its own, which a micromap array must
-    // carry beside the UAV flag.
-    if (usage.has(sg::buffer_usage::accel_structure_storage) && marks_acceleration_structures())
+    // Enhanced barriers mark an acceleration structure's buffer with a flag of its own, which a micromap array must
+    // carry beside the UAV flag, and so must a structure a refit reads and writes.
+    // The debug layer refuses a refit without it once a barrier has named the structure, on the system runtime too.
+    if (usage.has(sg::buffer_usage::accel_structure_storage) && (marks_acceleration_structures() || is_marked))
         desc.Flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
-#endif
     return desc;
 }
 
@@ -158,10 +158,27 @@ dx12_buffer::~dx12_buffer()
     release_storage();
 } // no-op if expire() already released the storage
 
+sg::raw_buffer_handle dx12_context::create_marked_structure_storage(isize size_in_bytes, sg::allocation_info const& alloc)
+{
+    CC_ASSERT(alloc.scope == sg::lifetime_scope::persistent, "structure storage must be a persistent allocation");
+    auto created = create_dx12_buffer(size_in_bytes, sg::buffer_usage::accel_structure_storage, alloc, true);
+    if (!created.has_value())
+    {
+        if (is_device_lost())
+            throw sg::device_lost_exception(device_loss_reason());
+        throw sg::allocation_exception("persistent buffer allocation failed", size_in_bytes, created.error());
+    }
+    _stats.add(sg::stat::buffers_created);
+    return cc::move(created.value());
+}
+
 cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_bytes,
                                                                 sg::buffer_usages usage,
-                                                                sg::allocation_info const& alloc)
+                                                                sg::allocation_info const& alloc,
+                                                                bool is_marked,
+                                                                D3D12_HEAP_TYPE heap_type)
 {
+    CC_ASSERT(heap_type == D3D12_HEAP_TYPE_DEFAULT || !alloc.is_placed(), "a placed buffer lives in its heap's type");
     // sg tracks no VRAM usage of its own — only the budgets you SET, never the bytes you took — so these are the
     // first numbers that say how much a program actually allocated.
     CC_RECORD_ACCUM("sg.buffer.bytes_allocated", cc::rec::unit_bytes, size_in_bytes);
@@ -172,11 +189,13 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
 
     ComPtr<ID3D12Resource> resource;
     sg::memory_heap_handle heap_handle; // held by the buffer for a placed resource; null when dedicated
+    auto pooled = cc::optional<dx12_placed_pool::key>();
+    auto committed_bytes = i64(0);
 
     // Empty buffer: no allocation (D3D12 rejects a zero-width resource); null is the representation.
     if (size_in_bytes > 0)
     {
-        D3D12_RESOURCE_DESC const desc = buffer_resource_desc(size_in_bytes, usage);
+        D3D12_RESOURCE_DESC const desc = buffer_resource_desc(size_in_bytes, usage, is_marked);
 
         // Created in COMMON: buffer copies rely on D3D12 implicit state promotion/decay (a buffer is
         // promoted from COMMON to COPY_DEST / COPY_SOURCE on use and decays back at ExecuteCommandLists),
@@ -187,14 +206,12 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         D3D12_RESOURCE_STATES const initial_state = usage.has(sg::buffer_usage::accel_structure_storage)
                                                       ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
                                                       : D3D12_RESOURCE_STATE_COMMON;
-#if SG_HAS_AGILITY
         // The acceleration-structure flag survives only the creation calls of enhanced barriers, which take no state.
         auto const is_flagged_structure = (desc.Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) != 0;
         ComPtr<ID3D12Device10> device10;
         if (is_flagged_structure)
             if (HRESULT hr = _device.As(&device10); FAILED(hr) || device10 == nullptr)
-                return dx12_error(FAILED(hr) ? hr : E_NOINTERFACE, "the Agility runtime's device has no "
-                                                                   "ID3D12Device10");
+                return dx12_error(FAILED(hr) ? hr : E_NOINTERFACE, "the device has no ID3D12Device10");
         auto const desc1 = D3D12_RESOURCE_DESC1{.Dimension = desc.Dimension,
                                                 .Alignment = desc.Alignment,
                                                 .Width = desc.Width,
@@ -205,9 +222,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                                                 .SampleDesc = desc.SampleDesc,
                                                 .Layout = desc.Layout,
                                                 .Flags = desc.Flags};
-#else
-        auto const is_flagged_structure = false;
-#endif
         if (alloc.is_placed())
         {
             // Placed: sub-allocate into the caller's heap at the offset its allocator picked.
@@ -216,8 +230,17 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
             CC_ASSERT(dx_heap->_heap != nullptr, "cannot place a buffer into an empty (size 0) heap");
             CC_ASSERT(alloc.offset >= 0, "placement offset must be non-negative");
             CC_ASSERT(alloc.offset + size_in_bytes <= dx_heap->size_in_bytes(), "placement exceeds the heap");
-#if SG_HAS_AGILITY
-            if (is_flagged_structure)
+            if (alloc.scope == sg::lifetime_scope::transient)
+            {
+                pooled = dx12_placed_pool::key{.heap = dx_heap->_heap.Get(),
+                                               .offset = u64(alloc.offset),
+                                               .desc = desc,
+                                               .state = initial_state};
+                resource = _placed_pool->take(pooled.value());
+                if (resource != nullptr)
+                    CC_RECORD_ACCUM("sg.transient.reused", cc::rec::unit_count, 1);
+            }
+            if (resource == nullptr && is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreatePlacedResource2(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc1,
                                                                  D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr,
@@ -225,8 +248,7 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                     FAILED(hr))
                     return dx12_error(hr, "ID3D12Device10::CreatePlacedResource2 failed");
             }
-#endif
-            if (!is_flagged_structure)
+            if (resource == nullptr && !is_flagged_structure)
                 if (HRESULT hr = _device->CreatePlacedResource(dx_heap->_heap.Get(), UINT64(alloc.offset), &desc,
                                                                initial_state, nullptr, IID_PPV_ARGS(&resource));
                     FAILED(hr))
@@ -235,10 +257,13 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         }
         else
         {
-            // Dedicated: a committed resource owns its own allocation.
+            // Dedicated: a committed resource owns its own allocation, which counts into ctx.metrics.committed_memory().
+            // The acceleration-structure flag changes no size, and the query takes no flag only the enhanced calls know.
+            auto sized = desc;
+            sized.Flags &= ~D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+            committed_bytes = i64(_device->GetResourceAllocationInfo(0, 1, &sized).SizeInBytes);
             D3D12_HEAP_PROPERTIES heap = {};
-            heap.Type = D3D12_HEAP_TYPE_DEFAULT; // GPU-resident: sg exposes no host-visible buffers.
-#if SG_HAS_AGILITY
+            heap.Type = heap_type;
             if (is_flagged_structure)
             {
                 if (HRESULT hr = device10->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc1,
@@ -247,7 +272,6 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
                     FAILED(hr))
                     return dx12_error(hr, "ID3D12Device10::CreateCommittedResource3 failed");
             }
-#endif
             if (!is_flagged_structure)
                 if (HRESULT hr = _device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, initial_state,
                                                                   nullptr, IID_PPV_ARGS(&resource));
@@ -256,8 +280,14 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         }
     }
 
+    auto kept = pooled.has_value() ? resource : nullptr;
+    auto kept_heap = pooled.has_value() ? heap_handle : nullptr;
     auto buffer = std::make_shared<dx12_buffer>(*this, current_epoch(), size_in_bytes, usage, cc::move(resource),
                                                 cc::move(heap_handle));
+    if (committed_bytes > 0)
+        sg::impl::count_committed(_committed_memory, *buffer, committed_bytes);
+    if (pooled.has_value())
+        buffer->add_finalizer(give_back_to_pool(pooled.value(), cc::move(kept), cc::move(kept_heap)));
 
     // A transient buffer is auto-expired when its epoch advances: register it so advance_epoch can flip
     // it (see dx12_epoch.cc). Weak, so holding the registration never keeps the buffer alive.
@@ -265,5 +295,29 @@ cc::result<dx12_buffer_handle> dx12_context::create_dx12_buffer(isize size_in_by
         _transient_expiring.lock([&](cc::vector<std::weak_ptr<sg::raw_buffer const>>& v) { v.push_back(buffer); });
 
     return dx12_buffer_handle(cc::move(buffer));
+}
+
+cc::result<sg::rebar_allocation> dx12_context::create_dx12_rebar_buffer(isize size_in_bytes, sg::buffer_usages usage)
+{
+#if SG_HAS_AGILITY
+    CC_ASSERT(_gpu_upload_heap, "a rebar buffer needs a GPU upload heap");
+    auto created = create_dx12_buffer(size_in_bytes, usage, sg::allocation_info{}, false, D3D12_HEAP_TYPE_GPU_UPLOAD);
+    if (!created.has_value())
+        return cc::error(cc::move(created).error());
+    auto out = sg::rebar_allocation{.buffer = created.value()};
+    if (created.value()->_resource == nullptr)
+        return out;
+    // An empty read range: the CPU never reads it, and the mapping lasts until the resource is released.
+    auto const no_reads = D3D12_RANGE{.Begin = 0, .End = 0};
+    void* mapped = nullptr;
+    if (HRESULT hr = created.value()->_resource->Map(0, &no_reads, &mapped); FAILED(hr))
+        return dx12_error(hr, "ID3D12Resource::Map (rebar buffer) failed");
+    out.mapped = static_cast<byte*>(mapped);
+    return out;
+#else
+    (void)size_in_bytes;
+    (void)usage;
+    return cc::error("a rebar buffer needs the Agility SDK's GPU upload heap");
+#endif
 }
 } // namespace sg::backend::dx12

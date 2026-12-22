@@ -276,3 +276,15 @@ TEST("fixed_ringbuffer - preconditions assert")
     CHECK_ASSERTS(rb[2]);
     CHECK_ASSERTS(rb.remove_back_n(3));
 }
+
+TEST("fixed_ringbuffer - contains across the wrap")
+{
+    auto rb = cc::fixed_ringbuffer<int, 4>();
+    for (auto i : {0, 1, 2, 3})
+        rb.push_back(i);
+    rb.remove_front();
+    rb.push_back(4);
+    CHECK(rb.contains(4));
+    CHECK(rb.contains(1));
+    CHECK(!rb.contains(0));
+}

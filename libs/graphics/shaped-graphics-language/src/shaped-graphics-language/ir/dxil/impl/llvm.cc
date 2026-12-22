@@ -466,8 +466,8 @@ ll_value module_builder::shared_factor(ll_value left, ll_value right) const
 
 ll_value module_builder::reassociated(binary_op op, ll_value v, f32 c, bool is_right, u8 flags)
 {
-    // `fast` reassociates and divides through a reciprocal, as DXC's flags let LLVM: `(v * c) / d` is `v * (c / d)`,
-    // and `v / d` is `v * (1 / d)`; a constant that is no operand's right one only multiplies
+    // `fast` reassociates and divides through a reciprocal, as DXC's flags let LLVM: `(v * c) / d` is `v * (c / d)`;
+    // a constant that is no operand's right one only multiplies
     if (op == binary_op::sdiv && !is_right)
         return ll_value::none;
     if (!cc::is_finite(c) || c == 0.0f)
@@ -509,12 +509,9 @@ ll_value module_builder::reassociated(binary_op op, ll_value v, f32 c, bool is_r
             }
         }
     }
-    if (op != binary_op::sdiv)
-        return ll_value::none;
-    auto const reciprocal = f32(factor);
-    if (!cc::is_finite(reciprocal) || reciprocal == 0.0f)
-        return ll_value::none;
-    return binary(binary_op::mul, v, constant_float(type, cc::bit_cast<u32>(reciprocal)), flags);
+    // `v / d` alone is the IR's to make `v * (1 / d)` (EMIT-305), where SPIR-V's division takes it too: a vector's
+    // lanes here are each their own division, which would take a lane's reciprocal where SPIR-V keeps the whole vector's
+    return ll_value::none;
 }
 
 ll_value module_builder::folded_binary(binary_op op, ll_value a, ll_value b, u8 flags)

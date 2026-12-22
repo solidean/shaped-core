@@ -35,6 +35,14 @@ struct dlss_instance
 
     /// Set by that last close, after which a stream still holding the record must not call NGX.
     bool closed = false;
+    /// The streams created under it and not released yet, which the last close releases before it shuts NGX down:
+    /// a feature still alive at `Shutdown1` keeps NGX's reference to the device,
+    /// which NGX's library then drops at process exit under the loader lock, where the driver never returns.
+    cc::vector<dlss_stream*> live;
+    /// The streams no history holds, made ahead or handed back, which a call for their size takes instead of making one; a subset of `live`.
+    cc::vector<dlss_stream*> cached;
+    /// Ticks once per stream made, evaluated or handed back, which is what `dlss_stream::touched` reads.
+    u64 clock = 0;
 };
 
 namespace
@@ -87,6 +95,12 @@ cc::mutex<ngx_state>& ngx()
 /// `NVSDK_NGX_D3D12_Init` for `device`; false when NGX would not start, which is logged.
 [[nodiscard]] bool init_locked(ID3D12Device* device)
 {
+    // An undocumented switch the driver's NGX core reads, which turns NGX's updater off.
+    // Without it, each init starts a dozen or more `nvngx_update.exe` that fetch newer feature libraries and outlive the process;
+    // the library beside the binary is the one used either way.
+    // Set through Win32 rather than the CRT, whose table another thread may be reading; a value the user set is kept.
+    if (GetEnvironmentVariableW(L"__NGX_DISABLE_UPDATER", nullptr, 0) == 0)
+        (void)SetEnvironmentVariableW(L"__NGX_DISABLE_UPDATER", L"1");
     auto const init = NVSDK_NGX_D3D12_Init_with_ProjectID(k_project_id, NVSDK_NGX_ENGINE_TYPE_CUSTOM, k_engine_version,
                                                           L".", device);
     if (NVSDK_NGX_FAILED(init))
@@ -163,6 +177,9 @@ cc::mutex<ngx_state>& ngx()
     }
     return NVSDK_NGX_PerfQuality_Value_Balanced;
 }
+
+/// Releases `stream`'s feature and parameter map, and forgets it, under `ngx()`'s lock; the caller deletes it.
+void release_locked(dlss_stream* stream);
 
 /// One declared access, for the scope that brackets the NGX call.
 [[nodiscard]] dx12::native_texture_access read_access(sg::texture_2d const& t)
@@ -251,6 +268,13 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance)
             if (--instance->opens > 0)
                 return;
 
+            // Every frame that evaluated them is done, the close waiting for its routine's last epoch to retire.
+            // A history still holding one deletes it when it lets go; the cache's own are deleted here.
+            while (!instance->live.empty())
+                release_locked(instance->live.back());
+            for (auto* const stream : instance->cached)
+                delete stream;
+            instance->cached.clear();
             (void)NVSDK_NGX_D3D12_DestroyParameters(instance->capabilities);
             instance->capabilities = nullptr;
             (void)NVSDK_NGX_D3D12_Shutdown1(instance->device);
@@ -262,17 +286,21 @@ void dlss_close(std::shared_ptr<dlss_instance> const& instance)
         });
 }
 
-dlss_stream* dlss_create_stream(sg::command_list& cmd,
-                                std::shared_ptr<dlss_instance> const& instance,
-                                dlss_feature_desc const& desc)
+namespace
 {
-    if (instance == nullptr)
-        return nullptr;
+/// The cache's capacity, in features no history holds.
+/// Two output sizes of four render scales each, so a resize and a resize back both find theirs.
+constexpr isize k_cached_streams = 8;
 
-    // No resources: creation reads none, and the scope is opened for the command list and the bind-state reset alone.
-    auto const native = dx12::dx12_native_scope::open(cmd, {});
-    CC_ASSERT(native.device() == instance->device, "a DLSS stream was created on another device than its instance");
+/// The evaluations after which a feature counts as one a stream settled on rather than one a window drag passed through.
+constexpr u64 k_settled_frames = 60;
 
+/// Makes one stream for `size`, its initialization recorded onto `list`; null when NGX refused, which is logged.
+/// Under `ngx()`'s lock.
+[[nodiscard]] dlss_stream* make_stream_locked(ID3D12GraphicsCommandList* list,
+                                              std::shared_ptr<dlss_instance> const& instance,
+                                              dlss_feature_size const& size)
+{
     auto create = NVSDK_NGX_DLSSD_Create_Params{};
     create.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
 
@@ -282,20 +310,132 @@ dlss_stream* dlss_create_stream(sg::command_list& cmd,
     // Linear view depth, which is what the depth guide holds — the raygen has no hardware depth buffer to hand over.
     create.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_Linear;
 
-    create.InWidth = u32(desc.input_extent[0]);
-    create.InHeight = u32(desc.input_extent[1]);
-    create.InTargetWidth = u32(desc.output_extent[0]);
-    create.InTargetHeight = u32(desc.output_extent[1]);
-    create.InPerfQualityValue = quality_of(desc.quality);
+    create.InWidth = u32(size.input_extent[0]);
+    create.InHeight = u32(size.input_extent[1]);
+    create.InTargetWidth = u32(size.output_extent[0]);
+    create.InTargetHeight = u32(size.output_extent[1]);
+    create.InPerfQualityValue = quality_of(size.quality);
 
     auto flags = int(NVSDK_NGX_DLSS_Feature_Flags_None);
-    if (desc.hdr)
+    if (size.hdr)
         flags |= NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
 
     // No MVJittered: `reconstruct_guide::motion` is measured from where the jittered sample was traced, so it carries
     // no jitter offset, and a still camera reports zero.
     create.InFeatureCreateFlags = flags;
 
+    NVSDK_NGX_Parameter* params = nullptr;
+    if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters(&params)) || params == nullptr)
+    {
+        CC_LOG_WARNING("dlss: could not allocate a parameter map for a Ray Reconstruction stream");
+        return nullptr;
+    }
+    NVSDK_NGX_Handle* handle = nullptr;
+    auto const created = NGX_D3D12_CREATE_DLSSD_EXT(list, 1, 1, &handle, params, &create);
+    if (NVSDK_NGX_FAILED(created))
+    {
+        (void)NVSDK_NGX_D3D12_DestroyParameters(params);
+        CC_LOG_WARNING("dlss: could not create the Ray Reconstruction feature ({:#x})", u32(created));
+        return nullptr;
+    }
+    auto* const stream = new dlss_stream{.feature = handle,
+                                         .params = params,
+                                         .instance = instance,
+                                         .size = size,
+                                         .touched = ++instance->clock};
+    instance->live.push_back(stream);
+    return stream;
+}
+
+void release_locked(dlss_stream* stream)
+{
+    auto& live = stream->instance->live;
+    for (auto i = live.size() - 1; i >= 0; --i)
+        if (live[i] == stream)
+            live.remove_at(i);
+    (void)NVSDK_NGX_D3D12_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(stream->feature));
+    (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
+    stream->released->store(true);
+}
+
+/// Takes a cached stream for `size` the history of `lineage` may have out of the cache, or null where it holds none, under `ngx()`'s lock:
+/// one that history used itself first, then one no evaluation ran on.
+[[nodiscard]] dlss_stream* take_cached_locked(dlss_instance& instance, dlss_feature_size const& size, u64 lineage)
+{
+    auto found = isize(-1);
+    for (auto i = instance.cached.size() - 1; i >= 0; --i)
+    {
+        auto const* const c = instance.cached[i];
+        if (c->size != size)
+            continue;
+        if (c->lineage == lineage)
+        {
+            found = i;
+            break;
+        }
+        if (c->frames_used == 0 && found < 0)
+            found = i;
+    }
+    if (found < 0)
+        return nullptr;
+    auto* const stream = instance.cached[found];
+    instance.cached.remove_at(found);
+    // A parameter map keeps every value an evaluation set, and evaluate sets some only where its call has them,
+    // the specular hit distance and its matrices: the stream gets a fresh one, or its last user's values ride into these calls.
+    NVSDK_NGX_Parameter* params = nullptr;
+    if (NVSDK_NGX_SUCCEED(NVSDK_NGX_D3D12_AllocateParameters(&params)) && params != nullptr)
+    {
+        (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
+        stream->params = params;
+    }
+    return stream;
+}
+
+/// Releases the cached streams past the capacity: the barely used ones first, the oldest of them first,
+/// then the settled ones that ran the fewest evaluations; under `ngx()`'s lock.
+void evict_locked(dlss_instance& instance)
+{
+    while (instance.cached.size() > k_cached_streams)
+    {
+        auto victim = isize(0);
+        auto const better = [&](dlss_stream const* a, dlss_stream const* b)
+        {
+            auto const a_passing = a->frames_used < k_settled_frames;
+            auto const b_passing = b->frames_used < k_settled_frames;
+            if (a_passing != b_passing)
+                return a_passing;
+            return a_passing ? a->touched < b->touched : a->frames_used < b->frames_used;
+        };
+        for (auto i = isize(1); i < instance.cached.size(); ++i)
+            if (better(instance.cached[i], instance.cached[victim]))
+                victim = i;
+        auto* const stream = instance.cached[victim];
+        instance.cached.remove_at(victim);
+        release_locked(stream);
+        delete stream;
+    }
+}
+} // namespace
+
+dlss_stream* dlss_take_stream(sg::command_list& cmd,
+                              std::shared_ptr<dlss_instance> const& instance,
+                              dlss_feature_size const& size,
+                              u64 lineage)
+{
+    if (instance == nullptr)
+        return nullptr;
+    auto* const cached = ngx().lock(
+        [&](ngx_state&) { return instance->closed ? nullptr : take_cached_locked(*instance, size, lineage); });
+    if (cached != nullptr)
+    {
+        cached->lineage = lineage;
+        return cached;
+    }
+
+    // No resources: creation reads none, and the scope is opened for the command list and the bind-state reset alone.
+    // Opened before the lock, never inside it, as every native scope here is.
+    auto const native = dx12::dx12_native_scope::open(cmd, {});
+    CC_ASSERT(native.device() == instance->device, "a DLSS stream was created on another device than its instance");
     return ngx().lock(
         [&](ngx_state&) -> dlss_stream*
         {
@@ -304,28 +444,141 @@ dlss_stream* dlss_create_stream(sg::command_list& cmd,
                 CC_LOG_ERROR("dlss: a stream was created on an instance already closed");
                 return nullptr;
             }
+            // made ahead while the scope opened
+            auto* const stream = take_cached_locked(*instance, size, lineage);
+            auto* const taken = stream != nullptr ? stream : make_stream_locked(native.list(), instance, size);
+            if (taken != nullptr)
+                taken->lineage = lineage;
+            return taken;
+        });
+}
 
-            NVSDK_NGX_Parameter* params = nullptr;
-            if (NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters(&params)) || params == nullptr)
+void dlss_return_stream(dlss_stream* stream)
+{
+    if (stream == nullptr)
+        return;
+    auto const kept = ngx().lock(
+        [&](ngx_state&)
+        {
+            // The last close released it already, and its instance has no cache left to keep it in.
+            if (stream->instance->closed)
+                return false;
+            stream->touched = ++stream->instance->clock;
+            stream->instance->cached.push_back(stream);
+            evict_locked(*stream->instance);
+            return true;
+        });
+    if (!kept)
+        delete stream;
+}
+
+void dlss_make_ahead(sg::context& ctx,
+                     std::shared_ptr<dlss_instance> const& instance,
+                     cc::span<dlss_feature_size const> sizes)
+{
+    auto* const device = device_of(ctx);
+    if (instance == nullptr || device == nullptr || sizes.empty())
+        return;
+    auto queue = Microsoft::WRL::ComPtr<ID3D12CommandQueue>();
+    auto allocator = Microsoft::WRL::ComPtr<ID3D12CommandAllocator>();
+    auto list = Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>();
+    auto fence = Microsoft::WRL::ComPtr<ID3D12Fence>();
+    auto const queue_desc = D3D12_COMMAND_QUEUE_DESC{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
+    if (FAILED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)))
+        || FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))
+        || FAILED(
+            device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)))
+        || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+    {
+        CC_LOG_WARNING("dlss: no queue to make features ahead on");
+        return;
+    }
+
+    // A size the cache holds a stream of no evaluation ran on needs no other; one a history used is that history's alone.
+    auto const made = ngx().lock(
+        [&](ngx_state&)
+        {
+            auto out = cc::vector<dlss_stream*>();
+            if (instance->closed)
+                return out;
+            for (auto const& size : sizes)
             {
-                CC_LOG_WARNING("dlss: could not allocate a parameter map for a Ray Reconstruction stream");
-                return nullptr;
+                auto known = false;
+                for (auto const* const s : instance->cached)
+                    known = known || (s->size == size && s->frames_used == 0);
+                for (auto const* const s : out)
+                    known = known || s->size == size;
+                if (known)
+                    continue;
+                if (auto* const stream = make_stream_locked(list.Get(), instance, size))
+                    out.push_back(stream);
             }
+            return out;
+        });
 
-            NVSDK_NGX_Handle* handle = nullptr;
-            auto const created = NGX_D3D12_CREATE_DLSSD_EXT(native.list(), 1, 1, &handle, params, &create);
-            if (NVSDK_NGX_FAILED(created))
-            {
-                (void)NVSDK_NGX_D3D12_DestroyParameters(params);
-                CC_LOG_WARNING("dlss: could not create the Ray Reconstruction feature ({:#x})", u32(created));
-                return nullptr;
-            }
+    // Waited out here rather than handed to a frame: nothing reads these until they are cached, and they are cached once done.
+    // Should the wait fail, as on a lost device, the GPU may still use them: they stay live, and the last close releases them.
+    auto const executed = SUCCEEDED(list->Close());
+    if (executed)
+    {
+        ID3D12CommandList* const lists[] = {list.Get()};
+        queue->ExecuteCommandLists(1, lists);
+    }
+    auto const done
+        = executed && SUCCEEDED(queue->Signal(fence.Get(), 1)) && SUCCEEDED(fence->SetEventOnCompletion(1, nullptr));
+    ngx().lock(
+        [&](ngx_state&)
+        {
+            if (!done || instance->closed)
+                return;
+            for (auto* const stream : made)
+                stream->instance->cached.push_back(stream);
+            evict_locked(*instance);
+        });
+    if (!made.empty())
+        CC_LOG_INFO("dlss: {} Ray Reconstruction feature(s) made ahead", made.size());
+}
 
-            return new dlss_stream{.feature = handle,
-                                   .params = params,
-                                   .instance = instance,
-                                   .quality = desc.quality,
-                                   .hdr = desc.hdr};
+bool dlss_is_cached(sg::context const& ctx, void const* stream)
+{
+    auto* const device = device_of(ctx);
+    return ngx().lock(
+        [&](ngx_state& s)
+        {
+            for (auto const& i : s.open)
+                if (i->device == device)
+                    for (auto const* const c : i->cached)
+                        if (c == stream)
+                            return true;
+            return false;
+        });
+}
+
+void const* dlss_cached_stream(sg::context const& ctx, dlss_feature_size const& size)
+{
+    auto* const device = device_of(ctx);
+    return ngx().lock(
+        [&](ngx_state& s) -> void const*
+        {
+            for (auto const& i : s.open)
+                if (i->device == device)
+                    for (auto k = i->cached.size() - 1; k >= 0; --k)
+                        if (i->cached[k]->size == size)
+                            return i->cached[k];
+            return nullptr;
+        });
+}
+
+int dlss_cached_count(sg::context const& ctx)
+{
+    auto* const device = device_of(ctx);
+    return ngx().lock(
+        [&](ngx_state& s)
+        {
+            for (auto const& i : s.open)
+                if (i->device == device)
+                    return int(i->cached.size());
+            return 0;
         });
 }
 
@@ -337,17 +590,9 @@ void dlss_release_stream(dlss_stream* stream)
     ngx().lock(
         [&](ngx_state&)
         {
-            if (stream->instance->closed)
-            {
-                // NGX is shut down for the device, so whatever the stream held went with it, and calling in now would
-                // be a call into a closed instance.
-                CC_LOG_ERROR("dlss: a denoise history outlived the DLSS routine it was built by; its stream is dropped "
-                             "without release");
-                return;
-            }
-            (void)NVSDK_NGX_D3D12_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(stream->feature));
-            (void)NVSDK_NGX_D3D12_DestroyParameters(static_cast<NVSDK_NGX_Parameter*>(stream->params));
-            stream->released->store(true);
+            // The last close released it already, before it shut NGX down, and calling in now would be a call into a closed instance.
+            if (!stream->instance->closed)
+                release_locked(stream);
         });
 
     delete stream;
@@ -414,9 +659,10 @@ bool dlss_evaluate(sg::command_list& cmd, dlss_stream& stream, dlss_eval_desc co
     eval.InJitterOffsetY = -desc.jitter[1];
     eval.InReset = desc.reset ? 1 : 0;
 
-    // Already in input pixels, which is what NGX wants and what the motion guide is specified in.
-    eval.InMVScaleX = 1.0f;
-    eval.InMVScaleY = 1.0f;
+    // In input pixels, as NGX wants, but NGX's vector points from this frame back to the last: the guide's, negated, as FSR's and MetalFX's are.
+    // dlss-rr-jitter-test's motion comparison settles it: 0.067 against 0.152 with the guide passed through, on a laptop RTX 5070.
+    eval.InMVScaleX = -1.0f;
+    eval.InMVScaleY = -1.0f;
 
     // The whole image; sub-rects are for a caller rendering into a corner of a larger target, which sv never does.
     eval.InRenderSubrectDimensions = {u32(desc.color.width()), u32(desc.color.height())};
@@ -435,6 +681,8 @@ bool dlss_evaluate(sg::command_list& cmd, dlss_stream& stream, dlss_eval_desc co
                 return false;
             }
 
+            ++stream.frames_used;
+            stream.touched = ++stream.instance->clock;
             auto const evaluated
                 = NGX_D3D12_EVALUATE_DLSSD_EXT(native.list(), static_cast<NVSDK_NGX_Handle*>(stream.feature),
                                                static_cast<NVSDK_NGX_Parameter*>(stream.params), &eval);

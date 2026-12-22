@@ -62,14 +62,14 @@ Those stages live in [tests/differential/setups/shaders/](../tests/differential/
 | `texels` | compute | a 16 by 16 rgba8 texture with its mip chain, a nearest and a trilinear sampler | four float4 a thread | exact | relative 0.005 | yes |
 | `raster` | pixel | one triangle over a 16 by 16 rgba32_float target, interpolated `uv` and `weight`, the `floats` input and the `texels` texture | the target | 2 ulps | relative 0.005 | yes |
 | `scene` | compute | a TLAS of a two-geometry terrain and four placed octahedra, one mirrored | two float4 a thread, `hits` and `ids` | exact | relative 0.0001 | yes |
-| `targets` | pixel | two depth-tested triangles over a 16 by 16 set of rgba8 sRGB, rgba16_float, rgb10a2, rg11b10_float and r32_uint targets | each target, decoded to a float a channel; `word` as its integers | exact | relative 0.005 | not yet |
+| `targets` | pixel | two depth-tested triangles over a 16 by 16 set of rgba8 sRGB, rgba16_float, rgb10a2, rg11b10_float and r32_uint targets | each target, decoded to a float a channel; `word` as its integers | exact | steps 1 | not yet |
 | `blended` | pixel | the same two triangles blended over a cleared rgba8 sRGB, two rgba16_float and an rgb10a2 target: alpha over, added, subtracted and min | each target, decoded to a float a channel | exact | relative 0.005 | not yet |
 | `samples` | pixel | the same two triangles over a cleared 4-sample rgba16_float target | every sample of every pixel, read back by a compute stage on the same route | exact | relative 0.005 | not yet |
 | `tallies` | compute | the `words` input, and 64 atomic totals starting at 0 or all ones | the totals, which no thread order may change | exact | exact | yes |
 | `records` | compute | 256 records of mixed members, a nested struct and a fixed array among them, written through SGL's generated struct | the rearranged records, and each member as the GPU read it | exact | exact | not yet |
 
 The `across` bounds of the two texture setups allow for a filter weight of 8 fractional bits, which some hardware has.
-The `targets` bound allows a step of the coarsest format, since an implementation may round a float into one either way.
+The `targets` bound allows each channel one step of its own format, since an implementation may round a float into one either way.
 **A corpus value never lands on a tie the target leaves open**: a step no bound absorbs is a vendor's choice.
 Alpha 0.5 into rgb10a2's two alpha bits was one, between Intel and NVIDIA, and so was a ray along a triangle edge no other triangle shares.
 An output a setup marks `is_exact`, as `targets` marks its integer target, is compared byte for byte and committed as a hash, whatever its file's bound.
@@ -92,7 +92,18 @@ The vendor is `amd`, `apple`, `intel` or `nvidia`, matched by the adapter's PCI 
 A vendor may name its drivers: `amd/mesa` is RADV and any other Mesa driver of AMD's hardware, `amd/own` is AMD's own, and `amd` is both.
 Mesa's are those whose driver info starts `Mesa`, so no driver's name need be known.
 On a matching context a difference logs at info, naming the issue, where it would fail.
-**A known line that stops diverging fails**, against the reference and against the interpreter: a fixed driver retires its line, and the issue gets checked.
+**A known line that stops diverging fails**, against the reference and against the interpreter, and the issue gets checked.
+**A fixed driver bounds its line rather than retiring it**, or every machine on an older driver would fail at once:
+
+```sgl
+// differential: known nvidia<=610.88 vulkan bug-sg-diff-half-math-unrounded-on-nvidia-vulkan
+```
+
+`<=` names the newest release known to diverge, so the line matches no later driver, which is held as if the line were absent.
+On the releases it matches it logs either way, since one release may compute a file right on one GPU and wrong on another.
+A release is `sg::adapter_info::release`, which sg reads for NVIDIA so far; a bound on another vendor does not parse.
+The exception is a line naming a `debt-` issue: there the test, not the driver, is what falls short, and a driver may pick either behavior the APIs allow.
+So a matching context that agrees logs at info, and the line goes once the test can tell the two apart.
 A trailing `precise` scopes a line to [the strict-floor twin](#the-strict-floor-twin) alone.
 A trailing `across` scopes it to the tests that hold one GPU to another, the reference and the backends of one machine.
 Those pass two values that both lie in the interpreter's range, but a file held `exact` commits only a hash of each output.
@@ -106,6 +117,8 @@ A tolerance is per output element:
 - `exact` compares bytes.
 - `ulps <n>` compares 32-bit floats by units in the last place.
 - `relative <x>` compares them against the larger magnitude, or against `x` itself below a magnitude of 1.
+- `steps <n>` counts the values the channel's format can store between them, so it follows the format's resolution at that value.
+  It is for a render target a setup decoded; an output that names no format is compared exactly.
 
 Any NaN matches any NaN, and an infinity matches only itself.
 

@@ -35,8 +35,9 @@ public:
 
     // sequences
 public:
-    using base::indices; // index sequence 0 .. size()
-    using base::values;  // the elements as a cc::sequence (owns the container when called on a temporary)
+    using base::contains; // whether some element equals v, by a linear scan
+    using base::indices;  // index sequence 0 .. size()
+    using base::values;   // the elements as a cc::sequence (owns the container when called on a temporary)
 
     // queries
 public:

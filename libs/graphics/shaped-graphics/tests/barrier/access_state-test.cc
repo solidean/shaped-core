@@ -117,6 +117,31 @@ TEST("sg access_state - read after read is free, new stage syncs only the delta"
     CHECK(b.src_access.has_all(shader_write));
 }
 
+TEST("sg access_state - a new access at a stage already barriered names that stage")
+{
+    // Written, read through the writable view, then read through a readonly view, all in compute:
+    // the last read's stage was barriered, its access was not, and a barrier with no stage after it forbids the read.
+    sg::resource_access_state s;
+    s.declare(compute, shader_write);
+    (void)s.flush();
+
+    s.declare(compute, access_flag::storage_read);
+    REQUIRE(s.flush().needed);
+
+    s.declare(compute, shader_read);
+    auto const b = s.flush();
+    REQUIRE(b.needed);
+    CHECK(b.dst_stages.has_all(compute));
+    CHECK(b.dst_access.has_all(shader_read));
+
+    // A new stage reading with an access already barriered names that access.
+    s.declare(fragment, shader_read);
+    auto const c = s.flush();
+    REQUIRE(c.needed);
+    CHECK(c.dst_stages.has_all(fragment));
+    CHECK(c.dst_access.has_all(shader_read));
+}
+
 TEST("sg access_state - a read in the layout a transition was made for needs no second barrier")
 {
     // The one test here with layouts: a transition counts as a write, and the read it carried must not be lost with it.

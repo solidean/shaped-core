@@ -11,6 +11,26 @@ fun half(x: float) => x * 0.5
 
 test half(1 + 2) == 1.5
 
+// a float fold is the float's own IEEE operations, each step rounded (EVAL-153): 2^24 + 1 rounds to even, 2^24,
+// where the exact sum and a double's, 2^24 + 2, are a float
+test 16777216.0 + 1.0 + 1.0 == 16777216.0
+
+test:
+    let x: double = 16777216.0 + 1.0 + 1.0
+    x == 16777218.0
+
+// float literals compare as the floats they fold to: 0.1 + 0.2 is the float nearest 0.3, which as doubles it is not
+test 0.1 + 0.2 == 0.3
+
+// a call of literals is folded alike (LEGAL-58), and computed alike where it is not
+fun sum3(a: float, b: float, c: float) => a + b + c
+
+test sum3(16777216.0, 1.0, 1.0) == 16777216.0
+
+// a literal rounds once from its decimal: just above the midpoint 1 + 2^-24, which a double would hold and round
+// to even, down to 1
+test 1.0000000596046447753906251 == 1.0000001192092896
+
 test:
     let x: float = 2 * 3
     x == 6.0
@@ -41,3 +61,11 @@ struct pixel_input:
     if 2 < 3:
         return {color = float4(p.position.x * scale, 255 * 4 - 1, 0.0, 1.0)}
     return {color = float4(0.0)}
+
+// a branch on a comparison of literals is flattened on the side the floats take (CHK-356)
+fun picked() -> int:
+    if 0.1 + 0.2 == 0.3:
+        return 1
+    return 2
+
+test picked() == 1

@@ -3,6 +3,7 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/macros.hh> // CC_OS_WINDOWS
 #include <clean-core/common/profiling.hh>
+#include <clean-core/common/time.hh>
 #include <clean-core/common/utility.hh> // cc::move
 #include <clean-core/platform/win32_sanitized.hh>
 #include <clean-core/record/log.hh>
@@ -239,6 +240,43 @@ void window::set_size(tg::vec2i size)
     _height = int(tg::round(float(size[1]) * _pixel_density));
     auto const ok = SDL_SetWindowSize(as_sdl(_native_window), size[0], size[1]);
     CC_ASSERT(ok, "SDL_SetWindowSize failed");
+}
+
+void window::set_mode(window_mode mode)
+{
+    _system->assert_owning_thread();
+    if (_system->is_headless())
+    {
+        _mode = mode;
+        return;
+    }
+
+    auto* const sdl_window = as_sdl(_native_window);
+    // SDL's fullscreen mode null is borderless; a display mode is exclusive, the desktop's leaving the resolution as it is
+    auto exclusive = SDL_DisplayMode{};
+    auto const* fullscreen_mode = static_cast<SDL_DisplayMode const*>(nullptr);
+    if (mode == window_mode::exclusive_fullscreen)
+    {
+        auto const* const desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(sdl_window));
+        if (desktop == nullptr)
+        {
+            CC_LOG_WARNING("no exclusive fullscreen, for the window's display has no desktop mode: {}", last_sdl_error());
+            return;
+        }
+        exclusive = *desktop;
+        fullscreen_mode = &exclusive;
+    }
+    if (mode != window_mode::windowed && !SDL_SetWindowFullscreenMode(sdl_window, fullscreen_mode))
+    {
+        CC_LOG_WARNING("the window's fullscreen mode is refused: {}", last_sdl_error());
+        return;
+    }
+    if (!SDL_SetWindowFullscreen(sdl_window, mode != window_mode::windowed))
+    {
+        CC_LOG_WARNING("the window's switch to or from fullscreen is refused: {}", last_sdl_error());
+        return;
+    }
+    _mode = mode;
 }
 
 void window::focus()
@@ -620,16 +658,23 @@ void window_system::poll_events()
     // Last frame's events die here, which is the lifetime events() documents.
     _events.clear();
 
-    // Every event carries the density its positions were converted at, the window's as of that point in the stream.
+    // SDL times its events in nanoseconds on its own clock; read beside the steady clock once, that offset carries every event over to it.
+    auto const steady_less_sdl = cc::current_time_steady_secs() - double(SDL_GetTicksNS()) * 1e-9;
+    auto event_secs = 0.0;
+
+    // Every event carries the density its positions were converted at, the window's as of that point in the stream, and when it happened.
     auto const push = [&](window* w, auto&& payload)
     {
-        _events.push_back(
-            {.window = w, .pixel_density = density_of(w), .payload = cc::forward<decltype(payload)>(payload)});
+        _events.push_back({.window = w,
+                           .pixel_density = density_of(w),
+                           .time_secs = event_secs,
+                           .payload = cc::forward<decltype(payload)>(payload)});
     };
 
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
+        event_secs = event.common.timestamp != 0 ? steady_less_sdl + double(event.common.timestamp) * 1e-9 : 0.0;
         switch (event.type)
         {
         case SDL_EVENT_KEY_DOWN:

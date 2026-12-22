@@ -31,6 +31,14 @@ public:
 
     [[nodiscard]] MTL::Buffer* buffer() const { return _buffer; }
 
+    /// The MTLBuffer's label.
+    void set_debug_name(cc::string_view name) const override
+    {
+        auto const scope = autorelease_scope();
+        if (_buffer != nullptr)
+            _buffer->setLabel(ns_string(name));
+    }
+
     /// The buffer's GPU address, or 0 for an empty one.
     /// This is what an MTL4 argument table binds — Metal 4 binds an address rather than an object.
     [[nodiscard]] u64 gpu_address() const { return _buffer != nullptr ? u64(_buffer->gpuAddress()) : 0; }

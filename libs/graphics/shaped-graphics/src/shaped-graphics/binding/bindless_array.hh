@@ -96,8 +96,8 @@ private:
 /// bound one.
 ///
 /// Access declaration stays the consumer's job: whoever binds the group declares the elements its dispatch
-/// reads via declare_array_*_access.
-/// Writable views are never bindless; they stay ordinary bindings.
+/// reads or writes via declare_array_*_access.
+/// The binding may be a writable array: its vacant elements are null, and a write through one is undefined behavior.
 /// Not thread-safe, like the staging group it writes to.
 class sg::bindless_array
 {

@@ -352,12 +352,17 @@ void report(sweep_counts const& counts)
                 counts.entries, counts.lowered, counts.elements, counts.no_dxc, counts.front_end_failures,
                 counts.mismatches.size(), counts.first_failure);
 }
+/// The repo's own `.sgl` files under `root`; an `extern` directory holds a companion checkout, present on some machines only.
 [[nodiscard]] cc::vector<fs::path> sources_under(fs::path const& root)
 {
     auto found = cc::vector<fs::path>();
-    for (auto const& e : fs::recursive_directory_iterator(root))
-        if (e.is_regular_file() && e.path().extension() == ".sgl")
-            found.push_back(e.path());
+    for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it)
+    {
+        if (it->is_directory() && it->path().filename() == "extern")
+            it.disable_recursion_pending();
+        else if (it->is_regular_file() && it->path().extension() == ".sgl")
+            found.push_back(it->path());
+    }
     return found;
 }
 } // namespace

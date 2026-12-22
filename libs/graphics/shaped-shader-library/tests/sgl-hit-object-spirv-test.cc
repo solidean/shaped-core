@@ -261,10 +261,10 @@ TEST("sgl hit object spirv - the variable a trace fills is a pointer, and a copy
     if (compiler.has_error())
         SKIP("no DXC");
     auto const source = raygen("", cc::format("let h = {}\nif h.is_hit => h.invoke(mut p)\n", k_trace));
-    auto emitted = sgl::compile_to_text({.source = source,
-                                         .entry_point = "main_cs",
-                                         .target = sgl::emit::target::hlsl_vulkan,
-                                         .device_features = reordering_device()});
+    auto const emitted = sgl::compile_to_text({.source = source,
+                                               .entry_point = "main_cs",
+                                               .target = sgl::emit::target::hlsl_vulkan,
+                                               .device_features = reordering_device()});
     REQUIRE(emitted.has_value()).dump("error", emitted.has_error() ? cc::string(emitted.error()) : cc::string());
 
     auto const clean = built(compiler.value(), emitted.value(), ssc::dxc::optimization_level::level_3);
@@ -275,24 +275,41 @@ TEST("sgl hit object spirv - the variable a trace fills is a pointer, and a copy
     CHECK(clean_walk.variables == 1);
     CHECK(clean_walk.copies.empty());
 
-    // the copy `let h` wrote before EMIT-225 forbade it, which spirv-val and the validation layer both accept
-    auto const text = cc::string_view(emitted.value().text);
-    constexpr auto trace_ends = cc::string_view("p = sgl_hit_payload_radiance;\n");
-    constexpr auto is_hit = cc::string_view("sgl_hit_object_is_hit(hit_object_1)");
-    auto const after_trace = text.find(trace_ends) + trace_ends.size();
-    auto const at = text.find(is_hit);
-    REQUIRE(after_trace > 0);
-    REQUIRE(at >= after_trace);
-    auto copied = cc::string(text.subview({.offset = 0, .size = after_trace}));
-    copied += "    const vk::SpirvOpaqueType<5313> h = hit_object_1;\n";
-    copied += text.subview({.offset = after_trace, .size = at - after_trace});
-    copied += "sgl_hit_object_is_hit(h)";
-    copied += text.subview(at + is_hit.size());
-    auto with_copy = cc::move(emitted.value());
-    with_copy.text = cc::move(copied);
-    auto const bad = built(compiler.value(), with_copy, ssc::dxc::optimization_level::level_3);
-    REQUIRE(bad.has_value()).dump("error", bad.has_error() ? cc::format("{}", bad.error()) : cc::string());
-    auto const walk = walk_hit_objects(words_of(bad.value()));
+    // the copy `let h` wrote before EMIT-225 forbade it, which spirv-val and the validation layer both accept, built
+    // by hand: DXC 1.9.2609 writes no copy of such HLSL any more, and drops it instead, reading a hit object nothing set
+    auto const op = [](u32 opcode, u32 words) { return words << 16 | opcode; };
+    constexpr u32 k_function = 7;
+    u32 const copied[] = {
+        0x07230203u,
+        0x00010600u,
+        0u,
+        6u,
+        0u, // header: magic, SPIR-V 1.6, generator, bound, schema
+        op(k_op_type_hit_object, 2),
+        1u, // %1 = OpTypeHitObjectEXT
+        op(k_op_type_pointer, 4),
+        2u,
+        k_function,
+        1u, // %2 = OpTypePointer Function %1
+        op(k_op_variable, 4),
+        2u,
+        3u,
+        k_function, // %3 = OpVariable %2 Function, what the trace fills
+        op(k_op_variable, 4),
+        2u,
+        4u,
+        k_function, // %4 = OpVariable %2 Function, the copy
+        op(k_op_load, 4),
+        1u,
+        5u,
+        3u, // %5 = OpLoad %1 %3
+        op(k_op_store, 3),
+        4u,
+        5u, // OpStore %4 %5
+    };
+    auto const walk = walk_hit_objects(copied);
+    CHECK(walk.pointer_types == 1);
+    CHECK(walk.variables == 2);
     CHECK(walk.copies.values().any([](cc::string const& c) { return c == "OpLoad"; }));
     CHECK(walk.copies.values().any([](cc::string const& c) { return c == "OpStore"; }));
 }

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <clean-core/container/span.hh>
 #include <clean-core/thread/atomic.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/resource/texture.hh>
+#include <shaped-rendering/dlss_rr_routine.hh>
 #include <shaped-rendering/fwd.hh>
 #include <shaped-rendering/reconstruct.hh>
 #include <typed-geometry/linalg/vec.hh>
@@ -28,21 +30,6 @@ namespace sr::impl
 /// close still has a record to find the close on.
 struct dlss_instance;
 
-/// What one Ray Reconstruction feature is created for.
-///
-/// All of it is fixed at creation: NGX builds its networks for a size, a preset and a colour space.
-/// So a change to any field is a new feature rather than a parameter, which is why `reconstruct_history` drops one when an
-/// extent moves and `dlss_rr_routine` does when `quality` or `hdr` does.
-struct dlss_feature_desc
-{
-    tg::vec2i input_extent = tg::vec2i(0, 0);
-    tg::vec2i output_extent = tg::vec2i(0, 0);
-    denoise_quality quality = denoise_quality::balanced;
-
-    /// Whether the radiance handed over is linear HDR, which ours is.
-    bool hdr = true;
-};
-
 /// One stream's feature, its own parameter map, and what it was created with.
 ///
 /// `feature` and `params` are NGX objects kept opaque, so this header stays NVIDIA-free.
@@ -53,8 +40,13 @@ struct dlss_stream
     void* feature = nullptr;
     void* params = nullptr;
     std::shared_ptr<dlss_instance> instance;
-    denoise_quality quality = denoise_quality::balanced;
-    bool hdr = true;
+    dlss_feature_size size;
+    /// The `reconstruct_history` lineage that last held it, 0 while none has; only that one takes it back once it ran an evaluation.
+    u64 lineage = 0;
+    /// How many evaluations it ran, which is what the cache keeps features by.
+    u64 frames_used = 0;
+    /// The instance's clock when it was last made, evaluated or handed back, which orders the barely used ones.
+    u64 touched = 0;
     /// Set once `dlss_release_stream` released the feature; shared, so it outlives the stream for whoever watches it.
     std::shared_ptr<cc::atomic<bool>> released = std::make_shared<cc::atomic<bool>>(false);
 };
@@ -103,30 +95,55 @@ struct dlss_eval_desc
 /// the instance its replacement opened.
 [[nodiscard]] std::shared_ptr<dlss_instance> dlss_open(sg::context& ctx);
 
-/// Gives up one `dlss_open`; the last one shuts NGX down for the device.
+/// Gives up one `dlss_open`; the last one releases every stream still alive under it, then shuts NGX down for the device.
 ///
 /// **The GPU must be done with every stream of it**, so a caller registers this through `ctx.defer_until_retired`
 /// rather than calling it directly.
 /// The record itself lives on while a stream holds it, marked closed.
 void dlss_close(std::shared_ptr<dlss_instance> const& instance);
 
-/// Creates one stream: its parameter map, and its feature, whose initialization is recorded onto `cmd`.
-/// Null when it could not be created, which is logged on sr's domain.
-[[nodiscard]] dlss_stream* dlss_create_stream(sg::command_list& cmd,
-                                              std::shared_ptr<dlss_instance> const& instance,
-                                              dlss_feature_desc const& desc);
+/// A stream for `size` for the history of `lineage`: one the instance's cache holds, or one made now, its initialization recorded onto `cmd`.
+/// From the cache it takes one that history used itself, or one no evaluation ran on yet:
+/// a reset leaves something of a feature's last stream, about 1% of its first frame, measured, so no stream takes another's.
+/// What it hands out may carry the history's own past, so a caller resets it on its first evaluation.
+/// Null when it could not be made, which is logged on sr's domain.
+[[nodiscard]] dlss_stream* dlss_take_stream(sg::command_list& cmd,
+                                            std::shared_ptr<dlss_instance> const& instance,
+                                            dlss_feature_size const& size,
+                                            u64 lineage);
+
+/// Hands `stream` back to its instance's cache, which then releases the least used features past its capacity.
+/// **The GPU must be done with it**, as for `dlss_release_stream`; a stream whose instance was closed is deleted instead.
+void dlss_return_stream(dlss_stream* stream);
+
+/// Makes the streams for `sizes` that the cache lacks, into the cache, on the calling thread, which this blocks until the GPU ran their initialization.
+/// Recorded on a queue, allocator and list of its own rather than sg's, whose lists live within an epoch another thread advances.
+void dlss_make_ahead(sg::context& ctx,
+                     std::shared_ptr<dlss_instance> const& instance,
+                     cc::span<dlss_feature_size const> sizes);
 
 /// Releases the feature and the parameter map, then deletes `stream`; null is a no-op.
 ///
 /// **The GPU must be done with it.** NGX frees device memory here, and a stream released while a frame that used it
 /// is still in flight is a use-after-free with no diagnostic — so it runs through `ctx.defer_until_retired`.
-/// A stream whose instance was already closed is a broken `sr::reconstruct_history` contract: that is logged as an error,
-/// and the struct is deleted without calling NGX.
+/// A stream whose instance was already closed was released by that close, so the struct is deleted without calling NGX.
 void dlss_release_stream(dlss_stream* stream);
 
 /// The flag `history`'s stream sets once it is released, null where it holds none, for a test to see when that happens.
 /// It names this one stream, so streams other code releases meanwhile do not move it.
 [[nodiscard]] std::shared_ptr<cc::atomic<bool> const> dlss_released_flag(reconstruct_history const& history);
+
+/// The stream `history` holds, as an identity for a test to compare; null where it holds none.
+[[nodiscard]] void const* dlss_stream_of(reconstruct_history const& history);
+
+/// Whether the cache of the instance open for `ctx`'s device holds `stream`, one `dlss_stream_of` named.
+[[nodiscard]] bool dlss_is_cached(sg::context const& ctx, void const* stream);
+
+/// The stream of `size` that cache would hand out next, null where it holds none.
+[[nodiscard]] void const* dlss_cached_stream(sg::context const& ctx, dlss_feature_size const& size);
+
+/// How many streams that cache holds; 0 when no instance is open.
+[[nodiscard]] int dlss_cached_count(sg::context const& ctx);
 
 /// How many `dlss_open` calls the instance open for `ctx`'s device answers, or 0 when none is open.
 /// A test reads it to see that every open has its close: one left over keeps NGX open for the device until exit.

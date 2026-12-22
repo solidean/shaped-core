@@ -92,7 +92,7 @@ What a traversal cannot decide alone it asks of **decisions**, which the call ha
   An intersection may not, since nothing else knows what a box holds.
 * **A decision is a function's name or an arrow lambda** (CHK-318), and the trace calls it inside its loop.
   It is inlined there, never called through anything, so a decision costs what its body costs (CHK-319).
-  A lambda sees the names around it, `c => c.t < limit`.
+  A lambda sees the names around it, `c => if c.t < limit => hit_decision.accept else hit_decision.ignore`.
 * **`flags` and `mask` are named-only**: `flags = ray_flags.force_opaque`, `mask = 0x01`.
   The mask is ANDed with each instance's; the default 255 meets every instance.
 * **A trace never hands the target constant flags it forbids together**, since DXR and vulkan leave those undefined.

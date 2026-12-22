@@ -18,7 +18,10 @@ namespace sg::backend::dx12
 /// The D3D12_RESOURCE_DESC for a buffer of this shape.
 /// Shared by committed + placed creation and by a memory_heap's requirement query, which must all agree on the exact desc.
 /// `size_in_bytes` must be > 0.
-[[nodiscard]] D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes, sg::buffer_usages usage);
+/// `is_marked` gives acceleration-structure storage the Agility runtime's flag even where no micromap asked for it.
+[[nodiscard]] D3D12_RESOURCE_DESC buffer_resource_desc(isize size_in_bytes,
+                                                       sg::buffer_usages usage,
+                                                       bool is_marked = false);
 
 } // namespace sg::backend::dx12
 
@@ -155,6 +158,8 @@ public:
     /// Identical to `finalize_slot` for a buffer, which has nothing to promote or revert.
     /// Thread-safe.
     void discard_slot(sg::command_list_slot slot) const;
+
+    void set_debug_name(cc::string_view name) const override { set_dx12_debug_name(_resource.Get(), name); }
 
 protected:
     // Release the GPU storage, deferred to epoch retire, when the buffer is expired — see sg::raw_buffer.

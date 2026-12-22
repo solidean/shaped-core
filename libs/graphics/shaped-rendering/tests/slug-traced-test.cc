@@ -210,7 +210,7 @@ void check_cut(traced_fixture const& f, cc::span<tg::vec4f const> got, int colum
                 continue;
             ++compared;
             auto const& h = got[y * grid + x];
-            auto const where = cc::format("pixel ({}, {})", x, y);
+            auto const where = cc::format("pixel ({}, {}), column {}", x, y, column);
             CHECK((h[column] == 1.0f) == want).context(where);
             if (checks_quad && want && h[column] == 1.0f)
             {

@@ -195,6 +195,28 @@ cc::shared_async<cc::vector<sg_diff::output>> run_raster(sg::context* ctx, sg_di
     return sign * magnitude;
 }
 
+/// How `format` stores each channel `decoded` hands back; sRGB's steps are even in the encoded value, which is what it hands back.
+[[nodiscard]] cc::vector<sg_diff::channel_format> channels_of(sg::pixel_format format)
+{
+    using enum sg_diff::channel_format::encoding;
+    switch (format)
+    {
+    case sg::pixel_format::rgba8_unorm_srgb:
+        return {{.kind = unorm, .bits = 8}};
+    case sg::pixel_format::rgba16_float:
+        return {{.kind = small_float, .bits = 10}};
+    case sg::pixel_format::rgb10a2_unorm:
+        return {{.kind = unorm, .bits = 10},
+                {.kind = unorm, .bits = 10},
+                {.kind = unorm, .bits = 10},
+                {.kind = unorm, .bits = 2}};
+    case sg::pixel_format::rg11b10_float:
+        return {{.kind = small_float, .bits = 6}, {.kind = small_float, .bits = 6}, {.kind = small_float, .bits = 5}};
+    default:
+        return {};
+    }
+}
+
 /// One target as floats, a channel each, decoded from its format; an integer target keeps its bits and compares exactly.
 [[nodiscard]] sg_diff::output decoded(cc::string_view name, sg_test::target_pixels const& pixels)
 {
@@ -227,7 +249,9 @@ cc::shared_async<cc::vector<sg_diff::output>> run_raster(sg::context* ctx, sg_di
         }
     if (pixels.format == sg::pixel_format::r32_uint)
         return {.name = cc::string(name), .bytes = cc::vector<byte>::create_copy_of(pixels.bytes), .is_exact = true};
-    return {.name = cc::string(name), .bytes = cc::vector<byte>::create_copy_of(cc::span<f32 const>(floats).as_bytes())};
+    return {.name = cc::string(name),
+            .bytes = cc::vector<byte>::create_copy_of(cc::span<f32 const>(floats).as_bytes()),
+            .channels = channels_of(pixels.format)};
 }
 
 cc::shared_async<cc::vector<sg_diff::output>> run_targets(sg::context* ctx, sg_diff::shaders_on_route on)
@@ -828,10 +852,11 @@ bool const targets_registered = sg_diff::register_setup({
     .stage = sg::shader_stage::fragment,
     .run = &run_targets,
     .routes = {},
-    .across = {.kind = sg_diff::tolerance::measure::relative, .amount = 0.005},
+    .across = {.kind = sg_diff::tolerance::measure::steps, .amount = 1},
 });
 
-// Blending into an sRGB target runs in linear space, and an implementation rounds the encode either way, so the bound is the targets' step.
+// Blending into an sRGB target runs in linear space, and an implementation rounds the encode either way, once a blend.
+// The bound is a step of the 8-bit target, with room for the rounding the second blend carries on.
 bool const blended_registered = sg_diff::register_setup({
     .name = "blended",
     .stage = sg::shader_stage::fragment,

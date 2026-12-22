@@ -196,6 +196,8 @@ public:
         case sg::feature::pixel_view_read_workaround:
         case sg::feature::nonuniform_atomic_workaround:
         case sg::feature::nonuniform_length_workaround:
+        case sg::feature::float3_table_workaround:
+        case sg::feature::ray_query_load_workaround:
         // WebGPU keeps no level above `.fast`, where folding the round trip is allowed
         case sg::feature::float_round_trip_workaround:
         // texture-formats-tier2 reads and writes none of the six, and WebGPU samples them as unfilterable-float alone
@@ -210,6 +212,12 @@ public:
             return false;
         case sg::feature::clustered_geometry:
             // the polyfill builds no structure from clusters
+            return false;
+        case sg::feature::rebar:
+            // a WebGPU buffer is mapped only asynchronously, and only while no submit uses it
+            return false;
+        case sg::feature::gpu_written_tlas:
+            // the polyfill's structures are its own, which read no native instance record
             return false;
         case sg::feature::vertex_pipeline_stores:
             // a vertex stage binds no writable storage on any WebGPU device
@@ -497,6 +505,11 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _current_epoch; }
     [[nodiscard]] sg::epoch completed_epoch() const override { return sg::epoch(_epochs.completed_epoch); }
     void do_advance_epoch() override;
+    // What its pool holds for the structure, in webgpu_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
     [[nodiscard]] int in_flight_epoch_count() override { return int(_epochs.in_flight.size()); }
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;

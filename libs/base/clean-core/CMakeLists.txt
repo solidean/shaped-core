@@ -684,6 +684,7 @@ if(SC_BUILD_TESTS)
         tests/thread/async-backlog-test.cc
         tests/thread/async-coroutine-test.cc
         tests/thread/async-home-test.cc
+        tests/thread/async-sticky-test.cc
         tests/thread/async-mutex-test.cc
         tests/thread/async-pool-test.cc
         tests/thread/async-parallel-for-test.cc

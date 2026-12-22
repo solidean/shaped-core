@@ -109,12 +109,13 @@ TEST("slib sgl options - a float and a uint option are fields of their own type,
     auto const& asset = slib_test::sgl_shaders::blended::blend.asset;
     REQUIRE(asset != nullptr);
     auto const plain = text_of(asset->acquire(sg::shader_format::wgsl, defaults.values()));
-    CHECK(plain.contains("blended_work_values[id.x] * 1.0 + f32(2u);"));
+    // `passes as float` of the option's constant is the float it converts to, which F1 folds (LEGAL-58)
+    CHECK(plain.contains("blended_work_values[id.x] * 1.0 + 2.0;"));
     // a host that changes `strength` alone has `spread` follow it, and one that sets `spread` has it stand
     auto const followed = text_of(asset->acquire(sg::shader_format::wgsl, blended_options{.strength = 0.5f}.values()));
-    CHECK(followed.contains("blended_work_values[id.x] * 2.0 + f32(2u);"));
+    CHECK(followed.contains("blended_work_values[id.x] * 2.0 + 2.0;"));
     auto const set = text_of(asset->acquire(sg::shader_format::wgsl, blended_options{.spread = 3.0f}.values()));
-    CHECK(set.contains("blended_work_values[id.x] * 3.0 + f32(2u);"));
+    CHECK(set.contains("blended_work_values[id.x] * 3.0 + 2.0;"));
 }
 
 TEST("slib sgl options - a value the source refuses is the shader's error", exclusive("slib-shader-library"))

@@ -175,7 +175,7 @@ TEST("sgl legalize - X2: a block with a single exit at its end is its expression
              "  (leave $root (lit 0.0 : float))\n");
     CHECK(t.core()
           == "  (print (lit 1.0 : float))\n"
-             "  (print (call add (lit 2.0 : float) (lit 5.0 : float) : float))\n"
+             "  (print (lit 7.0 : float))\n"
              "  (return (lit 0.0 : float))\n");
 }
 
@@ -660,7 +660,7 @@ TEST("sgl legalize - L1: a let whose value repeats a let in scope reads that one
     auto const left = printed("left", plus(a(), 2.0));
     auto const right = printed("right", plus(a(), 2.0));
     auto const behind = printed("behind", plus(a(), 2.0));
-    // a value of literals alone names a number, and two lets that agree on one say different things
+    // a value of literals alone is the literal F1 folds it to (LEGAL-58), and two lets of one literal stay two
     auto const one = printed("one", t.b.call("add", {t.f(1.0), t.f(2.0)}));
     auto const other = printed("other", t.b.call("add", {t.f(1.0), t.f(2.0)}));
     // a var may change between the two
@@ -698,9 +698,9 @@ TEST("sgl legalize - L1: a let whose value repeats a let in scope reads that one
              "      (print (local right : float))))\n"
              "  (let behind : float = (call add (member (local p : frag) a : float) (lit 2.0 : float) : float))\n"
              "  (print (local behind : float))\n"
-             "  (let one : float = (call add (lit 1.0 : float) (lit 2.0 : float) : float))\n"
+             "  (let one : float = (lit 3.0 : float))\n"
              "  (print (local one : float))\n"
-             "  (let other : float = (call add (lit 1.0 : float) (lit 2.0 : float) : float))\n"
+             "  (let other : float = (lit 3.0 : float))\n"
              "  (print (local other : float))\n"
              "  (var n : float = (member (local p : frag) a : float))\n"
              "  (let before : float = (call add (local n : float) (lit 1.0 : float) : float))\n"
@@ -749,12 +749,12 @@ TEST("sgl legalize - F1 and F2: what substitution made constant is its literal, 
         t.b.print(t.b.local(two.local)),
         t.b.if_(t.d(), {t.b.print(undefined)}),
     });
-    // `two` is read by name where nothing folds, and a float sum is the target's to round
+    // `two` is read by name where nothing folds, and a float sum, one IEEE operation, is the float it rounds to
     CHECK(t.core()
           == "  (let two : int = (lit 2 : int))\n"
              "  (print (lit 5 : int))\n"
              "  (print (lit 1.0 : float))\n"
-             "  (print (call add (lit 0.25 : float) (lit 0.25 : float) : float))\n"
+             "  (print (lit 0.5 : float))\n"
              "  (print (local two : int))\n"
              "  (if (local d : bool)\n"
              "    (then\n"

@@ -21,6 +21,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -28,10 +29,11 @@ ROOT = Path(__file__).resolve().parents[2]
 VERBOSE = "-v" in sys.argv
 
 CHILD = """
-import sys, time
+import os, sys, time
+from pathlib import Path
 sys.path.insert(0, {root!r})
 from tools.dev.lib.core import memory_guard
-memory_guard.install()
+memory_guard.install(Path(os.environ["GUARD_CHECKOUT"]) if os.environ.get("GUARD_CHECKOUT") else None)
 mode = sys.argv[1]
 if mode == "allocate":
     size = int(sys.argv[2]) << 20
@@ -63,6 +65,8 @@ elif mode == "wait":
     print("survived")
 elif mode == "quick":
     print("started")
+elif mode == "floor":
+    print(os.environ.get("SC_DEV_MEMORY_FREE_GB", "unset"))
 """
 
 
@@ -117,6 +121,22 @@ elapsed = time.monotonic() - start
 check("a floor never cleared is waited on for the time given, then given up",
       r.returncode == 3 and "started" not in r.stdout and 2.5 < elapsed < 20, f"exit {r.returncode} after {elapsed:.1f} s: {r.stdout}{r.stderr}")
 check("the wait says it is waiting, and why it gave up", "waiting for" in r.stderr and "giving up" in r.stderr, r.stderr)
+
+# dev.toml's [memory] table: a checkout's own limits, which the environment overrides and which install exports.
+with tempfile.TemporaryDirectory() as checkout:
+    dev_toml = Path(checkout) / "dev.toml"
+    dev_toml.write_text("[memory]\nfree_gb = 100000\n", encoding="utf-8")
+    off = {"SC_DEV_MEMORY_PROCESS_GB": "0", "SC_DEV_MEMORY_TOTAL_GB": "0"}
+    r = child({**off, "GUARD_CHECKOUT": checkout}, "wait")
+    check("dev.toml's free_gb sets the floor", r.returncode == 3 and "survived" not in r.stdout, f"exit {r.returncode}: {r.stdout}{r.stderr}")
+    r = child({**off, "GUARD_CHECKOUT": checkout, "SC_DEV_MEMORY_FREE_GB": "0"}, "quick")
+    check("the environment wins over dev.toml", r.returncode == 0 and r.stdout.strip() == "started", r.stdout + r.stderr)
+    dev_toml.write_text("[memory]\nfree_gb = 0.001\n", encoding="utf-8")
+    r = child({**off, "GUARD_CHECKOUT": checkout}, "floor")
+    check("what dev.toml set is exported to what the guarded process starts", r.stdout.strip() == "0.001", r.stdout + r.stderr)
+    dev_toml.write_text("[memory]\nfree_gb = \"lots\"\n", encoding="utf-8")
+    r = child({**off, "GUARD_CHECKOUT": checkout}, "floor")
+    check("a value that is no number is ignored, and said so", r.stdout.strip() == "unset" and "ignored" in r.stderr, r.stdout + r.stderr)
 
 if failures:
     print(f"{failures} memory guard check(s) failed")

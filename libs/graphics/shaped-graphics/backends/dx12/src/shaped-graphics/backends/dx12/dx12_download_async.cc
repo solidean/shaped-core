@@ -597,6 +597,7 @@ cc::result<cc::unit> dx12_download_async_system::initialize(isize window_bytes)
     copy_queue_desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
     if (HRESULT hr = _ctx._device->CreateCommandQueue(&copy_queue_desc, IID_PPV_ARGS(&_copy_queue)); FAILED(hr))
         return dx12_error(hr, "ID3D12Device::CreateCommandQueue (async download copy) failed");
+    set_dx12_debug_name(_copy_queue.Get(), "sg download copy");
 
     // READBACK heap, COPY_DEST: the copy queue writes read bytes here via CopyBufferRegion, the actor reads them back out on the CPU.
     // Three windows back-to-back, addressed by (window index % 3) * window_bytes.

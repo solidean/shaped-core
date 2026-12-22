@@ -253,3 +253,54 @@ ASYNC_TEST("sg dx12 - a list touching a buffer whose transfer is in flight makes
     CHECK(bytes[0] == byte(1));
     CHECK(bytes[n - 1] == byte((n - 1) * 3 + 1));
 }
+
+// Uploads into a buffer a still-pending list used were each given a copy window of their own, and the actor, reusing
+// three staging windows, then waited on that list for the fourth: a burst crawled a job at a time behind the frames.
+// Reserved after the list was submitted, none of them is a value that list waits on, so they share a window.
+ASYNC_TEST("sg dx12 - uploads into a buffer a pending list used share a copy window and land after it")
+{
+    auto ctx = dx12::make_test_context({});
+    if (ctx.has_error())
+        SKIP("no dx12 adapter");
+    auto& c = *ctx.value();
+
+    auto const n = isize(16);
+    auto buf = c.persistent.create_raw_buffer(n, sg::buffer_usage::copy_src | sg::buffer_usage::copy_dst);
+    REQUIRE(buf != nullptr);
+
+    // The direct queue held until the test lets it go, so the list using the buffer stays pending while the uploads pack.
+    auto held = dx12::ComPtr<ID3D12Fence>();
+    REQUIRE(SUCCEEDED(c._device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&held))));
+    REQUIRE(SUCCEEDED(c.queue()->Wait(held.Get(), 1)));
+    auto list = c.create_command_list();
+    list->upload.bytes_to_buffer(buf, make_bytes(n, [](isize) { return 0xEE; }));
+    c.submit_command_list(cc::move(list));
+
+    // A large upload elsewhere first, which the actor is busy staging while the small ones queue up behind it.
+    auto const before = c._upload_async._jobs_finished.load();
+    auto const big = isize(32) << 20;
+    auto other = c.persistent.create_raw_buffer(big, sg::buffer_usage::copy_dst);
+    REQUIRE(other != nullptr);
+    c.upload.bytes_to_buffer(other, cc::make_pinned_data(cc::vector<byte>::create_filled(big, byte(1))));
+    auto const uploads = 16;
+    for (auto k = 0; k < uploads; ++k)
+        c.upload.bytes_to_buffer(buf, make_bytes(n, [k](isize i) { return k * 16 + i; }));
+
+    // Each sharing a window, every one is staged with the list still held; one a window, the actor would block on the fourth.
+    auto const start = cc::current_time_steady_secs();
+    while (c._upload_async._jobs_finished.load() - before < uploads + 1 && cc::current_time_steady_secs() - start < 10.0)
+        cc::this_thread_sleep_secs(0.001);
+    CHECK(c._upload_async._jobs_finished.load() - before == uploads + 1);
+
+    // Let go, the list runs, then every upload after it, the last one's bytes left in the buffer.
+    REQUIRE(SUCCEEDED(held->Signal(1)));
+    auto down = c.create_command_list();
+    auto readback = down->download.bytes_from_buffer(buf, 0, n);
+    c.submit_command_list(cc::move(down));
+    auto const bytes = co_await readback.bytes();
+    REQUIRE(bytes.size() == n);
+    auto last = true;
+    for (isize i = 0; i < n; ++i)
+        last = last && bytes[i] == byte((uploads - 1) * 16 + i);
+    CHECK(last);
+}

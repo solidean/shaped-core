@@ -77,8 +77,7 @@ struct case_lowering
             return;
         }
 
-        out.from = s.from;
-        out.inlined_through = s.inlined_through;
+        out.attribute_to(s);
 
         if (is_all_literal && is_valid(c.scrutinee))
         {
@@ -119,11 +118,11 @@ struct case_lowering
             auto condition = flat_expr_id::none;
             for (auto const p : patterns)
             {
-                out.from = s.from;
+                out.attribute_to(s);
                 auto const one = equals(c, out.local(scrutinee), p);
                 condition = is_valid(condition) ? out.or_(condition, one) : one;
             }
-            out.from = s.from;
+            out.attribute_to(s);
             auto const then_body = ids_of(out.e, arms[i].body);
             auto const written = out.if_(condition, then_body, chain);
             chain = stmt_list();
@@ -143,8 +142,7 @@ struct case_lowering
                 continue;
             }
             auto const s = out.e.at(id);
-            out.from = s.from;
-            out.inlined_through = s.inlined_through;
+            out.attribute_to(s);
 
             if (auto const* const c = s.node.try_as<flat_case>())
             {
@@ -155,7 +153,7 @@ struct case_lowering
             {
                 auto const then_body = lower_body(branch->then_body, depth);
                 auto const else_body = lower_body(branch->else_body, depth);
-                out.from = s.from;
+                out.attribute_to(s);
                 auto copy = *branch;
                 copy.then_body = then_body;
                 copy.else_body = else_body;
@@ -210,8 +208,7 @@ struct case_lowering
                 result.push_back(id);
                 continue;
             }
-            out.from = s.from;
-            out.inlined_through = s.inlined_through;
+            out.attribute_to(s);
             out.e.stmts.push_back(cc::move(copy));
             result.push_back(flat_stmt_id(out.e.stmts.size() - 1));
         }

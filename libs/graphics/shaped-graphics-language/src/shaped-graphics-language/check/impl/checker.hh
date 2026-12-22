@@ -45,6 +45,11 @@ struct suffixed_number
 
 /// `text` must be a `plain_float`; nullopt when the value does not fit an f64.
 [[nodiscard]] cc::optional<f64> parse_plain_float(cc::string_view text);
+/// The float nearest the decimal `text` spells, a `plain_float`, rounded once from the decimal itself, so never through
+/// a double in between (CHK-253); nullopt where `parse_plain_float` gives none.
+[[nodiscard]] cc::optional<f32> parse_plain_single(cc::string_view text);
+/// The same of a half, as its bits.
+[[nodiscard]] cc::optional<u32> parse_plain_half(cc::string_view text);
 
 /// `text` must be a `plain_integer`; nullopt when the value does not fit an i32.
 [[nodiscard]] cc::optional<i32> parse_plain_integer(cc::string_view text);
@@ -217,7 +222,12 @@ struct number_literal
     /// An integer literal, whose value is `integer`; a float literal's is `real`.
     bool is_integer = false;
     i64 integer = 0;
+    /// A float literal's value as a `double`: each literal rounded once from its decimal, and each operator one IEEE
+    /// operation of doubles (CHK-394).
     f64 real = 0;
+    /// The same as a `float`'s IEEE operations, and as a `half`'s bits, which is its value where it ends up as one.
+    f32 single = 0;
+    u32 half = 0;
     /// `integer` is the bits of a value past 2^63 - 1, which a `ulong` alone holds (CHK-450).
     bool is_past_long = false;
 };
@@ -443,6 +453,8 @@ struct checker
     /// What this compile writes for, which the flattener substitutes for `target_api`, `target_language` and `has`
     /// (CHK-426).
     compile_target compiled_target;
+    /// The program's entry points to build, by name; empty builds every one (`check`).
+    cc::span<cc::string_view const> built_entry_points;
 
     /// A statement of a body in a target's own text that stands where one may (CHK-427).
     struct text_statement
@@ -1430,9 +1442,10 @@ struct checker
                                 ast::call const& call,
                                 ast::index const& index,
                                 symbol_id table);
-    /// CHK-562: `out.callable_tables`, the tables of the modules the program reaches in the order of its callable
-    /// section, made from the files' `module` and `use` lines alone, so every way of checking the program agrees.
-    void order_callables();
+    /// CHK-562, EMIT-133: `out.callable_tables` and `out.file_samplers`, the callables tables and the file-scope
+    /// samplers of the modules the program reaches, in one order of those modules made from the files' `module` and
+    /// `use` lines alone, so every way of checking the program agrees.
+    void order_reached_modules();
     /// CHK-343: at most one table of the callable section takes the host's callables, and it is the section's last.
     void judge_callables();
     /// CHK-331: a `@raytracing pipeline`.

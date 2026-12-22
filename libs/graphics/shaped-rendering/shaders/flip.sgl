@@ -1,0 +1,213 @@
+// FLIP, the perceptual difference between a reference image and a test image as one flips between them
+// (Andersson et al., "FLIP: A Difference Evaluator for Alternating Images", 2020): LDR-FLIP, which sr::flip_routine dispatches.
+// What it computes must stay what NVIDIA's reference (github.com/NVlabs/flip, src/cpp/FLIP.h) computes, which flip-test.cc holds it to.
+//
+// Each image goes to YCxCz, is filtered by the eye's contrast sensitivity and compared in Hunt-adjusted CIELab by HyAB: the color error.
+// Its normalized luminance is filtered by a Gaussian's first and second derivatives, edges and points, whose magnitudes are compared: the feature error.
+// Both filters are separable, a horizontal pass and a vertical one, every read clamped to the image's edge.
+// The error is the color error raised to one less the feature error.
+
+@inline binding flip_constants:
+    // 1 where the images' texels are sRGB-encoded and are decoded first, 0 where they are linear already
+    encoded: int
+    // the radius of the contrast sensitivity filter and of the feature filter, in texels
+    color_radius: int
+    feature_radius: int
+
+binding prepare_io:
+    @unfilterable
+    reference: texture_2d[float4]
+    @unfilterable
+    tested: texture_2d[float4]
+    reference_ycc: out image_2d[.rgba32_float]
+    test_ycc: out image_2d[.rgba32_float]
+
+binding horizontal_io:
+    @unfilterable
+    reference_ycc: texture_2d[float4]
+    @unfilterable
+    test_ycc: texture_2d[float4]
+    // per tap from -color_radius: the weights of Y, of Cx, and of Cz's two terms
+    color_weights: buffer[float4]
+    // per tap from -feature_radius: the weights of the Gaussian, of its first and of its second derivative
+    feature_weights: buffer[float4]
+    reference_color: out image_2d[.rgba32_float]
+    test_color: out image_2d[.rgba32_float]
+    reference_feature: out image_2d[.rgba32_float]
+    test_feature: out image_2d[.rgba32_float]
+
+binding vertical_io:
+    @unfilterable
+    reference_color: texture_2d[float4]
+    @unfilterable
+    test_color: texture_2d[float4]
+    @unfilterable
+    reference_feature: texture_2d[float4]
+    @unfilterable
+    test_feature: texture_2d[float4]
+    color_weights: buffer[float4]
+    feature_weights: buffer[float4]
+    error: out image_2d[.r32_float]
+
+binding sum_io:
+    @unfilterable
+    error: texture_2d[float4]
+    // per row: its error summed
+    row_sums: mut buffer[float]
+
+// ---- color ---------------------------------------------------------------------------------------------------------
+
+fun linear_of(c: float) -> float => if c <= 0.04045 => c / 12.92 else pow((c + 0.055) / 1.055, 2.4)
+
+fun illuminant() -> float3 => float3(0.950428545, 1.0, 1.088900371)
+fun inverse_illuminant() -> float3 => float3(1.052156925, 1.0, 0.918357670)
+
+fun xyz_of(c: float3) -> float3:
+    let x = (10135552.0 / 24577794.0) * c.x + (8788810.0 / 24577794.0) * c.y + (4435075.0 / 24577794.0) * c.z
+    let y = (2613072.0 / 12288897.0) * c.x + (8788810.0 / 12288897.0) * c.y + (887015.0 / 12288897.0) * c.z
+    let z = (1425312.0 / 73733382.0) * c.x + (8788810.0 / 73733382.0) * c.y + (70074185.0 / 73733382.0) * c.z
+    return float3(x, y, z)
+
+fun rgb_of(c: float3) -> float3:
+    let r = 3.241003275 * c.x - 1.537398934 * c.y - 0.498615861 * c.z
+    let g = -0.969224334 * c.x + 1.875930071 * c.y + 0.041554224 * c.z
+    let b = 0.055639423 * c.x - 0.204011202 * c.y + 1.057148933 * c.z
+    return float3(r, g, b)
+
+fun ycxcz_of(xyz: float3) -> float3:
+    let v = xyz * inverse_illuminant()
+    return float3(116.0 * v.y - 16.0, 500.0 * (v.x - v.y), 200.0 * (v.y - v.z))
+
+fun xyz_of_ycxcz(c: float3) -> float3:
+    let y = (c.x + 16.0) / 116.0
+    return float3(y + c.y / 500.0, y, y - c.z / 200.0) * illuminant()
+
+fun lab_part(t: float) -> float:
+    let delta = 6.0 / 29.0
+    return if t > delta * delta * delta => pow(t, 1.0 / 3.0) else t / (3.0 * delta * delta) + 4.0 / 29.0
+
+fun lab_of(xyz: float3) -> float3:
+    let v = xyz * inverse_illuminant()
+    let fx = lab_part(v.x)
+    let fy = lab_part(v.y)
+    let fz = lab_part(v.z)
+    return float3(116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+/// The Hunt effect: chroma scaled by lightness, so dark colors differ less.
+fun hunt(lab: float3) -> float3 => float3(lab.x, 0.01 * lab.x * lab.y, 0.01 * lab.x * lab.z)
+
+fun hyab(a: float3, b: float3) -> float:
+    let da = a.y - b.y
+    let db = a.z - b.z
+    return abs(a.x - b.x) + sqrt(da * da + db * db)
+
+/// A filtered YCxCz color as the color error compares it: back to linear RGB, clamped, and Hunt-adjusted in CIELab.
+fun compared(ycc: float3) -> float3 => hunt(lab_of(xyz_of(clamp(rgb_of(xyz_of_ycxcz(ycc)), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)))))
+
+// ---- passes --------------------------------------------------------------------------------------------------------
+
+/// A texel `c`, decoded where it is encoded, clamped to [0, 1] and in YCxCz.
+fun ycc_texel(c: float4){flip_constants} -> float4:
+    let raw = float3(c.x, c.y, c.z)
+    let rgb = if flip_constants.encoded != 0 => float3(linear_of(raw.x), linear_of(raw.y), linear_of(raw.z)) else raw
+    let clamped = clamp(rgb, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0))
+    return float4(..ycxcz_of(xyz_of(clamped)), 0.0)
+
+@compute(8, 8) fun prepare_cs(@thread_id id: int3){prepare_io, flip_constants}:
+    let size = prepare_io.reference.size()
+    if id.x >= size.x or id.y >= size.y => return
+    let at = int2(id.x, id.y)
+    prepare_io.reference_ycc.store(at, ycc_texel(prepare_io.reference.load(at)))
+    prepare_io.test_ycc.store(at, ycc_texel(prepare_io.tested.load(at)))
+
+/// One image's horizontal pass at `at`: the contrast filter's Y, Cx and Cz's two terms; and the normalized luminance's first and
+/// second derivative and Gaussian.
+struct horizontal:
+    color: float4
+    feature: float4
+
+/// A texel of the reference's YCxCz where `reference`, else of the test's.
+fun ycc_at(reference: bool, at: int2){horizontal_io} -> float4:
+    return if reference => horizontal_io.reference_ycc.load(at) else horizontal_io.test_ycc.load(at)
+
+fun horizontal_of(reference: bool, at: int2, size: int2){horizontal_io, flip_constants} -> horizontal:
+    let mut color = float4(0.0, 0.0, 0.0, 0.0)
+    let r = flip_constants.color_radius
+    for k in 0 ..< 2 * r + 1:
+        let p = ycc_at(reference, int2(clamp(at.x + k - r, 0, size.x - 1), at.y))
+        let w = horizontal_io.color_weights[k]
+        color += float4(p.x * w.x, p.y * w.y, p.z * w.z, p.z * w.w)
+    let mut feature = float4(0.0, 0.0, 0.0, 0.0)
+    let f = flip_constants.feature_radius
+    for k in 0 ..< 2 * f + 1:
+        let y = (ycc_at(reference, int2(clamp(at.x + k - f, 0, size.x - 1), at.y)).x + 16.0) / 116.0
+        let w = horizontal_io.feature_weights[k]
+        feature += float4(y * w.y, y * w.z, y * w.x, 0.0)
+    return {color = color, feature = feature}
+
+@compute(8, 8) fun horizontal_cs(@thread_id id: int3){horizontal_io, flip_constants}:
+    let size = horizontal_io.reference_ycc.size()
+    if id.x >= size.x or id.y >= size.y => return
+    let at = int2(id.x, id.y)
+    let r = horizontal_of(true, at, size)
+    let t = horizontal_of(false, at, size)
+    horizontal_io.reference_color.store(at, r.color)
+    horizontal_io.test_color.store(at, t.color)
+    horizontal_io.reference_feature.store(at, r.feature)
+    horizontal_io.test_feature.store(at, t.feature)
+
+/// One image's vertical pass at `at`: its filtered color as compared, and its edge and point magnitudes.
+struct vertical:
+    color: float3
+    edge: float
+    point: float
+
+/// A texel of the reference's horizontal pass where `reference`, else of the test's: its color, or its feature where `is_feature`.
+fun horizontal_at(reference: bool, is_feature: bool, at: int2){vertical_io} -> float4:
+    if is_feature => return if reference => vertical_io.reference_feature.load(at) else vertical_io.test_feature.load(at)
+    return if reference => vertical_io.reference_color.load(at) else vertical_io.test_color.load(at)
+
+fun vertical_of(reference: bool, at: int2, size: int2){vertical_io, flip_constants} -> vertical:
+    let mut ycc = float3(0.0, 0.0, 0.0)
+    let r = flip_constants.color_radius
+    for k in 0 ..< 2 * r + 1:
+        let p = horizontal_at(reference, false, int2(at.x, clamp(at.y + k - r, 0, size.y - 1)))
+        let w = vertical_io.color_weights[k]
+        ycc += float3(p.x * w.x, p.y * w.y, p.z * w.z + p.w * w.w)
+    // the horizontal pass's first and second derivative under the vertical Gaussian, its Gaussian under the derivatives
+    let mut edge = float2(0.0, 0.0)
+    let mut point = float2(0.0, 0.0)
+    let f = flip_constants.feature_radius
+    for k in 0 ..< 2 * f + 1:
+        let p = horizontal_at(reference, true, int2(at.x, clamp(at.y + k - f, 0, size.y - 1)))
+        let w = vertical_io.feature_weights[k]
+        edge += float2(p.x * w.x, p.z * w.y)
+        point += float2(p.y * w.x, p.z * w.z)
+    return {color = compared(ycc), edge = length(edge), point = length(point)}
+
+@compute(8, 8) fun vertical_cs(@thread_id id: int3){vertical_io, flip_constants}:
+    let size = vertical_io.reference_color.size()
+    if id.x >= size.x or id.y >= size.y => return
+    let at = int2(id.x, id.y)
+    let r = vertical_of(true, at, size)
+    let t = vertical_of(false, at, size)
+    // the color error, redistributed so the largest difference, green against blue, maps to 1
+    let qc = 0.7
+    let pc = 0.4
+    let pt = 0.95
+    let cmax = pow(hyab(hunt(lab_of(xyz_of(float3(0.0, 1.0, 0.0)))), hunt(lab_of(xyz_of(float3(0.0, 0.0, 1.0))))), qc)
+    let pccmax = pc * cmax
+    let d = pow(hyab(r.color, t.color), qc)
+    let color_error = if d < pccmax => d * pt / pccmax else pt + ((d - pccmax) / (cmax - pccmax)) * (1.0 - pt)
+    // the feature error, which raises the color error toward 1 where edges or points differ
+    let feature_error = pow(max(abs(r.edge - t.edge), abs(r.point - t.point)) / sqrt(2.0), 0.5)
+    let e = 1.0 - feature_error
+    vertical_io.error.store(at, if e <= 0.0 => 1.0 else pow(color_error, e))
+
+@compute(64, 1, 1) fun sum_cs(@thread_id id: int3){sum_io}:
+    let size = sum_io.error.size()
+    if id.x >= size.y => return
+    let mut sum = 0.0
+    for x in 0 ..< size.x:
+        sum += sum_io.error.load(int2(x, id.x)).x
+    sum_io.row_sums[id.x] = sum

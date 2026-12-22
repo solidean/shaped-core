@@ -1,0 +1,34 @@
+; SPIR-V
+; Version: 1.6
+; Generator: Unknown(83); 71
+; Bound: 19
+; Schema: 0
+               OpCapability Shader
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint MissKHR %sky "sky" %p
+               OpName %surface_payload "surface_payload"
+               OpMemberName %surface_payload 0 "is_hit"
+               OpMemberName %surface_payload 1 "primitive"
+               OpMemberName %surface_payload 2 "t"
+               OpName %p "p"
+               OpName %sky "sky"
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+%surface_payload = OpTypeStruct %int %int %float
+%_ptr_IncomingRayPayloadKHR_surface_payload = OpTypePointer IncomingRayPayloadKHR %surface_payload
+%_ptr_IncomingRayPayloadKHR_int = OpTypePointer IncomingRayPayloadKHR %int
+         %18 = OpTypeFunction %void
+     %uint_0 = OpConstant %uint 0
+      %int_0 = OpConstant %int 0
+          %p = OpVariable %_ptr_IncomingRayPayloadKHR_surface_payload IncomingRayPayloadKHR
+        %sky = OpFunction %void None %18
+         %15 = OpLabel
+         %12 = OpAccessChain %_ptr_IncomingRayPayloadKHR_int %p %uint_0
+               OpStore %12 %int_0
+               OpReturn
+               OpFunctionEnd

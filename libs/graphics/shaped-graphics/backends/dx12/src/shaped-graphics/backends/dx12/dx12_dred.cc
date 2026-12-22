@@ -15,6 +15,7 @@ namespace
 /// The tail is the whole value: a hung list's earlier operations all completed, and the first one that did not
 /// is what the removal is about.
 constexpr u32 k_breadcrumb_tail = 16;
+constexpr u32 k_completed_ops_shown = 24;
 
 [[nodiscard]] cc::string_view breadcrumb_op_name(D3D12_AUTO_BREADCRUMB_OP op)
 {
@@ -80,6 +81,8 @@ constexpr u32 k_breadcrumb_tail = 16;
         return "DispatchMesh";
     case D3D12_AUTO_BREADCRUMB_OP_BARRIER:
         return "Barrier";
+    case D3D12_AUTO_BREADCRUMB_OP(46): // BEGIN_COMMAND_LIST, which older Windows SDK headers do not name
+        return "BeginCommandList";
     default:
         return "";
     }
@@ -138,10 +141,19 @@ void append_breadcrumbs(cc::string& out, NodeT const* node)
 {
     for (; node != nullptr; node = node->pNext)
     {
-        // A list whose every operation completed did not hang, and printing it would bury the one that did.
+        // A completed list still gets one line: AMD runs a list that page-faults to its end, so it can be the culprit.
         auto const done = node->pLastBreadcrumbValue != nullptr ? *node->pLastBreadcrumbValue : 0u;
         if (done >= node->BreadcrumbCount)
+        {
+            out += cc::format("\n  completed list of {}:", node->BreadcrumbCount);
+            for (auto i = 0u; i < node->BreadcrumbCount && i < k_completed_ops_shown; ++i)
+            {
+                auto const name = breadcrumb_op_name(node->pCommandHistory[i]);
+                out += cc::format(" {}",
+                                  name.empty() ? cc::format("op{}", int(node->pCommandHistory[i])) : cc::string(name));
+            }
             continue;
+        }
 
         out += "\n  command list";
         append_name(out, node->pCommandListDebugNameW);

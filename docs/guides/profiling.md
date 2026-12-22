@@ -114,6 +114,12 @@ There is no user-mode API that reads PMU counters directly on Windows, so `nx::b
   The kernel admits Administrators and Performance Monitor Users, and checks nothing else.
   A registration is not persisted, so the first process after a reboot makes it again; registering a name with the same event again succeeds.
 
+- **A child process is counted over every thread of it**, by `measure_process_hw_counters`.
+  The session enables thread events too, whose start and rundown records name each thread's process.
+  Each switch-in is snapshot whatever thread it is, and a switch-out folds its interval in where that thread is the process's,
+  so a thread's first switch may be delivered before its start record.
+  The child starts suspended and runs once its id is known, so none of its threads runs uncounted.
+
 **`ReadThreadProfilingData` is deliberately not used.**
 It reads back all zeros in user mode on every machine tried, because its `HwCountersCount` is gated on a global PMC list that cannot be set from user mode.
 

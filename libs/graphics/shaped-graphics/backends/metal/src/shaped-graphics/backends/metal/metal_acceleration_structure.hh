@@ -28,8 +28,12 @@
 class sg::backend::metal::metal_accel_storage
 {
 public:
-    metal_accel_storage(metal_context& ctx, MTL::AccelerationStructure* accel, isize size_in_bytes)
-      : _ctx(ctx), _accel(accel), _size_in_bytes(size_in_bytes)
+    /// `heap` is the placement heap `accel` was made in, held until the structure is released; null for one of its own.
+    metal_accel_storage(metal_context& ctx,
+                        MTL::AccelerationStructure* accel,
+                        isize size_in_bytes,
+                        sg::memory_heap_handle heap = nullptr)
+      : _ctx(ctx), _accel(accel), _size_in_bytes(size_in_bytes), _heap(cc::move(heap))
     {
     }
 
@@ -62,6 +66,7 @@ private:
     metal_context& _ctx;
     mutable MTL::AccelerationStructure* _accel = nullptr; // mutable: release runs from the const lifetime hooks
     isize _size_in_bytes = 0;
+    mutable sg::memory_heap_handle _heap; // mutable: handed to the epoch with the structure
     mutable cc::mutex<metal_resource_access> _access;
     mutable submission_stamp _submission;
 };
@@ -77,9 +82,10 @@ public:
                isize update_scratch_size_in_bytes,
                sg::accel_build_flags build_flags,
                int geometry_count,
-               bool is_moving)
+               bool is_moving,
+               sg::memory_heap_handle heap = nullptr)
       : sg::blas(size_in_bytes, build_scratch_size_in_bytes, update_scratch_size_in_bytes, build_flags, geometry_count),
-        _storage(ctx, accel, size_in_bytes),
+        _storage(ctx, accel, size_in_bytes, cc::move(heap)),
         _is_moving(is_moving)
     {
     }

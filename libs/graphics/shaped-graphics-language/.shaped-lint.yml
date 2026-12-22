@@ -12,12 +12,27 @@ rules:
   - kind: allow-include
     value: <cstdlib>
     reason: std::system runs spirv-val over each module the SPIR-V route writes; clean-core runs no process yet
-    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc]
+    files: [tests/emit/spirv-emit-test.cc, tests/emit/unroll-emit-test.cc, tests/emit/signed-wrap-emit-test.cc, tests/emit/native-buffer-load-emit-test.cc, tests/legalize/power-forms-test.cc, tests/legalize/remainder-forms-test.cc]
+
+  - kind: allow-include
+    value: <cmath>
+    reason: std::fmod is the exact remainder EMIT-309's forms are tested against, computed apart from SGL; clean-core has no fmod, nextafter or ldexp
+    files: tests/legalize/remainder-forms-test.cc
+
+  - kind: allow-include
+    value: [<xmmintrin.h>, <intrin.h>]
+    reason: constant folding sets the thread's float environment to IEEE defaults (no flush-to-zero, round to nearest) and restores it; clean-core has no float environment API
+    files: [src/shaped-graphics-language/float_environment.cc, tests/driver/constant-folding-test.cc]
 
   - kind: allow-include
     value: <filesystem>
-    reason: the sgl tool lists the .sgl files of a --module-dir; temporary until clean-core has a directory listing
+    reason: the sgl tool lists the .sgl files of a --module-dir, and `sgl scan` makes its output directory and lists it; temporary until clean-core has a directory listing
     files: tools/sgl/module_dirs.cc
+
+  - kind: allow-include
+    value: <filesystem>
+    reason: the test of `sgl scan` reads and sets a manifest's write time, which is what a build compares, and deletes its scratch directory; clean-core has neither
+    files: tools/sgl/tests/module-scan-test.cc
 
   - kind: allow-include
     value: [<fcntl.h>, <io.h>]

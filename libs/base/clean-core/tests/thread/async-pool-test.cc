@@ -1,11 +1,14 @@
 #include <clean-core/common/macros.hh> // CC_HAS_THREADS
+#include <clean-core/common/time.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/exception.hh>
 #include <clean-core/error/result.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/thread/async.hh>
 #include <clean-core/thread/async_ambient.hh>
+#include <clean-core/thread/async_coroutine.hh>
 #include <clean-core/thread/async_thread_pool.hh>
+#include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/native_thread.hh>
 #include <clean-core/thread/thread.hh>
 #include <nexus/test.hh>
@@ -329,6 +332,47 @@ TEST("async - a pool with one worker still wakes for injected work", nx::config:
         CHECK(cc::async_blocking_get_on(pool, root) == i64(iter));
     }
 }
+
+#if CC_HAS_THREADS // a worker of its own busy while a foreign thread submits
+namespace
+{
+/// Yields until `done` is set, or `give_up_secs` passed: a worker kept busy by its own deque alone, its node popped straight back.
+cc::shared_async<int> spin_until(cc::atomic<bool>* done, cc::atomic<int>* turns, double give_up_secs)
+{
+    auto const start = cc::current_time_steady_secs();
+    while (!done->load(cc::memory_order_acquire) && cc::current_time_steady_secs() - start < give_up_secs)
+    {
+        turns->fetch_add(1, cc::memory_order_relaxed);
+        co_await cc::async_yield();
+    }
+    co_return 0;
+}
+} // namespace
+
+TEST("async - a pool kept busy by its own work still runs what a foreign thread submits", nx::config::no_scheduler)
+{
+    // One worker, so nothing steals: under the old order it took from its own deque for as long as that held anything,
+    // and a submit from a foreign thread, an asset read's continuation, waited for the whole of that.
+    cc::async_thread_pool pool(1);
+    auto done = cc::atomic<bool>(false);
+    auto turns = cc::atomic<int>(0);
+    auto const spinning = spin_until(&done, &turns, 10.0);
+    spinning->schedule_on(pool);
+    while (turns.load(cc::memory_order_relaxed) == 0)
+        cc::this_thread_sleep_secs(0.0005);
+    auto const start = cc::current_time_steady_secs();
+    auto const ending = cc::make_async_lazy(
+        [&]
+        {
+            done.store(true, cc::memory_order_release);
+            return 1;
+        });
+    ending->schedule_on(pool);
+    cc::async_wait_passively(spinning);
+    CHECK(done.load());
+    CHECK(cc::current_time_steady_secs() - start < 5.0);
+}
+#endif
 
 // ============================================================================
 // multi-scheduler correctness — a graph reached from two schedulers at once

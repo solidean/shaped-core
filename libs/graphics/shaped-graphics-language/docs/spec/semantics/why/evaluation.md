@@ -13,6 +13,32 @@ Stating the meaning on the structured form, and everything after it as "behaves 
 The legalizer, a future constant folder and the target's own optimizer all answer to that one sentence.
 It is also what makes the meaning testable: two runs are compared by two values, and no tree is compared with a tree.
 
+## EVAL-153
+
+A fold is the as-if rule applied before the target sees the code, so it answers to what the target may do at that level and to nothing else (Julius, 2026-12-02).
+`.ieee` promises what an IEEE execution computes, so its fold must compute that and no better.
+`16777216.0 + 1.0 + 1.0` is 2^24 as a float, each sum rounding to even, though the exact sum 2^24 + 2 is a float too.
+Folding in a double and rounding at the end gives the exact sum there, a value no `.ieee` target gives, and twice rounded it can miss the correctly rounded one as well.
+`.precise` promises the order of the operations, which a fold keeps by computing them, and precision at least a target's; a value nearer the exact one is no departure from that.
+The price is that `.precise`'s bits are no reference: an unrolled loop's quotient of constants folds, the kept loop's divides at run time, and either is a value the level allows.
+
+`sin` has no IEEE value to simulate: no two libraries agree on its last bit (EVAL-88), and no target promises one at any level, `.ieee`'s included.
+A target's `sin` is only as precise as its API states, so a folded value within that is one the target itself could give (Julius, 2026-12-02).
+`.ieee`'s promise is about the IEEE operations around the call, which is why the value is rounded to its type right after it and what follows folds step by step.
+DXC folds `cos(0.0092502)` and `exp2(0.3)` on the HLSL routes at every level, `-Gis` and `-denorm preserve` included (DXC 1.9.2602), which this makes right.
+The price is that a transcendental's bits are no reference across routes: DXC folds from its host's maths, and SGL's own fold may differ from it in the last place.
+
+SGL folds through its own soft maths rather than a host's libm, whose last bits differ between MSVC, glibc and libc++: one source would compile to two programs on two hosts.
+The soft maths is f64 arithmetic compiled without contraction, the same bits everywhere, at the cost of being slower than a libm, which a fold does not notice.
+Measured against 200-bit references, over every half and thousands of floats of every binade, each function's f64 came within 2^-44 of the exact value, relative.
+Once rounded, that is within 0.5 + 2^-20 of a float's last place, and every value measured was the correctly rounded one.
+D3D11.3 states 2^-21 relative for `exp`, `log` and `rsq` and 0.0008 absolute for `sincos` in -100 pi to 100 pi (22.10); a fold is inside each.
+Vulkan states 3 + 2|x| ULP for `exp` and `exp2`, 3 ULP for `log` and `log2` outside 0.5 to 2 and 2^-21 absolute inside, 2 ULP for `inversesqrt`, and 2^-11 absolute for `sin` and `cos` in -pi to pi.
+Its `tan`, `asin`, `acos`, `sinh`, `cosh`, `tanh` and `pow` inherit their formulas' errors, and `atan` is 4096 ULP: a fold is inside every one, and its half's inside the half's looser column.
+A large argument is reduced exactly, by the bits of 2 / pi past its units, so `sin(1.0e10)` folds as closely as `sin(0.5)`; where an API states no precision at all a fold is no worse for that.
+SGL's soft maths does not keep the sign of a zero, which IEEE 754's `sin(-0.0)` and a GPU's give as `-0.0`, so such a call is left to the target rather than folded to `0.0`.
+Only a result whose sign follows the zero is: an odd function's, `atan2`'s of its `y` and `pow`'s of its base; `cos(-0.0)` is 1 whatever the zero's sign, and folds.
+
 ## EVAL-15
 
 HLSL, WGSL and MSL do not agree on the order of operands, and HLSL leaves the order of function arguments to the compiler.

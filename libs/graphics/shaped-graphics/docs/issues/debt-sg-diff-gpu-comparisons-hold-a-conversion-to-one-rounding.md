@@ -31,3 +31,7 @@ The routes, the machine's backends and the reference now pass an element where b
 What is left is one of two:
 - a reference of an `exact` file whose interpreter run is ranged commits its elements rather than a hash;
 - or the reference test holds that file to the interpreter's two roundings alone.
+
+**2026-12-03: AMD's vulkan driver 26.11.2 agrees with the reference, and 2026.04.17 still does not.**
+The rounding is the driver's choice and changed between versions, which no `known` line can key on.
+So a `known` line naming a `debt-` issue no longer fails where it agrees; it logs, and both drivers pass.

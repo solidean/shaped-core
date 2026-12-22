@@ -62,6 +62,38 @@ TEST("sg transfer_scheduler - a family runs in sequence order")
     CHECK(jobs[pick.value()].sequence == 4);
 }
 
+TEST("sg transfer_scheduler - thousands of queued jobs drain first-in-first-out among their families' heads")
+{
+    // A world's start queues thousands of small uploads at once, and a pick runs for every chunk packed:
+    // comparing every pair to find each family's head made one burst take seconds, every list waiting on a copy meanwhile.
+    transfer_scheduler s;
+    s.begin_window();
+    constexpr auto families = 1000;
+    constexpr auto per_family = 4;
+    auto jobs = cc::vector<transfer_candidate>();
+    for (auto k = 0; k < families * per_family; ++k)
+    {
+        // the families interleaved, and the span not in sequence order: a job's place says nothing
+        auto const sequence = u64((k * 7919) % (families * per_family));
+        jobs.push_back(async_job(sequence, u64(sequence % families)));
+    }
+    auto last = u64(0);
+    auto drained = 0;
+    while (!jobs.empty())
+    {
+        auto const pick = s.pick_next(jobs);
+        REQUIRE(pick.has_value());
+        auto const picked = jobs[pick.value()];
+        // every job is its family's head in turn, so async drains in plain sequence order
+        auto const in_order = drained == 0 || picked.sequence > last;
+        CHECK(in_order);
+        last = picked.sequence;
+        ++drained;
+        jobs.remove_at(pick.value());
+    }
+    CHECK(drained == families * per_family);
+}
+
 TEST("sg transfer_scheduler - an ineligible head blocks only its own family")
 {
     transfer_scheduler s;

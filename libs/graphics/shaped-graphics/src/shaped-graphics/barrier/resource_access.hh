@@ -63,6 +63,7 @@ enum class sg::pipeline_stage_flag : sg::u32
     depth_stencil_target, // depth/stencil output: DX12 DEPTH_STENCIL / Vk EARLY|LATE_FRAGMENT_TESTS
     raytracing,           // DX12 RAYTRACING / Vk RAY_TRACING_SHADER
     accel_build,          // DX12 BUILD_RAYTRACING_ACCELERATION_STRUCTURE / Vk ACCELERATION_STRUCTURE_BUILD
+    clear,                // a clear through a writable view: DX12 CLEAR_UNORDERED_ACCESS_VIEW / Vk (ALL_)TRANSFER
 };
 
 CC_FLAG_ENUM_INDEXED(sg, pipeline_stage_flag, u32);

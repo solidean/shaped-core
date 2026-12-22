@@ -64,6 +64,11 @@ Back to the [semantics](_index.md); the reasons are in [why/emitting.md](why/emi
 * **EMIT-96** Two structs of one name, which the program's file shadowing one of the prelude's gives ([CHK-188](checking.md#symbols)), are written under two names: the one written later is minted.
   The same holds for the cases of two enums of one name.
 * **EMIT-18** A member whose name is reserved gets trailing underscores until it is free among its siblings, in that target only.
+* **EMIT-312** `layouts` names each value of a constant block or a buffer's element twice: `name` as the output spells it, and `source_name` as the program does.
+  So `look.tone.bias` has the `source_name` `tone.bias` on every target, where MSL's `name` is `tone.bias_` (EMIT-18).
+  `name` is what a compiler reflecting the text reports, and `source_name` what a host that fills the block by name looks up.
+  A value the output writes as its scalars (EMIT-112) is one field per scalar, each with the value's `source_name`.
+  It is empty where the program names nothing: padding, the value of a buffer of a builtin, and a block SGL declares itself.
 * **EMIT-19** A `@builtin` declaration is never written by its name: each target spells it as its record in the builtin registry says (EMIT-74).
 * **EMIT-20** An entry point keeps its name where the target allows it, and where the target reserves it, it is minted like any other name (EMIT-17); the text reports the name it declares.
 * **EMIT-21** *Retired:* `reserved-entry-point-name` is no longer reported, since EMIT-20 renames the entry point instead ([why](why/emitting.md#emit-21)).
@@ -179,6 +184,14 @@ const light_kind_sun: i32 = 2;
   A mesh stage's is that array per vertex, `float[N][V]` for `V` vertices, and a lane written is `[vertex][lane]`.
   MSL writes the field `float planes [[clip_distance]] [N];`, filled a lane at a time, in a mesh stage's vertex too.
   WGSL writes `@builtin(clip_distances) planes: array<f32, N>` behind `enable clip_distances;`.
+* **EMIT-310** An `@invariant` position (CHK-581) is written so that no target reorders or contracts what it is computed from.
+  HLSL writes the member `precise float4 position : SV_Position`, and DXC keeps every operation that reaches it exact, in DXIL and in SPIR-V alike.
+  WGSL writes `@builtin(position) @invariant`, and MSL `[[position, invariant]]`.
+  MSL's holds only where the library is compiled preserving invariance: `-fpreserve-invariance`, or `MTLCompileOptions::preserveInvariance`.
+  sg's metal backend and the MSL compiler always ask for it, which constrains nothing an `[[invariant]]` does not mark.
+  A native route raises every operation the position is computed from to the `precise` guarantee (CHK-435) before any pass runs.
+  So its DXIL carries no fast-math flag on them, and its SPIR-V marks them `NoContraction`.
+  Native SPIR-V decorates the position's variable `Invariant` besides.
 * **EMIT-28** A member of a vertex input at location i has the dx12 semantic of its name in upper case, `[[vk::location(i)]]` in vulkan, and `@location(i)` in WGSL.
   A name that ends in a digit gets a `_` after it, `uv1` -> `UV1_`, since HLSL reads a trailing number as the semantic's index.
   A semantic an earlier member of the struct took, ignoring case, gets a `_` after it until it is its own: `uv1` then `uv1_` is `UV1_` then `UV1__`.
@@ -250,6 +263,7 @@ const light_kind_sun: i32 = 2;
   It writes a task entry point as an `[[object]]` function; WGSL refuses both by EMIT-109.
 * **EMIT-261** WGSL refuses a pixel entry point that takes a mesh stage's per-primitive struct (CHK-489) as `target-lacks-feature`, naming `mesh_shader`.
 * **EMIT-262** MSL states its entry point's math mode above its includes: `#pragma METAL fp math_mode(fast)` at `.fast`, and `#pragma METAL fp math_mode(safe)` at any stricter level (EMIT-185).
+  At `.precise` a second line follows, `#pragma METAL fp contract(off)`: safe math alone still fuses a multiply into an add (EMIT-281).
   The Metal compiler takes the text's pragma over its own `-fmetal-math-mode` and `MTLCompileOptions::mathMode`, so a metallib and a source compile keep the same level whatever they were handed.
   A compile of any other MSL keeps the safe math sg and ssc::msl hand it.
   Only the pipeline of a polyfilled mesh stage hands it one there, and that pipeline's pixel stage is written in the form CHK-524 gives it, which takes no such struct.
@@ -350,7 +364,9 @@ A binding that is not `@inline` is a group.
 * **EMIT-105** An entry point that lists more than three groups is `too-many-groups` on every target, since sg binds three besides the inline constants.
   Only the entry point's list counts: a function that is no entry point takes the groups its caller hands it, which are no addresses of their own.
 * **EMIT-133** A file-scope sampler the entry point's code reaches is one global named as the sampler is, and one the code does not reach is not declared.
-  Its index i is its position among every file-scope sampler the program and the modules it uses declare, in declaration order with the modules' files first.
+  Its index i is its position among every file-scope sampler the program and the modules it reaches declare ([why](why/emitting.md#emit-133)).
+  The modules stand in the order of its callable section's (CHK-562), each module's samplers in declaration order, so the program's own come last.
+  How the program is checked, and the modules of the library it does not reach, change no index.
   So every entry point and every stage states the same one, and a module's is described to the host beside the program's, by its qualified name.
   Under a link, the group's numbering ([LINK-6](linking.md#the-numbering)) replaces the program's.
   It stands where sg binds a pipeline layout's static sampler of index i: `register(s<i>, space10)` in `hlsl-dx12`, and `[[vk::binding(i + 1, 3)]]` in `hlsl-vulkan`.
@@ -359,7 +375,7 @@ A binding that is not `@inline` is a group.
   A `mip_lod_bias` other than 0 is `unsupported` there, since a `constexpr sampler` has no bias.
   Its type is EMIT-99's, and its settings reach the layout from `sgl describe` as a group's static sampler's do.
   An entry point that reaches one of index 16 or more is `too-many-samplers` on every target, since Metal's argument table and WebGPU's default `maxSamplersPerShaderStage` hold 16.
-  Every sampler declared above it counts toward that index, reached or not, so the limit is on the file and not on what one stage uses.
+  Every sampler placed before it counts toward that index, reached or not, so the limit is on the program and not on what one stage uses.
   So a library file holding more than 16 samplers splits into several, or whatever reaches its seventeenth is refused.
 
 | SGL | HLSL | WGSL | MSL |
@@ -410,10 +426,13 @@ binding affine:
 * **EMIT-46** The text is meant to be read: real names, one statement per line, four spaces per level ([why](why/emitting.md#emit-46)).
 * **EMIT-47** The text starts with a comment that names the stage, the entry point and the target.
 * **EMIT-48** An immutable local is a named constant: `const T name = value;` in HLSL and `let name: T = value;` in WGSL.
+* **EMIT-311** A local declared with no value that must read as a zero of its type, LEGAL-68's, and one of a struct with padding fields (EMIT-112), is declared zeroed.
+  HLSL writes `T name = (T)0;`, MSL `T name = {};`, which value-initializes a scalar, a vector, a struct and an array alike, and WGSL `var name: T;`, which WGSL zeroes.
 * **EMIT-180** An inlined call's argument is bound to a local unless it is a literal or an immutable local, and that local is written into its one read where the body reads it once.
   Only where the read stands outside every loop, and the argument is stable: literals, immutable locals and pure operations over them, which nothing the body writes can change.
   So `max(v, 0.0)` of a generic reads as the vector call it inlines to, `max(a * b, float3(0.0))`, rather than binding `a * b` first.
 * **EMIT-49** A float literal is the shortest decimal text that reads back as its value, always with a decimal point, and without a suffix.
+  A `float`'s reads back as that float also where a target reads it as a double first, as HLSL's literal and WGSL's abstract float are.
 * **EMIT-50** A literal is finite, since CHK-312 refuses a constant that arithmetic makes non-finite, and a non-finite value is a named constant, which EMIT-287 writes.
 * **EMIT-287** A non-finite constant (CHK-563) is written through its bits on every target, at each use, a module `const` holding one included ([why](why/emitting.md#emit-287)).
   HLSL writes `asfloat(0x7fc00000u)`, `asfloat16(uint16_t(0x7e00u))` and `asdouble(0x00000000u, 0x7ff80000u)`, and MSL `as_type<float>(0x7fc00000u)` and `as_type<half>(ushort(0x7e00))`.
@@ -434,6 +453,19 @@ binding affine:
   `and` and `or` are HLSL 2021's, DXC's default language version: the text fails to compile under an older one, as EMIT-4 allows, and never means something else.
   They take SGL's `bool` operands (CHK-116); a vector's comparison reaches them through `any` or `all`.
   WGSL, MSL and both native routes write the short circuit as they did.
+* **EMIT-302** A workaround for a DXC bug, to retire once DXC writes such a loop in DXIL's types ([why](why/emitting.md#emit-302)).
+  The bug's entry is [dxc-loop-sum-closed-form-emits-i33](../../../../../../docs/bugs-external/dxc-loop-sum-closed-form-emits-i33/readme.md).
+  HLSL for dx12 writes `x = min(x ± e, T(largest))` for an assignment, inside a loop, that adds `e` to a scalar integer local `x` or subtracts it.
+  It does so only where `e` is a polynomial the loop changes: literals and locals combined by `+`, `-`, `*`, `<<` and `as` alone.
+  One of those locals must be one that the body of some loop around the assignment writes or declares, a `for`'s index included.
+  `T` is `x`'s type and `largest` that type's largest value, so the `min` changes no value.
+  So `total += i` in a loop over `i` is `total = min(total + i, int(2147483647));`, while `total += 5`, `total += data[i]`, `total += i & 3` and `total += abs(i)` stay as they are.
+  A vector, a float, an assignment outside every loop and any other operation are written as they were.
+  HLSL for vulkan, WGSL, MSL and both native routes write the sum as it is.
+* **EMIT-308** A workaround for a DXC bug, to retire once DXC stores a `const row_major` local as its rows.
+  The bug's entry is [dxc-const-row-major-local-stored-transposed](../../../../../../docs/bugs-external/dxc-const-row-major-local-stored-transposed/readme.md).
+  HLSL declares a local `affine3`, the one `row_major` type (EMIT-43), without `const`, however SGL declared it.
+  Every other local keeps its `const`.
 * **EMIT-126** A maths builtin is the target's function of its name, with these exceptions.
   `inverse_sqrt` is `rsqrt` in HLSL and MSL and `inverseSqrt` in WGSL; `fract` is `frac` in HLSL; `round` is `rint` in MSL, whose `round` is ties-away.
   `ddx` and `ddy` are coarse (EVAL-144): `ddx_coarse` and `ddy_coarse` in HLSL and `dpdxCoarse` and `dpdyCoarse` in WGSL, since the plain names leave coarse or fine to the implementation.
@@ -458,6 +490,16 @@ binding affine:
   `n` of 0 is 1 and `n` of 1 is `x`, whose operand is still evaluated once.
   Above 256, or for a `y` that is no such integer, which a target computes is unspecified, its own `pow` or a chain.
   The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87), and a profile's guard tests it ahead of the chain (LEGAL-65).
+* **EMIT-300** `pow(x, y)` of a constant `y` of `-n`, `n + 0.5` or `-(n + 0.5)` is EMIT-294's chain of `n` with a square root and a division ([why](why/emitting.md#emit-300)).
+  `n` is an exact integer, 1 to 256 in `-n` and 0 to 256 in the other two, and a vector `y` qualifies as in EMIT-294.
+  `-n` is `1 / chain(n)` at every level: the chain first, then one division.
+  `0.5` is `sqrt(x)`, and `n + 0.5` above it is `chain(n) * sqrt(x)`.
+  At `.ieee` each is that plus 0, `sqrt(x) + 0` and `chain(n) * sqrt(x) + 0`, so `pow(±0, n + 0.5)` is `+0` for every `n`; the other levels may give `-0`.
+  `-0.5` is `rsqrt(x)` at `.fast` and `.specials`, and `1 / sqrt(x)` at `.precise` and `.ieee`.
+  `-(n + 0.5)` above it is `(1 / chain(n)) * rsqrt(x)` at `.fast` and `.specials`, and `1 / (chain(n) * sqrt(x))` at `.precise` and `.ieee`.
+  A division is marked as its level marks any: a native route lets `.fast` and `.specials` take an approximate reciprocal, and divides fully at `.precise` and `.ieee` (EMIT-281).
+  Every route and the interpreter compute these operations, none of them a `pow`; any other `y`, `0.25` and `-257` among them, is as EMIT-294 leaves one above 256.
+  The meaning does not change: a negative base, or a zero one to a power that is not positive, still has no value (EVAL-87).
 * **EMIT-127** A stage input is a parameter of the target's entry point, handed over as the target's own type, and converted to SGL's where the body reads it.
   HLSL marks it with a semantic (`SV_VertexID`, `SV_DispatchThreadID`, …), WGSL with `@builtin(…)` and MSL with an attribute (`[[vertex_id]]`, …).
   One the body never reads stays a parameter, and has no line converting it.
@@ -479,15 +521,37 @@ binding affine:
   On dx12 a pixel stage writing `.greater_equal` or `.less_equal` takes its `@position` as `noperspective centroid`, which DXIL requires of one.
 * **EMIT-117** A `discard` is `discard;` in HLSL and WGSL, and `discard_fragment();` in MSL.
   HLSL's goes on as a helper rather than ending the function, so an entry point with a value whose path may end in one ends in `return (T)0;`, which only such a path reaches, past all its work.
-* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip` ([why](why/emitting.md#emit-296)).
+* **EMIT-296** On dx12, an `if` with no `else` whose one effect is a `discard` discards on its condition with no branch, as DXC writes HLSL's `clip`.
+  It does so where nothing costly may follow it ([why](why/emitting.md#emit-296)).
+  Costly is what may run after the discard, on any path to the entry point's end: a texture's sample, load, gather or level-of-detail query, a read of a buffer's element or of `bytes`.
+  So are an atomic, a ray query, a body in the target's own text, and a loop, the one around the discard included.
+  A read of a binding's plain member, an element of a constant array among them, is not, nor a texture's size or counts, arithmetic, a derivative, a subgroup operation, or the stores of the result.
+  A path goes on past another `discard`, since a lost pixel goes on as a helper.
+  A loop whose body ends in a `break` or a `return` and holds no `continue` of its own runs at most once, and is no loop.
+  Each such `if` is judged on its own, on the program its route writes: SGL's DXIL after the passes that move operations, and the text as written.
   SGL's DXIL writes `dx.op.discard(i32 82, i1 %c)` in place of the branch, where the arm holds nothing else but what a branch's flattening already runs on either path.
   A discard so written in an arm of another such `if` takes the `and` of both conditions, and one on a branch's false way the `not` of its condition.
   HLSL for dx12 writes an `if` whose one statement is a `discard` as `clip(c ? -1.0 : 1.0);`, which DXC writes as that same operation.
-  An arm with another effect, or an `if` whose `else` has work, keeps its branch, and so do SPIR-V, HLSL for vulkan, WGSL and MSL.
+  An `if` with costly work after it, an arm with another effect, or an `if` whose `else` has work keeps its branch.
+  So do SPIR-V, HLSL for vulkan, WGSL and MSL, which have one form of a discard: SPIR-V's demote takes no condition.
   The meaning is EMIT-117's either way: DXIL's discard of a condition is its discard of `true` behind a branch on it, and the invocation goes on as a helper after both.
 * **EMIT-289** `@early_depth_test` (CHK-564) is `[earlydepthstencil]` in HLSL and `[[early_fragment_tests]]` on MSL's fragment function, and WGSL writes nothing (CHK-567).
   A native route states it as DXC compiles the attribute: the `ForceEarlyDepthStencil` shader flag on DXIL, and `OpExecutionMode EarlyFragmentTests` on SPIR-V.
-* **EMIT-124** A float `%` is `fmod(a, b)` in MSL, which has no `%` of floats; HLSL's and WGSL's `%` of floats already mean EVAL-83's remainder.
+* **EMIT-124** A float `%` LEGAL-75 leaves is `fmod(a, b)` in MSL, which has no `%` of floats, and `%` in HLSL and WGSL: the target's own remainder, which EVAL-83 licenses at `.fast` alone.
+* **EMIT-309** A float `%` is written out at each float guarantee in one of four forms, on every target and both native routes alike ([why](why/emitting.md#emit-309)).
+  `.fast` writes the textbook form, `a - b * trunc(a / b)`, each operation as its level marks any, so a target may fuse or approximate it.
+  `.specials` writes it too, with two selects after: a zero result is `a * 0.0`, a zero of `a`'s sign, and an infinite `b` beside a finite `a` gives `a`.
+  `.precise` writes the corrected quotient: with `x = |a|`, `y = |b|` and `q = trunc(x / y)`, `r` is `(x - hi) - lo`.
+  Where `y` is past 2^64 both are first scaled by 2^-64, and `r` back by 2^64, so no step overflows.
+  `hi + lo` is `q * y` exactly, Dekker's product of the two, each operand split at 4097.
+  Where `r` is negative `q` is one less, and where `r` is `y` or more one more, and `r` is computed again from it.
+  The result is `r` with `a`'s sign bit, or `a` itself where `x` is below `y`, an infinite `b` beside a finite `a` among them.
+  It is exact where `|a / b|` is below 2^22 and no partial product is a denormal, as `.precise` marks every operation exact and uncontracted (EMIT-281).
+  There a division of 2.5 ULP truncates to a quotient at most one away, which the one correction mends.
+  `.ieee` writes what is exact for every pair: a NaN where EVAL-83 has one, and `a` where `|a|` is below `|b|`.
+  Where `|b|` is at least 2^-102 and `|a / b|` below 2^22 it is `.precise`'s corrected quotient.
+  Everywhere else it divides the mantissas in integers, the implicit bit of a normal's and none of a denormal's, 8 bits of the exponents' difference a step.
+  What remains is built as a float, a denormal included, with `a`'s sign.
 * **EMIT-263** A signed integer `%` is `a - (a / b) * b` wherever it becomes SPIR-V, since Vulkan leaves `OpSRem` undefined for a negative operand and defines `OpSDiv`.
   The native route writes those three operations, and HLSL for vulkan calls the helper `sgl_srem<T>`; every other target's `%` already means EVAL-83's remainder.
 * **EMIT-52** Every other builtin function is a call of the target's function of that name, and `mix` is `lerp` in HLSL, with a scalar `t` or a vector one alike.
@@ -508,6 +572,7 @@ binding affine:
   So is one whose condition calls a builtin the target writes as statements of its own, such as HLSL's atomics or the uniform load of EMIT-149 outside WGSL.
 * **EMIT-78** A `switch` is the target's own, by the table of the core form, and a label is the constant of EMIT-76 where its value is a case and its decimal text otherwise.
 * **EMIT-79** In the C-like targets the emitter ends each arm with `break;`, and writes none after a body that already exits.
+  Each holds an arm in braces of its own, since C++ and DXC's HLSL refuse a label that jumps past a local's initialization.
 * **EMIT-80** WGSL writes an arm's values as one comma list, and the C-like targets as one label per value.
 * **EMIT-142** A swizzle of a prelude vector is the target's own, `v.zyx` on every target, since every prelude vector is a vector of every target ([why](why/emitting.md#emit-142)).
   A swizzle of a struct of the program is a construction of its vector, one member access per letter, with an operand that is no local bound to a temporary first, as CHK-103 binds one.
@@ -643,6 +708,11 @@ fn main_ps(p: pixel_input) -> target_ {
   The container holds `SFI0`, `RDAT` and `DXIL`, and `RDAT` states what the module implies, since the validator compares the two.
   An intersection fused with its any hit is metal's alone (EMIT-139), and `unsupported` here, and so is a closest hit of no payload on DXIL.
   A hit object and a reordering trace are EMIT-246's.
+* **EMIT-304** A SPIR-V any hit loads its payload and stores it back as its body begins, whatever the body reads: a workaround for a driver defect rather than a lowering of choice.
+  AMD's vulkan driver on its LLPC compiler ignores a hit an any hit accepts where the any hit never touches its payload and another of the pipeline's payloads is larger.
+  The ray then counts as a miss, so an occlusion ray reports nothing in the way.
+  The load and the store are DXC's own shape for every any hit, and run right there.
+  [amd-vulkan-any-hit-untouched-small-payload-ignores-hit](../../../../../../docs/bugs-external/amd-vulkan-any-hit-untouched-small-payload-ignores-hit/readme.md) reproduces it.
 * **EMIT-245** A source a host compiles at run time takes the context's options as a package's shader does: what the device has, its float guarantees and its native route.
   So a generated hit group, a host's callable and a generated kernel lower where the context prefers SGL's binary, and `has` answers for the device.
 * **EMIT-246** A hit object of a native route is the value of its trace and nothing else, so EMIT-225's rule holds of the program and not only of its text.
@@ -707,6 +777,10 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-285** DXIL branches on what a `not` negates, with the branch's two ways swapped, as DXC writes it.
   AMD's D3D12 driver takes the compared value on the wrong side of a branch on a negated equality.
   [amd-d3d12-negated-equality-branch-substitutes-constant](../../../../../../docs/bugs-external/amd-d3d12-negated-equality-branch-substitutes-constant/readme.md) reproduces it.
+* **EMIT-303** DXIL writes a bool's `not` as `icmp eq b, false`, never as LLVM's `xor b, true`: a workaround for a driver defect rather than a lowering of choice.
+  AMD's RDNA 4 D3D12 driver reads `xor b, true` of a bool a raygen's loop carries as true where `b` is true, once the pipeline's closest hit traces a ray of its own.
+  A branch, a select and a stored value of it are all wrong, and `icmp eq b, false` runs right.
+  [amd-d3d12-raygen-negated-loop-bool-reads-true](../../../../../../docs/bugs-external/amd-d3d12-raygen-negated-loop-bool-reads-true/readme.md) reproduces it.
 * **EMIT-250** A native route's `atomic[float]` held as a `uint`'s bits is that `uint`'s atomic, bitcast either side, in shared lowering.
   Its add is the text's loop: a compare-exchange of the bits of the sum, retried with what it read until no other update came between.
   The first guess is an atomic load where the text reads plainly, since either is only a guess the exchange checks.
@@ -724,6 +798,7 @@ fn main_ps(p: pixel_input) -> target_ {
 * **EMIT-181** Each line of the function body maps to the source line it writes, and to every call it was inlined through, innermost first.
   A line belongs to the statement being written, so a brace, an `else` and a let the emitter hoisted map to their statement's line.
   The prelude's frames are left out wherever another frame remains: a builtin written in SGL maps to the line that called it, which is a line its author wrote.
+  A statement a pass rewrites keeps its own line and calls, never those of a statement in its body: a candidate loop maps to its `for`, in the function that wrote it.
   The table is the emitter's result, written when the caller hands it the source files; a line is counted as the text holds it, directives included.
 * **EMIT-182** Asked for directives, HLSL and MSL write `#line n "file"` before a statement's first line wherever the compiler would otherwise take it for another line.
   So the target's compiler and debugger name the SGL line themselves, and a run of statements on consecutive lines takes one directive.
@@ -739,6 +814,8 @@ fn main_ps(p: pixel_input) -> target_ {
   The files' ids are the module's last, so every other id is the one it has without the table.
   DXIL keeps its `DXIL` part byte for byte and writes DXC's `-Zi` form beside it: an `ILDB` part and an `ILDN` part naming `<entry>.pdb`.
   `ILDB` is the module again, each instruction with a `DILocation`, an inlined statement's in a `DISubprogram` of its file with the chain of `inlinedAt` calls.
+  A line inlined through no call stands in the entry point's own `DISubprogram`, which names the entry point's file, as LLVM's verifier asks of a location with no `inlinedAt`.
+  One of another file among them, as the prelude's that makes a pipeline stage's parameter, stands in a `DILexicalBlockFile` of it naming that file.
   It holds `dx.source.contents`, so a debugger shows each line without the file, and no variable is described.
   A function's expression inlines into the statement that calls it, so only a function's own statements keep an inlined line.
 * **EMIT-267** Asked for `full`, a native route writes EMIT-257's lines and describes each local the source wrote: a `let`, a `var`, a parameter and a `for` counter.
@@ -753,6 +830,7 @@ fn main_ps(p: pixel_input) -> target_ {
   Where two paths meet with different values of a variable, it takes the one they meet with from there on.
   Asking for `full` changes no instruction but the debug ones, as `lines` changes none, with no exception: a variable keeps no value or part of one alive that the program does not read.
   DXIL states each lane of a value as DXC's `-Zi` does, a `llvm.dbg.value` in the `ILDB` part.
+  Its location stands in the variable's own function, as LLVM's verifier asks: a value a function inlined into the variable's computes is stated at the call the variable's function makes.
   It is a `DW_OP_bit_piece` of the packed variable where the variable has more than one lane, and each variable a `DILocalVariable` of its function's `DISubprogram`.
   A part stated undefined is a `llvm.dbg.value` of an `undef` of each of its lanes' types, which only the `ILDB` part holds.
   SPIR-V carries `NonSemantic.Shader.DebugInfo.100` as DXC's `-fspv-debug=vulkan-with-source` does, and its `DebugLine` stands in place of EMIT-257's `OpLine`.
@@ -950,6 +1028,8 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   Each mode needs its device property, so a vulkan entry point needs the feature `float_specials` from `.specials` on, and `float_denormals` at `.ieee`.
   `wgsl` keeps `.fast` alone.
   A host may weaken a guarantee on WGSL alone, which compiles at `.fast` with the warning `float-guarantee-weakened`.
+  SGL's DXIL and SPIR-V keep each operation's own guarantee (CHK-435): an operation drops DXIL's fast-math flags, or takes SPIR-V's `NoContraction`, where its own scope asks.
+  What no single operation can say, the denormal and special-value modes of the entry point, they state at its strictest level.
 * **EMIT-281** Where the float guarantee is `.precise` or `.ieee` (CHK-435), every route computes the same operations in the same order ([why](why/emitting.md#emit-281)).
   Each `+`, `-`, `*` and `/` of floats is one IEEE operation of its type, in source order, rounded on its own: none is fused, reassociated or folded into another.
   A dot product, and each component of a matrix product, is its scalar products summed left to right, `((a0*b0 + a1*b1) + a2*b2) + a3*b3`.
@@ -966,6 +1046,7 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   These are the forms of `float` and `half`.
   A `double`'s builtins are bodies of the prelude, the same operations on every route but `sqrt` and `inverse_sqrt`, which are each API's own (EVAL-108).
   The interpreter keeps a float's exact meaning (EVAL-6), from which these forms depart by their roundings (EVAL-96).
+  A fold of constants is none of these departures: it computes the same operations, as EVAL-153 says.
   A transcendental keeps the target's own precision, which no level makes alike across vendors.
   `determinant` stays each target's own.
   A subgroup's float reduction or scan, and a float atomic, add in the order the hardware picks.
@@ -977,11 +1058,49 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
   At `.fast` and `.specials` the targets' own products, `smoothstep`, geometry, `mix` and `cross` stay, and at `.fast` nothing is marked.
   What no single operation states, the denormals and SPIR-V's float execution modes, stays the entry point's.
   How a route keeps the guarantee of a scope narrower than its entry point is its own.
+* **EMIT-301** SGL's own DXIL and SPIR-V fold what lowering leaves of constants as EVAL-153 says, the same on both.
+  At every level a 32-bit float's `+`, `-`, `*`, `/` and negation is one IEEE operation of floats.
+  A conversion of a constant to a float of any width is rounded once to nearest from its exact value, at every level too.
+  F1 has folded a transcendental of literals on the tree at every level (LEGAL-58); one lowering leaves of constants folds at `.fast` alone.
+  At `.fast` a builtin folds through SGL's soft maths, as precisely as a target states, and an operation of a known zero or one, or a product of constants that cancel, is the other operand.
+  A division by a constant is a product by its reciprocal, as EMIT-305 says.
+  A text route leaves what the tree has to its target's compiler.
+  DXC folds a transcendental of a literal at every level from its host's maths, as EVAL-153 allows, so its last bit may differ from SGL's own fold.
+* **EMIT-305** SGL's own DXIL and SPIR-V write a float division by a constant as a product by its reciprocal, the same on both ([why](why/emitting.md#emit-305)).
+  The reciprocal is `1 / c` of each lane `c` of the divisor, rounded once to nearest in its type, a `half`'s, a `float`'s or a `double`'s, from the exact value, as EVAL-153 folds.
+  A divisor is constant where it is after EMIT-301's folds: a literal, a `const`, an inlined call's argument bound to one, or a vector of such.
+  A vector's lanes may differ: `v / float3(3.0, 5.0, 7.0)` is `v * float3(r3, r5, r7)`, each lane's reciprocal rounded on its own.
+  At `.fast` and `.specials` every such divisor takes it.
+  At `.precise` and `.ieee` only an exact one does: a power of two, whose reciprocal is exact, so the product is the quotient to the bit, a zero's sign, a NaN and an infinity included.
+  `v / 4.0` is `v * 0.25` at every level, and `v / 5.0` stays a division at `.precise` and `.ieee`.
+  The division stays at every level where a lane's divisor is zero, a denormal, a NaN or an infinity, or where its rounded reciprocal is no normal number of its type.
+  So a divisor past `2^126` for a float, `2^14` for a half or `2^1022` for a double stays a division.
+  A vector with one such lane stays a division whole, and so does one with a lane that is no power of two at `.precise` and `.ieee`.
+  A dividend that is constant too folds as one division (EVAL-153).
+  A divisor that is not constant stays a division at every level, `x * (1 / y)` written by neither route: DXIL's carries the level's flags and SPIR-V's `OpFDiv` its marks (EMIT-281).
+  An integer's division never takes this form, and SGL has no division of a matrix.
+  A text route writes the division, and its target's compiler decides, so the routes may differ there.
+  DXC writes the product at `.fast`; from `-Gis` on, which the text routes pass from `.specials` on, it keeps every division but a power of two's on DXIL.
+  The interpreter keeps a float's exact meaning (EVAL-6): the quotient.
+* **EMIT-306** SGL's own DXIL and SPIR-V write a float comparison of an integer converted to a float with a constant as a comparison of the integer, at every level ([why](why/emitting.md#emit-306)).
+  `float(i) <= c` is `i <= floor(c)`, `float(i) < c` is `i < ceil(c)`, `float(i) >= c` is `i >= ceil(c)` and `float(i) > c` is `i > floor(c)`.
+  `float(i) == c` is `i == c` where `c` is an integer, and false where it is not; `!=` is its negation.
+  The constant may stand on either side: `c < float(i)` is `float(i) > c`.
+  The integer is signed or unsigned, a `short` or `ushort` to a `half`, an `int` or `uint` to a `float`, a `long` or `ulong` to a `double`, and the comparison a scalar's.
+  The constant is finite, no denormal, and within `2^p` of zero, `p` the float's significand bits: `|c| < 2^11` for a half, `2^24` for a float and `2^53` for a double.
+  A bound past the type's integers decides the comparison: `float(u) < -0.5` of a `uint` is false, and `float(u) >= -0.5` true.
+  A NaN, an infinity, a denormal, a constant at or past `2^p`, and a vector's comparison stay as they are.
+  A text route writes the comparison as the source has it, and its target's compiler decides.
+  The interpreter keeps the float comparison, which this form equals.
 * **EMIT-282** At `.precise` and `.ieee`, a float converted to a narrower float is written where the device's driver cannot fold it with a conversion back ([why](why/emitting.md#emit-282)).
   It is so where `has(.float_round_trip_workaround)` holds, which sg's vulkan backend grants where the driver is Mesa's; elsewhere a conversion is written as it is.
   SGL's own SPIR-V decorates that `OpFConvert` `NoContraction`.
   HLSL for vulkan writes a conversion to a half as `float16_t(f16tof32(f32tof16(x)))`, which DXC writes as a pack and an unpack, and leaves a conversion to a float as it is.
   An entry point at those levels that uses halves or doubles consults the feature, so a bake keeps one variant for the devices that have it.
+* **EMIT-307** SGL's own SPIR-V writes a table whose rows hold a three-lane member followed by a scalar one a row at a time, where the device's driver needs it ([why](why/emitting.md#emit-307)).
+  It is so where `has(.float3_table_workaround)` holds, which sg's vulkan backend grants on NVIDIA hardware after release 610.88.
+  There the table's `Private` variable takes no initializer, and the entry point stores each row through an access chain before its body.
+  Every other table, and every table elsewhere, keeps its initializer; an entry point whose SPIR-V holds such a table consults the feature.
 * **EMIT-186** HLSL writes `!=` of float or half lanes as `!(a == b)`, and a whole vector's as `any(!(a == b))`, which is true where either is a NaN.
   DXC lowers HLSL's own float `!=` to SPIR-V as `OpFOrdNotEqual`, false for a NaN, where DXIL's is unordered; the negated `==` is unordered on both.
   WGSL and MSL write `!=`, which is unordered in both.
@@ -1022,6 +1141,7 @@ So `{float3; float}` is written with `packed_float3`: the `float` is at byte 12 
 * **EMIT-259** Every target writes an `affine3` in GPU memory as CHK-518's three rows.
   HLSL declares it `row_major float3x4`, and a buffer of them holds each in a struct of one field: DXC's DXIL drops a `row_major` written in a buffer's template.
   WGSL's `mat3x4f` and MSL's `float3x4` hold the rows as their own columns.
+  Where a packed layout holds its scalars apart, they are the rows one after the other, on every target.
   A native route holds it as a matrix of three `float4` columns, one per row, at a stride of 16, which SPIR-V decorates `ColMajor`, as DXC does for HLSL's `row_major float3x4`.
 * **EMIT-254** `fma` is each target's own: HLSL's `fma` of a double and `mad` of a float or a half, and WGSL's and MSL's `fma`.
   A native route writes DXIL's `dx.op.fma` of a double and `dx.op.fmad` of the others, and SPIR-V's GLSL.std.450 `Fma`, as DXC writes them.
@@ -1250,7 +1370,7 @@ The C++ struct a package generates is that layout byte for byte, padding include
   HLSL's structured buffer places it so already; WGSL and MSL declare it in the element's memory form as one field.
   That field is the target's own array where its stride and alignment match, MSL's array of `packed_` vectors where they do not, and otherwise one array of every element's scalars, back to back.
   An element of a split array reads its scalars at `k * i + c`, its index evaluated once, and a whole array reads and writes element by element.
-  A packed matrix is split column by column, a `mat2` too.
+  A packed matrix is split column by column, a `mat2` too, and an `affine3` row by row (EMIT-259).
 * **EMIT-171** A packed array of structs or of arrays waits, `unsupported` alike on every target, as does a packed block's array other than EMIT-154's.
   A packed block's array of whole rows is the exception, which EMIT-154 places.
   Any other multi-dimensional array nests the natural stride: each inner array strides by its size rounded up to its alignment, and every target declares it as nested arrays.

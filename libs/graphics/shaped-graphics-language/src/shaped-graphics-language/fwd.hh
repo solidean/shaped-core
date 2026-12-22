@@ -43,6 +43,8 @@ struct prelude_file;
 struct library_file;
 struct shared_library;
 struct module_artifact;
+struct module_manifest;
+struct dependency;
 struct parsed_prelude_file;
 
 enum class token_class : u8;
@@ -105,6 +107,7 @@ enum class builtin_type_id : i32;
 
 /// The domain every recording site in sgl is attributed to.
 CC_REC_DECLARE_DOMAIN(g_rec_domain);
+class ieee_float_scope;
 } // namespace sgl
 
 namespace sgl::ast
@@ -482,9 +485,12 @@ enum class block_ref : u32;
 enum class operand : u8;
 enum class control_flow : u8;
 enum class discard_form : u8;
+enum class load_speculation : u8;
 class dominance;
 class marked_walks;
 enum class lane_reads : u8;
+struct integer_comparison;
+struct integer_compare_match;
 } // namespace sgl::ir
 
 namespace sgl::ir::dxil

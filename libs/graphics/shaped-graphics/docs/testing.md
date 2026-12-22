@@ -63,6 +63,10 @@ These rules bind every GPU test in the repo — sg's two tiers, and the librarie
 - **Never assert bytes that depend on the adapter.**
   A serialized PSO, a floating-point readback compared exactly, or anything else one driver produces differently from another is not a stable expectation.
   Compare within a tolerance, or assert the property instead.
+- **Never remove, reset or hang a device on purpose**, not even in a thorough run: no `RemoveDevice`, no TDR, no GPU fault provoked.
+  Tests run on developers' own machines, and a removal is a plug-and-play stop of the adapter for every process on it,
+  which can leave its driver degraded until the machine restarts.
+  A device-loss path is tested through sg's own state, never by taking a real device away.
 
 ---
 

@@ -545,3 +545,15 @@ TEST("fixed_array - == compares element-wise, so an aggregate holding one defaul
     CHECK(one == same);
     CHECK(!(one == swapped));
 }
+
+static_assert(cc::fixed_array<int, 3>{3, 1, 4}.contains(1), "contains() should be usable at compile time");
+static_assert(!cc::fixed_array<int, 3>{3, 1, 4}.contains(2));
+static_assert(!cc::fixed_array<int, 0>{}.contains(0));
+
+TEST("fixed_array - contains")
+{
+    auto const a = cc::fixed_array<int, 3>{3, 1, 4};
+    CHECK(a.contains(4));
+    CHECK(!a.contains(5));
+    CHECK(!(cc::fixed_array<int, 0>{}.contains(0)));
+}

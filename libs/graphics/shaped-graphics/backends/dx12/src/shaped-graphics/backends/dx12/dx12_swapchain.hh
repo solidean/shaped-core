@@ -46,6 +46,9 @@ public:
 
     [[nodiscard]] sg::render_target_view acquire_backbuffer() override;
 
+    // DXGI's frame statistics, which flip-model chains report in a window too.
+    [[nodiscard]] cc::optional<sg::present_statistics> try_present_statistics() override;
+
     // Populates _backbuffers at the current _size: one wrapper per DXGI buffer, or one owned render-target texture
     // per buffer on a headless chain.
     // Called at creation and after every ResizeBuffers.
@@ -97,4 +100,9 @@ private:
     sg::epoch _last_resize_epoch = sg::epoch::invalid; // epoch of the last auto-resize check (once per epoch)
     UINT _acquired_index = 0;                          // back-buffer index handed out by the current acquire
     bool _acquired = false; // true between acquire_backbuffer and present (enforces the 1:1 pairing)
+
+    // the last blank DXGI reported and its QPC time, which the refresh period is measured between
+    u64 _sync_blank = 0;
+    i64 _sync_qpc = 0;
+    double _refresh_period_secs = 0.0;
 };

@@ -125,6 +125,19 @@ void print_hw_counters()
         cc::println("  missing PMU access — {}", hint);
 }
 
+cc::result<hw_process_measurement> measure_process_hw_counters(cc::string_view command_line,
+                                                               cc::string_view directory,
+                                                               hw_measure_config const& config)
+{
+    auto const requested
+        = config.counters.has_value() ? cc::span<hw_counter const>(config.counters.value()) : default_hw_counter_set();
+    auto run = impl::backend_measure_process(command_line, directory, requested);
+    if (run.has_error())
+        return cc::error(cc::move(run.error()));
+    return hw_process_measurement{.counts = {.samples = cc::move(run.value().samples)},
+                                  .exit_code = run.value().exit_code};
+}
+
 hw_measurement measure_hw_counters(cc::function_ref<void()> body, hw_measure_config const& config)
 {
     auto const requested

@@ -1,0 +1,70 @@
+; The control: table.spvasm's table written a row at a time, by two stores, rather than whole by an initializer:
+; results[0] = table[params[0]].b, which must be 9 for index 0 and 19 for index 1.
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %params %results %table
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %rt_int ArrayStride 4
+               OpDecorate %params_t Block
+               OpMemberDecorate %params_t 0 Offset 0
+               OpDecorate %params DescriptorSet 0
+               OpDecorate %params Binding 0
+               OpDecorate %rt_float ArrayStride 4
+               OpDecorate %results_t Block
+               OpMemberDecorate %results_t 0 Offset 0
+               OpDecorate %results DescriptorSet 0
+               OpDecorate %results Binding 1
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+    %v3float = OpTypeVector %float 3
+        %row = OpTypeStruct %v3float %float
+     %uint_2 = OpConstant %uint 2
+        %arr = OpTypeArray %row %uint_2
+%ptr_private_arr = OpTypePointer Private %arr
+%ptr_private_float = OpTypePointer Private %float
+%ptr_private_row = OpTypePointer Private %row
+     %rt_int = OpTypeRuntimeArray %int
+   %params_t = OpTypeStruct %rt_int
+%ptr_sb_params = OpTypePointer StorageBuffer %params_t
+ %ptr_sb_int = OpTypePointer StorageBuffer %int
+   %rt_float = OpTypeRuntimeArray %float
+  %results_t = OpTypeStruct %rt_float
+%ptr_sb_results = OpTypePointer StorageBuffer %results_t
+%ptr_sb_float = OpTypePointer StorageBuffer %float
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+    %float_1 = OpConstant %float 1
+    %float_2 = OpConstant %float 2
+    %float_3 = OpConstant %float 3
+    %float_9 = OpConstant %float 9
+   %float_11 = OpConstant %float 11
+   %float_12 = OpConstant %float 12
+   %float_13 = OpConstant %float 13
+   %float_19 = OpConstant %float 19
+         %a0 = OpConstantComposite %v3float %float_1 %float_2 %float_3
+       %row0 = OpConstantComposite %row %a0 %float_9
+         %a1 = OpConstantComposite %v3float %float_11 %float_12 %float_13
+       %row1 = OpConstantComposite %row %a1 %float_19
+%table_value = OpConstantComposite %arr %row0 %row1
+     %params = OpVariable %ptr_sb_params StorageBuffer
+    %results = OpVariable %ptr_sb_results StorageBuffer
+      %table = OpVariable %ptr_private_arr Private
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+         %r0 = OpAccessChain %ptr_private_row %table %int_0
+               OpStore %r0 %row0
+         %r1 = OpAccessChain %ptr_private_row %table %int_1
+               OpStore %r1 %row1
+         %ip = OpAccessChain %ptr_sb_int %params %uint_0 %int_0
+          %i = OpLoad %int %ip
+         %bp = OpAccessChain %ptr_private_float %table %i %uint_1
+          %b = OpLoad %float %bp
+        %out = OpAccessChain %ptr_sb_float %results %uint_0 %int_0
+               OpStore %out %b
+               OpReturn
+               OpFunctionEnd

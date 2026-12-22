@@ -1,5 +1,6 @@
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh>
+#include <clean-core/record/stat.hh>
 #include <shaped-graphics/binding/binding_group_layout.hh>
 #include <shaped-graphics/binding/impl/portability.hh>
 #include <shaped-graphics/command_list/command_list.hh>
@@ -62,6 +63,7 @@ cc::result<isize> context_transient_scope::reserve(bump_state& s,
             return isize(-1);
         }
         s.heap = heap.value();
+        _ctx.keep_resident_longest(*s.heap);
         s.budget = s.heap->size_in_bytes();
     }
 
@@ -79,7 +81,13 @@ cc::result<isize> context_transient_scope::reserve(bump_state& s,
         return isize(-1);
     auto const offset = cc::int_round_up_to_multiple(s.head, reqs.alignment_in_bytes);
     if (offset + reqs.size_in_bytes > s.budget)
-        return isize(-1); // over budget: dedicated fallback
+    {
+        // over budget: dedicated fallback, which a caller sizing its budget by what its epochs take reads back
+        _ctx._stats.add(contents == memory_heap_contents::buffers ? stat::transient_buffer_overflow_bytes
+                                                                  : stat::transient_texture_overflow_bytes,
+                        reqs.size_in_bytes);
+        return isize(-1);
+    }
     s.head = offset + reqs.size_in_bytes;
     return offset;
 }
@@ -121,7 +129,10 @@ cc::result<raw_buffer_handle> context_transient_scope::try_create_raw_buffer(isi
                                       { return heap.memory_requirements_for_buffer(size_in_bytes, usage); });
                 CC_RETURN_IF_ERROR(offset);
                 if (offset.value() < 0)
+                {
+                    CC_RECORD_ACCUM("sg.transient.committed", cc::rec::unit_count, 1);
                     return allocation_info{.scope = lifetime_scope::transient}; // over budget: committed fallback
+                }
                 allocation_info a = s.heap->acquire_allocation_for_buffer(size_in_bytes, usage, offset.value());
                 a.scope = lifetime_scope::transient;
                 return a;
@@ -165,7 +176,10 @@ cc::result<raw_texture_handle> context_transient_scope::try_create_raw_texture(t
             auto const offset = reserve(s, memory_heap_contents::textures, [&](memory_heap const& heap)
                                         { return heap.memory_requirements_for_texture(desc); });
             if (!offset.has_value() || offset.value() < 0)
+            {
+                CC_RECORD_ACCUM("sg.transient.committed", cc::rec::unit_count, 1);
                 return allocation_info{.scope = lifetime_scope::transient};
+            }
             allocation_info a = s.heap->acquire_allocation_for_texture(desc, offset.value());
             a.scope = lifetime_scope::transient;
             return a;
@@ -197,6 +211,8 @@ cc::result<binding_group_handle> context_transient_scope::try_create_binding_gro
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     auto const checked = _ctx.portability_checks();
     auto const traced = _ctx.hit_record_checks();
@@ -228,6 +244,8 @@ cc::result<binding_group_handle> context_transient_scope::try_create_binding_gro
     if (auto unsupported = impl::find_unsupported_view(_ctx.supported_features(), layout->bindings(), views);
         unsupported.has_value())
         return cc::error(cc::move(unsupported.value()));
+    if (auto null = impl::find_writable_null(layout->bindings(), views); null.has_value())
+        return cc::error(cc::move(null.value()));
     _ctx._stats.add(stat::binding_groups_created);
     // Only a slot needs the layout to name its binding, and only where the checks are on.
     auto const checked = _ctx.portability_checks() ? layout : binding_group_layout_handle();

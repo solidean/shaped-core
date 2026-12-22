@@ -132,8 +132,11 @@ So one `simulated_transport` covers a test with a TCP lobby and a UDP game chann
 The virtual network routes and binds the way a stack without address reuse does: an exact endpoint first, then a socket bound to every interface on that port.
 A bind clashes with one on the same port and family when either is bound to every interface, and a bind to port 0 skips ports already taken.
 A datagram to an endpoint nobody bound vanishes, and one larger than 65 507 bytes is refused, so a test cannot pass with a datagram no real socket would send.
+**A broadcast reaches every IPv4 socket bound to its port**, the sender's own included, since the virtual network has no subnets to stop at.
+A socket not set up with `datagram_options::broadcast` is refused one, as `permission_denied`, as the OS refuses it.
 
-Two known differences remain: `datagram_options` is not read, so a v6 socket bound to every interface never receives v4 even with `v6_only = false`, and the 65 507-byte cap applies to IPv6 as well.
+Two known differences remain: of `datagram_options` only `broadcast` is read, so a v6 socket bound to every interface never receives v4 even with `v6_only = false`,
+and the 65 507-byte cap applies to IPv6 as well.
 
 **wasm has no datagram socket and never will**, so the native one reports `unsupported` there rather than disappearing.
 The virtual and simulated ones need no socket and work there, so tests built on them run in every build.
@@ -157,7 +160,6 @@ Each arrival is decided once — dropped, duplicated, delayed — and then held 
 
 Each is additive and changes nothing above:
 
-- broadcast (`SO_BROADCAST`), which `virtual_network` cannot represent without a subnet model;
 - multicast groups, a join/leave API of its own;
 - connected sockets, which filter to one peer and report ICMP errors;
 - kernel arrival timestamps, and Windows Registered I/O;

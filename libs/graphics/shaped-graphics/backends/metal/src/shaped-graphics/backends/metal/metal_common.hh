@@ -117,8 +117,8 @@ namespace sg::backend::metal
 
 /// The resource options every sg buffer is created with.
 ///
-/// **Private storage**, because sg exposes no host-visible buffers at all — a host↔device transfer is a globally
-/// managed staging path rather than a mapping on the resource.
+/// **Private storage**, because a host↔device transfer is a globally managed staging path rather than a mapping on the
+/// resource; a rebar buffer, the one sg maps, is shared instead.
 /// On unified memory that costs nothing a caller could observe, and it keeps the resource in whatever layout the GPU
 /// prefers.
 ///

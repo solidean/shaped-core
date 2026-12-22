@@ -8,6 +8,8 @@ so `ship` is the only command that pushes.
 The gate is the project's own `dev.py check`, whatever registry the project wired, so its extra roots already cover the submodules' prose and links.
 A push the remote rejected because it moved merges again and re-runs the static gates on top of what came in, up to three rounds;
 the tests ran on this change already, and what came in was gated by whoever pushed it.
+A project whose `Policy.ship_gates_merges` is False gates its change as it was made, then merges and pushes, and gates nothing of a merge.
+A merge that conflicts only in files the project generates (`Policy.generated`) is finished by writing them again; any other conflict stops ship.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
 
 The gate builds and tests through the build server when it is opted in, as `check` does; `--no-server` keeps every gate off it.
@@ -41,15 +43,22 @@ NAME = "ship"
 
 # Rounds before a busy remote wins: each one pulls what came in and gates again.
 _ROUNDS = 3
+# Where a round is only a merge and a push, seconds apart.
+_ROUNDS_UNGATED = 20
+
+
+def closed_ids(values: list[str]) -> list[str]:
+    """The issues `--closes` names: every value, each comma-separated, in order and each once."""
+    return list(dict.fromkeys(i.strip() for value in values for i in value.split(",") if i.strip()))
 
 
 def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = sub.add_parser(NAME, help="Pull, gate and push this repository and every submodule with unpushed work, bumps included")
     p.add_argument("--bump", action="append", default=[], metavar="PATH",
                    help="Also bump this submodule, whose work is pushed already but whose pointer is not; repeatable")
-    p.add_argument("--closes", metavar="ID[,ID]", default=None,
+    p.add_argument("--closes", metavar="ID[,ID]", action="append", default=[],
                    help="Close these issues in a commit of their own ahead of the gate, so the push that resolves them closes them; "
-                        "nothing closes if the gate fails")
+                        "nothing closes if the gate fails; repeatable, each naming one or more")
     p.add_argument("--resolution", choices=("fixed", "wontfix", "duplicate", "obsolete"), default="fixed",
                    help="How --closes closes them (default: fixed)")
     p.add_argument("--dry-run", action="store_true", help="Say what would be pulled, bumped and pushed, and change nothing")
@@ -108,8 +117,42 @@ def _merge_upstream(ctx: Context, repo: Path, branch: str, label: str) -> None:
         return
     _say(f"merging origin/{branch} into {label}")
     merged = _git(repo, "merge", "--no-edit", f"origin/{branch}")
-    if merged.returncode != 0:
-        ctx.die(f"ship: the merge in {label} did not go through; resolve it, commit, and ship again:\n{(merged.stdout + merged.stderr).strip()}")
+    if merged.returncode == 0:
+        return
+    if repo == ctx.root and _regenerate(ctx):
+        return
+    ctx.die(f"ship: the merge in {label} did not go through; resolve it, commit, and ship again:\n{(merged.stdout + merged.stderr).strip()}")
+
+
+def _regenerate(ctx: Context) -> bool:
+    """Finishes a merge whose conflicts are all in generated files by writing those again from what the merge brought together.
+    False, the conflicts left as they are, where another file conflicts too."""
+    root = ctx.root
+    conflicted = _git(root, "diff", "--name-only", "--diff-filter=U").stdout.splitlines()
+    generated = {path: g for g in ctx.policy.generated for path in g.paths}
+    if not conflicted or any(path not in generated for path in conflicted):
+        return False
+    # One side stands in for each meanwhile, so that no command reads conflict markers; a side that deleted the file has none.
+    for path in conflicted:
+        if all(_git(root, "checkout", side, "--", path).returncode != 0 for side in ("--ours", "--theirs")):
+            return False
+    _git(root, "add", "--", *conflicted)
+    _dev(ctx, "submodules", "sync")  # the command is the merged tree's, and may read the submodules it records
+    written: list[str] = []
+    for g in dict.fromkeys(generated[path] for path in conflicted):
+        _say(f"only generated files conflict; writing them again: {' '.join(g.command)}")
+        done = subprocess.run(list(g.command), cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if done.returncode != 0:
+            ctx.die(f"ship: `{' '.join(g.command)}` failed in the middle of a merge, which is left open; "
+                    f"mend it, write the files again, commit, and ship again:\n{(done.stdout + done.stderr).strip()[-2000:]}")
+        written += g.paths
+    if stray := [line for line in _dirty(root) if line[1] != " " and line[3:] not in written]:
+        ctx.die("ship: writing the generated files again changed others, in the middle of a merge, which is left open:\n  " + "\n  ".join(stray[:10]))
+    _git(root, "add", "--", *written)
+    committed = _git(root, "commit", "--no-edit")
+    if committed.returncode != 0:
+        ctx.die(f"ship: committing the merge failed:\n{(committed.stdout + committed.stderr).strip()}")
+    return True
 
 
 def _commit_closes(ctx: Context, ids: list[str], resolution: str, subs: list[lib.Submodule]) -> None:
@@ -497,7 +540,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
 
     for s in shipping:
         _merge_upstream(ctx, ctx.root / s.path, s.branch, s.path)
-    _merge_upstream(ctx, ctx.root, branch, "this repository")
+    gates_merges = ctx.policy.ship_gates_merges
+    if gates_merges:
+        _merge_upstream(ctx, ctx.root, branch, "this repository")
     _dev(ctx, "submodules", "sync")  # brings the others to what a pull recorded; never touches the ones ahead
 
     # A submodule with a driver of its own has a gate of its own, which its rules require before its push; the parent's gate does not run it.
@@ -505,12 +550,17 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         _gate_submodule(ctx, s, tests=True)
 
     _bump(ctx, bumping)
-    if args.closes:
-        _commit_closes(ctx, [i.strip() for i in args.closes.split(",") if i.strip()], args.resolution, subs)
+    if closes := closed_ids(args.closes):
+        _commit_closes(ctx, closes, args.resolution, subs)
 
-    for round_no in range(1, _ROUNDS + 1):
+    rounds = _ROUNDS if gates_merges else _ROUNDS_UNGATED
+    for round_no in range(1, rounds + 1):
         # A later round follows a merge the remote forced: the static gates see what it broke, and the tests ran on this change already.
-        _gate(ctx, tests=round_no == 1, prover=prover)
+        if gates_merges or round_no == 1:
+            _gate(ctx, tests=round_no == 1, prover=prover)
+        if not gates_merges:
+            _merge_upstream(ctx, ctx.root, branch, "this repository")
+            _dev(ctx, "submodules", "sync")
         # Submodules first, so the pointers the parent pushes always name commits their remotes have.
         # One whose remote moved merges what came in, gates it statically and is bumped again, and the round starts over.
         moved = None
@@ -540,7 +590,10 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         text = pushed.stdout + pushed.stderr
         if not _is_rejected(text):
             ctx.die(f"ship: git push failed:\n{text.strip()}")
+        if not gates_merges:
+            _say(f"origin/{branch} moved before the push (round {round_no}); merging it")
+            continue
         _say(f"origin/{branch} moved during the gate (round {round_no}); merging it and gating again")
         _merge_upstream(ctx, ctx.root, branch, "this repository")
         _dev(ctx, "submodules", "sync")
-    ctx.die(f"ship: a remote moved {_ROUNDS} times while gating; it is busy, ship again in a moment")
+    ctx.die(f"ship: a remote moved {rounds} times before the push; it is busy, ship again in a moment")

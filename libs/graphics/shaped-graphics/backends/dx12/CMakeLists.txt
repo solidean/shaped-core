@@ -19,6 +19,7 @@ add_library(shaped-graphics-dx12
     src/shaped-graphics/backends/dx12/dx12_completion_group.cc
     src/shaped-graphics/backends/dx12/dx12_buffer.cc
     src/shaped-graphics/backends/dx12/dx12_texture.cc
+    src/shaped-graphics/backends/dx12/dx12_placed_pool.cc
     src/shaped-graphics/backends/dx12/dx12_swapchain.cc
     src/shaped-graphics/backends/dx12/dx12_format.cc
     src/shaped-graphics/backends/dx12/dx12_memory_heap.cc
@@ -75,6 +76,7 @@ target_sources(shaped-graphics-dx12
     src/shaped-graphics/backends/dx12/dx12_download_inline.hh
     src/shaped-graphics/backends/dx12/dx12_upload_async.hh
     src/shaped-graphics/backends/dx12/dx12_download_async.hh
+    src/shaped-graphics/backends/dx12/dx12_debug_layer.hh
     src/shaped-graphics/backends/dx12/dx12_descriptor_heap.hh
     src/shaped-graphics/backends/dx12/dx12_cpu_descriptor_heap.hh
     src/shaped-graphics/backends/dx12/dx12_view_desc.hh
@@ -139,9 +141,9 @@ if(SC_BUILD_TESTS)
         tests/dx12-entry.cc
         tests/dx12-context-test.cc
         tests/dx12-wrap-texture-test.cc
-        tests/dx12-dred-test.cc
         tests/dx12-debug-layer-order-manual-test.cc
         tests/dx12-validation-broadcast-test.cc
+        tests/dx12-compacted-refit-layer-test.cc
         tests/dx12-epoch-test.cc
         tests/dx12-command-pool-test.cc
         tests/dx12-completion-group-test.cc

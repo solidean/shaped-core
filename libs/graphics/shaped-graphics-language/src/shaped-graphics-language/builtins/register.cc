@@ -1,6 +1,7 @@
 #include "register.hh"
 
 #include <clean-core/common/assert.hh>
+#include <clean-core/math/bit.hh>
 #include <clean-core/string/format.hh>
 
 using namespace sgl;
@@ -145,14 +146,6 @@ using check::value_kind;
 constexpr u32 k_int_min_bits = 0x8000'0000u;
 constexpr cc::string_view k_fmod[] = {"fmod"};
 
-/// Past 2^23 every float is an integer already, and a NaN or an infinity is its own truncation.
-f32 truncated(f32 x)
-{
-    if (!(x < 8388608.0f && x > -8388608.0f))
-        return x;
-    auto const t = f32(i32(x));
-    return t == 0.0f && x < 0.0f ? -0.0f : t;
-}
 } // namespace
 
 void impl::divide_integers(cc::span<scalar const> in, cc::vector<scalar>& out)
@@ -223,13 +216,38 @@ enum class arithmetic : u8
 /// The exact value of `a op b` of two signed 64-bit integers, none where it is outside them.
 cc::optional<i64> exact_long(arithmetic op, i64 a, i64 b)
 {
-    auto result = i64();
-    auto const overflows = op == arithmetic::sum        ? __builtin_add_overflow(a, b, &result)
-                         : op == arithmetic::difference ? __builtin_sub_overflow(a, b, &result)
-                                                        : __builtin_mul_overflow(a, b, &result);
-    if (overflows)
-        return {};
-    return result;
+    auto const ua = u64(a);
+    auto const ub = u64(b);
+    switch (op)
+    {
+    case arithmetic::sum:
+    {
+        auto const r = i64(ua + ub);
+        if (((a ^ r) & (b ^ r)) < 0)
+            return {};
+        return r;
+    }
+    case arithmetic::difference:
+    {
+        auto const r = i64(ua - ub);
+        if (((a ^ b) & (a ^ r)) < 0)
+            return {};
+        return r;
+    }
+    case arithmetic::product:
+    {
+        if (a == 0 || b == 0)
+            return i64(0);
+        auto constexpr min = i64(u64(1) << 63);
+        if ((a == -1 && b == min) || (b == -1 && a == min))
+            return {};
+        auto const r = i64(ua * ub);
+        if (r / b != a)
+            return {};
+        return r;
+    }
+    }
+    return {};
 }
 
 /// True where some signed component of `a op b`, taken exactly, is outside its type: `[low, high]` for an int
@@ -370,15 +388,51 @@ cc::string_view impl::negative_as_uint(cc::span<scalar const> in)
     return {};
 }
 
+f32 impl::exact_remainder(f32 a, f32 b)
+{
+    auto const ua = cc::bit_cast<u32>(a) & 0x7fff'ffffu;
+    auto const ub = cc::bit_cast<u32>(b) & 0x7fff'ffffu;
+    auto const sign = cc::bit_cast<u32>(a) & 0x8000'0000u;
+    // a zero divisor, an infinite or NaN dividend, a NaN divisor: NaN; a finite one beside an infinite divisor: itself
+    if (ub == 0 || ua >= 0x7f80'0000u || ub > 0x7f80'0000u)
+        return cc::bit_cast<f32>(0x7fc0'0000u);
+    if (ua < ub)
+        return a;
+    // each a whole mantissa times 2 to its exponent, a denormal's without the implicit bit at the least exponent
+    auto ea = i32(ua >> 23);
+    auto eb = i32(ub >> 23);
+    auto ma = u64(ua & 0x7f'ffffu);
+    auto const mb = u64(ub & 0x7f'ffffu) | (eb == 0 ? 0u : 0x80'0000u);
+    if (ea == 0)
+        ea = 1;
+    else
+        ma |= 0x80'0000u;
+    if (eb == 0)
+        eb = 1;
+    // a long division by the mantissas, 32 bits of the exponents' difference at a time
+    auto m = ma % mb;
+    for (auto d = ea - eb; d > 0 && m != 0;)
+    {
+        auto const s = d < 32 ? d : 32;
+        m = (m << s) % mb;
+        d -= s;
+    }
+    // m times 2^(eb - 150), which holds exactly: below the normal range as a denormal, a multiple of b's least bit
+    auto top = 0;
+    while ((m >> (top + 1)) != 0)
+        ++top;
+    auto const e = eb - (23 - top);
+    auto const bits = m == 0 ? u32(0)
+                    : e >= 1 ? (u32(e) << 23) | (u32(m << (23 - top)) & 0x7f'ffffu)
+                             : u32(m << (eb - 1));
+    return cc::bit_cast<f32>(bits | sign);
+}
+
 void impl::remainder_floats(cc::span<scalar const> in, cc::vector<scalar>& out)
 {
     auto const width = in.size() / 2;
     for (auto i = isize(0); i < width; ++i)
-    {
-        auto const a = in[i].as_float();
-        auto const b = in[width + i].as_float();
-        out.push_back(scalar::of(a - b * truncated(a / b)));
-    }
+        out.push_back(scalar::of(exact_remainder(in[i].as_float(), in[width + i].as_float())));
 }
 
 spelling impl::float_remainder()

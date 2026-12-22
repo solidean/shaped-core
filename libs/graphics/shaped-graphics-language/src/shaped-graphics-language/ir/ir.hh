@@ -563,7 +563,8 @@ struct sgl::ir::instruction
     u8 sub = 0;
     /// A `group_fold`, or that an optional operand stands.
     u8 aux = 0;
-    /// The float guarantee this operation keeps; never weaker than the entry point's today.
+    /// The float guarantee this operation keeps: the strictest of the functions it stands in, the entry point and the
+    /// floor (CHK-435), which may be weaker than the program's `guarantee`.
     check::float_level guarantee = check::float_level::fast;
     type_ref type = type_ref::none;
     /// A range of `program::operands`.
@@ -767,6 +768,9 @@ struct sgl::ir::stage_element
     interpolation interpolate = interpolation::none;
     /// -1 for a system element.
     i32 location = -1;
+    /// The position, computed alike in every pipeline (CHK-581): `keep_invariant_positions` keeps what it is computed from
+    /// exact, and SPIR-V decorates it `Invariant`.
+    bool is_invariant = false;
     /// Per control point, per vertex or per primitive; 0 for one value.
     u32 array_size = 0;
     /// HLSL's semantic, which a DXIL signature names it by, parted from its number: `SGL` and 10.
@@ -902,6 +906,8 @@ struct sgl::ir::line_table
     cc::vector<cc::string> functions;
     /// Each nested body a place stands in, its parent ahead of it (EMIT-267).
     cc::vector<lexical_block> blocks;
+    /// A position in `names`: the file declaring the entry point, which its subprogram names; -1 where not known.
+    i32 entry_file = -1;
 
     [[nodiscard]] bool is_empty() const { return statements.empty(); }
     /// The place of statement `s`, or one with no file.
@@ -961,6 +967,9 @@ struct sgl::ir::program
     cc::vector<debug_variable> debug_variables;
     /// The compile asked for `full`: lowering describes each local the source wrote.
     bool describes_variables = false;
+    /// EMIT-307: SPIR-V writes a table that `holds_float3_before_scalar` a row at a time, where sg reports
+    /// `float3_table_workaround`; every other table keeps its initializer.
+    bool stores_table_rows = false;
     /// The payloads it is handed or traces with, each once; DXIL states them, as DXC does for its `[raypayload]`s.
     cc::vector<payload_annotation> payloads;
 
@@ -991,6 +1000,8 @@ struct sgl::ir::program
     [[nodiscard]] u32 leaves_of(type_ref t) const;
     /// Whether `t` is made of bools, integers and floats alone, the parts a `debug_value` may state optimized out (EMIT-267).
     [[nodiscard]] bool is_plain_data(type_ref t) const;
+    /// Whether `t` holds a structure with a member of three lanes followed by a scalar one, at any depth (EMIT-307).
+    [[nodiscard]] bool holds_float3_before_scalar(type_ref t) const;
     /// The part a `debug_value` gives, a value's type or the type of the part it states optimized out; none for one
     /// optimized out whose part no type names (EMIT-267).
     [[nodiscard]] type_ref stated_type(instruction const& debug_value) const

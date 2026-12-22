@@ -41,6 +41,8 @@ struct front_end
     /// The names of the library files the program reaches through `use`, which an edit of any of them changes it for.
     /// `library_names` unless the compile continued from a layer of the whole library, which checks every file.
     cc::vector<cc::string_view> reached_library_names;
+    /// The modules those files are of, each once, and then the program's own where it names one.
+    cc::vector<cc::string> reached_modules;
     /// Every error of every phase, one formatted diagnostic per line and its notes under it; empty when there is none.
     /// A diagnostic a test's `@expect` names is in neither this nor `warnings`, and neither is one of `entry_diagnostics`.
     cc::string errors;
@@ -118,9 +120,11 @@ struct front_end
 /// A source with errors still yields a module, whose `errors` say why nothing should be read from it.
 /// Only the reached library files' parse and AST diagnostics are reported, since only those were checked.
 /// `options` are the values the compile gives the source's options (CHK-354), and `target` what it writes for (CHK-426).
+/// `built_entry_points` are the program's entry points to build, as `check::check` takes them; empty builds every one.
 [[nodiscard]] front_end run_front_end(cc::string_view source,
                                       cc::string_view source_name,
                                       cc::span<library_file const> library = {},
                                       cc::span<check::option_value const> options = {},
-                                      check::compile_target const& target = {});
+                                      check::compile_target const& target = {},
+                                      cc::span<cc::string_view const> built_entry_points = {});
 } // namespace sgl::driver::impl

@@ -278,6 +278,8 @@ namespace
         table.functions.push_back(cc::string(m.at(f).name));
         return i32(function_symbols.size() - 1);
     };
+    // the file declaring the entry point names its subprogram, where a statement of the prelude may stand first
+    table.entry_file = check::is_valid(e.function) ? m.at(e.function).file : -1;
     table.statements.reserve(e.stmts.size());
     for (auto const& s : e.stmts)
     {
@@ -800,9 +802,19 @@ sgl::emit::emitted_text sgl::emit::emit_entry_point(check::checked_module const&
         {
             result.text = ir::dump(program);
             is_native = true;
+            // a ray query in SGL's own DXIL is what `ray_query_load_workaround` decides how to write after
+            if (is_dxil)
+                for (auto const& i : program.instructions)
+                    if (i.code == ir::op::ray_query_trace)
+                        result.traces_ray_query = true;
             // EMIT-272: SGL's own SPIR-V declares the address block once a trace reads it, so it reads what it declares
             if (!is_dxil)
             {
+                // EMIT-307: whichever way it was written, a table of such rows is what the workaround decides
+                for (auto const& g : program.globals)
+                    if (program.at(g.type).space == ir::storage::table
+                        && program.holds_float3_before_scalar(program.at(g.type).element))
+                        result.holds_float3_table = true;
                 auto const& at = check::reserved_binding_named("sg_acceleration_addresses")->targets[u8(t)];
                 for (auto const& g : program.globals)
                     if (g.kind == ir::global_kind::constants && g.set == at.group && g.binding == at.slot)

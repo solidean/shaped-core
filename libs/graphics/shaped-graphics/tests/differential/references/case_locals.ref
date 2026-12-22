@@ -1,0 +1,4 @@
+# The differential reference of case_locals.sgl: what one machine computed, which every other is held to.
+# Rewritten by `SC_DIFFERENTIAL_REFRESH=1 uv run dev.py test "sg differential - every corpus entry point computes what its committed reference says"`; review the diff like code.
+# case_locals written on metal (Apple M4) msl
+case_locals output bytes 4096 fnv1a 0xc8e34f413a3aa17a

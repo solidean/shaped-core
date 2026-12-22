@@ -6,6 +6,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/driver/prelude.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 
 using namespace sgl;
@@ -13,6 +14,7 @@ using namespace sgl;
 namespace
 {
 /// One file of the group with the options its entries are built with, checked once to number and once per target.
+/// The check that numbers is the link's alone: `link` drops it before it returns.
 /// Held by pointer, since each front end names the file by the `source_name` it owns.
 struct linked_file
 {
@@ -198,6 +200,9 @@ struct sgl::link_result::state
     check::float_level float_floor = check::float_level::fast;
     cc::vector<cc::unique_ptr<linked_file>> files;
     cc::vector<linked_entry> entries;
+    /// What every file of the group reached, each once.
+    cc::vector<cc::string> library_files;
+    cc::vector<cc::string> modules;
 };
 
 sgl::link_result::link_result(cc::unique_ptr<state> s) : _state(cc::move(s))
@@ -227,6 +232,16 @@ sgl::u64 sgl::link_result::numbering_hash(isize entry) const
 {
     CC_ASSERT(entry >= 0 && entry < _state->entries.size(), "entry must be a position in the request's entries");
     return _state->entries[entry].hash;
+}
+
+cc::span<cc::string const> sgl::link_result::library_files() const
+{
+    return _state->library_files;
+}
+
+cc::span<cc::string const> sgl::link_result::modules() const
+{
+    return _state->modules;
 }
 
 cc::result<sgl::emitted_source, cc::string> sgl::link_result::emit(isize entry,
@@ -339,6 +354,8 @@ struct numberer
 
 cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const group = request.name;
     if (request.entries.empty())
         return cc::error(refusal(group, "link-empty", "the group lists no entry"));
@@ -374,6 +391,17 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
                 = driver::impl::run_front_end(source->source, made->source_name, request.library, made->options, {});
             if (!made->numbered.errors.empty())
                 return cc::error(made->numbered.errors);
+            auto const reach = [](cc::vector<cc::string>& list, cc::string_view name)
+            {
+                if (!list.values().contains(name))
+                    list.push_back(cc::string(name));
+            };
+            // as the library spells it, which the entry may not
+            reach(s->library_files, source->name);
+            for (auto const name : made->numbered.reached_library_names)
+                reach(s->library_files, name);
+            for (auto const& module : made->numbered.reached_modules)
+                reach(s->modules, module);
             for (auto const t : request.targets)
             {
                 made->written.push_back(
@@ -474,14 +502,13 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         if (rank_of(e.stage) == leading)
         {
             // EMIT-133's whole table and CHK-562's whole section, so the first such file numbers as compiled alone
-            for (auto k = isize(0); k < m.symbols.size(); ++k)
-                if (m.symbols[k].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[k].file))
-                    n.sampler(m, file.source_name, check::symbol_id(k));
+            for (auto const id : m.file_samplers)
+                n.sampler(m, file.source_name, id);
             for (auto const t : m.callable_tables)
                 n.table(m, file.source_name, t);
             continue;
         }
-        for (auto const id : driver::impl::file_samplers_of(legal))
+        for (auto const id : driver::impl::file_samplers_of(m, legal))
             n.sampler(m, file.source_name, id);
         for (auto const t : tables_called(m, legal))
             n.table(m, file.source_name, t);
@@ -504,7 +531,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
     for (auto i = isize(0); i < s->entries.size(); ++i)
     {
         auto const& file = *s->files[s->entries[i].file];
-        for (auto const id : driver::impl::file_samplers_of(found[i].legal))
+        for (auto const id : driver::impl::file_samplers_of(file.numbered.module, found[i].legal))
             if (auto const slot = n.slot_of(key_of(file.numbered.module, file.source_name, id));
                 slot >= emit::impl::k_max_file_samplers)
                 return cc::error(refusal(group, "too-many-samplers",
@@ -623,7 +650,7 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
         auto hashed = cc::vector<cc::string>();
         auto const reach = [&](check::checked_module const& tree, check::flat_entry_point const& legal)
         {
-            for (auto const id : driver::impl::file_samplers_of(legal))
+            for (auto const id : driver::impl::file_samplers_of(tree, legal))
             {
                 auto key = key_of(tree, file.source_name, id);
                 auto const slot = n.slot_of(key);
@@ -684,6 +711,10 @@ cc::result<sgl::link_result, cc::string> sgl::link(link_request const& request)
             }
             file->numberings.push_back(cc::move(numbering));
         }
+    // the check that numbered is read no more: the map and the hashes are taken, and `emit` writes from `written`; a
+    // checked file is tens of MB, and a group links every file it lists once per set of options
+    for (auto& file : s->files)
+        file->numbered = driver::impl::front_end();
     return link_result(cc::move(s));
 }
 

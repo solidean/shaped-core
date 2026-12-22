@@ -1,6 +1,10 @@
 # AMD: an unsigned ray query crashes the driver's compiler once an unsigned plain shader is in its cache
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in SGL's DXIL writer; measured on 2026-11-13.
+**Status:** open, not reproduced from a reset cache on the current driver, so not filed upstream; worked around in SGL's DXIL writer; measured on 2026-11-13.
+**Re-tested:** on 2026-12-04 under 32.0.21045.29003 (Adrenalin 26.11.2), on the same iGPU.
+Before a cache reset, every unsigned ray query crashed, alone too: the cache already held such an entry, likely the older driver's.
+After a reset in AMD Software, `run.py` compiled all three sequences in three runs, so the plain shader no longer leaves an entry that crashes the ray query.
+That makes the entry a candidate to retire; an entry an older driver left still crashes this one.
 **Affects:** AMD D3D12 driver 32.0.21042.62 (`amdxc64.dll`), the Radeon iGPU of a Ryzen 9 9950X3D2 (RDNA 2), Windows 11, the system runtime.
 **Found by:** the differential corpus under `SC_GPU=amd`: every inline trace of SGL's native DXIL ended the process, sg's own trace test included.
 

@@ -1006,3 +1006,24 @@ ASYNC_TEST("sgl spirv - every entry point of the fixtures that lowers is what sp
     CHECK(mesh_lowered >= 13);
 #endif
 }
+
+TEST("sgl spirv - an any hit loads its payload and stores it back, though its body never reads it (EMIT-304)")
+{
+    // AMD's LLPC ignores a hit an any hit accepts where that any hit leaves a smaller payload than the pipeline's largest untouched
+    constexpr cc::string_view source
+        = "require raytracing_pipeline\n"
+          "\n"
+          "struct occlusion_payload:\n"
+          "    is_open: bool\n"
+          "\n"
+          "rays probe_rays:\n"
+          "    occlusion: occlusion_payload\n"
+          "\n"
+          "@any_hit fun ah(c: triangle_candidate, o: mut occlusion_payload) -> hit_decision:\n"
+          "    return hit_decision.accept\n";
+    auto const e = written(source, "ah", sgl::emit::native_route::require);
+    REQUIRE(e.has_value()).dump("error", e.has_error() ? e.error() : cc::string());
+    auto const& words = e.value().spirv;
+    CHECK(counted(words, 61) == 1); // OpLoad
+    CHECK(counted(words, 62) == 1); // OpStore
+}

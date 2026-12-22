@@ -1,0 +1,4 @@
+#version 450
+layout(set = 0, binding = 0) buffer values { uint v[]; };
+layout(local_size_x = 64) in;
+void main() { v[gl_GlobalInvocationID.x] += 1u; }

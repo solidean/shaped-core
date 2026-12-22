@@ -1,6 +1,7 @@
 #pragma once
 
-#include <clean-core/bytes/hash128.hh>  // cc::hash128
+#include <clean-core/bytes/hash128.hh> // cc::hash128
+#include <clean-core/common/assert.hh>
 #include <clean-core/common/utility.hh> // cc::forward, cc::move
 #include <clean-core/container/pinned_data.hh>
 #include <shaped-viewer/fwd.hh>
@@ -29,6 +30,11 @@ struct sv::triangle_geometry
     cc::pinned_data<u32 const> indices;
 
     cc::hash128 hash;
+
+    /// Where each of `positions` was in the last frame drawn, for a mesh that deforms: as many, in the same order; empty for one that holds its shape.
+    /// Set by `with_previous_positions`, and no part of `hash`: they say how the surface moved, not what it is.
+    cc::pinned_data<tg::pos3f const> previous_positions;
+    cc::hash128 previous_hash;
 
     /// Pins `triangles` and hashes their bytes.
     ///
@@ -88,6 +94,22 @@ struct sv::triangle_geometry
             = impl::combine_digests(cc::hash128::create(pinned_positions.span().as_bytes(), impl::position_hash_seed),
                                     cc::hash128::create(pinned_indices.span().as_bytes(), impl::index_hash_seed));
         return {.positions = cc::move(pinned_positions), .indices = cc::move(pinned_indices), .hash = hash};
+    }
+
+    /// This geometry having been at `previous` in the last frame drawn, one position per vertex of `positions`.
+    ///
+    /// A temporal denoiser and an upscaler find a deforming surface's history through it; without it the surface counts as still.
+    /// Only a mesh placed with `mesh_lifetime::frame` reads it, and it uploads them beside its positions.
+    /// The megakernel does not: its motion guide is the camera's alone.
+    /// Once the surface rests, place it without them, or it goes on reporting its last motion.
+    template <class Positions>
+    [[nodiscard]] triangle_geometry with_previous_positions(Positions&& previous) const
+    {
+        auto g = *this;
+        g.previous_positions = cc::make_pinned_data(cc::forward<Positions>(previous));
+        CC_ASSERT(g.previous_positions.size() == positions.size(), "a previous position per vertex");
+        g.previous_hash = cc::hash128::create(g.previous_positions.span().as_bytes(), impl::position_hash_seed);
+        return g;
     }
 
     [[nodiscard]] bool is_indexed() const { return !indices.empty(); }

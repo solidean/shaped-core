@@ -10,6 +10,7 @@
 #include <shaped-graphics/command_list/raytracing.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/raytracing/blas_slots.hh>
 #include <shaped-graphics/raytracing/blas_table.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/partitioned_tlas.hh>
@@ -35,6 +36,9 @@ struct placed
     int slot = 0;
     float x = 0;
     float z = 0;
+    /// The square's size in x and y once placed, 4 unscaled.
+    float width = 4;
+    float height = 4;
 };
 
 /// What the ray through cell (x, y) hits among `instances`, the nearest first; `none` where it hits nothing.
@@ -51,10 +55,8 @@ expected_cell expected_at(int x, int y, cc::span<placed const> instances)
     auto const px = float(x) + 0.25f;
     auto const py = float(y) + 0.5f;
     auto best = expected_cell();
-    if (py >= 4)
-        return best;
     for (auto const& p : instances)
-        if (px >= p.x && px < p.x + 4)
+        if (px >= p.x && px < p.x + p.width && py >= 0 && py < p.height)
         {
             auto const t = p.z + 1;
             if (!best.is_hit || t < best.t)
@@ -142,6 +144,29 @@ cc::shared_async<cc::unit> check_cluster_ids(sg::context_handle ctx, sg::tlas_ha
             CHECK(got[y * grid + x][2] == (is_below ? 7 : 9)).context(cc::format("cell ({}, {})", x, y));
         }
     co_return;
+}
+/// Records a pass writing a TLAS's instance 1, id 20 at x + 4, z = 2, naming slot `slot`,
+/// and the TLAS's build, held, the host's instance 0 of `host_blas` before it.
+sg::tlas_handle build_naming_slot(sg::context& ctx,
+                                  sg::command_list& cmd,
+                                  sg::compute_pipeline const& write,
+                                  sg::blas_slots& slots,
+                                  sg::blas_handle const& host_blas,
+                                  u32 slot)
+{
+    auto const records = ctx.transient.create_buffer<sg::gpu_tlas_instance>(
+        1, sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+    auto const group = ctx.transient.create_binding_group(
+        cmd, ctx.cached.acquire_binding_group_layout<shaders::ptlas_records::slot_records>(),
+        shaders::ptlas_records::slot_records{.blases = slots.view(),
+                                             .instances = records.as_readwrite_buffer(),
+                                             .slot = slot});
+    cmd.compute.bind_pipeline(write);
+    cmd.compute.bind_group(0, *group);
+    cmd.compute.dispatch_threads(1);
+    sg::blas_table_handle const tables[] = {slots.table()};
+    sg::tlas_instance const host[] = {{.blas = host_blas, .instance_id = 10}};
+    return cmd.raytracing.build_tlas(host, {.records = records.raw(), .count = 1, .tables = tables});
 }
 } // namespace
 
@@ -276,6 +301,148 @@ ASYNC_INVOCABLE_TEST("sg - a partitioned tlas updates from records a compute pas
     co_await trace_and_check(
         ctx, pipeline, ptlas,
         {{.instance_id = 10, .slot = 0, .x = 4, .z = 0}, {.instance_id = 20, .slot = 1, .x = 4, .z = 2}}, "translated");
+}
+
+ASYNC_INVOCABLE_TEST("sg - a tlas takes instances a compute pass wrote after the host's, held or borrowed alike",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::gpu_written_tlas))
+        SKIP("this device builds no tlas from GPU-written instances");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    auto const write_instances = co_await shaders::ptlas_records::write_tlas_instances.acquire_pipeline(*ctx);
+
+    float const vertices[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    auto const input = ctx->persistent.create_buffer_from_data(vertices, sg::buffer_usage::accel_structure_build_input);
+    auto build = ctx->create_command_list();
+    auto const triangles = sg::blas_triangles{.vertices = input.raw(), .vertex_count = 6};
+    auto const blas = build->raytracing.build_blas(cc::span<sg::blas_triangles const>(&triangles, 1));
+    ctx->submit_command_list(cc::move(build));
+    sg::blas_handle const listed[] = {blas};
+    auto const table = ctx->persistent.create_blas_table(listed);
+    sg::blas_table_handle const tables[] = {table};
+
+    auto const records = ctx->persistent.create_buffer<sg::gpu_tlas_instance>(
+        2, sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+    auto const layout = ctx->cached.acquire_binding_group_layout<shaders::ptlas_records::instance_records>();
+    auto const group = ctx->persistent.create_binding_group(
+        layout,
+        shaders::ptlas_records::instance_records{.blases = table->view(), .instances = records.as_readwrite_buffer()});
+    auto const written = sg::gpu_tlas_instances{.records = records.raw(), .count = 2, .tables = tables};
+
+    // instance 0 is the host's, id 10 at z = 0; the pass writes instance 1, id 20, scaled to 2 by 6, and instance 2,
+    // which names no BLAS
+    auto const expected = cc::vector<placed>{{.instance_id = 10, .slot = 0, .x = 0, .z = 0},
+                                             {.instance_id = 20, .slot = 1, .x = 4, .z = 2, .width = 2, .height = 6}};
+    // the pass places its instance by a constant affine3, which DXC stores transposed from a `const` local (EMIT-308)
+    sg::tlas_instance const host[] = {{.blas = blas, .instance_id = 10}};
+    auto held = ctx->create_command_list();
+    held->compute.bind_pipeline(*write_instances);
+    held->compute.bind_group(0, *group);
+    held->compute.dispatch_threads(2);
+    auto const world = held->raytracing.build_tlas(host, written);
+    ctx->submit_command_list(cc::move(held));
+    CHECK(world->instance_count() == 3);
+    co_await trace_and_check(ctx, pipeline, world, expected, "held");
+
+    auto borrowed = ctx->create_command_list();
+    borrowed->compute.bind_pipeline(*write_instances);
+    borrowed->compute.bind_group(0, *group);
+    borrowed->compute.dispatch_threads(2);
+    sg::tlas_instance_ref const host_refs[] = {host[0].borrowed()};
+    auto const transient = borrowed->raytracing.build_transient_tlas(host_refs, written);
+    ctx->submit_command_list(cc::move(borrowed));
+    // dx12 and vulkan give a transient structure; metal keeps none and builds a persistent one
+    if (ctx->backend() == sg::backend_kind::dx12 || ctx->backend() == sg::backend_kind::vulkan)
+        CHECK(transient->scope() == sg::lifetime_scope::transient);
+    co_await trace_and_check(ctx, pipeline, transient, expected, "borrowed");
+}
+
+ASYNC_INVOCABLE_TEST("sg - blas slots name a BLAS by a slot that growing and replacing keep, and free a slot only "
+                     "after its epoch",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+    if (!sg_test::shaders_reach(*ctx))
+        SKIP("no compiler builds this binary's shaders into a format this context accepts");
+    if (!ctx->supports(sg::feature::gpu_written_tlas))
+        SKIP("this device builds no tlas from GPU-written instances");
+    auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
+    auto const write = co_await shaders::ptlas_records::write_slot_instance.acquire_pipeline(*ctx);
+
+    // the square [0, 4] x [0, 4] and the half square [0, 2] x [0, 4], two triangles each
+    float const square[] = {0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0};
+    float const half[] = {0, 0, 0, 2, 0, 0, 0, 4, 0, 2, 0, 0, 2, 4, 0, 0, 4, 0};
+    auto const square_input
+        = ctx->persistent.create_buffer_from_data(square, sg::buffer_usage::accel_structure_build_input);
+    auto const half_input = ctx->persistent.create_buffer_from_data(half, sg::buffer_usage::accel_structure_build_input);
+    auto build = ctx->create_command_list();
+    auto const square_triangles = sg::blas_triangles{.vertices = square_input.raw(), .vertex_count = 6};
+    auto const half_triangles = sg::blas_triangles{.vertices = half_input.raw(), .vertex_count = 6};
+    auto const square_blas = build->raytracing.build_blas(cc::span<sg::blas_triangles const>(&square_triangles, 1));
+    auto const half_blas = build->raytracing.build_blas(cc::span<sg::blas_triangles const>(&half_triangles, 1));
+    auto other_blas = build->raytracing.build_blas(cc::span<sg::blas_triangles const>(&square_triangles, 1));
+    ctx->submit_command_list(cc::move(build));
+
+    auto const host = placed{.instance_id = 10, .slot = 0, .x = 0, .z = 0};
+    auto const written = [](float width) { return placed{.instance_id = 20, .slot = 1, .x = 4, .z = 2, .width = width}; };
+    auto const slots = ctx->persistent.create_blas_slots(1);
+
+    // a second slot grows the slots, the first keeping its BLAS
+    auto first = ctx->create_command_list();
+    auto const s0 = slots->assign(*first, square_blas);
+    auto const s1 = slots->assign(*first, half_blas);
+    CHECK(s0 == 0);
+    CHECK(s1 == 1);
+    CHECK(slots->capacity() == 2);
+    CHECK(slots->size() == 2);
+    auto const naming_half = build_naming_slot(*ctx, *first, *write, *slots, square_blas, s1);
+    ctx->submit_command_list(cc::move(first));
+    co_await trace_and_check(ctx, pipeline, naming_half, {host, written(2)}, "slot 1, the half square");
+
+    auto second = ctx->create_command_list();
+    auto const naming_square = build_naming_slot(*ctx, *second, *write, *slots, square_blas, s0);
+    ctx->submit_command_list(cc::move(second));
+    co_await trace_and_check(ctx, pipeline, naming_square, {host, written(4)}, "slot 0 after growing, the square");
+
+    // a slot replaced names its new BLAS from the list that replaced it on
+    auto third = ctx->create_command_list();
+    slots->replace(*third, s0, half_blas);
+    CHECK(slots->at(s0) == half_blas);
+    auto const replaced = build_naming_slot(*ctx, *third, *write, *slots, square_blas, s0);
+    ctx->submit_command_list(cc::move(third));
+    co_await trace_and_check(ctx, pipeline, replaced, {host, written(2)}, "slot 0 replaced by the half square");
+
+    // a TLAS built while a slot held a BLAS holds it after the slot is released and every other hold is gone
+    auto fourth = ctx->create_command_list();
+    auto const s2 = slots->assign(*fourth, other_blas);
+    CHECK(s2 == 2);
+    CHECK(slots->capacity() == 4);
+    auto const holding = build_naming_slot(*ctx, *fourth, *write, *slots, square_blas, s2);
+    ctx->submit_command_list(cc::move(fourth));
+    auto const watched = std::weak_ptr<sg::blas const>(other_blas);
+    other_blas = nullptr;
+
+    // a slot released names no BLAS from the list that released it on, and is not handed out within its epoch
+    auto fifth = ctx->create_command_list();
+    slots->release(*fifth, s2);
+    CHECK(slots->at(s2) == nullptr);
+    CHECK(slots->size() == 2);
+    auto const released = build_naming_slot(*ctx, *fifth, *write, *slots, square_blas, s2);
+    CHECK(slots->assign(*fifth, square_blas) != s2);
+    ctx->submit_command_list(cc::move(fifth));
+    co_await trace_and_check(ctx, pipeline, released, {host}, "slot 2 released");
+    CHECK(!watched.expired());
+    co_await trace_and_check(ctx, pipeline, holding, {host, written(4)}, "a TLAS built before the release");
+
+    // once the GPU completed the epoch that released it, the slot is handed out again
+    ctx->advance_epoch();
+    co_await ctx->idle_completion();
+    auto sixth = ctx->create_command_list();
+    CHECK(slots->assign(*sixth, square_blas) == s2);
+    ctx->submit_command_list(cc::move(sixth));
 }
 
 ASYNC_INVOCABLE_TEST("sg - a cluster BLAS traces as a blas does, through a tlas and a partitioned tlas",

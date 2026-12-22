@@ -60,7 +60,7 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   The memory itself is never bound to a local, so only the offset and a stored value are, in their order.
   An element of a binding array names its memory for the length and again for the access, so its index is pinned in front of both, and evaluated once.
   An access through one is a block of its own: a read gives the element, a store evaluates its place and then its value, and an atomic its place and then its operands.
-  MSL reads no length, so a metal text guards neither.
+  MSL reads its length from its group's `sgl_lengths` (EMIT-195), so a metal text is guarded alike.
 * **LEGAL-67** (G1) Once a guard may set that flag, every write up to the flag's test is skipped where it is set, so a safe operand's result reaches no memory.
   A write is a store to a buffer element or to workgroup memory, and a call with an effect, an atomic or an image store, that stands as a statement.
   A barrier, a derivative and a subgroup operation are never skipped, since every invocation must reach them.
@@ -74,6 +74,8 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   Memory too short for the access has no index or offset that is safe, so the access does not run.
   A read and a `bytes` load are zero of their type, a store is dropped, and an atomic gives zero and changes nothing.
   Its operands still run, in their order, as WGSL's bounded access evaluates them.
+  A `mut` binding that is no array always holds memory ([bindings](../bindings.md#access)), so there a dropped store is one past what it holds.
+  A null element of a `mut` array of buffers or `bytes` has length 0, so under this profile a store through it is dropped alike, where under none it is undefined.
 * **LEGAL-69** (G1) Those profiles shadow a compute, task or mesh stage's workgroup memory with a bit per scalar, set where one is stored and tested where one is read (EVAL-92).
   A scalar is a leaf of a member's type, counted in the order the members are listed: a `float3` is three, an atomic one, whatever its width.
   A store and an atomic set the bits of the scalars they reach once they ran; every read, an atomic's but a store's included, tests them first.
@@ -111,10 +113,23 @@ The worked examples are WGSL, since it is the strictest target: no `do … while
   Without a profile such an index has no value (EVAL-90), and the last element is what it reads and writes.
   Every target and both native routes lower the same core tree, so none of them holds the array, and the interpreter runs the structured tree as the array it is.
 * **LEGAL-74** (P1) Right after G1, each `pow` whose exponent is a constant integer from 0 to 256 is a block that leaves with EMIT-294's chain of multiplications.
+  One whose exponent is a constant `-n`, `n + 0.5` or `-(n + 0.5)` leaves with EMIT-300's form at the entry point's float guarantee.
   The exponent is constant where it is a literal, a construction of constants, a read of an immutable `let` of one, or a pure builtin over constants, evaluated as the interpreter does.
+  At `.ieee` a builtin makes a float constant where F1 folds it there: one IEEE 754 fixes to the bit, and one it has no operation for (EVAL-153).
+  So `pow(x, exp(0.0) * 0.5)` is EMIT-300's `sqrt(x) + 0` there, and `pow(x, 5.5 % 2.0)` keeps its `pow`, since F1 leaves a float `%` to LEGAL-75.
+  At every level an exponent that passes through a NaN or an infinity is no constant, as F1 folds none: `1.0 / exp(float.infinity)` is not 0 here.
+  Nor is one through a call whose zero's sign F1 leaves to the target, by F1's own rule: `sign(atan2(-0.0, -1.0))` is -1 in IEEE 754, 1 in SGL's soft maths.
+  The interpreter may still compute such a `pow`, whose exponent is no constant, in EMIT-294's or EMIT-300's written form, as EMIT-294 leaves any `y` that is no constant.
   A base that is a literal, an immutable local or a member of one is read at each use; any other is bound to a `let` first, so it is evaluated once.
   It runs after G1, so a guard's test of the base stands ahead of the chain, and an operand no safe value replaces is a `let`, so the guard keeps a constant exponent constant.
   A `pow` the tree reaches twice is left as it is, since a block has one place.
+* **LEGAL-75** (P2) Right after P1, each `%` of floats or halves is a block that leaves with EMIT-309's form at its operation's float guarantee.
+  The guarantee is the one its own scope and the functions it was inlined through give it (CHK-435), with the host's floor already applied.
+  Its operands are bound to `let`s first, so each is evaluated once, and a vector, or a scalar beside one, is computed a lane at a time and constructed again.
+  A `half` lane is computed as a `float` and rounded to `half` once, which leaves the exact remainder exact, since a `half`'s remainder is a `half`.
+  Every target and both native routes then write ordinary arithmetic, none of them its own `%`, `fmod` or `frem`, which differ between drivers ([why](why/emitting.md#emit-309)).
+  The interpreter computes EVAL-83's exact remainder at every level, which each form's licence admits.
+  A `%` the tree reaches twice is left as it is, as P1 leaves a `pow`, and the target writes it as EMIT-124 says.
 * **LEGAL-52** (V1) A core tree holds no `void` local, and no `let`, `var`, assignment, `return` or read of a `void` value: what evaluating one does stays as an `eval`, and the value itself is gone.
   It follows every rule that introduces a local for a result, since a `void` result is one of them; only the let rules come after it.
 
@@ -397,9 +412,15 @@ Five rules run last, over the core tree, and are what keeps the text to one name
 A target's compiler folds the copies too: these rules are for the reader of the text, and for the footprint, which reads the same tree.
 
 * **LEGAL-58** (F1) A call of a pure builtin, a `not`, an `and` or an `or` whose operands are all literals, and whose value is an `int`, a `uint` or a `bool`, is that value's literal.
+  So is one whose value is a `half`, a `float` or a `double` where IEEE 754 fixes it (EVAL-153), at every float level.
+  That is EVAL-153's list: an operator, `sqrt`, `fma`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `sign` and a conversion.
+  It leaves out `min` and `max` of two zeros of different sign, and `sign` of `-0.0`.
+  So is one whose value is a `half` or a `float` that IEEE 754 has no operation for, EVAL-153's `sin` to `pow`, at every float level too.
+  Its value is SGL's soft maths in f64, rounded once to its type; it leaves out one whose result's sign follows a `-0.0` (EVAL-153), which the soft maths does not keep.
   An immutable `let` of a literal counts as its literal inside such an expression, and keeps its name everywhere else.
   The value is EVAL's, the interpreter's own evaluator's, so an integer wraps as it does in a test, which a signed overflow allows, since it has no value (EVAL-150).
-  A float result is left to the target, which rounds each step itself, and so is a call that has no value for its arguments (EVAL-84).
+  Any other float result is left to the target, `mix` and `smoothstep`, which are IEEE operations a fold would take one at a time, and a float `%`, which P2 writes out.
+  So is one that reads or gives a NaN or an infinity, and a call that has no value for its arguments (EVAL-84).
   A builtin that takes derivatives, reads memory, or exchanges values between invocations never folds.
 * **LEGAL-59** (F2) An `if` on a `bool` literal is the side it takes, in its place, and a `while` on `false` is nothing.
   F1 runs first, so a branch on what it folded goes too, and then L2 drops what only the other side read.

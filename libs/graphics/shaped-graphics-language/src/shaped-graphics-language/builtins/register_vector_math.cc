@@ -108,10 +108,11 @@ written write_identity(call_context const& c)
     return c.arguments[0];
 }
 
+/// The sign bit cleared, so `abs(-0.0)` is 0.0, as IEEE 754's `abs` and every target's is.
 void abs_of(leaves in, result& out)
 {
     for (auto const& leaf : in)
-        out.push_back(scalar::of(leaf.as_float() < 0.0f ? -leaf.as_float() : leaf.as_float()));
+        out.push_back({.kind = check::value_kind::scalar_float, .bits = leaf.bits & 0x7fffffffu});
 }
 void clamp(leaves in, result& out)
 {

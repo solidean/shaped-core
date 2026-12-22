@@ -223,8 +223,10 @@ cc::shared_async<f32> captured_card(sg::context& ctx)
                    .material = card_material};
 
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/studio-card"))
+    auto loop = sv::interactive_async(ctx, "sv-test/studio-card");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(camera);
         f.register_capture("front", [](sv::capture_context const&) {});

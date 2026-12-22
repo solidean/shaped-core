@@ -40,6 +40,18 @@ enum class sr::cursor_shape : sr::u8
     resize_nwse, ///< over the bottom-right or top-left corner
 };
 
+/// Whether a window sits on the desktop or covers a whole display.
+enum class sr::window_mode : sr::u8
+{
+    /// An ordinary window, at the size and place it had before it went fullscreen.
+    windowed,
+    /// A frameless window covering the display it is on, which leaves the display's mode alone, so switching away from it is instant.
+    borderless_fullscreen,
+    /// The display handed to this window alone, at the display's desktop resolution.
+    /// The platform minimizes it when it loses the focus.
+    exclusive_fullscreen,
+};
+
 /// How a window is created.
 /// Defaults describe a resizable, visible 1280x720 window.
 struct sr::window_description
@@ -144,6 +156,15 @@ public:
     /// The next poll_events reports what the window manager granted.
     void set_size(tg::vec2i size);
 
+    /// Puts the window in `mode`, on the display it is on.
+    /// Write-through like set_size: mode() reads back the request at once, and the next poll_events reports the size the platform granted.
+    /// A headless window only records the mode, since the dummy video driver has no display to cover.
+    /// A platform refusing the switch is logged, and leaves mode() at what it was.
+    void set_mode(window_mode mode);
+
+    /// The mode last set, windowed until then.
+    [[nodiscard]] window_mode mode() const { return _mode; }
+
     /// Whether the window is minimized and so has no drawable area.
     [[nodiscard]] bool is_minimized() const { return _is_minimized; }
 
@@ -241,6 +262,7 @@ private:
     float _pixel_density = 1.0f;
     float _display_scale = 1.0f;
     tg::pos2i _position = tg::pos2i(0, 0);
+    window_mode _mode = window_mode::windowed;
     bool _is_minimized = false;
     bool _is_focused = false;
     bool _is_close_requested = false;

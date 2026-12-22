@@ -39,6 +39,16 @@ namespace sg::impl
                                                              cc::span<binding const> bindings,
                                                              cc::span<slotted_view const> views);
 
+/// A buffer view of 0 bytes bound to a writable binding that is no array, as a message: that binding is never null.
+/// An array element may be null even in a writable array, vacant or of 0 bytes, and a write through it is undefined.
+/// Judged whatever the device, since metal's null is address 0, whose writes a read of the same command buffer sees.
+/// See libs/graphics/shaped-graphics/docs/concepts/bindings.md, "A writable binding that is no array is never null".
+[[nodiscard]] cc::optional<cc::string> find_writable_null(binding const& b, cc::span<raw_view const> views);
+[[nodiscard]] cc::optional<cc::string> find_writable_null(cc::span<binding const> bindings,
+                                                          cc::span<named_view const> views);
+[[nodiscard]] cc::optional<cc::string> find_writable_null(cc::span<binding const> bindings,
+                                                          cc::span<slotted_view const> views);
+
 /// The first stage whose `required_features` holds one outside `supported`, as a message naming the shader and the feature.
 /// A null stage and a stage whose features are unknown are not judged.
 [[nodiscard]] cc::optional<cc::string> find_missing_feature(feature_set supported,

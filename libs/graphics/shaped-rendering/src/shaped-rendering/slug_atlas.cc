@@ -92,6 +92,7 @@ slug_atlas::slug_atlas(int row_limit) : _row_limit(cc::clamp(row_limit, 1, max_r
 
 cc::result<slug_shape_ref, slug_atlas_error> slug_atlas::add(slug_compiled_shape const& shape)
 {
+    auto const held = _lock->lock_scoped();
     auto ref = slug_shape_ref{.banding = shape.banding,
                               .em_bounds = shape.em_bounds,
                               .em_scale = shape.em_scale,
@@ -173,6 +174,7 @@ cc::result<slug_shape_ref, slug_atlas_error> slug_atlas::add(slug_compiled_shape
 
 cc::result<u32> slug_atlas::add_records(cc::span<slug_instance const> records)
 {
+    auto const held = _lock->lock_scoped();
     auto const first = _record_count;
     auto const end = first + records.size();
     if (end > isize(_row_limit) * records_per_row)
@@ -220,6 +222,7 @@ slug_instance slug_atlas::record(u32 index) const
 
 void slug_atlas::prepare(sg::command_list& cmd)
 {
+    auto const held = _lock->lock_scoped();
     upload(cmd, _curve_texture, sg::pixel_format::rgba16_float, _curve_texels, _curve_rows, _curve_dirty_row);
     upload(cmd, _band_texture, sg::pixel_format::rg16_uint, _band_texels, _band_rows, _band_dirty_row);
     upload(cmd, _record_texture, sg::pixel_format::rgba32_uint, _record_texels, _record_rows, _record_dirty_row);

@@ -975,10 +975,13 @@ fun instance_opacity(inst: scene.instance, ctx: material.shading_context){bindle
         let desc_buffer = desc.buffer as int
         opacity = material.load_f1_at(bindless.buffers[nonuniform desc_buffer], desc, inst.opacity_frequency, ctx)
     else:
+        // WORKAROUND for an AMD vulkan driver defect, the RDNA 2 iGPU's driver 2026.04.17 on its older compiler:
+        // it runs this arm's reads where the branch is not taken, so an index read here must be in its array whatever the bytes hold.
+        // docs/bugs-external/amd-vulkan-cutout-trace-after-another-hangs has the reproduction.
         let uv_desc = material.load_attribute_desc(bindless.buffers[nonuniform block], ctx.param_offset + inst.opacity_uv_offset)
-        let uv_desc_buffer = uv_desc.buffer as int
+        let uv_desc_buffer = min(uv_desc.buffer, 16383u) as int
         let uv = material.load_f2_at(bindless.buffers[nonuniform uv_desc_buffer], uv_desc, inst.opacity_frequency, ctx)
-        let image = bindless.buffers[nonuniform block].load(ctx.param_offset + inst.opacity_offset) as int
+        let image = min(bindless.buffers[nonuniform block].load(ctx.param_offset + inst.opacity_offset), 4095u) as int
         opacity = texel_channel(sample_palette(image, uv, inst.opacity_sampler), inst.opacity_channel)
         if inst.opacity_transform != scene.no_offset:
             let scale = reinterpret_as_float(bindless.buffers[nonuniform block].load(ctx.param_offset + inst.opacity_transform))

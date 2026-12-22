@@ -159,6 +159,9 @@ cc::shared_async<cc::unit> routine_registry::next_window()
     auto const signal = _progress.lock([](std::shared_ptr<impl::routine_progress_signal>& p) { return p; });
     if (signal != nullptr)
         signal->fire();
+    auto const latch = _progress_latch.lock([](std::shared_ptr<impl::routine_progress_latch>& l) { return l; });
+    if (latch != nullptr)
+        latch->fire();
     return gate;
 }
 
@@ -185,6 +188,60 @@ cc::vector<cc::shared_async<cc::unit>> routine_registry::in_flight_phases()
                     out.push_back(s.in_flight);
             });
     return out;
+}
+
+cc::shared_async<cc::unit> routine_registry::progress()
+{
+    auto const wants_tick = _window.lock([](window_state const& w) { return w.gate != nullptr; })
+                         || (_phase_scheduler != nullptr && !_phase_scheduler->empty());
+    if (wants_tick)
+        return cc::make_async_from_value(cc::unit{});
+
+    auto const current = _progress_latch.lock(
+        [](std::shared_ptr<impl::routine_progress_latch> const& l)
+        { return l != nullptr && !l->node->is_ready() ? l->node : cc::shared_async<cc::unit>(); });
+    if (current != nullptr)
+        return current;
+
+    // A backlog with nothing pending is no cause to wait, and with neither pending nothing can move but a tick.
+    auto watched = cc::vector<cc::shared_async<cc::unit>>();
+    for (auto const& next : {_phases.next_settled(), _ctx.backlog.next_settled()})
+        if (!next->is_ready())
+            watched.push_back(next);
+    if (watched.empty())
+        return cc::make_async_from_value(cc::unit{});
+
+    // Whichever comes first of a phase settling, a build landing and a phase asking for a window, which next_window fires.
+    auto latch = std::shared_ptr<impl::routine_progress_latch>();
+    auto const shared = _progress_latch.lock(
+        [&](std::shared_ptr<impl::routine_progress_latch>& l)
+        {
+            if (l != nullptr && !l->node->is_ready())
+                return l->node;
+            l = std::make_shared<impl::routine_progress_latch>();
+            l->node = cc::make_async_manual<cc::unit>();
+            latch = l;
+            return l->node;
+        });
+    if (latch == nullptr)
+        return shared;
+
+    // Watched from _phases, which nobody awaits settled, rather than from the context's backlog, which a teardown does.
+    // Held in the latch, since a backlog's entries are weak, and holding it weakly, which _progress_latch keeps until it fires.
+    auto const weak = std::weak_ptr<impl::routine_progress_latch>(latch);
+    for (auto const& settled : watched)
+        latch->watchers.push_back(cc::make_async_lazy<cc::unit>(
+            [settled, weak](cc::async_context<cc::unit>& actx) -> cc::async_step_status
+            {
+                if (!actx.require(settled))
+                    return actx.wait_for_dependencies();
+                if (auto const l = weak.lock())
+                    l->fire();
+                return actx.success(cc::unit{});
+            }));
+    for (auto const& w : latch->watchers)
+        (void)_phases.start(w);
+    return shared;
 }
 
 cc::shared_async<routine_tick_result> routine_registry::idle_completion()

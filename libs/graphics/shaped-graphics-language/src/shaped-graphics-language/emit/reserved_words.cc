@@ -184,8 +184,16 @@ constexpr cc::string_view k_hlsl[] = {
 
     // the intrinsics the text calls: a function is an ordinary name in HLSL, so a local of that name would hide it
     // Only those, since a program may well call a local `lit` or `step`, and the hand-written shaders do.
+    "NonUniformResourceIndex",
+    "WaveGetLaneCount",
+    "WaveGetLaneIndex",
     "abs",
+    "asdouble",
+    "asfloat",
+    "asfloat16",
+    "asuint",
     "clamp",
+    "clip",
     "dot",
     "length",
     "lerp",
@@ -193,6 +201,7 @@ constexpr cc::string_view k_hlsl[] = {
     "min",
     "normalize",
     "saturate",
+    "transpose",
 };
 
 #undef SGL_HLSL_FAMILY

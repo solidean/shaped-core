@@ -272,6 +272,56 @@ ASYNC_TEST("slib - the viewer's tracer and the traced drawings lower on both wri
     CHECK(is_slug_native);
 }
 
+// A compile of one entry point builds that one alone, every ray-tracing stage with a ray-tracing one; what it writes
+// must be what a compile of the whole source writes for it, ray-tracing pipelines and their payloads included.
+ASYNC_TEST("slib - one entry point compiled alone is written as a compile of its whole source writes it")
+{
+    auto library = module_library();
+    library.read();
+    auto files = real_shaders();
+    files.push_back_range(files_under(nx::source_path("libs/graphics/shaped-graphics/tests/shaders/sgl")));
+    sgl::emit::target const targets[] = {sgl::emit::target::hlsl_dx12, sgl::emit::target::hlsl_vulkan};
+
+    auto compared = cc::vector<isize>::create_filled(files.size(), 0);
+    co_await cc::async_parallel_for(
+        files.size(),
+        [&](isize f)
+        {
+            auto const source = read_file(files[f]);
+            auto const whole = sgl::compile_all_to_text(
+                {.source = source, .source_name = files[f], .library = library.files, .targets = targets});
+            if (!whole.has_value())
+                return;
+            for (auto const& entry : whole.value())
+            {
+                auto const alone = sgl::compile_to_text({.source = source,
+                                                         .source_name = files[f],
+                                                         .library = library.files,
+                                                         .entry_point = entry.entry_point,
+                                                         .target = entry.target});
+                CHECK(alone.has_value() == entry.text.has_value())
+                    .dump("file", files[f])
+                    .dump("entry", entry.entry_point)
+                    .dump("whole", entry.text.has_value() ? cc::string() : entry.text.error())
+                    .dump("alone", alone.has_value() ? cc::string() : alone.error());
+                if (!alone.has_value() || !entry.text.has_value())
+                    continue;
+                CHECK(alone.value().text == entry.text.value().text)
+                    .dump("file", files[f])
+                    .dump("entry", entry.entry_point)
+                    .dump("target", int(entry.target));
+                ++compared[f];
+            }
+        },
+        {.grain = 1});
+    auto total = isize(0);
+    for (auto const n : compared)
+        total += n;
+    CC_LOG_INFO("{} entry points compared, alone and whole", total);
+    // a sweep that quietly lost its shaders would pass the checks above
+    CHECK(total >= 100);
+}
+
 // A declaration the passes leave uncalled is dropped as the module is written, and the writer's own values of the
 // operations it still calls stay right: the environment's pixel stage reads a store_output declared after one such.
 TEST("slib - SGL's DXIL marks every target the viewer's environment writes, past a declaration the passes dropped")

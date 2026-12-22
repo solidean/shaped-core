@@ -10,6 +10,8 @@ On macOS the floor is 2 GB: the one Mac this repository is developed on has 16 G
 Elsewhere than Windows only the watchdog runs: a per-process address-space limit would also refuse the sanitizers' shadow reservations.
 
 The environment overrides each, in GB, 0 turning it off: SC_DEV_MEMORY_PROCESS_GB, SC_DEV_MEMORY_TOTAL_GB, SC_DEV_MEMORY_FREE_GB.
+A checkout's gitignored dev.toml sets them for that machine in its `[memory]` table, `process_gb`, `total_gb`, `free_gb` and `wait_minutes`;
+the environment wins over it, and `install` exports what dev.toml set, so everything dev.py starts sees the same limits.
 SC_DEV_MEMORY_WAIT=<minutes> makes a run that starts below the floor wait for memory instead, up to that long,
 and start once the floor is cleared by a margin, so another build on the machine finishing is enough for this one to go ahead.
 Only the start waits: a run that drops below the floor once going still ends, since a half-done step cannot be paused safely.
@@ -21,11 +23,13 @@ from __future__ import annotations
 
 import os
 import platform
+import tomllib
 import signal
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 GB = 1 << 30
 DEFAULT_PROCESS_GB = 30.0
@@ -49,6 +53,34 @@ def _limit(name: str, default: float) -> float:
     except ValueError:
         print(f"warning: {name}={raw!r} is not a number of GB; using {default:g}", file=sys.stderr)
         return default
+
+
+# dev.toml's `[memory]` keys, each the environment variable it stands for.
+DEV_TOML_KEYS = {
+    "process_gb": "SC_DEV_MEMORY_PROCESS_GB",
+    "total_gb": "SC_DEV_MEMORY_TOTAL_GB",
+    "free_gb": "SC_DEV_MEMORY_FREE_GB",
+    "wait_minutes": "SC_DEV_MEMORY_WAIT",
+}
+
+
+def apply_dev_toml(root: Path) -> None:
+    """Exports what `root`'s dev.toml `[memory]` table sets, each where the environment does not set it already."""
+    try:
+        table = tomllib.loads((root / "dev.toml").read_text(encoding="utf-8")).get("memory", {})
+    except FileNotFoundError:
+        return
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        print(f"warning: dev.toml could not be read, so its [memory] table is ignored: {e}", file=sys.stderr)
+        return
+    for key, value in table.items():
+        name = DEV_TOML_KEYS.get(key)
+        if name is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            print(f"warning: dev.toml's [memory] {key} = {value!r} is not one of {', '.join(DEV_TOML_KEYS)} as a number; ignored",
+                  file=sys.stderr)
+            continue
+        if not os.environ.get(name, "").strip():
+            os.environ[name] = f"{value:g}"
 
 
 def _report(message: str) -> None:
@@ -160,10 +192,10 @@ if platform.system() == "Windows":
         return bool(_kernel32.SetInformationJobObject(handle, _JobObjectExtendedLimitInformation, ctypes.byref(limits),
                                                       ctypes.sizeof(limits)))
 
-    def _end_everything(job) -> None:
+    def _end_everything(job, code: int = 3) -> None:
         if job is not None:
-            _kernel32.TerminateJobObject(job, 3)
-        os._exit(3)
+            _kernel32.TerminateJobObject(job, code)
+        os._exit(code)
 
 else:
 
@@ -219,14 +251,21 @@ else:
                 pending.append(pid)
         return found
 
-    def _end_everything(job) -> None:
+    def _end_everything(job, code: int = 3) -> None:
         # only what dev.py started: its process group can hold its callers, a CI runner's worker among them
         for pid in _descendants():
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        os._exit(3)
+        os._exit(code)
+
+
+def end_everything(code: int) -> None:
+    """Ends this process and everything it started under the guard with exit code `code`, as the guard does below its floor:
+    what a caller ends that ran too long, say.
+    Without a guard installed, this process alone."""
+    _end_everything(_job_state[0] if _job_state is not None else None, code)
 
 
 def allow_breakaway() -> bool:
@@ -272,12 +311,15 @@ def _wait_for_memory(floor: int, free_gb: float, minutes: float) -> None:
         time.sleep(WAIT_POLL_SECONDS)
 
 
-def install() -> None:
-    """Put the guard over this process and everything it starts from now on; once per process, the later calls do nothing."""
+def install(root: Path | None = None) -> None:
+    """Put the guard over this process and everything it starts from now on; once per process, the later calls do nothing.
+    `root` is the checkout whose dev.toml `[memory]` table sets the limits the environment does not."""
     global _installed
     if _installed:
         return
     _installed = True
+    if root is not None:
+        apply_dev_toml(root)
     total_physical, _ = _memory()
     process_gb = _limit("SC_DEV_MEMORY_PROCESS_GB", DEFAULT_PROCESS_GB)
     total_gb = _limit("SC_DEV_MEMORY_TOTAL_GB", total_physical / 2 / GB)

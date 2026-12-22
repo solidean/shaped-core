@@ -161,14 +161,16 @@ The default preset only exercises the assertions-on branch the table above names
 ### Pinning toolset versions
 
 A preset names a compiler *family* (clang / gcc / msvc); the concrete version is otherwise whatever the environment defaults to.
-`--toolset` pins a specific one, and is a per-subcommand flag on `configure`, `build`, `test`, `run`, `doctor` and `profiling counters`.
-So the same dev.py can drive clang 19 / 20 / 21, or two Visual Studio toolsets, on one machine:
+`--toolset` pins a specific one, and is a per-subcommand flag on `configure`, `build`, `test`, `run`, `doctor`, `check` and `profiling counters`.
+On `check` it pins every gate's presets, so a machine whose default compiler cannot build can still pass the gate.
+So the same dev.py can drive clang 21 / 22 / 23, or two Visual Studio toolsets, on one machine; a clang below 21 is refused ([requirements](../requirements.md#compilers)):
 
 ```bash
 uv run dev.py test --preset relwithdebinfo-linux-clang --toolset 21    # clang++-21 / clang-21 on PATH
 uv run dev.py test --preset relwithdebinfo-linux-gcc   --toolset 14    # g++-14 / gcc-14
 uv run dev.py test --preset relwithdebinfo-msvc        --toolset 14.52 # MSVC toolset 14.52 via vcvars
-uv run dev.py test --preset relwithdebinfo-linux-clang --toolset /opt/llvm-20/bin/clang++  # explicit path
+uv run dev.py test --preset relwithdebinfo-linux-clang --toolset /opt/llvm-22/bin/clang++  # explicit path
+uv run dev.py check --fix --toolset "C:/Program Files/LLVM/bin/clang-cl.exe"            # the gate, on that compiler
 ```
 
 How the value resolves depends on the family.
@@ -192,8 +194,8 @@ Two flags override where it lands:
 
 ```bash
 # clang version matrix — the auto-redirect already gives each its own tree
-# (build/<preset>-19, -20, -21); no --build-suffix needed:
-for v in 19 20 21; do
+# (build/<preset>-21, -22, -23); no --build-suffix needed:
+for v in 21 22 23; do
   uv run dev.py test --preset relwithdebinfo-linux-clang --toolset $v
 done
 ```
@@ -304,6 +306,9 @@ Everything dev.py starts runs under a memory guard, so a runaway process or a pi
   An allocation past either fails in the process that asked, which then fails as it would on any out-of-memory.
 - **Below 5 GB of free RAM, dev.py ends itself and everything it started**, saying so, whoever took the memory: a run that would swap is worth less than one that stops.
 - Override each in GB through the environment, 0 turning it off: `SC_DEV_MEMORY_PROCESS_GB`, `SC_DEV_MEMORY_TOTAL_GB`, `SC_DEV_MEMORY_FREE_GB`.
+  CI sets the floor to 1 GB in every workflow: a runner has little RAM to spare, and nothing else on it to protect.
+- **A checkout sets them for its machine in dev.toml's `[memory]` table**: `process_gb`, `total_gb`, `free_gb` and `wait_minutes`.
+  The environment wins over it, and dev.py exports what it set, so the tools and test binaries it starts see the same limits.
 - **`SC_DEV_MEMORY_WAIT=<minutes>` waits for memory instead of failing** when a run starts below the floor, for a machine another build is busy on.
   It starts once the floor is cleared by a margin, 1 GB or a tenth of the floor, and reports once a minute while it waits.
   Only the start waits: a run that drops below the floor once going still ends, since a half-done step cannot be paused safely.
@@ -572,6 +577,7 @@ Registered checks (`check --list` shows what each watches); the fixers run in th
 | `fixed-int-gen` | typed-geometry's generated `fixed_int` headers and golden tests are what `tools/gen-fixed-int.py` writes. | yes (regenerates them) |
 | `format`     | clang-format our C++ sources. Scoped to the branch by default; `--dirty-only`, `--commit` or `--all` to rescope. | yes (rewrites in place) |
 | `crossrefs`  | Validate doc↔code cross-references repo-wide (always full-repo).                 | no (report only) |
+| `migration-guides` | Every one of our symbols a [migration guide](cheat-sheets.md#migration-guides) maps to still exists in its library's sources. | no (report only) |
 | `abspaths`   | No compile definition or generated source of the default preset's build carries an absolute source or build path ([where a binary finds the source tree](#where-a-binary-finds-the-source-tree)). Known exceptions name their issue in [abspaths.py](../../tools/dev/lib/quality/abspaths.py). | no (report only) |
 | `sgl-prelude`| SGL's committed `prelude/builtins.sgl` and slib's `impl/pipeline_fields.hh` are what `sgl` generates. Builds the `sgl` tool. | yes (rewrites the files) |
 | `sgl-format`| Every tracked `.sgl` file is what `sgl format` writes; a block around a syntax error passes as written. Builds the `sgl` tool. | yes (formats the files) |
@@ -661,6 +667,7 @@ It is an `always` gate: which binaries a change selects is its own question, ans
 
 **Which test binaries run comes from the CMake File API, not from paths anyone writes down.**
 Every preset is built in full, so a compile break anywhere still fails; the selection is what *runs*.
+A change that touches only prose, as below, builds nothing at all: what a merge brought in was gated by whoever pushed it.
 A changed file belongs to the targets that list it as a source, or else to every target defined in the deepest directory whose CMakeLists contains it.
 The directory fallback is what catches a shader file or a corpus no target lists.
 The test binaries among those targets' transitive dependents are the ones that run, and the rest are named as skipped.
@@ -675,6 +682,7 @@ A changed file that is neither and that no target owns runs everything, and the 
 **A thorough test runs when the change touches what it declared with `rerun_on`.**
 `check` never runs a thorough test on the graph's say-so, since a clean-core edit would then run every thorough test in the repo.
 A test opts in with `nx::config::rerun_on("<glob>")`, written by its author: a fuzzer names the one file implementing what it exercises, a viewer sweep names its surface tree.
+Prose never triggers one, so a glob over a library's directory does not rerun on its readme.
 dev.py reads the triggers from each binary's `--list-tests-json` listing, runs the matching tests by name with `--thorough` on the default preset alone, and fails if fewer ran than were selected.
 A glob matching no tracked file is an error, so a moved file cannot silently disarm the rule.
 A project whose own test gate replaces `check`'s runs that leg through `thorough_gate` (tools/dev/cmd/check.py), as `ship` does after a proof.
@@ -731,12 +739,20 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
    Any other refusal — a protected branch, a declined server hook, a missing permission, an unreachable remote — stops at once with git's own output, since no merge answers it.
    The tests do not rerun: they passed on this change, and what came in was gated by whoever pushed it.
 
+**A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, as it was made, before step 3's merge of this repository.
+It is then merged and pushed, and merged again where the remote moved, with no gate run on a merge.
+
+**A project names the files it generates in `Policy.generated`**, each set with the command that writes it, as an overview made of measurements:
+where a merge of this repository conflicts in those alone, ship runs the command on the merged tree and commits the merge.
+A conflict in any other file stops it as before, and so does a command that fails or changes another file, with the merge left open.
+The command runs between the merge and the push, so it has to be quick, and its output the same in every checkout with the same commits.
+
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
 That question is asked right after the static gates and before the test tail, so a formatter's rewrite costs a minute rather than the whole run.
 The gate is `check --fix --no-test`, then the dirty check, then `check test`.
 `--dry-run` says what would be bumped and pushed.
 
-`--closes <id>[,<id>] [--resolution fixed]` closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.
+`--closes <id>[,<id>] [--resolution fixed]`, repeatable, closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.
 If the gate fails, nothing is pushed; [issue-tracking.md](issue-tracking.md#closed) has the rule.
 
 ### Re-checking a commit or a range
@@ -868,6 +884,8 @@ A type with a large `sum` and a small `span` is already parallel and not the thi
 `env` is the worked example, and it is what the summary above was captured before.
 8.8 s of a 135 s run at `1.0x`, all of it re-deriving the same MSVC environment, because configure and build each asked for it independently once per preset.
 It is cached on `(toolset, arch)` now and shows up as a single capture, so a run like that one reads `env 1 2.6 s`.
+Across runs it is cached too, one file per user under `%LOCALAPPDATA%/shaped-core/dev/`, so it costs milliseconds until the install or the environment it rests on changes;
+`visual_studio.cached_developer_env` says what is checked.
 [notes/build-times.md](../notes/build-times.md) carries that measurement and the others it came with — read it before optimizing anything here, since it says which scenario each cost belongs to.
 
 ### What becomes a job

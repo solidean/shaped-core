@@ -477,14 +477,14 @@ fun is_cut(p: raster.varyings, ctx: material.shading_context){tracer.traced, tra
     let px = uint2(p.position.x as uint, p.position.y as uint)
     return raster.coverage_cut(opacity, px, pass.size.x as uint, tracer.traced.frame[0].rng_seed + 1u)
 
-/// The forward lighting: the surface at world point `world` that pixel `pixel` covers, described by `face`, whose material evaluated to `surface_in`, lit through its full closure by `direct` and one bounce.
+/// The forward lighting: the surface at world point `world`, last frame at `previous_world`, that pixel `pixel` covers, described by `face`, whose material evaluated to `surface_in`, lit through its full closure by `direct` and one bounce.
 ///
 /// The targets are `raster.shade`'s.
 /// Baked occlusion is not applied, since the environment's light is shadowed by its own ray here.
 ///
 /// A generated stage calls `pixel_face` and then this itself, rather than through one more function around both.
 /// Every call is inlined, and a forward stage sits at the limit of how deep that may nest.
-fun shade_face(pixel: float2, world: float3, face: raster.pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool){tracer.traced, tracer.bindless, slug.tables, pass} -> raster.targets:
+fun shade_face(pixel: float2, world: float3, previous_world: float3, face: raster.pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool){tracer.traced, tracer.bindless, slug.tables, pass} -> raster.targets:
     let f = tracer.traced.frame[0]
     let cam = scene.camera(..f.camera)
     let eye = scene.camera_eye_of(cam, world)
@@ -522,5 +522,5 @@ fun shade_face(pixel: float2, world: float3, face: raster.pixel_face, surface_in
     let color = finite(b.emission + lit + primary_variate + bounced.throughput * (bounced.escaped + bounced.lights + bounce_lit + beyond))
 
     let prev = scene.camera(..f.previous_camera)
-    let motion = pixel + jitter_of(f) - scene.camera_project(prev, world - prev.position, pass.size)
+    let motion = pixel + jitter_of(f) - scene.camera_project(prev, previous_world - prev.position, pass.size)
     return raster.lit_targets(color, face.n, view_depth, surface, motion, scene.camera_primary_depth(cam, f.near_plane, view_depth))

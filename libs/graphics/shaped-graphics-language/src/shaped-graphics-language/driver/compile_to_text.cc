@@ -8,6 +8,7 @@
 #include <shaped-graphics-language/driver/impl/front_end.hh>
 #include <shaped-graphics-language/emit/impl/dialect.hh>
 #include <shaped-graphics-language/emit/impl/plan.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/legalize/impl/polyfill.hh>
 #include <shaped-graphics-language/legalize/legalize.hh>
 #include <shaped-graphics-language/test/run_tests.hh>
@@ -101,7 +102,7 @@ cc::vector<interface_binding> interface_of(check::checked_module const& m,
         }
         ++group;
     }
-    for (auto const id : driver::impl::file_samplers_of(legal))
+    for (auto const id : driver::impl::file_samplers_of(m, legal))
     {
         auto const described = driver::impl::describe_file_sampler(m, id);
         // LINK-6: under a link, the host binds it by the name the group's map gives it, a program file's own too
@@ -371,6 +372,9 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
         entry.float_guarantee = float_floor;
         entry.float_raised_by = check::symbol_id::none;
     }
+    // the floor raises every operation, those of a function stating a level below it too
+    if (u8(float_floor) > u8(entry.float_base))
+        entry.float_base = float_floor;
     // EMIT-185: vulkan keeps a level through execution modes the device must have
     if (target == emit::target::hlsl_vulkan && float_guarantee != check::float_level::fast)
         entry.features.set(check::feature::float_specials);
@@ -568,6 +572,12 @@ cc::result<sgl::emitted_source, cc::string> sgl::driver::impl::emit_text(front_e
     if (u8(float_guarantee) >= u8(check::float_level::precise)
         && (entry.features.has(check::feature::shader_f16) || entry.features.has(check::feature::shader_f64)))
         consulted.set(check::feature::float_round_trip_workaround);
+    // EMIT-307: an entry point whose SPIR-V holds a table of rows with a float3 before a scalar consults how to write it
+    if (emitted.holds_float3_table)
+        consulted.set(check::feature::float3_table_workaround);
+    // an entry point whose DXIL traces a ray query consults how to write the loads its branches hold after it
+    if (emitted.traces_ray_query)
+        consulted.set(check::feature::ray_query_load_workaround);
     for (auto i = isize(0); i < check::k_feature_count; ++i)
         if (auto const f = check::feature(i); consulted.has(f))
         {
@@ -596,6 +606,7 @@ void sgl::driver::impl::add_source_facts(cc::result<emitted_source, cc::string>&
         return;
     for (auto const name : front.reached_library_names)
         text.value().library_files.push_back(cc::string(name));
+    text.value().modules = front.reached_modules;
     // the program's warnings come before what the compile of `e` itself warned of
     auto warnings = front.warnings_of(e.function);
     for (auto& w : text.value().warnings)
@@ -605,11 +616,43 @@ void sgl::driver::impl::add_source_facts(cc::result<emitted_source, cc::string>&
 
 cc::result<sgl::emitted_source, cc::string> sgl::compile_to_text(text_request const& request)
 {
-    // CHK-426: an inlined body reads the target and the device as this compile's
-    auto const front = driver::impl::run_front_end(request.source, request.source_name, request.library, request.options,
-                                                   emit::compile_target_of(request.target, request.device_features));
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
+    // CHK-426: an inlined body reads the target and the device as this compile's.
+    // Only the entry points this compile writes are built, since every other one would be built and dropped; a run of
+    // the source's tests judges every entry point's expectations, so it builds them all.
+    auto built = cc::vector<cc::string_view>();
+    if (!request.run_tests)
+        for (auto const name :
+             {request.entry_point, request.polyfill_vertex, request.polyfill_task, request.polyfill_control})
+            if (!name.empty())
+                built.push_back(name);
+    auto const check_source = [&](cc::span<cc::string_view const> entry_points)
+    {
+        return driver::impl::run_front_end(request.source, request.source_name, request.library, request.options,
+                                           emit::compile_target_of(request.target, request.device_features),
+                                           entry_points);
+    };
+    auto front = check_source(built);
     if (!front.errors.empty())
         return cc::error(front.errors);
+    // an entry point the source does not hold is reported by a check of the whole source, which names those it holds
+    auto const holds = [&](check::checked_module const& checked)
+    {
+        for (auto const& e : checked.entry_points)
+            if (e.name == request.entry_point)
+                return true;
+        for (auto i = isize(0); i < checked.internal_entry_points.size(); ++i)
+            if (checked.internal_entry_points[i].name == request.entry_point)
+                return true;
+        return false;
+    };
+    if (!built.empty() && !holds(front.module))
+    {
+        front = check_source({});
+        if (!front.errors.empty())
+            return cc::error(front.errors);
+    }
     auto const& m = front.module;
 
     if (request.run_tests)
@@ -731,6 +774,8 @@ void sgl::driver::impl::finish_warnings(cc::result<emitted_source, cc::string>& 
 
 cc::result<cc::vector<sgl::entry_text>, cc::string> sgl::compile_all_to_text(all_text_request const& request)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     // EMIT-265: each fill on the targets that offer it, and one none of them offers is the request's error
     auto const offers = [](cc::span<check::fill const> offered, check::fill how)
     {

@@ -78,6 +78,7 @@ void dx12_context::do_advance_epoch()
     for (auto& w : expiring_tlases)
         if (auto const t = w.lock())
             t->expire();
+    _placed_pool->release_idle(u64(_current_epoch));
 
     // Signal end-of-epoch: enqueues "epoch `last` finished" after all of its recorded GPU work.
     HRESULT const hr = _queue->Signal(_epoch_fence.Get(), u64(last));

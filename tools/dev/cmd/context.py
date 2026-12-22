@@ -26,6 +26,16 @@ from . import args as a
 
 
 @dataclass(frozen=True)
+class Generated:
+    """Committed files a command of the project writes from others of the tree, as an overview of measurements."""
+
+    # Repository-relative, with forward slashes; the command writes every one of them, and nothing else.
+    paths: tuple[str, ...]
+    # Run at the root.
+    command: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Policy:
     """Project policy: which presets each command uses, keyed by platform.system(), and where the project keeps its files."""
 
@@ -48,6 +58,11 @@ class Policy:
     companions: tuple[dev.Companion, ...] = ()
     # The optional local build server `build` and `test` build through when opted in (lib/pipeline/build_server.py).
     build_server: dev.BuildServer | None = None
+    # Whether `ship` merges the remote before its gate, and gates again what it merges when the remote moved meanwhile.
+    # False gates the change as it was made, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
+    ship_gates_merges: bool = True
+    # What `ship` writes again where its merge conflicts in nothing else, instead of stopping at a conflict nobody has to judge.
+    generated: tuple[Generated, ...] = ()
     # The `check` registry, `(ctx, standard, *, memo, all_presets) -> list[Check]` over cmd/check.py's standard gates by name.
     # None runs every standard gate in order, which is what a project with no gates of its own wants.
     checks: Callable[..., list] | None = None
@@ -61,10 +76,13 @@ class Context:
 
     root: Path
     policy: Policy
+    # A --toolset every preset `resolve_presets` hands out is pinned to; `check` sets it, so each of its gates builds with that compiler.
+    # The build commands pin theirs in `resolve_build_presets` instead, so this stays None there.
+    toolset: str | None = None
 
     def __post_init__(self) -> None:
         # every consumer's dev.py builds one before running a command, so the guard is everyone's default (lib/core/memory_guard.py)
-        memory_guard.install()
+        memory_guard.install(self.root)
         # and none runs on a nearly full system or repository drive (lib/core/disk_guard.py)
         disk_guard.check(self.root)
         # Every binary a command starts finds the source tree's data here (nexus/source_root.hh), not in a path compiled in;
@@ -118,13 +136,15 @@ class Context:
         return name
 
     def resolve_presets(self, specs: list[str] | None) -> list[dev.Preset]:
-        """Resolve --preset specs, falling back to the platform default."""
+        """Resolve --preset specs, falling back to the platform default, each pinned to `self.toolset` when one is set."""
         try:
             presets = dev.resolve_presets(self.root, specs or [])
             if not presets:
                 presets = dev.resolve_presets(self.root, [self.default_preset_name()])
+            if self.toolset is not None:
+                presets = dev.apply_overrides(presets, root=self.root, toolset=self.toolset)
             return presets
-        except dev.PresetError as e:
+        except (dev.PresetError, dev.ToolsetError) as e:
             self.die(str(e))
 
     def resolve_build_presets(self, args: argparse.Namespace) -> list[dev.Preset]:

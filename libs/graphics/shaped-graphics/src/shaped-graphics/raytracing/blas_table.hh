@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/common/macros.hh>
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <shaped-graphics/fwd.hh>
@@ -39,6 +40,22 @@ struct sg::gpu_ptlas_translation
     float translation[3] = {0, 0, 0};
 };
 
+/// SGL's `accel.tlas_instance`: one instance of a TLAS, opaque here, since only a shader fills one.
+/// Its size is the platform's: 80 bytes on Apple platforms, where Metal's indirect instance descriptor is the record
+/// at SGL's stride, and 64 elsewhere, D3D12's and Vulkan's record, which they lay out alike.
+/// A buffer of them strides by `sizeof`, as a shader indexing `buffer[accel.tlas_instance]` does on that platform.
+#if defined(CC_ABI_DARWIN)
+struct alignas(16) sg::gpu_tlas_instance
+{
+    byte bytes[80] = {};
+};
+#else
+struct alignas(16) sg::gpu_tlas_instance
+{
+    byte bytes[64] = {};
+};
+#endif
+
 /// SGL's `accel.buffer_ref`: a buffer's GPU address, which only a `buffer_table` hands out.
 struct sg::gpu_buffer_ref
 {
@@ -59,6 +76,11 @@ static_assert(sizeof(sg::gpu_clas_triangles) == 80);
 static_assert(sizeof(sg::gpu_ptlas_write) == 112);
 static_assert(sizeof(sg::gpu_ptlas_update) == 16);
 static_assert(sizeof(sg::gpu_ptlas_translation) == 16);
+#if defined(CC_ABI_DARWIN)
+static_assert(sizeof(sg::gpu_tlas_instance) == 80);
+#else
+static_assert(sizeof(sg::gpu_tlas_instance) == 64);
+#endif
 
 /// A fixed list of BLASes, held, and a buffer of their addresses a shader binds as `buffer[accel.blas_ref]`.
 /// A shader copies `table[k]` into a record, so an address on the GPU is always one sg handed out.
@@ -132,5 +154,22 @@ struct sg::ptlas_indirect_operations
     indirect_records translations;
     /// Every table a record of the partitioned TLAS may name after this update, including the instances earlier
     /// updates wrote: the structure holds these, and lets go of the tables an earlier update named.
+    cc::span<blas_table_handle const> tables = {};
+};
+
+/// `count` instances a compute pass wrote as `accel.tlas_instance` records, from `offset_in_bytes` of `records`,
+/// strided by `sizeof(gpu_tlas_instance)`, which a TLAS build takes after the instances the host lists.
+/// A record is written only by constructing `accel.tlas_instance` in SGL, which lays it out for the backend.
+/// Bytes written any other way, through a `bytes` or `uint` binding, target text or a host upload, are one API's
+/// layout, and no other backend reads them alike.
+/// The count is the host's, so a pass writing fewer leaves the rest inactive, a record whose `blas` is zero.
+/// `records` needs `buffer_usage::copy_src`, since the build copies them beside the host's.
+/// Every BLAS a record names must be one of `tables`, which the TLAS then holds; sg cannot see one that is not.
+/// A `count` of 0 is no records.
+struct sg::gpu_tlas_instances
+{
+    raw_buffer_handle records = nullptr;
+    isize offset_in_bytes = 0;
+    int count = 0;
     cc::span<blas_table_handle const> tables = {};
 };

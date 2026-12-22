@@ -6,9 +6,12 @@
 
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
+#include <clean-core/function/function_ref.hh>
 #include <shaped-graphics/backends/metal/metal_acceleration_structure.hh>
 #include <shaped-graphics/backends/metal/metal_command_list.hh>
 #include <shaped-graphics/backends/metal/metal_context.hh>
+#include <shaped-graphics/backends/metal/metal_memory_heap.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 namespace sg::backend::metal
 {
@@ -52,80 +55,21 @@ namespace
     CC_ASSERT(offset_in_bytes + length_in_bytes <= buffer.size_in_bytes(), "a build input range is out of bounds");
     return MTL4::BufferRange::Make(buffer.gpu_address() + u64(offset_in_bytes), u64(length_in_bytes));
 }
-} // namespace
 
-bool metal_command_list::raytracing_is_supported() const
+/// Where a moving geometry's keyframe ranges are read from, given them, adding what holds them to the build's inputs.
+using motion_table_fn
+    = cc::function_ref<MTL4::BufferRange(cc::span<MTL4::BufferRange const> table, cc::vector<sg::raw_buffer_handle>& inputs)>;
+
+/// The MTL4 descriptor of a triangle BLAS of `geometries`, which the build and the size query share, retained for the caller to release,
+/// and the buffers its build reads into `inputs`.
+/// Only a build fills a moving geometry's keyframe table, which `motion_table` places; the sizes read its length alone.
+[[nodiscard]] MTL4::PrimitiveAccelerationStructureDescriptor* describe_triangles(
+    cc::span<sg::blas_triangles const> geometries,
+    sg::accel_build_flags flags,
+    int hit_record_stride,
+    motion_table_fn motion_table,
+    cc::vector<sg::raw_buffer_handle>& inputs)
 {
-    return _metal_context.supports(sg::feature::ray_query) || _metal_context.supports(sg::feature::raytracing_pipeline);
-}
-
-MTL::AccelerationStructure* metal_command_list::build_accel_common(MTL4::AccelerationStructureDescriptor* descriptor,
-                                                                   isize& out_size,
-                                                                   isize& out_build_scratch,
-                                                                   isize& out_update_scratch)
-{
-    auto* const device = _metal_context.device();
-
-    // One query answers all three sizes, refit scratch included — which is the number update_scratch_size_in_bytes
-    // holds a slot for, long before anything refits.
-    auto const sizes = device->accelerationStructureSizes(descriptor);
-    CC_ASSERT(sizes.accelerationStructureSize > 0, "metal reported a zero-size acceleration structure");
-
-    out_size = isize(sizes.accelerationStructureSize);
-    out_build_scratch = isize(sizes.buildScratchBufferSize);
-    out_update_scratch = isize(sizes.refitScratchBufferSize);
-
-    auto* const accel = device->newAccelerationStructure(NS::UInteger(sizes.accelerationStructureSize));
-    CC_ASSERT(accel != nullptr, "the metal device refused an acceleration structure");
-
-    // Residency is declared rather than inferred: MTL4 removed useResource, and a structure outside every residency
-    // set the queue knows about is simply not there when the build runs — with no validation message to say so.
-    _metal_context.residency().add(accel);
-    return accel;
-}
-
-sg::blas_handle metal_command_list::build_blas_common(MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
-                                                      cc::span<sg::raw_buffer_handle const> input_buffers,
-                                                      sg::accel_build_flags flags,
-                                                      int geometry_count)
-{
-    CC_ASSERT(raytracing_is_supported(), "ray tracing is not supported on this device (check "
-                                         "cmd.raytracing.is_supported())");
-
-    auto size = isize(0);
-    auto build_scratch = isize(0);
-    auto update_scratch = isize(0);
-    auto* const accel = build_accel_common(descriptor, size, build_scratch, update_scratch);
-
-    auto const result = std::make_shared<metal_blas>(_metal_context, accel, size, build_scratch, update_scratch, flags,
-                                                     geometry_count, descriptor->motionKeyframeCount() > 1);
-
-    auto const scratch_raw
-        = _metal_context.transient.create_raw_buffer(build_scratch, sg::buffer_usage::readwrite_buffer);
-
-    // Only the structure itself is an acceleration structure (accel_write).
-    // Scratch is a plain read-write buffer and the geometry inputs are ordinary reads, so a prior upload of them
-    // becomes the copy-to-read barrier through the same tracker every other resource uses.
-    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
-    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
-    for (auto const& in : input_buffers)
-        declare_buffer(in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
-    flush_barriers();
-
-    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
-    compute_encoder()->buildAccelerationStructure(accel, descriptor, range_of(scratch, 0, build_scratch));
-
-    return result;
-}
-
-sg::blas_handle metal_command_list::raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
-                                                                    accel_build_flags flags,
-                                                                    int hit_record_stride)
-{
-    CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
-    auto const scope = autorelease_scope();
-
-    cc::vector<sg::raw_buffer_handle> inputs;
     cc::vector<MTL4::AccelerationStructureGeometryDescriptor*> geometry_descs;
 
     // A BLAS whose vertices move is a motion structure, every geometry of it with a pose per keyframe over [0, 1]: a
@@ -180,14 +124,8 @@ sg::blas_handle metal_command_list::raytracing_build_blas_triangles(cc::span<bla
                 if (pose != nullptr)
                     inputs.push_back(pose->vertices);
             }
-            auto const table_raw = _metal_context.transient.create_raw_buffer(
-                isize(table.size() * sizeof(MTL4::BufferRange)),
-                sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
-            upload_bytes_to_buffer(table_raw, cc::as_bytes(cc::span<MTL4::BufferRange const>(table)), 0);
-            inputs.push_back(table_raw);
             motion = MTL4::AccelerationStructureMotionTriangleGeometryDescriptor::alloc()->init();
-            motion->setVertexBuffers(range_of(static_cast<metal_buffer const&>(*table_raw), 0,
-                                              isize(table.size() * sizeof(MTL4::BufferRange))));
+            motion->setVertexBuffers(motion_table(table, inputs));
             configure(motion);
             d = motion;
         }
@@ -253,28 +191,18 @@ sg::blas_handle metal_command_list::raytracing_build_blas_triangles(cc::span<bla
         descriptor->setMotionStartTime(0.0f);
         descriptor->setMotionEndTime(1.0f);
     }
-
-    auto const result = build_blas_common(descriptor, inputs, flags, int(geometries.size()));
-
-    descriptor->release();
+    // the descriptor holds the array, which holds them
     for (auto* const d : geometry_descs)
         d->release();
-    return result;
+    return descriptor;
 }
 
-sg::micromap_handle metal_command_list::raytracing_build_micromap(micromap_triangles const& /*triangles*/)
+/// The MTL4 descriptor of a procedural BLAS of `geometries`, as describe_triangles gives a triangle one.
+[[nodiscard]] MTL4::PrimitiveAccelerationStructureDescriptor* describe_aabbs(cc::span<sg::blas_aabbs const> geometries,
+                                                                             sg::accel_build_flags flags,
+                                                                             int hit_record_stride,
+                                                                             cc::vector<sg::raw_buffer_handle>& inputs)
 {
-    CC_UNREACHABLE("metal has no opacity micromaps, and reports no sg::feature::opacity_micromap");
-}
-
-sg::blas_handle metal_command_list::raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
-                                                                accel_build_flags flags,
-                                                                int hit_record_stride)
-{
-    CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
-    auto const scope = autorelease_scope();
-
-    cc::vector<sg::raw_buffer_handle> inputs;
     cc::vector<MTL4::AccelerationStructureBoundingBoxGeometryDescriptor*> geometry_descs;
 
     for (auto const& g : geometries)
@@ -301,13 +229,282 @@ sg::blas_handle metal_command_list::raytracing_build_blas_aabbs(cc::span<blas_aa
     auto* const descriptor = MTL4::PrimitiveAccelerationStructureDescriptor::alloc()->init();
     descriptor->setGeometryDescriptors(array);
     descriptor->setUsage(to_metal_usage(flags));
-
-    auto const result = build_blas_common(descriptor, inputs, flags, int(geometries.size()));
-
-    descriptor->release();
     for (auto* const d : geometry_descs)
         d->release();
+    return descriptor;
+}
+
+[[nodiscard]] sg::blas_build_sizes sizes_of(MTL::AccelerationStructureSizes const& sizes)
+{
+    return {.storage_in_bytes = isize(sizes.accelerationStructureSize),
+            .build_scratch_in_bytes = isize(sizes.buildScratchBufferSize),
+            .update_scratch_in_bytes = isize(sizes.refitScratchBufferSize)};
+}
+
+/// An empty structure of `size_in_bytes`, its own or placed at `storage`, resident from here on.
+[[nodiscard]] MTL::AccelerationStructure* create_accel(metal_context& ctx,
+                                                       isize size_in_bytes,
+                                                       sg::allocation_info const& storage)
+{
+    auto* const device = ctx.device();
+
+    // A placed structure is one of its placement heap's own, which is how Metal suballocates one: a structure is no buffer here.
+    auto* accel = static_cast<MTL::AccelerationStructure*>(nullptr);
+    if (storage.is_placed())
+    {
+        auto const placed = device->heapAccelerationStructureSizeAndAlign(NS::UInteger(size_in_bytes));
+        CC_ASSERT(storage.size_in_bytes >= isize(placed.size), "the storage placed for an acceleration structure holds "
+                                                               "less than the heap's requirements for its size");
+        auto const& heap = static_cast<metal_memory_heap const&>(*storage.heap);
+        accel = heap.heap()->newAccelerationStructure(NS::UInteger(size_in_bytes), NS::UInteger(storage.offset));
+        CC_ASSERT(accel != nullptr, "the metal heap refused a placed acceleration structure — check the offset's "
+                                    "alignment and room");
+    }
+    else
+    {
+        accel = device->newAccelerationStructure(NS::UInteger(size_in_bytes));
+        CC_ASSERT(accel != nullptr, "the metal device refused an acceleration structure");
+    }
+
+    // Residency is declared rather than inferred: MTL4 removed useResource, and a structure outside every residency
+    // set the queue knows about is simply not there when the build runs — with no validation message to say so.
+    ctx.residency().add(accel);
+    return accel;
+}
+} // namespace
+
+bool metal_command_list::raytracing_is_supported() const
+{
+    return _metal_context.supports(sg::feature::ray_query) || _metal_context.supports(sg::feature::raytracing_pipeline);
+}
+
+MTL::AccelerationStructure* metal_command_list::build_accel_common(MTL4::AccelerationStructureDescriptor* descriptor,
+                                                                   isize& out_size,
+                                                                   isize& out_build_scratch,
+                                                                   isize& out_update_scratch,
+                                                                   allocation_info const& storage)
+{
+    auto* const device = _metal_context.device();
+
+    // One query answers all three sizes, refit scratch included — which is the number update_scratch_size_in_bytes
+    // holds a slot for, long before anything refits.
+    auto const sizes = device->accelerationStructureSizes(descriptor);
+    CC_ASSERT(sizes.accelerationStructureSize > 0, "metal reported a zero-size acceleration structure");
+
+    out_size = isize(sizes.accelerationStructureSize);
+    out_build_scratch = isize(sizes.buildScratchBufferSize);
+    out_update_scratch = isize(sizes.refitScratchBufferSize);
+
+    return create_accel(_metal_context, out_size, storage);
+}
+
+sg::blas_handle metal_command_list::build_blas_common(MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
+                                                      cc::span<sg::raw_buffer_handle const> input_buffers,
+                                                      sg::accel_build_flags flags,
+                                                      int geometry_count,
+                                                      allocation_info const& storage)
+{
+    CC_ASSERT(raytracing_is_supported(), "ray tracing is not supported on this device (check "
+                                         "cmd.raytracing.is_supported())");
+
+    auto size = isize(0);
+    auto build_scratch = isize(0);
+    auto update_scratch = isize(0);
+    auto* const accel = build_accel_common(descriptor, size, build_scratch, update_scratch, storage);
+
+    auto const result = std::make_shared<metal_blas>(_metal_context, accel, size, build_scratch, update_scratch, flags,
+                                                     geometry_count, descriptor->motionKeyframeCount() > 1, storage.heap);
+
+    auto const scratch_raw
+        = _metal_context.transient.create_raw_buffer(build_scratch, sg::buffer_usage::readwrite_buffer);
+
+    // Only the structure itself is an acceleration structure (accel_write).
+    // Scratch is a plain read-write buffer and the geometry inputs are ordinary reads, so a prior upload of them
+    // becomes the copy-to-read barrier through the same tracker every other resource uses.
+    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    for (auto const& in : input_buffers)
+        declare_buffer(in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    flush_barriers();
+
+    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
+    compute_encoder()->buildAccelerationStructure(accel, descriptor, range_of(scratch, 0, build_scratch));
+
     return result;
+}
+
+sg::blas_handle metal_command_list::raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
+                                                                    accel_build_flags flags,
+                                                                    int hit_record_stride,
+                                                                    allocation_info const& storage)
+{
+    CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
+    auto const scope = autorelease_scope();
+
+    cc::vector<sg::raw_buffer_handle> inputs;
+    // the keyframes' vertex buffers, as a buffer of one range each, which the build reads by address
+    auto const upload_table = [&](cc::span<MTL4::BufferRange const> table, cc::vector<sg::raw_buffer_handle>& in)
+    {
+        auto const table_bytes = isize(table.size() * sizeof(MTL4::BufferRange));
+        auto const table_raw = _metal_context.transient.create_raw_buffer(
+            table_bytes, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+        upload_bytes_to_buffer(table_raw, cc::as_bytes(table), 0);
+        in.push_back(table_raw);
+        return range_of(static_cast<metal_buffer const&>(*table_raw), 0, table_bytes);
+    };
+    auto* const descriptor = describe_triangles(geometries, flags, hit_record_stride, upload_table, inputs);
+    auto const result = build_blas_common(descriptor, inputs, flags, int(geometries.size()), storage);
+    descriptor->release();
+    return result;
+}
+
+sg::micromap_handle metal_command_list::raytracing_build_micromap(micromap_triangles const& /*triangles*/,
+                                                                  allocation_info const& /*storage*/)
+{
+    CC_UNREACHABLE("metal has no opacity micromaps, and reports no sg::feature::opacity_micromap");
+}
+
+sg::blas_handle metal_command_list::raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
+                                                                accel_build_flags flags,
+                                                                int hit_record_stride,
+                                                                allocation_info const& storage)
+{
+    CC_ASSERT(!geometries.empty(), "build_blas needs at least one geometry");
+    auto const scope = autorelease_scope();
+
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto* const descriptor = describe_aabbs(geometries, flags, hit_record_stride, inputs);
+    auto const result = build_blas_common(descriptor, inputs, flags, int(geometries.size()), storage);
+    descriptor->release();
+    return result;
+}
+
+void metal_command_list::refit_blas_common(sg::blas const& target,
+                                           MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
+                                           cc::span<sg::raw_buffer_handle const> input_buffers)
+{
+    CC_ASSERT(dynamic_cast<metal_blas const*>(&target) != nullptr, "refit_blas: the BLAS is not a metal blas");
+    auto const& blas = static_cast<metal_blas const&>(target);
+    auto const scratch_raw = _metal_context.transient.create_raw_buffer(
+        cc::max(target.update_scratch_size_in_bytes(), isize(1)), sg::buffer_usage::readwrite_buffer);
+
+    // The refit reads and writes the structure, so it is ordered after every trace and build that read it before.
+    declare_accel(target.shared_from_this(), blas.storage(), sg::pipeline_stage_flag::accel_build,
+                  sg::access_flag::accel_read | sg::access_flag::accel_write);
+    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    for (auto const& in : input_buffers)
+        declare_buffer(in, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    flush_barriers();
+
+    // In place: the structure is the refit's source and its destination.
+    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
+    auto* const accel = blas.storage().accel();
+    compute_encoder()->refitAccelerationStructure(accel, descriptor, accel,
+                                                  range_of(scratch, 0, target.update_scratch_size_in_bytes()));
+}
+
+void metal_command_list::raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries)
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto const upload_table = [&](cc::span<MTL4::BufferRange const> table, cc::vector<sg::raw_buffer_handle>& in)
+    {
+        auto const table_bytes = isize(table.size() * sizeof(MTL4::BufferRange));
+        auto const table_raw = _metal_context.transient.create_raw_buffer(
+            table_bytes, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+        upload_bytes_to_buffer(table_raw, cc::as_bytes(table), 0);
+        in.push_back(table_raw);
+        return range_of(static_cast<metal_buffer const&>(*table_raw), 0, table_bytes);
+    };
+    // The descriptor must be the build's, its hit-record stride included.
+    auto* const descriptor
+        = describe_triangles(geometries, target.build_flags(), target.hit_record_stride(), upload_table, inputs);
+    refit_blas_common(target, descriptor, inputs);
+    descriptor->release();
+}
+
+void metal_command_list::raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries)
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto* const descriptor = describe_aabbs(geometries, target.build_flags(), target.hit_record_stride(), inputs);
+    refit_blas_common(target, descriptor, inputs);
+    descriptor->release();
+}
+
+sg::raw_buffer_handle metal_command_list::raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built)
+{
+    auto const scope = autorelease_scope();
+
+    auto const sizes_raw = _metal_context.transient.create_raw_buffer(
+        built.size() * isize(sizeof(u64)), sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_src);
+
+    // the encoder reads the structures the builds just wrote, so all of it is ordered after them, by one barrier
+    for (auto const& b : built)
+    {
+        CC_ASSERT(dynamic_cast<metal_blas const*>(b.get()) != nullptr, "the BLAS is not a metal blas");
+        declare_accel(b, static_cast<metal_blas const&>(*b).storage(), sg::pipeline_stage_flag::accel_build,
+                      sg::access_flag::accel_read);
+    }
+    declare_buffer(sizes_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    flush_barriers();
+
+    auto const& sizes = static_cast<metal_buffer const&>(*sizes_raw);
+    for (auto i = isize(0); i < built.size(); ++i)
+        compute_encoder()->writeCompactedAccelerationStructureSize(
+            static_cast<metal_blas const&>(*built[i]).storage().accel(),
+            range_of(sizes, i * isize(sizeof(u64)), isize(sizeof(u64))));
+    return sizes_raw;
+}
+
+sg::blas_handle metal_command_list::raytracing_compact_blas(sg::blas const& source,
+                                                            isize size_in_bytes,
+                                                            allocation_info const& storage)
+{
+    CC_ASSERT(dynamic_cast<metal_blas const*>(&source) != nullptr, "compact_blas: the BLAS is not a metal blas");
+    auto const scope = autorelease_scope();
+    auto const& from = static_cast<metal_blas const&>(source);
+
+    auto* const accel = create_accel(_metal_context, size_in_bytes, storage);
+    auto const result
+        = std::make_shared<metal_blas>(_metal_context, accel, size_in_bytes, source.build_scratch_size_in_bytes(),
+                                       source.update_scratch_size_in_bytes(), source.build_flags(),
+                                       source.geometry_count(), from.is_moving(), storage.heap);
+
+    declare_accel(source.shared_from_this(), from.storage(), sg::pipeline_stage_flag::accel_build,
+                  sg::access_flag::accel_read);
+    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    flush_barriers();
+
+    compute_encoder()->copyAndCompactAccelerationStructure(from.storage().accel(), accel);
+    return result;
+}
+
+sg::blas_build_sizes metal_context::query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                           sg::accel_build_flags flags) const
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    // the sizes read a keyframe table's length, never its ranges, so any address of the right length stands for it
+    auto const sized_table = [&](cc::span<MTL4::BufferRange const> table, cc::vector<sg::raw_buffer_handle>&)
+    { return MTL4::BufferRange::Make(table.front().bufferAddress, u64(table.size() * sizeof(MTL4::BufferRange))); };
+    auto* const descriptor = describe_triangles(geometries, flags, 1, sized_table, inputs);
+    auto const sizes = _device->accelerationStructureSizes(descriptor);
+    descriptor->release();
+    CC_ASSERT(sizes.accelerationStructureSize > 0, "metal reported a zero-size acceleration structure");
+    return sizes_of(sizes);
+}
+
+sg::blas_build_sizes metal_context::query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                           sg::accel_build_flags flags) const
+{
+    auto const scope = autorelease_scope();
+    cc::vector<sg::raw_buffer_handle> inputs;
+    auto* const descriptor = describe_aabbs(geometries, flags, 1, inputs);
+    auto const sizes = _device->accelerationStructureSizes(descriptor);
+    descriptor->release();
+    CC_ASSERT(sizes.accelerationStructureSize > 0, "metal reported a zero-size acceleration structure");
+    return sizes_of(sizes);
 }
 
 sg::tlas_handle metal_command_list::raytracing_build_tlas(cc::span<tlas_instance const> instances,
@@ -490,5 +687,198 @@ sg::tlas_handle metal_command_list::raytracing_build_tlas(cc::span<tlas_instance
 
     descriptor->release();
     return result;
+}
+
+u64 metal_context::blas_address_of(sg::blas const& blas) const
+{
+    return static_cast<metal_blas const&>(blas).storage().resource_id()._impl;
+}
+
+// SGL's metal record is Metal's descriptor at SGL's stride, which the platform's `gpu_tlas_instance` is.
+static_assert(sizeof(sg::gpu_tlas_instance) >= sizeof(MTL::IndirectAccelerationStructureInstanceDescriptor));
+static_assert(sizeof(sg::gpu_tlas_instance) % 4 == 0);
+
+void metal_command_list::gather_hit_group_offsets(gpu_tlas_instances const& written,
+                                                  raw_buffer_handle const& offsets,
+                                                  isize first)
+{
+    if (written.count == 0)
+        return;
+    auto gather = _metal_context.offset_gather().pipeline(_metal_context.device(), _metal_context.compiler());
+    if (gather.has_error())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed, gather.error().to_string());
+        return;
+    }
+
+    auto const stride = u64(sizeof(sg::gpu_tlas_instance));
+    auto const in_record
+        = u64(offsetof(MTL::IndirectAccelerationStructureInstanceDescriptor, intersectionFunctionTableOffset));
+    auto const params = metal_offset_gather_params{
+        .source
+        = static_cast<metal_buffer const&>(*written.records).gpu_address() + u64(written.offset_in_bytes) + in_record,
+        .destination = static_cast<metal_buffer const&>(*offsets).gpu_address() + u64(first) * sizeof(u32),
+        .count = u32(written.count),
+        .stride = u32(stride),
+    };
+    auto const staging = _metal_context.upload_ring().reserve(isize(sizeof(params)));
+    if (!staging.is_valid())
+    {
+        _metal_context.report_feedback_error(sg::device_error_kind::creation_failed,
+                                             "a tlas's hit-group offsets could not be staged: the metal device refused "
+                                             "a one-off staging buffer");
+        return;
+    }
+    adopt_overflow_staging(staging);
+    cc::memcpy(staging.bytes().data(), &params, sizeof(params));
+
+    suspend_render_encoder("a tlas build");
+    declare_buffer(written.records, sg::pipeline_stage_flag::compute, sg::access_flag::storage_read);
+    declare_buffer(offsets, sg::pipeline_stage_flag::compute, sg::access_flag::shader_write);
+    flush_barriers();
+
+    // The gather borrows the debug window's slot and the encoder's pipeline, both given back after it.
+    auto* const encoder = compute_encoder();
+    auto* const table = argument_table();
+    table->setAddress(staging.buffer->gpuAddress() + u64(staging.offset), NS::UInteger(k_debug_window_buffer_index));
+    encoder->setArgumentTable(table);
+    encoder->setComputePipelineState(gather.value());
+    encoder->dispatchThreads(MTL::Size(NS::UInteger(written.count), 1, 1), MTL::Size(64, 1, 1));
+    if (_bound_debug_window != nullptr)
+        table->setAddress(static_cast<metal_buffer const&>(*_bound_debug_window).gpu_address(),
+                          NS::UInteger(k_debug_window_buffer_index));
+    if (_bound_compute != nullptr)
+        encoder->setComputePipelineState(_bound_compute->state());
+}
+
+sg::tlas_handle metal_command_list::raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                                  gpu_tlas_instances const& written,
+                                                                  accel_build_flags flags,
+                                                                  lifetime_scope)
+{
+    CC_ASSERT(raytracing_is_supported(), "ray tracing is not supported on this device (check "
+                                         "cmd.raytracing.is_supported())");
+    auto const scope = autorelease_scope();
+
+    // The host's instances are written as the records are, at the records' stride with their transform in rows, so one
+    // indirect descriptor reads both: the host's first, then the records copied after them.
+    auto const stride = isize(sizeof(sg::gpu_tlas_instance));
+    auto const host_count = instances.size();
+    auto const count = host_count + isize(written.count);
+    auto host_bytes = cc::vector<byte>::create_filled(host_count * stride, byte(0));
+    auto offsets = cc::vector<u32>::create_filled(count, u32(0));
+    auto referenced_blases = cc::vector<sg::blas_handle>();
+    auto reaches_motion = false;
+    for (auto i = isize(0); i < host_count; ++i)
+    {
+        auto const& inst = instances[i];
+        CC_ASSERT(inst.blas != nullptr, "tlas_instance.blas is null");
+        CC_ASSERT(!inst.blas->is_expired(), "tlas_instance.blas is expired");
+        CC_ASSERT(inst.instance_id < (1u << 24), "tlas_instance.instance_id must fit in 24 bits");
+        CC_ASSERT(inst.hit_group_offset < (1u << 24), "tlas_instance.hit_group_offset must fit in 24 bits");
+        CC_ASSERT(!inst.transform_at_end.has_value(), "metal builds no moving instance beside GPU-written ones");
+        auto const& mtl_blas = static_cast<metal_blas const&>(*inst.blas);
+
+        auto d = MTL::IndirectAccelerationStructureInstanceDescriptor{};
+        // the descriptor reads its transform as rows here, sg's own layout
+        cc::memcpy(&d.transformationMatrix, inst.transform, sizeof(d.transformationMatrix));
+        d.userID = inst.instance_id;
+        d.mask = inst.mask;
+        d.intersectionFunctionTableOffset = inst.hit_group_offset;
+        d.accelerationStructureID = mtl_blas.storage().resource_id();
+        auto options = u32(MTL::AccelerationStructureInstanceOptionNone);
+        if (inst.cull_mode == sg::instance_cull_mode::front)
+            options |= u32(MTL::AccelerationStructureInstanceOptionTriangleFrontFacingWindingCounterClockwise);
+        else if (inst.cull_mode == sg::instance_cull_mode::none)
+            options |= u32(MTL::AccelerationStructureInstanceOptionDisableTriangleCulling);
+        if (inst.opaque_override.has_value())
+            options |= u32(inst.opaque_override.value() ? MTL::AccelerationStructureInstanceOptionOpaque
+                                                        : MTL::AccelerationStructureInstanceOptionNonOpaque);
+        d.options = MTL::AccelerationStructureInstanceOptions(options);
+        cc::memcpy(host_bytes.data() + i * stride, &d, sizeof(d));
+
+        offsets[i] = inst.hit_group_offset;
+        referenced_blases.push_back(inst.blas);
+        reaches_motion = reaches_motion || mtl_blas.is_moving();
+    }
+    // the records may name any BLAS of their tables, each held and read as a host instance's is
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+        {
+            CC_ASSERT(dynamic_cast<metal_blas const*>(blas.get()) != nullptr, "a table's blas is not a metal blas");
+            referenced_blases.push_back(blas);
+            reaches_motion = reaches_motion || static_cast<metal_blas const&>(*blas).is_moving();
+        }
+
+    auto const instance_raw = _metal_context.transient.create_raw_buffer(
+        count * stride, sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    if (host_count > 0)
+        upload_bytes_to_buffer(instance_raw, host_bytes, 0);
+    copy_buffer_region(written.records, instance_raw, written.offset_in_bytes, host_count * stride,
+                       isize(written.count) * stride);
+    u32 const counted[] = {u32(count)};
+    auto const count_raw = _metal_context.transient.create_raw_buffer(
+        isize(sizeof(counted)), sg::buffer_usage::accel_structure_build_input | sg::buffer_usage::copy_dst);
+    upload_bytes_to_buffer(count_raw, cc::as_bytes(cc::span<u32 const>(counted)), 0);
+
+    auto const& instance_buffer = static_cast<metal_buffer const&>(*instance_raw);
+    auto* const descriptor = MTL4::IndirectInstanceAccelerationStructureDescriptor::alloc()->init();
+    descriptor->setInstanceDescriptorBuffer(range_of(instance_buffer, 0, count * stride));
+    descriptor->setInstanceDescriptorStride(NS::UInteger(stride));
+    descriptor->setMaxInstanceCount(NS::UInteger(count));
+    descriptor->setInstanceCountBuffer(range_of(static_cast<metal_buffer const&>(*count_raw), 0, isize(sizeof(counted))));
+    descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeIndirect);
+    // CHK-518's affine3 is three rows of four floats, which a shader wrote and the host's were written as
+    descriptor->setInstanceTransformationMatrixLayout(MTL::MatrixLayoutRowMajor);
+    descriptor->setUsage(to_metal_usage(flags));
+
+    auto size = isize(0);
+    auto build_scratch = isize(0);
+    auto update_scratch = isize(0);
+    auto* const accel = build_accel_common(descriptor, size, build_scratch, update_scratch);
+
+    // A kernel finds a closest hit's record by its instance's offset, which a record holds where a shader wrote it.
+    auto const hit_group_offsets = _metal_context.persistent.create_raw_buffer(
+        count * isize(sizeof(u32)),
+        sg::buffer_usage::readwrite_buffer | sg::buffer_usage::copy_dst | sg::buffer_usage::copy_src);
+    upload_bytes_to_buffer(hit_group_offsets, cc::as_bytes(cc::span<u32 const>(offsets)), 0);
+    gather_hit_group_offsets(written, hit_group_offsets, host_count);
+
+    auto const result
+        = std::make_shared<metal_tlas>(_metal_context, accel, size, build_scratch, update_scratch, flags, int(count),
+                                       cc::move(referenced_blases), hit_group_offsets, reaches_motion);
+    auto const scratch_raw
+        = _metal_context.transient.create_raw_buffer(build_scratch, sg::buffer_usage::readwrite_buffer);
+
+    declare_accel(result, result->storage(), sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_write);
+    declare_buffer(scratch_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_write);
+    declare_buffer(instance_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    declare_buffer(count_raw, sg::pipeline_stage_flag::accel_build, sg::access_flag::shader_read);
+    for (auto const& inst : instances)
+        declare_accel(inst.blas, static_cast<metal_blas const&>(*inst.blas).storage(),
+                      sg::pipeline_stage_flag::accel_build, sg::access_flag::accel_read);
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+            declare_accel(blas, static_cast<metal_blas const&>(*blas).storage(), sg::pipeline_stage_flag::accel_build,
+                          sg::access_flag::accel_read);
+    flush_barriers();
+
+    auto const& scratch = static_cast<metal_buffer const&>(*scratch_raw);
+    compute_encoder()->buildAccelerationStructure(accel, descriptor, range_of(scratch, 0, build_scratch));
+
+    descriptor->release();
+    return result;
+}
+
+sg::tlas_handle metal_command_list::raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                            gpu_tlas_instances const& written,
+                                                                            accel_build_flags flags)
+{
+    // metal keeps no transient structures, so the TLAS holds its BLASes after all
+    auto held = cc::vector<tlas_instance>();
+    held.reserve(instances.size());
+    for (auto const& inst : instances)
+        held.push_back(inst.held());
+    return raytracing_build_written_tlas(held, written, flags, lifetime_scope::persistent);
 }
 } // namespace sg::backend::metal

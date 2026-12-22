@@ -3,6 +3,7 @@
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
+#include <shaped-graphics/barrier/resource_access.hh>
 #include <shaped-graphics/bytes_future.hh>
 #include <shaped-graphics/command_list/array_access_declaration.hh>
 #include <shaped-graphics/command_list/compute.hh>
@@ -79,6 +80,34 @@ public:
                            async_direction direction,
                            cc::optional<subresource_range> range = {});
 
+    /// Freezes `buffer`: nothing writes it again, on any list, for the rest of its life.
+    /// Every write must be recorded before this, in this list or in one submitted before it.
+    /// **Once this list is submitted, a list recorded after that reads the buffer untracked**: no barrier, no transfer
+    /// wait and no entry in its touched sets, which is what makes a resource read by thousands of ops a frame cheap.
+    /// A list recorded while this one is still open tracks it as before, and may only read it.
+    /// A write after the freeze is an error, on any list and through any transfer, as is freezing it twice.
+    /// Dropping this list undoes the freeze.
+    void freeze(raw_buffer_handle buffer);
+
+    /// Freezes the whole of `texture` in `layout`, transitioning it there, on the same terms as a buffer.
+    /// Every later access reads it in `layout`, or in any layout where `layout` is `general`, which serves every read:
+    /// a texture frozen in `shader_texture` is sampled, never copied from.
+    /// `layout` must be one a texture is read in: `general`, `shader_texture`, `shader_image`, `depth_readonly` or `copy_src`.
+    void freeze(raw_texture_handle texture, texture_layout layout = texture_layout::shader_texture);
+
+    // GPU debug markers — named regions a capture tool (PIX, RenderDoc, Nsight, Xcode, a browser's) shows over the
+    // commands between them.
+    // They change nothing the GPU does, and a backend or a build without a marker API records none.
+
+    /// Opens a marker region named `name` that ends when the returned scope does: `auto m = cmd.debug_marker("shadows");`.
+    /// Regions nest, and one opened inside a rendering scope must end inside it, as one opened outside must end outside.
+    /// Every region must end before this list is submitted or dropped.
+    /// On webgpu and metal a region opened inside a rendering scope records nothing, since a pass is theirs to split.
+    [[nodiscard]] debug_marker_scope debug_marker(cc::string_view name);
+
+    /// Records a single named point, a region of no extent, under the same rules as debug_marker.
+    void insert_debug_marker(cc::string_view name);
+
 protected:
     command_list(sg::context& ctx, epoch created_in);
 
@@ -97,12 +126,26 @@ protected:
     friend class command_list_raster_scope;
     friend class command_list_raster_manual_scope;
     friend class rendering_scope;
+    friend class debug_marker_scope;
 
     /// Transition `range` of `texture` to `layout`, declared and flushed like any other access.
     /// `range` unset means the whole texture.
     virtual void transition_texture_layout(raw_texture_handle texture,
                                            texture_layout layout,
                                            cc::optional<subresource_range> const& range) = 0;
+
+    /// Transition all of `texture` to `layout` for a freeze, declared as read by `stages` with `access`.
+    /// Unlike a pure transition this has a destination scope, so the reads after it in this list are ordered after it.
+    /// The default is `transition_texture_layout`, which serves a backend that orders textures by itself.
+    virtual void freeze_texture_layout(raw_texture_handle texture,
+                                       texture_layout layout,
+                                       pipeline_stage_flags stages,
+                                       access_flags access);
+
+    /// Files `buffer` into this list's touched set without declaring an access, so the list waits on any transfer still
+    /// filling it: the lists after the freeze read it untracked, and wait on nothing.
+    /// The default does nothing, which serves a backend that never skips tracking a frozen buffer.
+    virtual void touch_for_freeze(raw_buffer_handle const& buffer);
 
     virtual void upload_bytes_to_buffer(raw_buffer_handle buffer, cc::span<byte const> data, isize offset_in_bytes) = 0;
 
@@ -148,6 +191,23 @@ protected:
                                          raw_texture_handle dst,
                                          subresource_index const& dst_subresource,
                                          tg::pos3i dst_offset) = 0;
+
+    // The facade has checked the usage, the alignment and the bounds, and the range is not empty.
+    // This default uploads the words, which every backend can do; a backend with a native fill overrides it.
+    virtual void copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value);
+
+    // The facade has checked the usage, the format against the value's kind and the range, which is not empty.
+    // This default uploads the texels of each subresource; a backend with a native clear overrides it.
+    virtual void copy_clear_texture(raw_texture_handle const& texture,
+                                    subresource_range const& range,
+                                    impl::texture_clear_value const& value);
+
+    // GPU debug markers (reached through debug_marker and insert_debug_marker); the facade keeps them balanced.
+    // `inside_rendering` says whether a rendering scope is open.
+    // The defaults record nothing.
+    virtual void debug_marker_begin(cc::string_view name, bool inside_rendering);
+    virtual void debug_marker_end(bool inside_rendering);
+    virtual void debug_marker_insert(cc::string_view name, bool inside_rendering);
 
     virtual void compute_bind_pipeline(compute_pipeline const& pipeline) = 0;
     virtual void compute_bind_group(int group_index, binding_group const& group) = 0;
@@ -281,18 +341,49 @@ protected:
     // raytracing_is_supported gates them; a backend without RT returns false.
     [[nodiscard]] virtual bool raytracing_is_supported() const = 0;
     // `hit_record_stride` is what each geometry's record offset advances by, which only metal bakes in.
+    // `storage` places the result, dedicated where it names no heap; a placement must hold the size the build queries.
     [[nodiscard]] virtual blas_handle raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
                                                                       accel_build_flags flags,
-                                                                      int hit_record_stride) = 0;
+                                                                      int hit_record_stride,
+                                                                      allocation_info const& storage) = 0;
     // Reached only where the context reports sg::feature::opacity_micromap; the scope checks that first.
-    [[nodiscard]] virtual micromap_handle raytracing_build_micromap(micromap_triangles const& triangles) = 0;
+    [[nodiscard]] virtual micromap_handle raytracing_build_micromap(micromap_triangles const& triangles,
+                                                                    allocation_info const& storage) = 0;
     [[nodiscard]] virtual blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                                   accel_build_flags flags,
-                                                                  int hit_record_stride) = 0;
+                                                                  int hit_record_stride,
+                                                                  allocation_info const& storage) = 0;
+    // Refits `target` in place from `geometries`, after the scope checked them against the layout its build recorded.
+    // No allocation but transient update scratch, and no size query: the sizes are the target's.
+    virtual void raytracing_refit_blas_triangles(blas const& target, cc::span<blas_triangles const> geometries) = 0;
+    virtual void raytracing_refit_blas_aabbs(blas const& target, cc::span<blas_aabbs const> geometries) = 0;
+    // Writes the compacted sizes of `built`, which this list just built with `allow_compaction`, as a u64 each, in their
+    // order, into a transient buffer of buffer_usage::copy_src, which the scope then downloads.
+    // All of them behind one wait for the builds, so it must not flush barriers per structure.
+    // Null where the backend compacts nothing, which is this default.
+    [[nodiscard]] virtual raw_buffer_handle raytracing_write_compacted_sizes(cc::span<blas_handle const> built);
+    // Copies `source` compacted into storage of `size_in_bytes`, its compacted size, placed by `storage`.
+    // Reached only where raytracing_write_compacted_sizes gave a buffer for `source`.
+    [[nodiscard]] virtual blas_handle raytracing_compact_blas(blas const& source,
+                                                              isize size_in_bytes,
+                                                              allocation_info const& storage);
     // A backend that keeps no transient structures builds a persistent one for `scope` transient, and leaves it marked so.
     [[nodiscard]] virtual tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                             accel_build_flags flags,
                                                             lifetime_scope scope) = 0;
+    // The instances borrow their BLASes, and the TLAS is transient.
+    // This default builds a held TLAS from them, which is right for a backend that keeps no transient structures.
+    [[nodiscard]] virtual tlas_handle raytracing_build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                      accel_build_flags flags);
+    // Reached only where the context reports sg::feature::gpu_written_tlas, after the scope validated `written`, whose
+    // count is above 0: the TLAS takes the host's instances, then the records, and holds every BLAS of their tables.
+    [[nodiscard]] virtual tlas_handle raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                                    gpu_tlas_instances const& written,
+                                                                    accel_build_flags flags,
+                                                                    lifetime_scope scope);
+    [[nodiscard]] virtual tlas_handle raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                              gpu_tlas_instances const& written,
+                                                                              accel_build_flags flags);
     // Reached only where the context reports sg::feature::partitioned_tlas, after the scope validated `ops`.
     // `is_first` says the structure has no contents yet; `released` are the blases no slot holds any more, which the
     // list keeps until it has run.
@@ -359,6 +450,8 @@ protected:
 
     friend impl::stat_counts const& impl::recorded_stats(command_list const& cmd);
     friend void impl::end_array_declarations_at_submit(command_list& cmd);
+    friend void impl::complete_freezes_at_submit(command_list& cmd);
+    friend bool impl::has_freezes(command_list const& cmd);
 
     /// Wraps declaration `id`, just made on the compute or the raster bind point, in the value that keeps it in force.
     [[nodiscard]] array_access_declaration adopt_array_declaration(u32 id, bool raster);
@@ -379,6 +472,10 @@ private:
     /// Ends every live declaration from this list's side: the raster ones at a rendering scope's end, or all at a submit or a drop.
     void end_array_declarations(bool raster_only);
 
+    // What this list froze, held until its submit completes the freezes or its drop undoes them.
+    cc::vector<raw_buffer_handle> _frozen_buffers;
+    cc::vector<raw_texture_handle> _frozen_textures;
+
     // Every declaration made on this list and still in force, each shared with its value.
     cc::vector<impl::array_declaration_token> _live_array_declarations;
     u32 _last_array_declaration_id = 0;
@@ -386,8 +483,13 @@ private:
     void check_raster_aliasing(bool indexed);
     // Whether any bound tlas reaches a hit record past the end of `table`, which dispatch_rays must not submit.
     bool check_hit_records(raytracing_shader_table const& table);
-    // Under context::hit_record_checks, asserts no tlas `groups` bind reaches a cluster pool rebuilt since it was built.
-    void check_cluster_pools(cc::span<binding_group const* const> groups, cc::string_view what) const;
+    // Asserts no tlas `groups` bind is traced over a BLAS refit since it was built, and under context::hit_record_checks
+    // that none reaches a cluster pool rebuilt since.
+    void check_bound_tlases(cc::span<binding_group const* const> groups, cc::string_view what) const;
+
+    // One entry per open debug marker region, innermost last: whether it opened inside a rendering scope.
+    cc::vector<bool> _debug_markers;
+    void end_debug_marker();
 
     cc::string _rendering_target_set;                              // of the open rendering, or empty
     bool _raster_is_mesh_shaded = false;                           // of the bound raster pipeline
@@ -437,4 +539,23 @@ private:
         bool past_table_end = false;
     };
     cc::vector<checked_trace> _checked_traces;
+};
+
+/// A GPU debug marker region, open from cmd.debug_marker until this ends.
+/// Pinned to its command list like a rendering scope, so it lives in the scope that opened it.
+class sg::debug_marker_scope
+{
+public:
+    ~debug_marker_scope() { _cmd.end_debug_marker(); }
+
+    debug_marker_scope(debug_marker_scope const&) = delete;
+    debug_marker_scope(debug_marker_scope&&) = delete;
+    debug_marker_scope& operator=(debug_marker_scope const&) = delete;
+    debug_marker_scope& operator=(debug_marker_scope&&) = delete;
+
+private:
+    friend class command_list;
+    explicit debug_marker_scope(class command_list& cmd) : _cmd(cmd) {}
+
+    class command_list& _cmd;
 };

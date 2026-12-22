@@ -1,7 +1,9 @@
 #include "metal-test-common.hh"
 
+#include <clean-core/common/time.hh>
 #include <clean-core/record/log.hh>
 #include <clean-core/string/format.hh>
+#include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/native_thread.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
@@ -401,6 +403,48 @@ ASYNC_TEST("sg metal - async uploads commit while earlier ones settle")
             ++mismatches;
     }
     CHECK(mismatches == 0).context(cc::format("{} of {} uploads landed wrong", mismatches, k_uploads));
+}
+
+ASYNC_TEST("sg metal - an upload racing a submission on one buffer never waits for the list that waits for it")
+{
+    // The upload claims its timeline value and reads the buffer's last submission; a list reads the value and stamps the buffer.
+    // Interleaved, each waits for the other until the GPU's watchdog ends the list, 4 s later.
+    // That loses the device where the list is long, and passes without an error where it is as short as here.
+    auto const ctx = mtl::test::make_context();
+    if (ctx == nullptr)
+        SKIP("no metal 4 device on this host");
+
+    constexpr auto k_uploads = 2000;
+    auto const buffer = ctx->persistent.create_raw_buffer(256, k_copy_both);
+    auto const source = pattern_bytes(1, 256);
+
+    cc::atomic<bool> is_done = false;
+    auto uploader = cc::native_thread::start(
+        [&]
+        {
+            for (auto i = 0; i < k_uploads; ++i)
+                ctx->upload.bytes_to_buffer(buffer, cc::make_pinned_data(pattern_bytes(1, 256)));
+            is_done.store(true);
+        });
+    auto longest_wait = 0.0;
+    while (!is_done.load() && !ctx->is_device_lost())
+    {
+        auto cmd = ctx->create_command_list();
+        cmd->upload.bytes_to_buffer(buffer, source);
+        ctx->submit_command_list(cc::move(cmd));
+        auto const start = cc::current_time_steady_secs();
+        co_await ctx->epochs_in_flight_completion(2);
+        longest_wait = cc::max(longest_wait, cc::current_time_steady_secs() - start);
+        ctx->advance_epoch();
+    }
+    uploader.join();
+
+    auto const start = cc::current_time_steady_secs();
+    co_await ctx->idle_completion();
+    longest_wait = cc::max(longest_wait, cc::current_time_steady_secs() - start);
+
+    CHECK(!ctx->is_device_lost());
+    CHECK(longest_wait < 3.0).context(cc::format("the GPU stood still for {:.1f} s", longest_wait));
 }
 
 ASYNC_TEST("sg metal - advancing reclaims no staging, and a frame loop bounded at two in flight stays inside the ring")

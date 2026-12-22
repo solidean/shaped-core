@@ -1,6 +1,7 @@
 #pragma once
 
 // Every clean-simd type, for every kernel this TU's flags allow.
+// `cimd::local` is not in it: it differs between TUs, so code that wants it includes <clean-simd/local.hh>.
 
 #include <clean-simd/generated/avx2.hh>
 #include <clean-simd/generated/avx512.hh>

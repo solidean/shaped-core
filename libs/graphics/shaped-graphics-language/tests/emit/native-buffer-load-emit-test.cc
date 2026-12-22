@@ -465,8 +465,9 @@ TEST("sgl native - a load a debugger's variable names narrows as without debug i
 
     // `r.a.w` and `r.d` are read alone, so SPIR-V loads each lane by itself: `r` is stated by those two parts, each
     // indexed down to it, and never whole
-    auto const members = sgl_test::native::debug_variables_of(
-        compiled("members", target::hlsl_vulkan, sgl::emit::debug_info::full).spirv);
+    // the names are views into the module, which must outlive them
+    auto const members_module = compiled("members", target::hlsl_vulkan, sgl::emit::debug_info::full);
+    auto const members = sgl_test::native::debug_variables_of(members_module.spirv);
     auto const* const r = members.named("r");
     REQUIRE(r != nullptr);
     auto stated = cc::vector<u32>();

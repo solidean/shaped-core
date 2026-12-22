@@ -105,3 +105,12 @@ TEST("unique_vector - insertion family")
         CHECK(v[2].value == 3);
     }
 }
+
+TEST("unique_vector - contains")
+{
+    auto v = cc::unique_vector<int>();
+    CHECK(!v.contains(7));
+    v.push_back(7);
+    CHECK(v.contains(7));
+    CHECK(!v.contains(8));
+}

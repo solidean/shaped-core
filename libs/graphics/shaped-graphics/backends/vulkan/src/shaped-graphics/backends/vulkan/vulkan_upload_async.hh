@@ -352,6 +352,8 @@ private:
 
     cc::atomic<isize> _desired_window_bytes = {0};
     cc::atomic<u64> _next_sequence = {0};
+    /// Held while an upload reads its wait token and takes its sequence and value, so the three are ordered against every other upload.
+    cc::mutex<int> _reservation_order;
 
     /// Jobs the actor has admitted and not yet finished, in no particular order — the scheduler decides.
     cc::vector<vulkan_async_upload_job> _pending;

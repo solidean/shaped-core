@@ -5,6 +5,7 @@
 #include <clean-core/string/format.hh>
 #include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/builtins/subgroup_calls.hh>
+#include <shaped-graphics-language/float_environment.hh>
 #include <shaped-graphics-language/interpret/impl/bounds.hh>
 #include <shaped-graphics-language/interpret/impl/textures.hh>
 #include <shaped-graphics-language/legalize/impl/walk.hh>
@@ -272,8 +273,6 @@ struct machine
     /// The value a `leave` or a `return` under way carries.
     value carried;
     int depth = 0;
-    /// A bounding run's licenses, from the entry point's level and the floor.
-    float_licenses licenses;
     /// Whether a branch, an arm or an index went by an unbounded value, after which no store is bounded.
     bool follows_undecided = false;
     /// A bounding run that explores: each condition the range leaves open goes the way `forced` says, in the order
@@ -1085,7 +1084,10 @@ struct machine
             auto leaves = cc::vector<scalar>();
             for (auto const& a : args)
                 leaves.push_back_range(a.leaves);
-            bound_call(*record, leaves, licenses, result.leaves);
+            // CHK-435: the call's own scope licenses it, as the native routes keep each operation's guarantee
+            auto const level = float_level_at(m, e, x.inlined_through);
+            bound_call(*record, leaves, licenses_of(u8(limits.float_floor) > u8(level) ? limits.float_floor : level),
+                       result.leaves);
         }
         else if (limits.bounds_floats)
             for (auto& leaf : result.leaves)
@@ -2155,9 +2157,6 @@ outcome run_lane(checked_module const& m,
     run.lane_count = inputs.lane_count < 1 ? 1 : inputs.lane_count;
     run.previous = &previous;
     run.current = &current;
-    if (limits.bounds_floats)
-        run.licenses
-            = licenses_of(u8(limits.float_floor) > u8(e.float_guarantee) ? limits.float_floor : e.float_guarantee);
     run.out.sites.resize_to_defaulted(e.check_sites.size());
     run.locals.resize_to_defaulted(e.locals.size());
     run.is_set.resize_to_filled(e.locals.size(), false);
@@ -2334,6 +2333,8 @@ outcome sgl::check::interpret(checked_module const& m,
                               run_inputs const& inputs,
                               run_limits const& limits)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     // a bounding run of one lane takes every way the open conditions allow, and joins what they stored
     if (!limits.bounds_floats || inputs.lane_count > 1)
         return run_rounds(m, e, inputs, limits, {}, false);
@@ -2661,6 +2662,8 @@ bool sgl::check::is_constant(checked_module const& m, flat_entry_point const& e,
 
 outcome sgl::check::evaluate_constant(checked_module const& m, flat_entry_point const& e, flat_expr_id id)
 {
+    // EVAL-153: no host thread's float environment changes what a fold or a run computes
+    sgl::ieee_float_scope const float_scope;
     auto const inputs = run_inputs();
     auto const limits = run_limits();
     auto run = machine{.m = m, .e = e, .inputs = inputs, .limits = limits, .fuel = limits.fuel};

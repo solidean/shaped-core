@@ -39,6 +39,14 @@ public:
 
     [[nodiscard]] MTL::Texture* texture() const { return _texture; }
 
+    /// The MTLTexture's label.
+    void set_debug_name(cc::string_view name) const override
+    {
+        auto const scope = autorelease_scope();
+        if (_texture != nullptr)
+            _texture->setLabel(ns_string(name));
+    }
+
     /// Access tracking, shared by every command list recording against this texture.
     /// The same type buffers use: a Metal texture has no layout, so it has no state a buffer does not also have.
     [[nodiscard]] cc::mutex<metal_resource_access>& access() const { return _access; }

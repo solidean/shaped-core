@@ -1,8 +1,11 @@
 # AMD D3D12: a branch on a negated equality takes the compared constant as the value on the path where they differ
 
-**Status:** reproduced standalone, not yet filed upstream; worked around in SGL's DXIL writer (EMIT-285).
+**Status:** reproduced standalone, reported to AMD; worked around in SGL's DXIL writer (EMIT-285).
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report carries a standalone package of `repro.cc`, a `cl` build script and both containers with their disassembly, with no Python; a reply comes by email, if any.
 **Affects:** AMD Radeon iGPU (RDNA 2), D3D12 driver 32.0.21042.62, Windows 11, on the system runtime and under Agility SDK 1.620 alike.
 The Arc B580 beside it and WARP run the same container right.
+Reproduced again on 2026-12-03 on the same iGPU, D3D12 driver 32.0.21045.29003 (Adrenalin 26.11.2).
 **Found by:** `sg - a compute stage's failed assert reads the same through DXC and through the native route`, whose `assert v != 3` SGL lowers through `not`.
 
 ## What happens

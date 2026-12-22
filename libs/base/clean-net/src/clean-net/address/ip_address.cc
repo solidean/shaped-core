@@ -345,6 +345,20 @@ bool ip_address::is_unspecified() const
     return true;
 }
 
+ip_address ip_address::broadcast()
+{
+    auto a = ip_address();
+    a._family = ip_family::v4;
+    for (isize i = 0; i < 4; ++i)
+        a._octets[i] = 255;
+    return a;
+}
+
+bool ip_address::is_broadcast() const
+{
+    return _family == ip_family::v4 && _octets[0] == 255 && _octets[1] == 255 && _octets[2] == 255 && _octets[3] == 255;
+}
+
 bool ip_address::is_loopback() const
 {
     if (_family == ip_family::v4)

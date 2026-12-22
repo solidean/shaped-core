@@ -11,7 +11,7 @@
 
 /// A mask over 8-bit lanes, in 1 mask register of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<8, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<8, N, K> == 1)
+    requires(cimd::impl::valid_lane_shape<8, N> && cimd::impl::lane_reg_count<8, N, K> == 1)
 struct cimd::mask<8, N, K>
 {
     using kernel_t = K;
@@ -98,7 +98,7 @@ struct cimd::mask<8, N, K>
 
 /// A mask over 8-bit lanes, in 2 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<8, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<8, N, K> == 2)
+    requires(cimd::impl::valid_lane_shape<8, N> && cimd::impl::lane_reg_count<8, N, K> == 2)
 struct cimd::mask<8, N, K>
 {
     using kernel_t = K;
@@ -196,7 +196,7 @@ struct cimd::mask<8, N, K>
 
 /// A mask over 8-bit lanes, in 4 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<8, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<8, N, K> == 4)
+    requires(cimd::impl::valid_lane_shape<8, N> && cimd::impl::lane_reg_count<8, N, K> == 4)
 struct cimd::mask<8, N, K>
 {
     using kernel_t = K;
@@ -316,7 +316,7 @@ struct cimd::mask<8, N, K>
 
 /// A mask over 8-bit lanes, in 8 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<8, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<8, N, K> == 8)
+    requires(cimd::impl::valid_lane_shape<8, N> && cimd::impl::lane_reg_count<8, N, K> == 8)
 struct cimd::mask<8, N, K>
 {
     using kernel_t = K;
@@ -480,7 +480,7 @@ struct cimd::mask<8, N, K>
 
 /// A mask over 8-bit lanes, in more than 8 mask registers of whichever kernel K is, looped over.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<8, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<8, N, K> > 8)
+    requires(cimd::impl::valid_lane_shape<8, N> && cimd::impl::lane_reg_count<8, N, K> > 8)
 struct cimd::mask<8, N, K>
 {
     using kernel_t = K;
@@ -587,7 +587,7 @@ struct cimd::mask<8, N, K>
 
 /// A mask over 16-bit lanes, in 1 mask register of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<16, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<16, N, K> == 1)
+    requires(cimd::impl::valid_lane_shape<16, N> && cimd::impl::lane_reg_count<16, N, K> == 1)
 struct cimd::mask<16, N, K>
 {
     using kernel_t = K;
@@ -674,7 +674,7 @@ struct cimd::mask<16, N, K>
 
 /// A mask over 16-bit lanes, in 2 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<16, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<16, N, K> == 2)
+    requires(cimd::impl::valid_lane_shape<16, N> && cimd::impl::lane_reg_count<16, N, K> == 2)
 struct cimd::mask<16, N, K>
 {
     using kernel_t = K;
@@ -772,7 +772,7 @@ struct cimd::mask<16, N, K>
 
 /// A mask over 16-bit lanes, in 4 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<16, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<16, N, K> == 4)
+    requires(cimd::impl::valid_lane_shape<16, N> && cimd::impl::lane_reg_count<16, N, K> == 4)
 struct cimd::mask<16, N, K>
 {
     using kernel_t = K;
@@ -892,7 +892,7 @@ struct cimd::mask<16, N, K>
 
 /// A mask over 16-bit lanes, in 8 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<16, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<16, N, K> == 8)
+    requires(cimd::impl::valid_lane_shape<16, N> && cimd::impl::lane_reg_count<16, N, K> == 8)
 struct cimd::mask<16, N, K>
 {
     using kernel_t = K;
@@ -1056,7 +1056,7 @@ struct cimd::mask<16, N, K>
 
 /// A mask over 16-bit lanes, in more than 8 mask registers of whichever kernel K is, looped over.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<16, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<16, N, K> > 8)
+    requires(cimd::impl::valid_lane_shape<16, N> && cimd::impl::lane_reg_count<16, N, K> > 8)
 struct cimd::mask<16, N, K>
 {
     using kernel_t = K;
@@ -1163,7 +1163,7 @@ struct cimd::mask<16, N, K>
 
 /// A mask over 32-bit lanes, in 1 mask register of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<32, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<32, N, K> == 1)
+    requires(cimd::impl::valid_lane_shape<32, N> && cimd::impl::lane_reg_count<32, N, K> == 1)
 struct cimd::mask<32, N, K>
 {
     using kernel_t = K;
@@ -1250,7 +1250,7 @@ struct cimd::mask<32, N, K>
 
 /// A mask over 32-bit lanes, in 2 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<32, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<32, N, K> == 2)
+    requires(cimd::impl::valid_lane_shape<32, N> && cimd::impl::lane_reg_count<32, N, K> == 2)
 struct cimd::mask<32, N, K>
 {
     using kernel_t = K;
@@ -1348,7 +1348,7 @@ struct cimd::mask<32, N, K>
 
 /// A mask over 32-bit lanes, in 4 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<32, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<32, N, K> == 4)
+    requires(cimd::impl::valid_lane_shape<32, N> && cimd::impl::lane_reg_count<32, N, K> == 4)
 struct cimd::mask<32, N, K>
 {
     using kernel_t = K;
@@ -1468,7 +1468,7 @@ struct cimd::mask<32, N, K>
 
 /// A mask over 32-bit lanes, in 8 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<32, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<32, N, K> == 8)
+    requires(cimd::impl::valid_lane_shape<32, N> && cimd::impl::lane_reg_count<32, N, K> == 8)
 struct cimd::mask<32, N, K>
 {
     using kernel_t = K;
@@ -1632,7 +1632,7 @@ struct cimd::mask<32, N, K>
 
 /// A mask over 32-bit lanes, in more than 8 mask registers of whichever kernel K is, looped over.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<32, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<32, N, K> > 8)
+    requires(cimd::impl::valid_lane_shape<32, N> && cimd::impl::lane_reg_count<32, N, K> > 8)
 struct cimd::mask<32, N, K>
 {
     using kernel_t = K;
@@ -1739,7 +1739,7 @@ struct cimd::mask<32, N, K>
 
 /// A mask over 64-bit lanes, in 1 mask register of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<64, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<64, N, K> == 1)
+    requires(cimd::impl::valid_lane_shape<64, N> && cimd::impl::lane_reg_count<64, N, K> == 1)
 struct cimd::mask<64, N, K>
 {
     using kernel_t = K;
@@ -1826,7 +1826,7 @@ struct cimd::mask<64, N, K>
 
 /// A mask over 64-bit lanes, in 2 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<64, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<64, N, K> == 2)
+    requires(cimd::impl::valid_lane_shape<64, N> && cimd::impl::lane_reg_count<64, N, K> == 2)
 struct cimd::mask<64, N, K>
 {
     using kernel_t = K;
@@ -1924,7 +1924,7 @@ struct cimd::mask<64, N, K>
 
 /// A mask over 64-bit lanes, in 4 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<64, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<64, N, K> == 4)
+    requires(cimd::impl::valid_lane_shape<64, N> && cimd::impl::lane_reg_count<64, N, K> == 4)
 struct cimd::mask<64, N, K>
 {
     using kernel_t = K;
@@ -2044,7 +2044,7 @@ struct cimd::mask<64, N, K>
 
 /// A mask over 64-bit lanes, in 8 mask registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<64, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<64, N, K> == 8)
+    requires(cimd::impl::valid_lane_shape<64, N> && cimd::impl::lane_reg_count<64, N, K> == 8)
 struct cimd::mask<64, N, K>
 {
     using kernel_t = K;
@@ -2208,7 +2208,7 @@ struct cimd::mask<64, N, K>
 
 /// A mask over 64-bit lanes, in more than 8 mask registers of whichever kernel K is, looped over.
 template <int N, class K>
-    requires(cimd::impl::valid_lane_shape<64, N> && cimd::is_available<K> && cimd::impl::lane_reg_count<64, N, K> > 8)
+    requires(cimd::impl::valid_lane_shape<64, N> && cimd::impl::lane_reg_count<64, N, K> > 8)
 struct cimd::mask<64, N, K>
 {
     using kernel_t = K;

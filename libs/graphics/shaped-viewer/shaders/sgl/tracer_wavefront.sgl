@@ -390,10 +390,26 @@ fun wavefront_extend(index: uint){traced, bindless, wavefront_step}:
 
 // ---- segment: what the hit's material does not decide ---------------------------------------------------------------
 
+/// Where the point `world` that `hit` met was last frame, which its motion reprojects: `world` itself where the mesh holds its shape.
+/// A deforming mesh's is its previous positions at the hit's barycentrics; a placement that moved is not remembered, so it counts as still.
+fun previous_hit_point(hit: hit_record, world: float3){traced, bindless} -> float3:
+    if hit.kind != hit_triangle => return world
+    let inst = scene.instance(..traced.instances[hit.instance as int])
+    if inst.previous_base_vertex == inst.base_vertex => return world
+    let indices = inst.indices as int
+    let vertices = inst.vertices as int
+    let corner = material.triangle_corners(inst, bindless.buffers[nonuniform indices], hit.primitive) + uint3(inst.previous_base_vertex)
+    let p0 = reinterpret_as_float(bindless.buffers[nonuniform vertices].load3(corner.x * 12))
+    let p1 = reinterpret_as_float(bindless.buffers[nonuniform vertices].load3(corner.y * 12))
+    let p2 = reinterpret_as_float(bindless.buffers[nonuniform vertices].load3(corner.z * 12))
+    let p = p0 * (1.0 - hit.barycentrics.x - hit.barycentrics.y) + p1 * hit.barycentrics.x + p2 * hit.barycentrics.y
+    let q = float4(p.x, p.y, p.z, 1.0)
+    return float3(dot(inst.previous_to_world_x, q), dot(inst.previous_to_world_y, q), dot(inst.previous_to_world_z, q))
+
 /// Settles the round's path at `index` up to its hit's material: the medium it crossed, the analytic lights it passed, and an escape.
 /// Returns the slot, its route and, for a hit, the permutation that shades it.
 /// The route is the next round for a path that scattered, finalize for one that ended, and shade for one that reached a surface.
-fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
+fun segment_settle(index: uint){traced, bindless, wavefront_step} -> uint3:
     if index >= round_count() => return uint3(0u, route_none, 0u)
     let slot = round_slot(index)
     let s = slot as int
@@ -422,7 +438,7 @@ fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
     else if primary:
         let px = slot_pixel(slot)
         let prev = scene.camera(..f.previous_camera)
-        let offset = if hit_t >= 0.0 => origin + dir * hit_t - prev.position else dir
+        let offset = if hit_t >= 0.0 => previous_hit_point(hit, origin + dir * hit_t) - prev.position else dir
         let mut tally = traced.tallies[s]
         tally.frame_motion += (float2(px.x as float, px.y as float) + st.jitter) - scene.camera_project(prev, offset, image_size())
         tally.frame_primary_count += 1.0
@@ -577,7 +593,7 @@ fun segment_settle(index: uint){traced, wavefront_step} -> uint3:
 /// Settles the round's path at `index`, then appends it where `segment_settle` routed it.
 ///
 /// Each queue is appended to from exactly one place, which NVIDIA's dx12 driver needs alongside `input_counter` (docs/wavefront.md).
-fun wavefront_segment(index: uint){traced, wavefront_step}:
+fun wavefront_segment(index: uint){traced, bindless, wavefront_step}:
     let r = segment_settle(index)
     if r.y == route_next => push_next(r.x)
     if r.y == route_finished => push_finished(r.x)

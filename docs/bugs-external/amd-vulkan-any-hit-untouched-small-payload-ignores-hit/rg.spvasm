@@ -1,0 +1,112 @@
+; SPIR-V
+; Version: 1.6
+; Generator: Unknown(83); 71
+; Bound: 74
+; Schema: 0
+               OpCapability Shader
+               OpCapability RayTracingKHR
+               OpExtension "SPV_KHR_ray_tracing"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint RayGenerationKHR %rg "rg" %launch_id %sg_acceleration_addresses %sgl_out %probe_values_0
+               OpName %occlusion_payload "occlusion_payload"
+               OpMemberName %occlusion_payload 0 "is_open"
+               OpName %ray "ray"
+               OpMemberName %ray 0 "origin"
+               OpMemberName %ray 1 "direction"
+               OpMemberName %ray 2 "t_min"
+               OpMemberName %ray 3 "t_max"
+               OpMemberName %ray 4 "time"
+               OpName %sg_acceleration_addresses_block "sg_acceleration_addresses_block"
+               OpMemberName %sg_acceleration_addresses_block 0 "values"
+               OpName %probe_values "probe_values"
+               OpMemberName %probe_values 0 "data"
+               OpName %launch_id "launch_id"
+               OpName %sg_acceleration_addresses "sg_acceleration_addresses"
+               OpName %sgl_out "sgl_out"
+               OpName %probe_values_0 "probe_values"
+               OpName %rg "rg"
+               OpDecorate %_arr_v4uint_uint_8 ArrayStride 16
+               OpDecorate %sg_acceleration_addresses_block Block
+               OpMemberDecorate %sg_acceleration_addresses_block 0 Offset 0
+               OpDecorate %_runtimearr_int ArrayStride 4
+               OpDecorate %probe_values Block
+               OpMemberDecorate %probe_values 0 Offset 0
+               OpDecorate %launch_id BuiltIn LaunchIdKHR
+               OpDecorate %sg_acceleration_addresses DescriptorSet 3
+               OpDecorate %sg_acceleration_addresses Binding 22
+               OpDecorate %sgl_out Location 0
+               OpDecorate %probe_values_0 DescriptorSet 0
+               OpDecorate %probe_values_0 Binding 1
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+%occlusion_payload = OpTypeStruct %bool
+      %v3int = OpTypeVector %int 3
+    %v3float = OpTypeVector %float 3
+     %v3uint = OpTypeVector %uint 3
+        %ray = OpTypeStruct %v3float %v3float %float %float %float
+%_ptr_Function_occlusion_payload = OpTypePointer Function %occlusion_payload
+     %v4uint = OpTypeVector %uint 4
+     %uint_8 = OpConstant %uint 8
+%_arr_v4uint_uint_8 = OpTypeArray %v4uint %uint_8
+%sg_acceleration_addresses_block = OpTypeStruct %_arr_v4uint_uint_8
+%_ptr_Uniform_sg_acceleration_addresses_block = OpTypePointer Uniform %sg_acceleration_addresses_block
+%_ptr_Uniform_v4uint = OpTypePointer Uniform %v4uint
+     %v2uint = OpTypeVector %uint 2
+         %18 = OpTypeAccelerationStructureKHR
+%_ptr_RayPayloadKHR_occlusion_payload = OpTypePointer RayPayloadKHR %occlusion_payload
+%_ptr_Function_int = OpTypePointer Function %int
+%_ptr_Function_bool = OpTypePointer Function %bool
+%_runtimearr_int = OpTypeRuntimeArray %int
+%probe_values = OpTypeStruct %_runtimearr_int
+%_ptr_StorageBuffer_probe_values = OpTypePointer StorageBuffer %probe_values
+%_ptr_StorageBuffer_int = OpTypePointer StorageBuffer %int
+         %71 = OpTypeFunction %void
+  %float_0_5 = OpConstant %float 0.5
+   %float_n1 = OpConstant %float -1
+    %float_0 = OpConstant %float 0
+    %float_1 = OpConstant %float 1
+%float_3_00000001e_38 = OpConstant %float 3.00000001e+38
+      %false = OpConstantFalse %bool
+     %int_12 = OpConstant %int 12
+     %uint_0 = OpConstant %uint 0
+    %int_255 = OpConstant %int 255
+      %int_1 = OpConstant %int 1
+      %int_2 = OpConstant %int 2
+      %int_0 = OpConstant %int 0
+%_ptr_Input_v3uint = OpTypePointer Input %v3uint
+  %launch_id = OpVariable %_ptr_Input_v3uint Input
+%sg_acceleration_addresses = OpVariable %_ptr_Uniform_sg_acceleration_addresses_block Uniform
+    %sgl_out = OpVariable %_ptr_RayPayloadKHR_occlusion_payload RayPayloadKHR
+%probe_values_0 = OpVariable %_ptr_StorageBuffer_probe_values StorageBuffer
+         %47 = OpConstantComposite %v3float %float_0 %float_0 %float_1
+         %48 = OpConstantComposite %occlusion_payload %false
+         %rg = OpFunction %void None %71
+         %68 = OpLabel
+         %42 = OpLoad %v3uint %launch_id
+         %43 = OpBitcast %v3int %42
+         %44 = OpCompositeExtract %int %43 0
+         %45 = OpConvertSToF %float %44
+         %46 = OpCompositeConstruct %v3float %45 %float_0_5 %float_n1
+         %49 = OpAccessChain %_ptr_Uniform_v4uint %sg_acceleration_addresses %uint_0 %uint_0
+         %50 = OpLoad %v4uint %49
+         %51 = OpVectorShuffle %v2uint %50 %50 0 1
+         %52 = OpConvertUToAccelerationStructureKHR %18 %51
+         %53 = OpBitcast %uint %int_12
+         %54 = OpBitcast %uint %int_255
+         %55 = OpBitcast %uint %int_1
+         %56 = OpBitcast %uint %int_2
+               OpStore %sgl_out %48
+               OpTraceRayKHR %52 %53 %54 %55 %56 %55 %46 %float_0 %47 %float_3_00000001e_38 %sgl_out
+         %59 = OpLoad %v3uint %launch_id
+         %60 = OpBitcast %v3int %59
+         %61 = OpCompositeExtract %int %60 0
+         %62 = OpLoad %occlusion_payload %sgl_out
+         %63 = OpCompositeExtract %bool %62 0
+         %64 = OpSelect %int %63 %int_0 %int_1
+         %65 = OpAccessChain %_ptr_StorageBuffer_int %probe_values_0 %uint_0 %61
+               OpStore %65 %64
+               OpReturn
+               OpFunctionEnd

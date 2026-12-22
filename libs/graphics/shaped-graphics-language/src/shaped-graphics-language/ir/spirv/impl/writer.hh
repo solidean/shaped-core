@@ -158,6 +158,8 @@ private:
     // ---- writer.cc
     void terminator(ir::block const& b, instruction const& i);
     void write_function();
+    /// An any-hit's payload, loaded and stored back as its body begins (EMIT-304).
+    void touch_payload();
     /// A control stage's entry point: hands each control point on, then runs the body once per patch.
     void write_control_entry();
     [[nodiscard]] cc::vector<u32> assembled();
@@ -191,6 +193,14 @@ private:
     u32 _primitive_indices = 0;
     u32 _primitive_lane = 0;
     u32 _globals = 0;
+    /// EMIT-307: a table stated without an initializer, and the constant of each of its rows, which the body stores first.
+    struct stored_rows
+    {
+        u32 global = 0;
+        u32 row_pointer = 0;
+        cc::vector<u32> rows;
+    };
+    cc::vector<stored_rows> _stored_rows;
     u32 _locals = 0;
     u32 _instructions = 0;
     /// Parallel to `_p.instructions`: each one's id, counted past the debug operations, which take none, so describing

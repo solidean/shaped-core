@@ -4,7 +4,9 @@
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/result.hh>
+#include <clean-core/memory/unique_ptr.hh>
 #include <clean-core/string/string.hh>
+#include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/resource/texture.hh>
 #include <shaped-rendering/fwd.hh>
 #include <typed-geometry/geometry/primitives/aabb.hh>
@@ -73,6 +75,9 @@ struct sr::slug_shape_ref
 /// (`slug_routine::prepare_job`) places many times through frames without uploading them again.
 ///
 /// Holds no device until the first `prepare`, which is what lets a test add shapes and read back what it placed.
+///
+/// **`add`, `add_records` and `prepare` may run on different threads**, each taking the atlas's lock: one thread placing text
+/// while another records the frames that draw it. The other members read what was placed, on the thread that places it.
 class sr::slug_atlas
 {
 public:
@@ -156,4 +161,7 @@ private:
 
     sg::texture_2d _curve_texture;
     sg::texture_2d _band_texture;
+
+    /// held by `add`, `add_records` and `prepare`, boxed so the atlas moves
+    cc::unique_ptr<cc::mutex<cc::unit>> _lock = cc::make_unique<cc::mutex<cc::unit>>();
 };

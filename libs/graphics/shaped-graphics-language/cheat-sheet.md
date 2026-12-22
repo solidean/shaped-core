@@ -7,13 +7,18 @@ Depends on clean-core.
 
 The language itself is specified in [docs/spec/](docs/spec/_index.md); this sheet is the C++ API.
 Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/cheat-sheets.md).
+Coming from HLSL or GLSL? [docs/migrate-from-hlsl.md](docs/migrate-from-hlsl.md) and [docs/migrate-from-glsl.md](docs/migrate-from-glsl.md) map each spelling onto SGL's.
 
 ---
 
 **Recording domain:** `sgl`, for what the *library* has to say about itself.
 What the *user's source* did wrong is `sgl::diagnostic`, which is data a caller receives and never a log line.
 
-## Source in, text out
+## Compiling
+
+From source to target text, phase by phase, and the tool around it.
+
+### Source in, text out
 
 ```cpp
 #include <shaped-graphics-language/driver/compile_to_text.hh>
@@ -24,6 +29,7 @@ auto const r = sgl::compile_to_text({.source = text, .source_name = "cube.sgl", 
 r.value().text                             // the emitter's text, unchanged
 r.value().entry_point                      // the name the text declares, which is the one to compile: `main` is `main_` in MSL
 r.value().bound_names                      // { emitted, host } per resource: `work_values` is what the host binds as `work.values`
+r.value().layouts                          // a block's or buffer element's fields: name (`bias_` in MSL), source_name (`bias` everywhere), offset (EMIT-312)
 r.value().color_targets  .target_struct    // a pixel entry point's target count and `@pixel struct`; -1 and empty otherwise
 r.value().vertex_input                     // a vertex entry point's `@vertex struct`; empty without one, and for other stages (EMIT-268)
 r.value().vertex_attributes                // its input layout, an attribute a member or a piece in location order: name, type, semantic,
@@ -73,6 +79,19 @@ sgl::text_request                          // source, source_name ("<sgl>"), lib
                                            // another type, or a name given twice: `invalid-option`
 r.value().options                          // the options the entry point reaches, by name: each set of their values is one text
 r.value().library_files                    // the names of the library files the source reached: what an edit of it depends on
+
+r.value().modules                          // the modules those files are of, and the source's own: a file joining one changes it too
+
+#include <shaped-graphics-language/driver/dependencies.hh>
+sgl::dependencies_of(r.value(), request, manifest_dir)  // -> vector<dependency> { path, optional hash }: the source, the
+                                           // library files reached, and each reached module's manifest, whose hash is none:
+                                           // hash that file yourself, BEFORE the compile; what SGL ships has no path, left out
+sgl::dependencies_of(linked, link_request, manifest_dir)  // the same for a link group: every entry depends on all of them
+sgl::request_hash(request)                 // -> hash128: the compiler, the source and every field but the library; what a
+                                           // cache keeps the last compile's dependencies under. Valid while each still hashes alike
+sgl::request_hash(link_request, entry, target, options)  // the same for one entry of a group
+sgl::content_hash(bytes)                   // -> hash128: a file's, to compare with `dependency::hash`
+sgl::depfile_text(output, dependencies)    // -> string: the gcc-style depfile ninja reads; join several compiles' inputs freely
 
 #include <shaped-graphics-language/driver/library_file.hh>
 sgl::library_file{.name = "modules/view.sgl", .source = text}
@@ -168,6 +187,12 @@ sgl::offer_module_artifacts(artifacts)     // span<module_artifact{key, bytes}>:
                                            // would check it, if it loads over the modules before it as they stand
 sgl::take_module_artifacts()               // -> vector<module_artifact>: made since the last call, for the host to keep
 
+#include <shaped-graphics-language/driver/module_manifest.hh>
+sgl::module_manifests(library)             // -> vector<module_manifest> { module, file_name, text }: each module's files, `accel`'s
+                                           // too; the text changes when a file joins or leaves, never for an edit inside one
+                                           // `sgl scan` writes them, for a build with one step per shader to depend on
+sgl::module_manifest_name("sv.scene")      // -> "sgl-module.sv.scene.manifest"; distinct per module, case ignored or not
+
 #include <shaped-graphics-language/check/artifact.hh>
 sgl::check::save_artifact(layer, key)      // -> optional<vector<byte>>: the prelude's layer or one of modules as bytes
 sgl::check::load_modules_artifact(bytes, key, prelude, library, program, registry)  // -> optional<checked_prelude>:
@@ -230,7 +255,7 @@ sgl::format_source(source)                 // -> formatted_source { text, skippe
                                            // the output parses to the same tree, checked; unformatted_lines are formatter bugs
 ```
 
-## Parsing a file
+### Parsing a file
 
 ```cpp
 #include <shaped-graphics-language/syntax/parsed_file.hh>
@@ -246,7 +271,7 @@ file.form_attributes                       // cc::vector<group_id> of attribute 
 file.form_attribute_arguments              // cc::vector<form_id>, PARALLEL to it: the round list of `@name(…)`, none for a bare `@name`
 ```
 
-## The phases, one at a time
+### The phases, one at a time
 
 ```cpp
 #include <shaped-graphics-language/lines/line_tree.hh>
@@ -260,7 +285,69 @@ sgl::parse_forms(file, sgl::default_keywords());   // -> file.root_form; the key
 // Each phase is called ONCE, in this order, and only reads the arrays of the phases before it.
 ```
 
-## The trees
+### Emitting
+
+```cpp
+#include <shaped-graphics-language/emit/emit.hh>
+sgl::emit::target                          // hlsl_dx12, hlsl_vulkan, wgsl, msl: a text format PLUS a backend's addressing rules
+                                           // msl's groups are argument buffers; sg's tier-1 tests run it on a Metal GPU
+sgl::emit::all_targets()                   // -> cc::span<target const>
+auto const r = sgl::emit::emit(m, 0, sgl::emit::target::wgsl);   // -> emitted_text; the isize is a position in m.entry_points
+                                           // LEGALIZES that entry point first, since the check pass writes the structured form
+                                           // ONE entry point per call: it, and exactly the structs and the binding it needs
+                                           // TOTAL and deterministic; every target carries FINAL addresses, HLSL's registers too
+sgl::emit::emit_entry_point(m, e, t)       // the same for a tree that is no entry point of m: a legalized one, a hand-built one
+                                           // e must be CORE, or the result is the error `not-core` with the first violation
+r.has_text()  r.text                       // text is empty when there are errors
+r.errors                                   // emit::error { kind, symbol, detail }; the SAME for every target
+sgl::emit::to_string(target)  sgl::emit::to_string(error_kind)   // "hlsl-vulkan", "not-core"
+sgl::emit::dump_errors(r)                  // `unsupported a print, which no target writes yet`, one per line
+
+#include <shaped-graphics-language/emit/reserved_words.hh>
+sgl::emit::reserved_words(t)               // -> cc::span<cc::string_view const>: keywords, predeclared types, the functions the text calls
+sgl::emit::is_reserved(t, "target")        // true for wgsl only; msl also reserves every name Metal's headers declare, and `main`
+```
+
+### Diagnostics
+
+```cpp
+#include <shaped-graphics-language/source/diagnostic.hh>
+sgl::diagnostic            // { kind, level, where }
+sgl::to_string(kind)       // -> the stable kebab-case name: "undelimited-string"
+sgl::summary_of(kind)      // -> one sentence for a reader: "a bracket that is opened and never closed"
+sgl::default_severity_of(kind)   // normal_error / fatal_error / warning
+```
+
+### The `sgl` tool (`tools/sgl/`, a nexus binary of COMMANDs; built under `SC_BUILD_TOOLS`)
+
+```bash
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target spirv --spirv out.spv   # SGL's own SPIR-V, compute alone so far (EMIT-232); prints its ir::program
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target dxil --dxil out.dxil     # SGL's own DXIL, the same (EMIT-234); `dxc -dumpbin out.dxil` reads it
+uv run dev.py run sgl -- emit shader.sgl --entry main_ps --target wgsl   # the text and its warnings on stderr, or the diagnostics and exit 2
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --option tile=16 # an option set for this compile; `describe` takes it too
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --undefined report --diagnostics  # the guards of LEGAL-65, LEGAL-66 and LEGAL-69 (workgroup memory read unstored); abort: no report; define: WGSL's values
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target wgsl --weaken-float     # a @float WGSL cannot keep, at .fast with a warning
+uv run dev.py run sgl -- emit shader.sgl --entry main_cs --float-floor precise            # every entry point at least .precise; `describe` takes it too
+uv run dev.py run sgl -- test a.sgl b.sgl                                # the tests of each file; exit 2 when one fails
+#   emit, test and describe take --module-dir DIR, repeatable: the .sgl files directly in it are modules to `use`
+uv run dev.py run sgl -- describe --module view --module-dir shaders     # a module of the directories, as its package entry reads it
+uv run dev.py run sgl --preset release-clang -- bench list.txt           # `path<TAB>entry` lines: each one's fastest compile of 10, per target, in-process
+uv run dev.py run sgl -- prelude [--check <path> | --write <path>]       # the generated builtins.sgl; --check exits 2 on a difference
+uv run dev.py run sgl -- describe shader.sgl                             # sgl::describe as JSON: what slib's generator reads;
+                                                                         # each entry point and pipeline carries its sg `features`
+sgl lsp                                                                  # the language server over stdio; the VS Code extension starts it
+uv run dev.py run sgl -- format [--check] a.sgl b.sgl                    # SGL's spacing in place; --check exits 2 where a file would change
+uv run dev.py test sgl                                                   # the language server's tests, carried by the binary (docs/lsp.md)
+uv run dev.py check sgl-prelude [--fix]                                  # the gate over prelude/builtins.sgl
+uv run dev.py check sgl-format [--fix]                                   # every tracked .sgl is what `sgl format` writes
+uv run dev.py check sgl-native-size                                      # native SPIR-V/DXIL size against tools/native-size-baseline.json
+```
+
+## The Trees
+
+The AST and the flat trees the passes hand on.
+
+### The trees
 
 ```cpp
 #include <shaped-graphics-language/syntax/ids.hh>
@@ -284,7 +371,7 @@ sgl::source_span   // { u32 offset, length }; end(), empty()
 `round_list` `square_list` `curly_list` `leading_dot` `member` `call` `application`
 `prefix_operator` `postfix_operator` `operator_run` `keyword_form` `block` `sequence`.
 
-## The AST
+### The AST
 
 ```cpp
 #include <shaped-graphics-language/ast/build.hh>
@@ -335,109 +422,7 @@ Statements: `invalid_stmt` `let_stmt` `assign_stmt` `if_stmt` (the whole chain, 
 Declarations: `invalid_decl` `module_decl` `use_decl` `require_decl` `fun_decl` `struct_decl` `enum_decl` `type_decl` `const_decl`
 `binding_decl` `sampler_decl` `notation_decl` `test_decl`, and the member lines `field_decl` `property_decl` `enum_case_decl`.
 
-## The builtin registry (the ONE place a builtin lives; [docs/adding-a-builtin.md](docs/adding-a-builtin.md))
-
-```cpp
-#include <shaped-graphics-language/builtins/registry.hh>
-auto const& r = sgl::builtins::default_registry();   // make_registry(), built once per process and immutable: the one cached value
-sgl::builtins::make_registry()             // -> registry: register_builtins(r) + r.finalize(); a VALUE, nothing registers itself
-r.types  r.functions                       // type_record / function_record, named by builtin_type_id / builtin_id (enum class : i32)
-r.prelude_text()                           // -> cc::string: prelude/builtins.sgl byte for byte, in registration order
-r.find_type("float3")                      // -> builtin_type_id, none for an unknown name
-r.find_function("dot", {vec3, vec3})       // -> builtin_id: ONE OVERLOAD is one record; the key is name + parameter types
-r.at(id)  r.is_known(id)  sgl::is_valid(id)  sgl::index_of(id)
-
-sgl::builtins::function_record             // signature (SGL SOURCE TEXT, without @builtin), doc (`///` lines), evaluate, write;
-                                           // name / parameters / result are READ BACK from the parsed signature by finalize()
-sgl::builtins::spelling                    // kind: call (text or .hlsl/.wgsl/.msl rename it; empty = the SGL name), infix, prefix, custom
-sgl::builtins::infix("+")                  // an operator at the level it has in every target
-f.called_in(language::hlsl)                // "lerp" for mix
-f.writes_name(language::hlsl, "asuint")    // true for `x.bits`: its custom writer lists the name in `write.hlsl_names`
-sgl::builtins::evaluator                   // void(span<scalar const> in, vector<scalar>& out): every argument's scalars, back to back;
-                                           // the interpreter checks counts and kinds, so ONE evaluator serves a whole family
-sgl::builtins::custom_writer               // written(call_context const&): arguments already written, the target language, the registry
-sgl::builtins::type_record                 // declaration (SGL text), doc, hlsl / wgsl / msl names, *_layout { size, alignment } per target
-                                           // (size 0 = no place in a block), leaf_kind + leaf_count, crosses_edges
-sgl::builtins::written { text, binds }  wrapped(w, needed)  write_infix(op, level, lhs, rhs)   // text plus its precedence
-
-#include <shaped-graphics-language/builtins/register.hh>
-sgl::builtins::register_builtins(r)        // register_types, _scalar_math, _vector_math, _transforms, in that FIXED order
-impl::add_infix(r, "+", "add_vec3", "vec3", "vec3", "vec3", eval)   impl::add_negate(…)
-impl::add_function(r, "mix", {"a", t, "b", t, "t", "float"}, t, eval, {.hlsl = "lerp"}, "/// doc")
-                                           // a FAMILY is a C++ loop over type names that formats one signature each
-```
-
-## The check pass (a tracer: it carries `tests/samples/*.sgl` but basic-raster, everything else is `unsupported-yet`)
-
-```cpp
-#include <shaped-graphics-language/check/check.hh>
-auto const m = sgl::check::check(prelude_files, {.file = user, .ast = user_ast});   // + a registry; default_registry() without
-                                           // -> sgl::check::checked_module; TOTAL; a module_file is two REFERENCES
-sgl::check::check(prelude_files, library, program, registry, options)   // library: the files `use` may reach;
-                                           // options: an option_value per `@option const` the program sets; both optional
-                                           // prelude_files: cc::span<module_file const>, from sgl::parsed_prelude() or a test's own
-                                           // file i is prelude file i, and the program is the LAST file; never concatenated
-                                           // carried: let / let mut, assignment and `op=`, if chains, while, for over `a ..< b`, loop with
-                                           // break / break value / continue, and / or / not, comparison chains, int literals, print,
-                                           // and calls of the program's own functions, overloads included, which are INLINED
-m.prelude_file_count()                     // -> i32: every file but the last; a symbol of a file below it is the prelude's
-m.symbols                                  // every top-level fun / struct / binding: file, declaration, kind, state, name,
-                                           // intrinsic (builtin_id) / intrinsic_type (builtin_type_id), operator_spelling, type, info
-m.builtins                                 // the registry those ids are positions in; m.builtin_type_of(type_id) / m.builtin_function(id)
-                                           // -> the record, or null
-m.types  m.members                         // canonical types; types[0] is the error type, types[1] (void_type) what a fun without
-                                           // `-> T` returns; fields and binding members
-m.functions  m.parameters  m.binding_lists // signatures; symbol::info is the position in functions / bindings
-m.bindings                                 // binding_info { symbol, is_inline, members }
-m.samplers                                 // sampler_state per `sampler name:` block; member_info::static_sampler indexes a binding's,
-                                           // and symbol::info a file-scope one's (symbol_kind::sampler, a flat_file_sampler in a tree)
-                                           // resource types (texture / image / sampler) are interned like buffers; name_of spells them
-                                           // `out image_2d[.rgba8_unorm]`; check/resources.hh holds the shapes and the image formats
-m.files[f].type_at(expr_id)                // side table: type_id, none for what nothing checked
-m.files[f].target_at(expr_id)              // side table: { kind, symbol, index } — local / parameter / symbol / overload /
-                                           // constructor / field / binding_member / enum_case / receiver (`self`)
-m.files[f].call_at(expr_id)                // side table: a position in m.call_records for a call that resolved, -1 otherwise
-m.call_records[i]                          // call_record { callee, written, slots }: the arguments IN THE ORDER WRITTEN, and per
-                                           // parameter which one fills it, -1 for its default; what the flat tree is written from
-m.near_misses                              // near_miss { file, call, candidate, reason, argument, parameter } per candidate of a call
-                                           // that matched nothing: the data a later "did you mean" is written from
-m.entry_points                             // flat_entry_point per SOUND entry point, in the STRUCTURED form; what an emitter reads
-                                           // sound means: its body and the body of every function it reaches reported no error
-m.diagnostics                              // located_diagnostic { what, file, detail, notes }, in the order they were found; a related_note
-                                           // { file, where, message } is a second place a diagnostic points at
-d.fixes                                    // suggested_fix { title, edits }: edits of the diagnostic's own file that fix it,
-                                           // which `sgl lsp` offers as quick fixes; empty where the checker knows none
-m.at(symbol_id)  m.at(type_id)  m.at(range)  m.name_of(type_id)   // name_of gives "<error>" for the error type
-
-#include <shaped-graphics-language/check/flat.hh>
-e.entry_stage  e.name  e.input  e.result  e.bindings   // stage, the name as written, edge structs, the LISTED bindings
-e.features                                 // check::feature_set: what a device needs for it, from the bindings it lists
-e.locals  e.exprs  e.stmts  e.body         // locals[0] is the parameter; at(id) / at(range) like the AST
-sgl::check::flat_expr                      // { type, from (origin), inlined_through, node }: flat_literal (float), flat_int_literal,
-                                           // flat_bool_literal, flat_enum_value, flat_local_ref, flat_binding_member, flat_member,
-                                           // flat_buffer_element (`values[i]`, a place when stored to), flat_construct,
-                                           // flat_call { callee, intrinsic, is_pure, arguments }, flat_not, flat_and, flat_or,
-                                           // flat_block (a block EXPRESSION: structured form only)
-                                           // a call of the program's function is a flat_block named after the callee: arguments bound by
-                                           // `let`s at its top (a literal or an immutable local stands for its parameter), return = leave
-x.from  x.inlined_through                  // the AST node it came from, and e.at(range) -> the call sites it came through, outermost first
-sgl::check::flat_stmt                      // flat_let, flat_var, flat_assign, flat_print, flat_eval (evaluate and drop), flat_if, flat_loop,
-                                           // flat_while, flat_for,
-                                           // flat_continue, flat_return; structured only: flat_block, flat_leave, flat_case;
-                                           // core only: flat_once, flat_break, flat_switch
-e.labels  e.root                           // flat_label { name } per block / loop; label_id is a typed id like every other
-                                           // root is what `leave` names to return; none on a tree the check pass wrote
-e.names.mint("n")                          // -> "n", then "n_1", …; EVERY name an emitter writes comes from here
-e.names.reserve("main_ps")                 // -> false when taken; for a name that must not change
-
-#include <shaped-graphics-language/check/dump.hh>
-sgl::check::dump(m)                        // symbols, then entry points: (let n : vec3 = (call normalize … : vec3))
-sgl::check::dump_entry_points(m)
-sgl::check::dump_entry_point(m, e)         // one tree, either form: nested statements indented, labels as `$name`
-sgl::check::dump_diagnostics(m)            // `unknown-name @1:120+4 foo`: kind, file, span, detail
-```
-
-## The two forms of a flat tree
+### The two forms of a flat tree
 
 ```cpp
 // STRUCTURED: what the language means and what the check pass writes. `block $b` is a statement or an EXPRESSION,
@@ -532,65 +517,7 @@ sgl::test::diagnostic_of(m, r)             // `test-failed` at the test, one rel
                                            // "`s.z > 0.6` is 0.5 > 0.6, with i = 2"
 ```
 
-## The `sgl` tool (`tools/sgl/`, a nexus binary of COMMANDs; built under `SC_BUILD_TOOLS`)
-
-```bash
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target spirv --spirv out.spv   # SGL's own SPIR-V, compute alone so far (EMIT-232); prints its ir::program
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target dxil --dxil out.dxil     # SGL's own DXIL, the same (EMIT-234); `dxc -dumpbin out.dxil` reads it
-uv run dev.py run sgl -- emit shader.sgl --entry main_ps --target wgsl   # the text and its warnings on stderr, or the diagnostics and exit 2
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --option tile=16 # an option set for this compile; `describe` takes it too
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --undefined report --diagnostics  # the guards of LEGAL-65, LEGAL-66 and LEGAL-69 (workgroup memory read unstored); abort: no report; define: WGSL's values
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --target wgsl --weaken-float     # a @float WGSL cannot keep, at .fast with a warning
-uv run dev.py run sgl -- emit shader.sgl --entry main_cs --float-floor precise            # every entry point at least .precise; `describe` takes it too
-uv run dev.py run sgl -- test a.sgl b.sgl                                # the tests of each file; exit 2 when one fails
-#   emit, test and describe take --module-dir DIR, repeatable: the .sgl files directly in it are modules to `use`
-uv run dev.py run sgl -- describe --module view --module-dir shaders     # a module of the directories, as its package entry reads it
-uv run dev.py run sgl --preset release-clang -- bench list.txt           # `path<TAB>entry` lines: each one's fastest compile of 10, per target, in-process
-uv run dev.py run sgl -- prelude [--check <path> | --write <path>]       # the generated builtins.sgl; --check exits 2 on a difference
-uv run dev.py run sgl -- describe shader.sgl                             # sgl::describe as JSON: what slib's generator reads;
-                                                                         # each entry point and pipeline carries its sg `features`
-sgl lsp                                                                  # the language server over stdio; the VS Code extension starts it
-uv run dev.py run sgl -- format [--check] a.sgl b.sgl                    # SGL's spacing in place; --check exits 2 where a file would change
-uv run dev.py test sgl                                                   # the language server's tests, carried by the binary (docs/lsp.md)
-uv run dev.py check sgl-prelude [--fix]                                  # the gate over prelude/builtins.sgl
-uv run dev.py check sgl-format [--fix]                                   # every tracked .sgl is what `sgl format` writes
-uv run dev.py check sgl-native-size                                      # native SPIR-V/DXIL size against tools/native-size-baseline.json
-```
-
-## Emitting
-
-```cpp
-#include <shaped-graphics-language/emit/emit.hh>
-sgl::emit::target                          // hlsl_dx12, hlsl_vulkan, wgsl, msl: a text format PLUS a backend's addressing rules
-                                           // msl's groups are argument buffers; sg's tier-1 tests run it on a Metal GPU
-sgl::emit::all_targets()                   // -> cc::span<target const>
-auto const r = sgl::emit::emit(m, 0, sgl::emit::target::wgsl);   // -> emitted_text; the isize is a position in m.entry_points
-                                           // LEGALIZES that entry point first, since the check pass writes the structured form
-                                           // ONE entry point per call: it, and exactly the structs and the binding it needs
-                                           // TOTAL and deterministic; every target carries FINAL addresses, HLSL's registers too
-sgl::emit::emit_entry_point(m, e, t)       // the same for a tree that is no entry point of m: a legalized one, a hand-built one
-                                           // e must be CORE, or the result is the error `not-core` with the first violation
-r.has_text()  r.text                       // text is empty when there are errors
-r.errors                                   // emit::error { kind, symbol, detail }; the SAME for every target
-sgl::emit::to_string(target)  sgl::emit::to_string(error_kind)   // "hlsl-vulkan", "not-core"
-sgl::emit::dump_errors(r)                  // `unsupported a print, which no target writes yet`, one per line
-
-#include <shaped-graphics-language/emit/reserved_words.hh>
-sgl::emit::reserved_words(t)               // -> cc::span<cc::string_view const>: keywords, predeclared types, the functions the text calls
-sgl::emit::is_reserved(t, "target")        // true for wgsl only; msl also reserves every name Metal's headers declare, and `main`
-```
-
-## Diagnostics
-
-```cpp
-#include <shaped-graphics-language/source/diagnostic.hh>
-sgl::diagnostic            // { kind, level, where }
-sgl::to_string(kind)       // -> the stable kebab-case name: "undelimited-string"
-sgl::summary_of(kind)      // -> one sentence for a reader: "a bracket that is opened and never closed"
-sgl::default_severity_of(kind)   // normal_error / fatal_error / warning
-```
-
-## Reading a tree by eye, and in tests
+### Reading a tree by eye, and in tests
 
 ```cpp
 #include <shaped-graphics-language/debug/dump.hh>
@@ -603,7 +530,117 @@ sgl::print_source(file)      // == file.source for EVERY input: the lossless inv
 // Dump formats are for tests and eyes; they are not stable and must not be parsed.
 ```
 
-## The language: places, function values, generics
+## Checking & Builtins
+
+Where a builtin is declared, and the pass that checks a program.
+
+### The builtin registry (the ONE place a builtin lives; [docs/adding-a-builtin.md](docs/adding-a-builtin.md))
+
+```cpp
+#include <shaped-graphics-language/builtins/registry.hh>
+auto const& r = sgl::builtins::default_registry();   // make_registry(), built once per process and immutable: the one cached value
+sgl::builtins::make_registry()             // -> registry: register_builtins(r) + r.finalize(); a VALUE, nothing registers itself
+r.types  r.functions                       // type_record / function_record, named by builtin_type_id / builtin_id (enum class : i32)
+r.prelude_text()                           // -> cc::string: prelude/builtins.sgl byte for byte, in registration order
+r.find_type("float3")                      // -> builtin_type_id, none for an unknown name
+r.find_function("dot", {vec3, vec3})       // -> builtin_id: ONE OVERLOAD is one record; the key is name + parameter types
+r.at(id)  r.is_known(id)  sgl::is_valid(id)  sgl::index_of(id)
+
+sgl::builtins::function_record             // signature (SGL SOURCE TEXT, without @builtin), doc (`///` lines), evaluate, write;
+                                           // name / parameters / result are READ BACK from the parsed signature by finalize()
+sgl::builtins::spelling                    // kind: call (text or .hlsl/.wgsl/.msl rename it; empty = the SGL name), infix, prefix, custom
+sgl::builtins::infix("+")                  // an operator at the level it has in every target
+f.called_in(language::hlsl)                // "lerp" for mix
+f.writes_name(language::hlsl, "asuint")    // true for `x.bits`: its custom writer lists the name in `write.hlsl_names`
+sgl::builtins::evaluator                   // void(span<scalar const> in, vector<scalar>& out): every argument's scalars, back to back;
+                                           // the interpreter checks counts and kinds, so ONE evaluator serves a whole family
+sgl::builtins::custom_writer               // written(call_context const&): arguments already written, the target language, the registry
+sgl::builtins::type_record                 // declaration (SGL text), doc, hlsl / wgsl / msl names, *_layout { size, alignment } per target
+                                           // (size 0 = no place in a block), leaf_kind + leaf_count, crosses_edges
+sgl::builtins::written { text, binds }  wrapped(w, needed)  write_infix(op, level, lhs, rhs)   // text plus its precedence
+
+#include <shaped-graphics-language/builtins/register.hh>
+sgl::builtins::register_builtins(r)        // register_types, _scalar_math, _vector_math, _transforms, in that FIXED order
+impl::add_infix(r, "+", "add_vec3", "vec3", "vec3", "vec3", eval)   impl::add_negate(…)
+impl::add_function(r, "mix", {"a", t, "b", t, "t", "float"}, t, eval, {.hlsl = "lerp"}, "/// doc")
+                                           // a FAMILY is a C++ loop over type names that formats one signature each
+```
+
+### The check pass (a tracer: it carries `tests/samples/*.sgl` but basic-raster, everything else is `unsupported-yet`)
+
+```cpp
+#include <shaped-graphics-language/check/check.hh>
+auto const m = sgl::check::check(prelude_files, {.file = user, .ast = user_ast});   // + a registry; default_registry() without
+                                           // -> sgl::check::checked_module; TOTAL; a module_file is two REFERENCES
+sgl::check::check(prelude_files, library, program, registry, options)   // library: the files `use` may reach;
+                                           // options: an option_value per `@option const` the program sets; both optional
+                                           // prelude_files: cc::span<module_file const>, from sgl::parsed_prelude() or a test's own
+                                           // file i is prelude file i, and the program is the LAST file; never concatenated
+                                           // carried: let / let mut, assignment and `op=`, if chains, while, for over `a ..< b`, loop with
+                                           // break / break value / continue, and / or / not, comparison chains, int literals, print,
+                                           // and calls of the program's own functions, overloads included, which are INLINED
+m.prelude_file_count()                     // -> i32: every file but the last; a symbol of a file below it is the prelude's
+m.symbols                                  // every top-level fun / struct / binding: file, declaration, kind, state, name,
+                                           // intrinsic (builtin_id) / intrinsic_type (builtin_type_id), operator_spelling, type, info
+m.builtins                                 // the registry those ids are positions in; m.builtin_type_of(type_id) / m.builtin_function(id)
+                                           // -> the record, or null
+m.types  m.members                         // canonical types; types[0] is the error type, types[1] (void_type) what a fun without
+                                           // `-> T` returns; fields and binding members
+m.functions  m.parameters  m.binding_lists // signatures; symbol::info is the position in functions / bindings
+m.bindings                                 // binding_info { symbol, is_inline, members }
+m.samplers                                 // sampler_state per `sampler name:` block; member_info::static_sampler indexes a binding's,
+                                           // and symbol::info a file-scope one's (symbol_kind::sampler, a flat_file_sampler in a tree)
+                                           // resource types (texture / image / sampler) are interned like buffers; name_of spells them
+                                           // `out image_2d[.rgba8_unorm]`; check/resources.hh holds the shapes and the image formats
+m.files[f].type_at(expr_id)                // side table: type_id, none for what nothing checked
+m.files[f].target_at(expr_id)              // side table: { kind, symbol, index } — local / parameter / symbol / overload /
+                                           // constructor / field / binding_member / enum_case / receiver (`self`)
+m.files[f].call_at(expr_id)                // side table: a position in m.call_records for a call that resolved, -1 otherwise
+m.call_records[i]                          // call_record { callee, written, slots }: the arguments IN THE ORDER WRITTEN, and per
+                                           // parameter which one fills it, -1 for its default; what the flat tree is written from
+m.near_misses                              // near_miss { file, call, candidate, reason, argument, parameter } per candidate of a call
+                                           // that matched nothing: the data a later "did you mean" is written from
+m.entry_points                             // flat_entry_point per SOUND entry point, in the STRUCTURED form; what an emitter reads
+                                           // sound means: its body and the body of every function it reaches reported no error
+m.diagnostics                              // located_diagnostic { what, file, detail, notes }, in the order they were found; a related_note
+                                           // { file, where, message } is a second place a diagnostic points at
+d.fixes                                    // suggested_fix { title, edits }: edits of the diagnostic's own file that fix it,
+                                           // which `sgl lsp` offers as quick fixes; empty where the checker knows none
+m.at(symbol_id)  m.at(type_id)  m.at(range)  m.name_of(type_id)   // name_of gives "<error>" for the error type
+
+#include <shaped-graphics-language/check/flat.hh>
+e.entry_stage  e.name  e.input  e.result  e.bindings   // stage, the name as written, edge structs, the LISTED bindings
+e.features                                 // check::feature_set: what a device needs for it, from the bindings it lists
+e.locals  e.exprs  e.stmts  e.body         // locals[0] is the parameter; at(id) / at(range) like the AST
+sgl::check::flat_expr                      // { type, from (origin), inlined_through, node }: flat_literal (float), flat_int_literal,
+                                           // flat_bool_literal, flat_enum_value, flat_local_ref, flat_binding_member, flat_member,
+                                           // flat_buffer_element (`values[i]`, a place when stored to), flat_construct,
+                                           // flat_call { callee, intrinsic, is_pure, arguments }, flat_not, flat_and, flat_or,
+                                           // flat_block (a block EXPRESSION: structured form only)
+                                           // a call of the program's function is a flat_block named after the callee: arguments bound by
+                                           // `let`s at its top (a literal or an immutable local stands for its parameter), return = leave
+x.from  x.inlined_through                  // the AST node it came from, and e.at(range) -> the call sites it came through, outermost first
+sgl::check::flat_stmt                      // flat_let, flat_var, flat_assign, flat_print, flat_eval (evaluate and drop), flat_if, flat_loop,
+                                           // flat_while, flat_for,
+                                           // flat_continue, flat_return; structured only: flat_block, flat_leave, flat_case;
+                                           // core only: flat_once, flat_break, flat_switch
+e.labels  e.root                           // flat_label { name } per block / loop; label_id is a typed id like every other
+                                           // root is what `leave` names to return; none on a tree the check pass wrote
+e.names.mint("n")                          // -> "n", then "n_1", …; EVERY name an emitter writes comes from here
+e.names.reserve("main_ps")                 // -> false when taken; for a name that must not change
+
+#include <shaped-graphics-language/check/dump.hh>
+sgl::check::dump(m)                        // symbols, then entry points: (let n : vec3 = (call normalize … : vec3))
+sgl::check::dump_entry_points(m)
+sgl::check::dump_entry_point(m, e)         // one tree, either form: nested statements indented, labels as `$name`
+sgl::check::dump_diagnostics(m)            // `unknown-name @1:120+4 foo`: kind, file, span, detail
+```
+
+## The Language
+
+What SGL says: places, generics, sum types, ray tracing.
+
+### The language: places, function values, generics
 
 ```sgl sketch
 @option const tile = 8                   // the host sets it per compile, and this is its default (CHK-353)
@@ -693,7 +730,7 @@ struct box[T = float, n: int = 2]:      // defaults bind what nothing else says;
 fun max[V](a: V, b: scalar_of[V]) -> V  // scalar_of[V]: the scalar of a vector or matrix type (CHK-423)
 ```
 
-## The language: structs with cases ([checking](docs/spec/semantics/checking.md#structs-with-cases))
+### The language: structs with cases ([checking](docs/spec/semantics/checking.md#structs-with-cases))
 
 ```sgl sketch
 struct shape:                            // a struct with cases: every value is in one LEAF, and a case holds every field above it
@@ -715,7 +752,7 @@ index: int in 0..<16                     // a field with a RANGE: a plain int to
 ```
 // the carrier every target and the host see: common fields, `_tag` in the first padding hole, then `_w0..` words (EMIT-275)
 
-## The language: ray tracing ([docs/spec/raytracing.md](docs/spec/raytracing.md))
+### The language: ray tracing ([docs/spec/raytracing.md](docs/spec/raytracing.md))
 
 ```sgl sketch
 require ray_query                                        // inline traces; raytracing_pipeline for the pipeline
@@ -872,9 +909,13 @@ ops[i](mut v)                                            // raygen, miss, closes
   HLSL writes them; WGSL and MSL refuse by the feature, so they are tested in C++ rather than in the corpus, which emits for all four targets.
 - **`T[N]` is a value like a struct** (CHK-285 to CHK-290): copied where passed, `float[3, 5]` is three arrays of five, and `xs.length` is a constant.
 - **`values.length` of a buffer is a `uint` the bound buffer decides** (CHK-460), of `bytes` its bytes, and `values[i].length` that element's of a binding array.
-  Metal refuses it, since a Metal buffer carries no length (EMIT-195).
-  The robustness profiles bound every buffer index and `bytes` access by it, except on metal (LEGAL-66).
+  Metal reads it from the lengths sg writes into each group's `sgl_lengths` (EMIT-195).
+  The robustness profiles bound every buffer index and `bytes` access by it, on every target (LEGAL-66).
   `T[N].filled(v)` and a square literal `[a, b, c]` build one; `T[]` is a binding member's alone.
+- **A `mut` or `out` binding that is no array always holds memory** ([Access](docs/spec/bindings.md#access)): sg refuses a `mut` buffer or `bytes` of length 0 there.
+  Metal's null is address 0, and its writes are read back.
+  An element of a binding array may be null even in a `mut` array, vacant or of length 0, and a write through a null element is undefined behavior.
+  NVAPI's `g_NvidiaExt` is the one null a writable slot outside an array may hold.
 - **A local array indexed by data states how it is held** (CHK-538): `@indexed(.select) let mut ep = …` or `@indexed(.memory) let mut ep = …`, else `indexing-not-stated` at the index.
   A constant, a loop counter, a `const`, an `@option` and arithmetic over them need neither; a `let` of literals is constant data (EMIT-230).
   `.memory` is an array, scratch on many GPUs; `.select` is a local per element and a choice per access (LEGAL-72), at most 8 elements of scalars, vectors or small structs.
@@ -926,8 +967,9 @@ ops[i](mut v)                                            // raygen, miss, closes
 - **`t.lod(uv, smp)` is the level a `sample` would read, clamped to `t`'s levels, and `t.lod_unclamped(uv, smp)` the same unclamped** (CHK-535): pixel stage, derivatives as `sample`'s.
   `texture_2d` and `texture_2d_array` of floats, an array's without a layer; WebGPU's is a polyfill from `dpdx`/`dpdy` that ignores the sampler's bias and clamps.
 - **A `sampler name:` at file scope is a static sampler of the pipeline layout** (CHK-314), handed to a builtin by its name: `tex.sample(uv, name)`.
-  It joins the layout of every entry point whose inlined code reaches it, at its position among the file's samplers (EMIT-133).
-  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers declared above it count.
+  It joins the layout of every entry point whose inlined code reaches it, at its position among the samplers of the modules the program reaches (EMIT-133).
+  Those come in the callable section's module order (CHK-562): a module after the modules it uses, ties by name, the program's own last.
+  An entry point reaching one at position 16 or later is `too-many-samplers`, and unreached samplers before it count.
 - **Still `unsupported-yet`:** `mut self`, lambdas beyond `x => value`, nested functions, `use`,
   a `const` whose value is no literal, enum case or const, a `for` over anything but `a ..< b`, a `let` without a value,
   an expression statement that is no call outside a `test`, an `assert` message, and an `assert` whose condition writes.

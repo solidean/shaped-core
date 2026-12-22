@@ -193,8 +193,8 @@ struct validator
                                   m.qualified_name_of(smp->sampler), slot, k_max_file_samplers));
             else
                 report(error_kind::too_many_samplers, smp->sampler,
-                       cc::format("'{}' reaches sampler '{}' at index {}, and a stage holds {}; every sampler declared "
-                                  "above it counts toward its index, whether reached or not",
+                       cc::format("'{}' reaches sampler '{}' at index {}, and a stage holds {}; every sampler placed "
+                                  "before it counts toward its index, whether reached or not",
                                   e.name, m.at(smp->sampler).name, slot, k_max_file_samplers));
         }
     }
@@ -413,6 +413,7 @@ struct planner
                 .source_name = member.name,
                 .type = member.type,
                 .is_position = has_locations && member.is_position,
+                .is_invariant = has_locations && member.is_position && member.is_invariant,
                 .is_layer = has_locations && member.is_layer,
                 .is_viewport_index = has_locations && member.is_viewport_index,
                 .is_clip_distances = has_locations && member.is_clip_distances,
@@ -751,7 +752,7 @@ struct planner
         }
     }
 
-    /// EMIT-133: each file-scope sampler the code reaches, once, at the index its declaration order gives it.
+    /// EMIT-133: each file-scope sampler the code reaches, once, at its index in `file_samplers`.
     void file_samplers()
     {
         for (auto const& x : p.e.exprs)
@@ -919,11 +920,10 @@ sgl::i32 sgl::emit::impl::sampler_of(plan const& p, check::symbol_id symbol)
 
 sgl::i32 sgl::emit::impl::file_sampler_index(check::checked_module const& m, check::symbol_id symbol)
 {
-    // a sampler of a module the program does not use takes no index, as it would not exist beside its modules alone
-    auto index = 0;
-    for (auto i = isize(0); i < index_of(symbol); ++i)
-        index += m.symbols[i].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[i].file) ? 1 : 0;
-    return index;
+    for (auto i = isize(0); i < m.file_samplers.size(); ++i)
+        if (m.file_samplers[i] == symbol)
+            return i32(i);
+    return -1;
 }
 
 sgl::i32 sgl::emit::impl::resource_of(plan const& p, check::symbol_id binding, i32 member)
@@ -1944,7 +1944,7 @@ cc::string sgl::emit::impl::stage_input_value(plan const& p, isize index)
 
 namespace
 {
-/// The leaves of `members` placed in `space`, each named as the text spells the members on its way down.
+/// The leaves of `members` placed in `space`, each named as the text and as the program spell the members on its way down.
 /// `member_of` maps a member to its position in `planned`, as a planned struct's does; empty where they are parallel.
 cc::vector<emitted_field> fields_of(plan const& p,
                                     cc::span<planned_member const> planned,
@@ -1964,7 +1964,8 @@ cc::vector<emitted_field> fields_of(plan const& p,
             name.appendf(".{}", s.members[s.member_of[leaf.path[i]]].name);
             type = p.m.at(p.m.at(type).members)[leaf.path[i]].type;
         }
-        result.push_back({.name = cc::move(name), .offset = leaf.offset});
+        result.push_back(
+            {.name = cc::move(name), .source_name = source_path_of(p.m, members, leaf.path), .offset = leaf.offset});
     }
     return result;
 }
@@ -1973,7 +1974,7 @@ cc::vector<emitted_field> fields_of(memory_form const& form)
 {
     auto result = cc::vector<emitted_field>();
     for (auto const& f : form.fields)
-        result.push_back({.name = f.name, .offset = f.offset});
+        result.push_back({.name = f.name, .source_name = f.source_name, .offset = f.offset});
     return result;
 }
 } // namespace

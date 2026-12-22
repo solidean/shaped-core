@@ -38,9 +38,20 @@ struct display_transform;      // an exposure in stops and a curve
 class bloom_routine;           // light scattered in a lens, on a linear image (bloom_routine.hh)
 class exposure_meter_routine;  // an image's mean log luminance, for an automatic exposure (exposure_meter_routine.hh)
 
+// FLIP, the perceptual difference between two displayed images (see flip_routine.hh).
+struct flip_input;  // a reference and a test image, and the viewing distance in pixels per degree
+struct flip_result; // each pixel's error, and each row's summed
+class flip_routine; // the GPU comparison
+/// How many pixels a degree of sight spans on a display `display_width_meters` wide of `display_width_pixels`, seen from `distance_meters`.
+[[nodiscard]] constexpr f32 flip_pixels_per_degree(f32 distance_meters, f32 display_width_pixels, f32 display_width_meters)
+{
+    return distance_meters * (display_width_pixels / display_width_meters) * (3.14159265358979f / 180.f);
+}
+
 // Opacity micromaps baked from a texture (see micromap_bake_routine.hh).
 struct micromap_bake_input;  // UVs, indices and the opacity texture
 struct micromap_bake;        // what build_micromap and a blas_triangles take
+struct micromap_host_bake;   // its states for the host to read back
 class micromap_bake_routine; // the GPU bake
 
 // Reconstruction (see reconstruct.hh): one front routine over denoise and upscale members.
@@ -71,12 +82,14 @@ class fsr_upscale_routine;           // AMD FSR 3.1's upscaler, run through sg (
 class metalfx_upscale_routine;       // Apple MetalFX's temporal upscaler, on Metal (metalfx_upscale_routine.hh)
 struct fsr_options;                  // its own options
 
-class dlss_rr_routine;     // the NVIDIA Ray Reconstruction member (dlss_rr_routine.hh)
-struct dlss_options;       // its own options
-class metalfx_rr_routine;  // the Apple MetalFX denoised scaler member (metalfx_rr_routine.hh)
-struct metalfx_rr_options; // its own options
-class nrd_denoise_routine; // the NRD split-signal member (nrd_denoise_routine.hh)
-struct nrd_options;        // its own options
+class dlss_rr_routine;         // the NVIDIA Ray Reconstruction member (dlss_rr_routine.hh)
+struct dlss_options;           // its own options
+struct dlss_feature_size;      // what one of its features is made for
+class metalfx_rr_routine;      // the Apple MetalFX denoised scaler member (metalfx_rr_routine.hh)
+struct metalfx_rr_options;     // its own options
+struct metalfx_rr_scaler_desc; // what one of its scalers is made for
+class nrd_denoise_routine;     // the NRD split-signal member (nrd_denoise_routine.hh)
+struct nrd_options;            // its own options
 
 class mix_routine; // one image faded into another, in place (mix_routine.hh)
 
@@ -118,6 +131,7 @@ struct window_system_description; // value type — input to window_system::crea
 class window;
 class window_system;
 enum class cursor_shape : u8; // the pointer's shape, set on the system (see window_system::set_cursor)
+enum class window_mode : u8;  // windowed, borderless fullscreen or exclusive fullscreen (see window::set_mode)
 
 // Input (see input.hh) — what poll_events collected, drained through window_system::events().
 enum class scancode : u16;

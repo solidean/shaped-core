@@ -17,6 +17,7 @@
 #include <shaped-graphics/backends/dx12/dx12_dred.hh> // note_device_removed_if_lost appends dred_report
 #include <shaped-graphics/backends/dx12/dx12_epoch.hh>
 #include <shaped-graphics/backends/dx12/dx12_memory_heap.hh>
+#include <shaped-graphics/backends/dx12/dx12_placed_pool.hh>
 #include <shaped-graphics/backends/dx12/dx12_query.hh>
 #include <shaped-graphics/backends/dx12/dx12_sampler.hh>
 #include <shaped-graphics/backends/dx12/dx12_software_pool.hh>
@@ -189,6 +190,7 @@ struct sg::backend::dx12::dx12_config
     /// So these bound how many command lists that render can be open at once — 32 lists of eight targets at the default.
     int rtv_heap_capacity = 256;
     int dsv_heap_capacity = 256;
+    int uav_clear_heap_capacity = 256; ///< one slot per command list that fills or clears
 };
 
 /// DirectX 12 implementation of sg::context.
@@ -210,6 +212,7 @@ public:
         _download_async(*this),
         _query_system(*this)
     {
+        _counts_committed_memory = true;
     }
 
     // Runs shutdown() before the base dtor asserts it, under the device lifecycle lock until the members are gone too.
@@ -365,11 +368,20 @@ public:
         case sg::feature::clustered_geometry:
             // the preview runtime's, reported with the partitioned tlas under one cap
             return _clusters_and_ptlas;
+        case sg::feature::gpu_written_tlas:
+            // a TLAS build reads its D3D12_RAYTRACING_INSTANCE_DESCs from a buffer, whoever wrote them
+            return supports_raytracing();
+        case sg::feature::rebar:
+            return _gpu_upload_heap;
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !_withhold_binding_arrays && !metrics.adapter().is_software
                 && (metrics.adapter().vendor_id == 0x8086 || metrics.adapter().vendor_id == 0x1002);
+        case sg::feature::ray_query_load_workaround:
+            // docs/bugs-external/amd-d3d12-branching-nonuniform-loads-after-ray-query-hang
+            return !metrics.adapter().is_software && metrics.adapter().vendor_id == 0x1002;
         case sg::feature::nonuniform_length_workaround:
+        case sg::feature::float3_table_workaround:
             // a vulkan driver's alone
             return false;
         case sg::feature::float_round_trip_workaround:
@@ -394,9 +406,19 @@ public:
     // backend-typed API — prefer these when you already hold a dx12_context
 
     [[nodiscard]] cc::result<std::unique_ptr<dx12_command_list>> create_dx12_command_list();
+    /// `is_marked` is buffer_resource_desc's: storage a refit will read and write is marked as a structure.
+    /// `heap_type` is a dedicated buffer's alone; a placed one lives in its heap's.
     [[nodiscard]] cc::result<dx12_buffer_handle> create_dx12_buffer(isize size_in_bytes,
                                                                     sg::buffer_usages usage,
-                                                                    sg::allocation_info const& alloc);
+                                                                    sg::allocation_info const& alloc,
+                                                                    bool is_marked = false,
+                                                                    D3D12_HEAP_TYPE heap_type = D3D12_HEAP_TYPE_DEFAULT);
+
+    /// A committed buffer in a GPU upload heap, mapped for its whole life; only where `_gpu_upload_heap` holds.
+    [[nodiscard]] cc::result<sg::rebar_allocation> create_dx12_rebar_buffer(isize size_in_bytes, sg::buffer_usages usage);
+    /// Persistent acceleration-structure storage created marked, as `ctx.persistent.create_raw_buffer` would otherwise.
+    [[nodiscard]] sg::raw_buffer_handle create_marked_structure_storage(isize size_in_bytes,
+                                                                        sg::allocation_info const& alloc);
     [[nodiscard]] cc::result<dx12_texture_handle> create_dx12_texture(sg::texture_description const& desc,
                                                                       sg::allocation_info const& alloc);
 
@@ -466,6 +488,7 @@ public:
     [[nodiscard]] cc::result<dx12_descriptor_ref> create_dx12_depth_stencil_view(sg::depth_stencil_view const& view);
     void free_dx12_render_target_view(cpu_descriptor_slot slot) { _rtv_heap->free(slot); }
     void free_dx12_depth_stencil_view(cpu_descriptor_slot slot) { _dsv_heap->free(slot); }
+    void free_dx12_uav_clear_view(cpu_descriptor_slot slot) { _uav_clear_heap->free(slot); }
 
     /// Stages a refcount-zero GPU resource for deferred deletion, attributed to the epoch it dies in and freed once that epoch retires.
     /// Called from ~dx12_buffer; safe to call from any thread.
@@ -489,6 +512,12 @@ public:
             cc::result<sg::raw_buffer_handle>(create_dx12_buffer(size_in_bytes, usage, alloc)), "create_raw_buffer");
     }
 
+    [[nodiscard]] cc::result<sg::rebar_allocation> try_create_rebar_buffer(isize size_in_bytes,
+                                                                           sg::buffer_usages usage) override
+    {
+        return note_device_loss_on_error(create_dx12_rebar_buffer(size_in_bytes, usage), "create_rebar_buffer");
+    }
+
     [[nodiscard]] cc::result<sg::raw_texture_handle> try_create_raw_texture(sg::texture_description const& desc,
                                                                             sg::allocation_info const& alloc) override
     {
@@ -502,6 +531,8 @@ public:
         return note_device_loss_on_error(
             cc::result<sg::memory_heap_handle>(create_dx12_memory_heap(size_in_bytes, contents)), "create_memory_heap");
     }
+
+    void keep_resident_longest(sg::memory_heap const& heap) override;
 
     [[nodiscard]] cc::result<sg::swapchain_handle> try_create_swapchain(sg::swapchain_description const& desc) override
     {
@@ -758,6 +789,12 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _current_epoch; }
     [[nodiscard]] sg::epoch completed_epoch() const override;
     void do_advance_epoch() override;
+    // From the same descs the build records, in dx12_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
     [[nodiscard]] int in_flight_epoch_count() override;
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;
@@ -833,6 +870,7 @@ public:
     bool _vertex_layer_output = false;         // D3D12_OPTIONS, cached at creation
     bool _view_instancing = false;             // D3D12_OPTIONS3's ViewInstancingTier, cached at creation
     bool _mesh_shader = false;                 // D3D12_OPTIONS7's MeshShaderTier, cached at creation
+    bool _gpu_upload_heap = false;             // D3D12_OPTIONS16's GPUUploadHeapSupported, from the Agility SDK
 
     // Where debug-layer messages go; empty means stderr.
     // See set_message_callback.
@@ -879,6 +917,9 @@ public:
     std::atomic<int> _open_command_lists = 0; // must reach 0 before advance — lists cannot span epochs
     // cc::mutex's value ctor is explicit, so the type is named rather than left to `= {…}`.
     cc::mutex<sg::submission_token> _next_submission = cc::mutex<sg::submission_token>(sg::submission_token::first);
+    // The last token submitted, published under _next_submission once its list is executed and signaled:
+    // that list's waits on async uploads were fixed before, so no value reserved after reading it is among them.
+    std::atomic<u64> _last_submitted_token = 0;
 
     // Hands each open command list a dense access-tracking slot, a backend helper for concurrent recording.
     // Acquired at create, released at submit/drop.
@@ -927,6 +968,23 @@ public:
     // Transient TLASes built in the open epoch, expired at advance_epoch with the storage they were placed in.
     cc::mutex<cc::vector<std::weak_ptr<sg::tlas const>>> _transient_expiring_tlases;
 
+    // Placed transient resources whose epochs retired, for the next epoch's creates at the same place to take again.
+    // Shared, so a finalizer giving one back never outlives it.
+    std::shared_ptr<dx12_placed_pool> _placed_pool = std::make_shared<dx12_placed_pool>();
+
+    /// The finalizer of a placed transient resource: once the GPU is done with it, `resource` goes back to the pool as `k`.
+    [[nodiscard]] cc::unique_function<void()> give_back_to_pool(dx12_placed_pool::key const& k,
+                                                                ComPtr<ID3D12Resource> resource,
+                                                                sg::memory_heap_handle heap) const
+    {
+        return [pool = std::weak_ptr<dx12_placed_pool>(_placed_pool), k, resource = cc::move(resource),
+                heap = cc::move(heap)]() mutable
+        {
+            if (auto const p = pool.lock())
+                p->give(k, cc::move(resource), cc::move(heap));
+        };
+    }
+
     // Shader-visible CBV/SRV/UAV heap binding_groups allocate their descriptor tables from.
     // Initialized in create_dx12_context.
     dx12_descriptor_heap _descriptor_heap;
@@ -943,6 +1001,9 @@ public:
     // Built by dx12_cpu_descriptor_heap::create in create_dx12_context.
     std::unique_ptr<dx12_cpu_descriptor_heap> _rtv_heap;
     std::unique_ptr<dx12_cpu_descriptor_heap> _dsv_heap;
+
+    // The non-shader-visible CBV/SRV/UAV heap a fill or a clear writes the CPU half of its UAV into, one slot per list.
+    std::unique_ptr<dx12_cpu_descriptor_heap> _uav_clear_heap;
 };
 
 namespace sg

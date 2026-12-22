@@ -79,6 +79,54 @@ ASYNC_TEST("async backlog - a failed node is settled work, and settled itself ne
     CHECK(settled->try_value() != nullptr);
 }
 
+ASYNC_TEST("async backlog - next_settled resolves at once with nothing pending")
+{
+    cc::async_backlog backlog;
+    CHECK(backlog.next_settled()->is_ready());
+    co_return;
+}
+
+ASYNC_TEST("async backlog - next_settled resolves when any one tracked node settles, not all")
+{
+    cc::async_backlog backlog;
+    auto const first = cc::make_async_manual<int>();
+    auto const second = cc::make_async_manual<int>();
+    backlog.track(first);
+    backlog.track(second);
+
+    auto const next = backlog.next_settled();
+    CHECK(!next->is_ready());
+    CHECK(backlog.next_settled() == next); // shared until it resolves
+
+    second->push_value(2);
+    co_await cc::async_settled(next);
+    CHECK(!first->is_ready());
+
+    // Its watchers are tracked work, so settled() covers the one still parked on `first`.
+    auto const settled = cc::async_start(backlog.settled());
+    first->push_value(1);
+    co_await cc::async_settled(settled);
+    CHECK(backlog.outstanding_count() == 0);
+}
+
+// Work started after it was made is no cause to wake: a caller asks again once it does.
+ASYNC_TEST("async backlog - next_settled does not wake on work tracked after it was made")
+{
+    cc::async_backlog backlog;
+    auto const old = cc::make_async_manual<int>();
+    backlog.track(old);
+    auto const next = backlog.next_settled();
+
+    auto const later = cc::make_async_manual<int>();
+    backlog.track(later);
+    later->push_value(0);
+    CHECK(!next->is_ready());
+
+    old->push_value(0);
+    co_await cc::async_settled(next);
+    co_await cc::async_settled(backlog.settled());
+}
+
 ASYNC_TEST("async backlog - start schedules a cold node and hands the same handle back")
 {
     cc::async_backlog backlog;

@@ -1,13 +1,17 @@
 #include <clean-core/common/log.hh>
 #include <clean-core/common/profiling.hh>
+#include <clean-core/record/listener.hh>
 #include <clean-core/record/system.hh>
 #include <clean-core/record/trace.hh>
 #include <nexus/async-test.hh>
+#include <nexus/impl/run_capture.hh>
 #include <nexus/rec.hh>
 #include <nexus/test.hh>
 #include <nexus/tests/execute.hh>
 #include <nexus/tests/registry.hh>
 #include <nexus/tests/schedule.hh>
+
+using namespace cc::primitive_defines;
 
 // What a test can ask about its own recording.
 //
@@ -195,4 +199,38 @@ ASYNC_TEST("test recording - owns_recorder hands an async test the whole singlet
     CHECK(cc::rec::is_initialized());
     cc::rec::shutdown();
     co_return;
+}
+
+TEST("test recording - a capture compacting as it goes outlasts the recorder's budget under backpressure",
+     nx::config::exclusive(),
+     nx::config::owns_recorder)
+{
+    // A mark is neither folded nor dropped by compaction, so the recording kept grows past the whole budget.
+    // Under backpressure a chunk never released is a wait that never ends.
+    constexpr auto budget_bytes = isize(1) << 20;
+    cc::rec::initialize(
+        {.chunk_bytes = 16 << 10, .budget_bytes = budget_bytes, .overflow = cc::rec::overflow_policy::backpressure});
+
+    auto capture = nx::impl::run_capture();
+    capture.start(true, budget_bytes);
+    auto const handle = cc::rec::register_listener(capture);
+
+    constexpr auto count = 150'000;
+    for (auto i = 0; i < count; ++i)
+        CC_RECORD_MARK("kept");
+
+    cc::rec::flush_blocking();
+    auto const allocated_bytes = cc::rec::stats().allocated_bytes;
+    cc::rec::unregister_listener(handle);
+
+    // The recording refers to the recorder's chunks, so it goes before the recorder does.
+    {
+        auto const recording = capture.take();
+        CHECK(recording.total_bytes() > 2 * budget_bytes);
+        CHECK(recording.count("kept") == count);
+        CHECK(allocated_bytes <= budget_bytes);
+        // A chunk arrives in a slice a pass, and compaction folds nothing across blocks, so its slices are one block again.
+        CHECK(recording.block_count() <= recording.total_bytes() / (8 << 10) + 2);
+    }
+    cc::rec::shutdown();
 }

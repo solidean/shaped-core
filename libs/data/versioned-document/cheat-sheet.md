@@ -7,7 +7,11 @@ Depends on clean-core only.
 **Recording domain:** `vdoc`.
 Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see [logging](../../base/clean-core/docs/logging.md).
 
-## The flow
+## The Model
+
+Values, identities, components, and the flow from an edit to a document.
+
+### The flow
 
 ```text
 typed component edit                    op_builder{}.set(entity, comp)
@@ -20,7 +24,7 @@ typed component edit                    op_builder{}.set(entity, comp)
 Editing needs only an `op_graph`.
 No "current head" is stored anywhere — parents are passed explicitly, which is what makes the whole edit path testable in isolation.
 
-## Values
+### Values
 
 A canonically-encoded byte sequence: a tag byte plus its payload.
 Equality and hashing are over the bytes, and nothing else.
@@ -80,7 +84,7 @@ Gotchas:
 - **A value under 36 bytes does not allocate**, which is nearly all of them; past that it is heap-backed and merely slower.
 - **Bulk data is not a value.** A mesh or a texture is a blob, referenced by an asset id string.
 
-## Identity
+### Identity
 
 ```cpp
 auto const e = vdoc::entity_id::of("wall-17");    // interned, process-wide
@@ -96,7 +100,76 @@ path.compare_bytes(other);                        // entity, then component, the
 **Stay in id space on hot paths**; interned ids are process-local, so never serialize one or hash persistent data by it.
 **There is no `operator<`** — the id order feeds the op hash, so the call site names `compare_bytes` and nothing else.
 
+### Components
+
+The library ships **zero** components, so an application declares its own:
+
+```cpp
+template <>
+struct vdoc::component_traits<my_transform>
+{
+    static constexpr cc::string_view type_name = "Transform";
+    static constexpr i32 schema_version = 1;
+
+    static void write(my_transform const&, vdoc::component_writer&);   // w.set("x", value::of(...))
+    static cc::optional<my_transform> parse(vdoc::property_reader const&);
+};
+
+vdoc::component_registry registry;
+registry.register_component<my_transform>();      // idempotent; two C++ types under one name ASSERT
+registry.merge(other);                            // the union
+```
+
+`parse` returning empty means "drop this component"; it has no failure mode.
+**`write` does not stamp `$schema_version`** — `op_builder::set` does, once, and `component_writer::set` asserts on any `$`-prefixed name.
+
+#### Reading properties — the one multi-value rule
+
+```cpp
+r.try_get("x");                            // -> cc::optional<value_view>; empty if unwritten or dropped
+r.schema_version();                        // what the writer stamped, 0 if nothing did; migrate forward from it
+r.entity();  r.component();                // where you are
+r.raw();                                   // the escape hatch — and then the rules are yours
+```
+
+`try_get` is **the only supported way to read a property**, because it is the one place the rules live:
+
+- one writer wins outright;
+- several that agree byte-wise collapse into `report.agreed_multi_values`, with no diagnostic;
+- several that disagree go to `parse_policy::resolve_multi_value`.
+
+**Every `value_view` borrows the op's bytes**, so a component that keeps bytes must copy them — the raw document is gone as soon as the parse returns.
+
+**Reserved names, `$`-prefixed and owned by the library** — applications must not use the sigil:
+
+| name | meaning |
+|------|---------|
+| `$schema_version` | the version its writer stamped |
+| `$alive` | deletion; absent means alive |
+| `$entity` | a component type carrying entity-level `$alive`; no C++ struct |
+
+### Raw document
+
+```cpp
+doc.try_get(entity);                       // -> raw_entity const*, binary search by id bytes
+doc.try_get(path);                         // -> raw_property const*, null if nothing ever wrote it
+doc.property_count();                      // paths carrying at least one write
+
+prop->writers;                             // [ { op_id writer; value_view value; } ], sorted by writer bytes
+prop->is_multi_valued();                   // more than one surviving writer
+prop->single();                            // the value; ASSERTS when multi-valued
+```
+
+Every level is a vector sorted by canonical id bytes, never a hash container, so iteration order is the same on every machine.
+
+A property normally has one value.
+Concurrent writers where neither dominates leave several, and **that includes writers who wrote identical bytes** — collapsed silently at parse time into `report.agreed_multi_values`.
+
 ## Editing
+
+Building ops, applying them incrementally, and layering histories.
+
+### Editing
 
 ```cpp
 vdoc::op_graph graph;
@@ -129,94 +202,6 @@ Its diff is the **mirror** of `set_raw`'s: abstaining over a path nobody wrote e
 - `.remove_component(entity, component)` / `.remove_entity(entity)` spell deletion, which is an ordinary write and never a removal.
   `.restore_component` / `.restore_entity` undo one; all four are shorthands for `.set_alive` / `.set_entity_alive`.
 - **Restoring only means anything against a stored `false`** — `$alive` absent already means alive, so restoring something nobody removed writes a property that says exactly the default.
-
-## Reading
-
-```cpp
-auto const raw = graph.materialize(head);            // or materialize(span<op_id>) for a merge
-graph.materialize_entities(heads, entities);         // the cheap path op_builder diffs against
-graph.collect_reachable(heads);                      // the local closure; missing ops are skipped
-graph.children(id);                                  // inverted parent edges; may name ops not present
-graph.skeletonize(id);                               // drop an op's payload, keep its id and parents
-graph.fill_payload(id, cc::move(payload));           // the inverse; `add` leaves a skeleton a skeleton
-graph.drop_leaf(id);                                 // forget it entirely; ASSERTS if anything descends from it
-graph.leaves();                                      // every op nothing descends from, sorted by id bytes
-```
-
-**`skeletonize` and `drop_leaf` are for opposite situations.**
-A skeleton keeps ancestry alive through a pruned op; `drop_leaf` is for a discarded editing frame with no ancestry to preserve.
-
-**A raw document borrows the bytes it was materialized from**, and owns none of them.
-A value points into the writing op's payload, or into the arena of the snapshot that terminated the sweep.
-So it is valid only while both the graph and the cache that served it are alive and unmodified.
-
-### Snapshots
-
-```cpp
-vdoc::snapshot_cache cache;                          // caller-owned; op_graph holds none
-graph.materialize(head, cache);                      // walks back only as far as a usable snapshot
-graph.materialize_entities(heads, entities, cache);  // a snapshot serves a filtered sweep by projection
-
-vdoc::install_snapshot(graph, head, cache);          // explicit; nothing installs behind your back
-vdoc::install_snapshot_if_useful(graph, head, cache, {.min_ops_behind = 4096});
-
-vdoc::advance_snapshot(graph, cache, parent, child); // moves the entry onto a SINGLE-PARENT child, ~3 us
-
-cache.clear_unpinned();                              // invisible: costs speed, never a result
-cache.erase(id); cache.is_pinned(id); cache.size();
-cache.unpin(id);                                     // a snapshot no longer required, bytes kept
-cache.take(id);                                      // removes and hands it over; advance_snapshot's primitive
-```
-
-A snapshot is **surviving writers only** — exactly a `raw_document` over bytes it owns, so it outlives the ops that wrote them.
-
-**The editing loop is: pin one snapshot after the load, then `advance_snapshot` on every accepted op.**
-That keeps the head permanently one op from a snapshot, so a build and a materialization never get slower with the session.
-Do **not** advance during a drag: the frames are siblings, and moving the snapshot onto one leaves the rest replaying everything.
-
-### Recovery from an untrusted peer
-
-```cpp
-vdoc::received_op const batch[] = {{.id = id, .parents = parents,       // spans into the RECEIVE BUFFER
-                                     .metadata_bytes = m, .assignment_bytes = a}};
-
-auto const done = vdoc::integrate(graph, batch);     // verify + apply, or change nothing
-done.error().op;                                     // the op it was refused at
-done.error().reason;                                 // malformed | parents_disagree
-done.error().decode_error;                           // hash_mismatch here means corruption or tampering
-
-vdoc::try_verify_batch(graph, batch);                // -> cc::vector<op>, storing nothing
-vdoc::apply_verified_batch(graph, cc::move(ops));    // infallible; the split a store needs to check more first
-```
-
-**No trust in the sender, at any point** — an op id commits to everything behind it, so recomputing the hashes is the whole check.
-**The batch is a set**: one bad op refuses all of it, and the graph is left exactly as it was.
-A skeleton in the graph is **filled in**; a skeleton *offered by a peer* is refused, since bytes that are not there cannot be verified.
-
-### The typed layer
-
-```cpp
-auto const policy = vdoc::default_parse_policy::create_with_registry(registry);
-// ...or create_with_local_head(registry, graph, local_head) for merges, which enables the local-closure branch
-vdoc::parse_report report;
-auto const doc = vdoc::parse(raw, policy, report);   // never fails; issues land in `report`
-```
-
-The typed document is **immutable** — there is no `set`, and there never will be.
-Edits build an op and re-materialize, which is what makes a `document` safe to hold across threads indefinitely.
-
-```cpp
-auto b = vdoc::document_builder(cc::move(doc));      // CONSUMES it; a document you hold cannot change
-b.insert_entity(e); b.remove_entity(e);              // the entity table; removing takes its components too
-b.set_component(schema, e, construct);               // => change_kind; construct==false means "drop it"
-b.remove_component(type, e);
-b.dead_arena_bytes(); b.live_arena_bytes();
-b.compact();                                         // reclaims what in-place edits stranded; caller's call
-doc = cc::move(b).freeze();                          // immutable again
-```
-
-`document_builder` is a **storage** edit: no `$alive`, no policy, no diagnostics.
-`vdoc::apply` is what does interpretation and drives this underneath — reach for that, not this, unless you are building a document from nothing.
 
 ### Evolving a document as ops arrive
 
@@ -330,70 +315,97 @@ That is what makes `get` a binary search and a multi-type join a merge with no i
 An entity that survived with **no known component is still in `entities()`**: it exists, and it is alive.
 There is deliberately no `operator==` on a document, because it would need per-type equality the library cannot require.
 
-## Components
+## Reading & History
 
-The library ships **zero** components, so an application declares its own:
+Materializing a head, snapshots, the typed layer, and untrusted peers.
 
-```cpp
-template <>
-struct vdoc::component_traits<my_transform>
-{
-    static constexpr cc::string_view type_name = "Transform";
-    static constexpr i32 schema_version = 1;
-
-    static void write(my_transform const&, vdoc::component_writer&);   // w.set("x", value::of(...))
-    static cc::optional<my_transform> parse(vdoc::property_reader const&);
-};
-
-vdoc::component_registry registry;
-registry.register_component<my_transform>();      // idempotent; two C++ types under one name ASSERT
-registry.merge(other);                            // the union
-```
-
-`parse` returning empty means "drop this component"; it has no failure mode.
-**`write` does not stamp `$schema_version`** — `op_builder::set` does, once, and `component_writer::set` asserts on any `$`-prefixed name.
-
-### Reading properties — the one multi-value rule
+### Reading
 
 ```cpp
-r.try_get("x");                            // -> cc::optional<value_view>; empty if unwritten or dropped
-r.schema_version();                        // what the writer stamped, 0 if nothing did; migrate forward from it
-r.entity();  r.component();                // where you are
-r.raw();                                   // the escape hatch — and then the rules are yours
+auto const raw = graph.materialize(head);            // or materialize(span<op_id>) for a merge
+graph.materialize_entities(heads, entities);         // the cheap path op_builder diffs against
+graph.collect_reachable(heads);                      // the local closure; missing ops are skipped
+graph.children(id);                                  // inverted parent edges; may name ops not present
+graph.skeletonize(id);                               // drop an op's payload, keep its id and parents
+graph.fill_payload(id, cc::move(payload));           // the inverse; `add` leaves a skeleton a skeleton
+graph.drop_leaf(id);                                 // forget it entirely; ASSERTS if anything descends from it
+graph.leaves();                                      // every op nothing descends from, sorted by id bytes
 ```
 
-`try_get` is **the only supported way to read a property**, because it is the one place the rules live:
+**`skeletonize` and `drop_leaf` are for opposite situations.**
+A skeleton keeps ancestry alive through a pruned op; `drop_leaf` is for a discarded editing frame with no ancestry to preserve.
 
-- one writer wins outright;
-- several that agree byte-wise collapse into `report.agreed_multi_values`, with no diagnostic;
-- several that disagree go to `parse_policy::resolve_multi_value`.
+**A raw document borrows the bytes it was materialized from**, and owns none of them.
+A value points into the writing op's payload, or into the arena of the snapshot that terminated the sweep.
+So it is valid only while both the graph and the cache that served it are alive and unmodified.
 
-**Every `value_view` borrows the op's bytes**, so a component that keeps bytes must copy them — the raw document is gone as soon as the parse returns.
-
-**Reserved names, `$`-prefixed and owned by the library** — applications must not use the sigil:
-
-| name | meaning |
-|------|---------|
-| `$schema_version` | the version its writer stamped |
-| `$alive` | deletion; absent means alive |
-| `$entity` | a component type carrying entity-level `$alive`; no C++ struct |
-
-## Raw document
+### Snapshots
 
 ```cpp
-doc.try_get(entity);                       // -> raw_entity const*, binary search by id bytes
-doc.try_get(path);                         // -> raw_property const*, null if nothing ever wrote it
-doc.property_count();                      // paths carrying at least one write
+vdoc::snapshot_cache cache;                          // caller-owned; op_graph holds none
+graph.materialize(head, cache);                      // walks back only as far as a usable snapshot
+graph.materialize_entities(heads, entities, cache);  // a snapshot serves a filtered sweep by projection
 
-prop->writers;                             // [ { op_id writer; value_view value; } ], sorted by writer bytes
-prop->is_multi_valued();                   // more than one surviving writer
-prop->single();                            // the value; ASSERTS when multi-valued
+vdoc::install_snapshot(graph, head, cache);          // explicit; nothing installs behind your back
+vdoc::install_snapshot_if_useful(graph, head, cache, {.min_ops_behind = 4096});
+
+vdoc::advance_snapshot(graph, cache, parent, child); // moves the entry onto a SINGLE-PARENT child, ~3 us
+
+cache.clear_unpinned();                              // invisible: costs speed, never a result
+cache.erase(id); cache.is_pinned(id); cache.size();
+cache.unpin(id);                                     // a snapshot no longer required, bytes kept
+cache.take(id);                                      // removes and hands it over; advance_snapshot's primitive
 ```
 
-Every level is a vector sorted by canonical id bytes, never a hash container, so iteration order is the same on every machine.
+A snapshot is **surviving writers only** — exactly a `raw_document` over bytes it owns, so it outlives the ops that wrote them.
 
-A property normally has one value.
-Concurrent writers where neither dominates leave several, and **that includes writers who wrote identical bytes** — collapsed silently at parse time into `report.agreed_multi_values`.
+**The editing loop is: pin one snapshot after the load, then `advance_snapshot` on every accepted op.**
+That keeps the head permanently one op from a snapshot, so a build and a materialization never get slower with the session.
+Do **not** advance during a drag: the frames are siblings, and moving the snapshot onto one leaves the rest replaying everything.
+
+### The typed layer
+
+```cpp
+auto const policy = vdoc::default_parse_policy::create_with_registry(registry);
+// ...or create_with_local_head(registry, graph, local_head) for merges, which enables the local-closure branch
+vdoc::parse_report report;
+auto const doc = vdoc::parse(raw, policy, report);   // never fails; issues land in `report`
+```
+
+The typed document is **immutable** — there is no `set`, and there never will be.
+Edits build an op and re-materialize, which is what makes a `document` safe to hold across threads indefinitely.
+
+```cpp
+auto b = vdoc::document_builder(cc::move(doc));      // CONSUMES it; a document you hold cannot change
+b.insert_entity(e); b.remove_entity(e);              // the entity table; removing takes its components too
+b.set_component(schema, e, construct);               // => change_kind; construct==false means "drop it"
+b.remove_component(type, e);
+b.dead_arena_bytes(); b.live_arena_bytes();
+b.compact();                                         // reclaims what in-place edits stranded; caller's call
+doc = cc::move(b).freeze();                          // immutable again
+```
+
+`document_builder` is a **storage** edit: no `$alive`, no policy, no diagnostics.
+`vdoc::apply` is what does interpretation and drives this underneath — reach for that, not this, unless you are building a document from nothing.
+
+### Recovery from an untrusted peer
+
+```cpp
+vdoc::received_op const batch[] = {{.id = id, .parents = parents,       // spans into the RECEIVE BUFFER
+                                     .metadata_bytes = m, .assignment_bytes = a}};
+
+auto const done = vdoc::integrate(graph, batch);     // verify + apply, or change nothing
+done.error().op;                                     // the op it was refused at
+done.error().reason;                                 // malformed | parents_disagree
+done.error().decode_error;                           // hash_mismatch here means corruption or tampering
+
+vdoc::try_verify_batch(graph, batch);                // -> cc::vector<op>, storing nothing
+vdoc::apply_verified_batch(graph, cc::move(ops));    // infallible; the split a store needs to check more first
+```
+
+**No trust in the sender, at any point** — an op id commits to everything behind it, so recomputing the hashes is the whole check.
+**The batch is a set**: one bad op refuses all of it, and the graph is left exactly as it was.
+A skeleton in the graph is **filled in**; a skeleton *offered by a peer* is refused, since bytes that are not there cannot be verified.
 
 ## Patterns & gotchas
 

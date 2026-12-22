@@ -18,7 +18,7 @@ One `ExecuteIndirect` on dx12; one draw per record on metal and webgpu.
 dx12 has it on every device, as `ExecuteIndirect`'s count buffer, and vulkan where the device has both `drawIndirectCount` and `multiDrawIndirect`.
 **WebGPU has no such count, and sg emulates none.**
 A readback costs a frame of latency, and drawing the most with the rest zeroed costs a draw per record there anyway; either is the caller's choice to make, not one to hide.
-Metal can run a range the GPU wrote, but only from an indirect command buffer: [feat-sg-metal-indirect-draw-count](../../../feat-sg-metal-indirect-draw-count.md).
+Metal can run a range the GPU wrote, but only from an indirect command buffer: [feat-sg-metal-indirect-draw-count](../12/feat-sg-metal-indirect-draw-count.md).
 
 **Vulkan takes many records in one call** wherever the device has `multiDrawIndirect`, which creation now enables, for indexed and mesh draws alike.
 

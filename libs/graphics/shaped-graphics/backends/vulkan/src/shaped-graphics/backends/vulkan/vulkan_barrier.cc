@@ -18,7 +18,7 @@ VkPipelineStageFlags2 vk_stage2_from(sg::pipeline_stage_flags stages)
         out |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     if (stages.has(sg::pipeline_stage_flag::compute))
         out |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    if (stages.has(sg::pipeline_stage_flag::copy))
+    if (stages.has_any(sg::pipeline_stage_flag::copy | sg::pipeline_stage_flag::clear))
         out |= VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
     if (stages.has(sg::pipeline_stage_flag::render_target))
         out |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;

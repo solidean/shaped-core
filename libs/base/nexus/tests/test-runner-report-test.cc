@@ -209,6 +209,47 @@ TEST("runner report - a failing test is a fail, and an access outside every test
     CHECK(file_named(root["unattributed"]["files"], "nx-report-outside-any-test.txt")["read"].as_bool());
 }
 
+TEST("runner report - a test that used a GPU lists its APIs, one that did not lists none, and the report says it notes "
+     "them",
+     no_scheduler,
+     exclusive("cc-file-access"))
+{
+    nx::test_registry reg;
+    reg.add_declaration("uses a gpu", {},
+                        []
+                        {
+                            cc::file_access::note_gpu("vulkan");
+                            cc::file_access::note_gpu("dx12");
+                            cc::file_access::note_gpu("dx12");
+                            CHECK(true);
+                        });
+    reg.add_declaration("uses none", {}, [] { CHECK(true); });
+
+    auto const scope = report_scope();
+    // as a device made in static setup is: no test can be blamed, so it counts for every test
+    cc::file_access::note_gpu("metal");
+    auto schedule = nx::test_schedule::create({}, reg);
+    auto exec = nx::execute_tests(schedule, {});
+    auto const accesses = cc::file_access::snapshot();
+    auto const doc = babel::json::read(nx::write_runner_report(exec, accesses, {}, cc::nullopt)).value();
+    auto const root = doc.root();
+
+    CHECK(root["gpu_noted"].as_bool());
+    auto const used = entry_named(root["tests"], "uses a gpu");
+    auto const none = entry_named(root["tests"], "uses none");
+    REQUIRE(used.is_valid());
+    REQUIRE(none.is_valid());
+    auto const apis = used["gpu"];
+    REQUIRE(apis.size() == 2); // sorted, each once
+    CHECK(apis[0].as_string() == "dx12");
+    CHECK(apis[1].as_string() == "vulkan");
+    CHECK(!none.has("gpu"));
+    CHECK(!file_named(used["files"], "dx12").is_valid()); // a GPU note is no file
+    auto const outside = root["unattributed"]["gpu"];
+    REQUIRE(outside.size() == 1);
+    CHECK(outside[0].as_string() == "metal");
+}
+
 // A runner samples the process's memory from outside and needs each test's interval; large blocks are booked per test.
 TEST("runner report - each test has its wall-clock interval, and a test's large blocks are booked to it",
      no_scheduler,

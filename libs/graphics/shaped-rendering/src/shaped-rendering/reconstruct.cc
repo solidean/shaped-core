@@ -532,10 +532,12 @@ tg::vec2f reconstruct_jitter(sg::context const& ctx,
     auto const input_extent = reconstruct_input_extent(ctx, settings, output_extent, available_guides);
 
     // A member that upscales by itself leaves the sequence to its caller, so it gets the Halton one wherever it runs at
-    // a smaller extent; at the native extent it runs too, unjittered.
-    if (upscales_itself(resolve_with(support, settings, available_guides)))
-        return input_extent == output_extent ? tg::vec2f(0, 0)
-                                             : impl::halton_jitter(frame_index, input_extent, output_extent);
+    // a smaller extent.
+    // At the native extent dlss_rr is jittered too, which is what anti-aliases its frame; metalfx_rr runs there unjittered.
+    if (auto const m = resolve_with(support, settings, available_guides); upscales_itself(m))
+        return input_extent == output_extent && m != denoise_method::dlss_rr
+                 ? tg::vec2f(0, 0)
+                 : impl::halton_jitter(frame_index, input_extent, output_extent);
 
     auto const upscaler = planned_upscaler(support, settings, available_guides);
     if (upscaler == upscale_method::none)
@@ -543,6 +545,31 @@ tg::vec2f reconstruct_jitter(sg::context const& ctx,
     if (upscaler == upscale_method::metalfx)
         return metalfx_upscale_routine::jitter(frame_index, input_extent, output_extent);
     return fsr_upscale_routine::jitter(frame_index, input_extent, output_extent);
+}
+
+cc::shared_async<cc::unit> reconstruct_routine::prepare(sg::context& ctx,
+                                                        cc::span<reconstruct_settings const> settings,
+                                                        tg::vec2i output_extent,
+                                                        reconstruct_guide_set available_guides)
+{
+    auto sizes = cc::vector<dlss_feature_size>();
+    for (auto const& s : settings)
+    {
+        if (resolve_denoise_method(ctx, s, available_guides) != denoise_method::dlss_rr)
+            continue;
+        auto const options = dlss_rr_routine::options_for(s);
+        auto const size
+            = dlss_feature_size{.input_extent = reconstruct_input_extent(ctx, s, output_extent, available_guides),
+                                .output_extent = output_extent,
+                                .quality = options.quality,
+                                .hdr = options.hdr};
+        auto known = false;
+        for (auto const& k : sizes)
+            known = known || k == size;
+        if (!known)
+            sizes.push_back(size);
+    }
+    return dlss_rr_routine::prepare(ctx, sizes);
 }
 
 cc::shared_async<cc::unit> reconstruct_routine::init(sg::routine_init_scope scope)

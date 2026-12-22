@@ -159,7 +159,7 @@ constinit cc::memory_resource const mimalloc_memory_resource = {
 
 } // namespace
 
-constinit cc::memory_resource const* const cc::default_memory_resource = &mimalloc_memory_resource;
+constinit cc::memory_resource const* cc::default_memory_resource = &mimalloc_memory_resource;
 
 cc::default_memory_usage cc::query_default_memory_usage()
 {

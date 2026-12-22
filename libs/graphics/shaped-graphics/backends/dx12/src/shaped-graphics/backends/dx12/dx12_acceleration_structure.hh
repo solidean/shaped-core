@@ -21,18 +21,40 @@ public:
               isize build_scratch_size_in_bytes,
               isize update_scratch_size_in_bytes,
               sg::accel_build_flags build_flags,
-              int geometry_count)
+              int geometry_count,
+              bool is_compacted = false)
       : sg::blas(size_in_bytes, build_scratch_size_in_bytes, update_scratch_size_in_bytes, build_flags, geometry_count),
+        _address(storage->gpu_virtual_address()),
+        _is_compacted(is_compacted),
         _dx12_storage(cc::move(storage))
     {
     }
 
-    /// The storage buffer — its GPU virtual address is the acceleration structure location.
+    ~dx12_blas() override { hand_finalizers_to_storage(); }
+
+    /// The structure's location: its storage's GPU virtual address, which never changes, read once here.
+    D3D12_GPU_VIRTUAL_ADDRESS const _address;
+
+    /// Whether this is a compacted copy, whose storage may be smaller than a build of its geometry asks for.
+    bool const _is_compacted;
+
+    /// The storage buffer, whose GPU virtual address is the structure's location.
     dx12_buffer_handle _dx12_storage;
 
 private:
+    /// The structure is its storage, so what waits for it waits for the storage, which runs them once released and no longer in flight:
+    /// when a placement the caller gave the build is free to place again.
+    void hand_finalizers_to_storage() const
+    {
+        if (_dx12_storage)
+            for (auto& f : _finalizers)
+                _dx12_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_dx12_storage)
             _dx12_storage->expire();
     }
@@ -50,11 +72,23 @@ public:
     {
     }
 
+    ~dx12_micromap() override { hand_finalizers_to_storage(); }
+
     dx12_buffer_handle _dx12_storage;
 
 private:
+    /// As dx12_blas's: the micromap is its storage, which runs them once released and no longer in flight.
+    void hand_finalizers_to_storage() const
+    {
+        if (_dx12_storage)
+            for (auto& f : _finalizers)
+                _dx12_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_dx12_storage)
             _dx12_storage->expire();
     }

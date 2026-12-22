@@ -23,6 +23,8 @@ cc::result<cc::unit> dx12_descriptor_heap::initialize(dx12_context& ctx,
     desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (HRESULT hr = ctx._device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)); FAILED(hr))
         return dx12_error(hr, "CreateDescriptorHeap (shader-visible) failed");
+    // Named for DRED, whose page-fault report names the allocation an address falls in.
+    heap->SetName(heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER ? L"sg sampler heap" : L"sg CBV/SRV/UAV heap");
 
     _ctx = &ctx;
     cpu_start = heap->GetCPUDescriptorHandleForHeapStart();

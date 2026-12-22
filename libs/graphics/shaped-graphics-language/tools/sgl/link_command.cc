@@ -3,7 +3,6 @@
 
 #include <babel-data/data/json.hh>
 #include <clean-core/error/optional.hh>
-#include <clean-core/streams/file_stream.hh>
 #include <clean-core/string/print.hh>
 #include <nexus/args/ambient.hh>
 #include <nexus/args/args.hh>
@@ -68,18 +67,6 @@ cc::string_view extension_of(cc::string_view target)
     if (target == "msl")
         return "metal";
     return "hlsl";
-}
-
-/// The bytes of `path`, written whole.
-bool write_bytes(cc::string_view path, cc::span<byte const> bytes)
-{
-    auto written = cc::file_write_stream_adapter::create(path);
-    if (written.has_error())
-        return false;
-    auto stream = written.value().stream();
-    if (stream.write(bytes).has_error())
-        return false;
-    return !stream.flush().has_error();
 }
 } // namespace
 
@@ -236,7 +223,7 @@ COMMAND("link")
                                                            source.spirv.size() * 4)
                          : is_dxil  ? cc::span<byte const>(source.dxil)
                                     : cc::as_bytes(cc::string_view(source.text));
-        if (!write_bytes(file, bytes))
+        if (sgl_tool::write_bytes(file, bytes).has_error())
         {
             cc::eprintln("sgl link: cannot write {}", file);
             return exit_usage;

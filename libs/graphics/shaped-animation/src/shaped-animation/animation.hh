@@ -102,6 +102,15 @@ namespace sanim
 /// Both must be poses of one skeleton.
 [[nodiscard]] pose blend(pose const& a, pose const& b, float weight);
 
+/// `a` moved towards `b` joint by joint, each by its own weight in [0, 1], `weights[j]` for joint j: a layer over part of a body.
+/// Both must be poses of one skeleton, and `weights` must hold one weight a joint.
+[[nodiscard]] pose blend(pose const& a, pose const& b, cc::span<float const> weights);
+
+/// One weight a joint of `s`: `weight` for `root` and every joint below it, zero for the rest,
+/// as a layer over one limb, or over the body above the hips, blends.
+/// `root` must be a joint of `s`.
+[[nodiscard]] cc::vector<float> subtree_weights(skeleton const& s, i32 root, float weight = 1.f);
+
 /// Where each joint is in the model, its parents' transforms composed onto its own.
 [[nodiscard]] cc::vector<tg::mat4f> model_matrices(skeleton const& s, pose const& p);
 

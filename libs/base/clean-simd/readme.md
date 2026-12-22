@@ -7,7 +7,7 @@ Depends on clean-core alone.
 
 **Every type is templated on a kernel, and production code stays templated on it.**
 `template <class K> void query(…)` works with `cimd::f32x8<K>`, and one binary instantiates it for AVX2 and for AVX-512 and picks one at run time.
-Code that only ever runs on the machine it was built for writes `cimd::f32x8<cimd::local>`; there is no default argument, so local code says so.
+Code that only ever runs on the machine it was built for includes `<clean-simd/local.hh>` and writes `cimd::f32x8<cimd::local>`; there is no default argument, so local code says so.
 
 ```cpp
 #include <clean-simd/all.hh>

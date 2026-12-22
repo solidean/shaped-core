@@ -150,6 +150,10 @@ struct cc::async_home_options
 {
     async_teardown teardown = async_teardown::anywhere;
     async_inline_deps inline_deps = async_inline_deps::home_default;
+    /// Bound, as it is homed, to one thread of its home, which runs every segment of it: for a frame that keeps
+    /// thread-bound state across its waits, such as a fiber whose code holds thread-locals' addresses.
+    /// A pool binds each to one of its workers in turn; a home running everything on one thread is sticky already.
+    bool sticky = false;
 };
 
 /// A job offered to every idle thread of a scheduler at once: each thread that joins runs `run(ctx)` once, concurrently with the others.
@@ -229,6 +233,14 @@ struct alignas(64) cc::async_scheduler
 
     /// Close what try_open_broadcast opened: no thread joins after this, and it returns once every joiner has left `run`.
     virtual void close_broadcast() {}
+
+    /// The home a sticky node homed here gets instead: one thread of this scheduler, which runs every segment of it.
+    /// A scheduler running everything on one thread is that already, which is the default.
+    [[nodiscard]] virtual async_scheduler* bind_sticky() { return this; }
+
+    /// Whether the calling thread runs what is homed here though another scheduler is current on it: a pool's worker,
+    /// for the home it keeps for that worker's sticky nodes.
+    [[nodiscard]] virtual bool runs_here() const { return false; }
 
     /// How many live, unresolved nodes are homed here — a home must outlive every one of them.
     [[nodiscard]] isize homed_node_count() const { return _homed_nodes.load(cc::memory_order_acquire); }
@@ -780,6 +792,7 @@ void async_frame_resolve_current_exception(async_node_base* n);
 inline constexpr u64 async_home_teardown_bit = 0x1;
 inline constexpr u64 async_home_inline_shift = 1;
 inline constexpr u64 async_home_inline_mask = u64(0x3) << async_home_inline_shift;
+inline constexpr u64 async_home_sticky_bit = 0x8;
 inline constexpr u64 async_home_pointer_mask = ~u64(0x3F);
 
 /// Bytes the home word takes at the front of a frame slot, which is what a homed frame's inline budget loses.
@@ -787,8 +800,11 @@ inline constexpr isize async_home_word_bytes = 8;
 
 [[nodiscard]] inline u64 async_make_home_word(async_scheduler* home, async_home_options options)
 {
+    // A sticky node's home is the one thread its home binds it to; binding a home that is one thread already keeps it.
+    if (options.sticky)
+        home = home->bind_sticky();
     return reinterpret_cast<u64>(home) | (options.teardown == async_teardown::at_home ? async_home_teardown_bit : 0)
-         | (u64(options.inline_deps) << async_home_inline_shift);
+         | (u64(options.inline_deps) << async_home_inline_shift) | (options.sticky ? async_home_sticky_bit : 0);
 }
 
 [[nodiscard]] inline async_scheduler* async_home_of(u64 word)
@@ -799,7 +815,8 @@ inline constexpr isize async_home_word_bytes = 8;
 [[nodiscard]] inline async_home_options async_home_options_of(u64 word)
 {
     return {.teardown = (word & async_home_teardown_bit) != 0 ? async_teardown::at_home : async_teardown::anywhere,
-            .inline_deps = async_inline_deps((word & async_home_inline_mask) >> async_home_inline_shift)};
+            .inline_deps = async_inline_deps((word & async_home_inline_mask) >> async_home_inline_shift),
+            .sticky = (word & async_home_sticky_bit) != 0};
 }
 
 /// Run the teardown a scheduler took over through async_scheduler::try_defer_teardown, then drop the weak count that kept the node's storage alive.

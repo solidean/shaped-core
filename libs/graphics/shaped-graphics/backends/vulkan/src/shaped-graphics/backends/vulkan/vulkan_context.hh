@@ -202,6 +202,7 @@ public:
         _debug_messenger(debug_messenger)
     {
         vkGetPhysicalDeviceMemoryProperties(_physical_device, &_memory_properties);
+        _rebar_memory_type = find_rebar_memory_type();
 
         auto features = VkPhysicalDeviceFeatures{};
         vkGetPhysicalDeviceFeatures(_physical_device, &features);
@@ -513,6 +514,11 @@ public:
             return _partitioned_tlas;
         case sg::feature::clustered_geometry:
             return _clusters.has_value();
+        case sg::feature::gpu_written_tlas:
+            // a TLAS build reads its VkAccelerationStructureInstanceKHRs from a buffer, whoever wrote them
+            return is_raytracing_supported();
+        case sg::feature::rebar:
+            return _rebar_memory_type != UINT32_MAX;
         case sg::feature::nonuniform_atomic_workaround:
             // docs/bugs-external/nonuniform-indexed-atomics-count-other-lanes
             return !metrics.adapter().is_software
@@ -523,6 +529,16 @@ public:
         case sg::feature::float_round_trip_workaround:
             // NIR's algebraic pass folds an inexact f2f of an f2f, so every Mesa driver does
             return cc::string_view(metrics.adapter().driver_info).starts_with("Mesa");
+        case sg::feature::float3_table_workaround:
+        {
+            // docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced: seen on 617.14 and 621.47, not 610.88
+            auto const& adapter = metrics.adapter();
+            return !adapter.is_software && adapter.vendor_id == 0x10de && adapter.release.has_value()
+                && adapter.release.value() > sg::driver_release{.major = 610, .minor = 88};
+        }
+        case sg::feature::ray_query_load_workaround:
+            // SGL's SPIR-V keeps such a branch as written: the hang is AMD's dx12 driver's
+            return false;
         }
         return false;
     }
@@ -631,10 +647,16 @@ public:
     /// The one caller is the ray-tracing shader table, whose buffer must carry SHADER_BINDING_TABLE_BIT_KHR — a bit
     /// sg::buffer_usage deliberately does not model, since the table is its own abstraction rather than a buffer kind
     /// (see the note in shaped-graphics/types.hh).
+    /// `memory_type` overrides the device-local type a dedicated buffer would get; a placed one lives in its heap's.
     [[nodiscard]] cc::result<vulkan_buffer_handle> create_vulkan_buffer(isize size_in_bytes,
                                                                         sg::buffer_usages usage,
                                                                         sg::allocation_info const& alloc,
-                                                                        VkBufferUsageFlags extra_usage = 0);
+                                                                        VkBufferUsageFlags extra_usage = 0,
+                                                                        u32 memory_type = UINT32_MAX);
+
+    /// A dedicated buffer in `_rebar_memory_type`, mapped for its whole life; only where that type exists.
+    [[nodiscard]] cc::result<sg::rebar_allocation> create_vulkan_rebar_buffer(isize size_in_bytes,
+                                                                              sg::buffer_usages usage);
     [[nodiscard]] cc::result<vulkan_texture_handle> create_vulkan_texture(sg::texture_description const& desc,
                                                                           sg::allocation_info const& alloc);
     /// An sg texture over an image someone else created, such as an XR runtime's swapchain image.
@@ -674,6 +696,12 @@ public:
                                                                           sg::allocation_info const& alloc) override
     {
         return cc::result<sg::raw_buffer_handle>(create_vulkan_buffer(size_in_bytes, usage, alloc));
+    }
+
+    [[nodiscard]] cc::result<sg::rebar_allocation> try_create_rebar_buffer(isize size_in_bytes,
+                                                                           sg::buffer_usages usage) override
+    {
+        return create_vulkan_rebar_buffer(size_in_bytes, usage);
     }
 
     [[nodiscard]] cc::result<sg::raw_texture_handle> try_create_raw_texture(sg::texture_description const& desc,
@@ -951,6 +979,15 @@ public:
     [[nodiscard]] sg::epoch current_epoch() const override { return _current_epoch; }
     [[nodiscard]] sg::epoch completed_epoch() const override;
     void do_advance_epoch() override;
+    // From the same descs the build records, in vulkan_raytracing.cc.
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_triangles const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::blas_build_sizes query_blas_build_sizes(cc::span<sg::blas_aabbs const> geometries,
+                                                              sg::accel_build_flags flags) const override;
+    [[nodiscard]] sg::micromap_build_sizes query_micromap_build_sizes(sg::micromap_triangles const& triangles) const override;
+    [[nodiscard]] sg::blas_build_sizes blas_sizes_of(cc::span<VkAccelerationStructureGeometryKHR const> geometries,
+                                                     cc::span<u32 const> primitive_counts,
+                                                     sg::accel_build_flags flags) const;
     [[nodiscard]] int in_flight_epoch_count() override;
     void retire_completed_epochs() override;
     void do_defer_until_retired(cc::unique_function<void()> fn) override;
@@ -993,6 +1030,11 @@ public:
     // Index of a device memory type satisfying `type_bits` (from a requirements mask) and all of `properties`.
     // Returns UINT32_MAX if none matches.
     [[nodiscard]] u32 find_memory_type(u32 type_bits, VkMemoryPropertyFlags properties) const;
+
+    // Index of the host-visible, host-coherent type on the largest device-local heap, or UINT32_MAX where there is none.
+    // That heap is VRAM, or the memory an integrated GPU shares: a host-visible type on a smaller one is the 256 MiB
+    // window of a discrete GPU without Resizable BAR, which sg::feature::rebar leaves out.
+    [[nodiscard]] u32 find_rebar_memory_type() const;
 
     // If `r` is VK_ERROR_DEVICE_LOST, records the sticky loss reason and returns true; `what` labels the failing op.
     // Call after any VkResult on the device timeline (submit, semaphore wait), then raise sg::device_lost_exception at the public boundary.
@@ -1154,6 +1196,19 @@ public:
         return _get_pipeline_executable_representations != nullptr;
     }
     PFN_vkCmdDrawMeshTasksIndirectEXT _cmd_draw_mesh_tasks_indirect = nullptr;
+
+    /// `VK_EXT_debug_utils`' naming and labeling, loaded wherever the loader has the extension; each is null otherwise.
+    struct debug_utils_functions
+    {
+        PFN_vkSetDebugUtilsObjectNameEXT set_object_name = nullptr;
+        PFN_vkCmdBeginDebugUtilsLabelEXT begin_label = nullptr;
+        PFN_vkCmdEndDebugUtilsLabelEXT end_label = nullptr;
+        PFN_vkCmdInsertDebugUtilsLabelEXT insert_label = nullptr;
+    };
+    debug_utils_functions _debug_utils;
+
+    /// Names the object `handle` of `type` for a capture tool and the validation layer; nothing without debug utils.
+    void set_debug_name(VkObjectType type, u64 handle, cc::string_view name) const;
     /// What a pipeline may require of its subgroups' size: all zero where `subgroupSizeControl` was not enabled.
     struct subgroup_size_control
     {
@@ -1171,6 +1226,7 @@ public:
     // The device's memory types, read once at construction: they never change, and a staging ring allocates far too
     // often to re-query them per allocation.
     VkPhysicalDeviceMemoryProperties _memory_properties = {};
+    u32 _rebar_memory_type = UINT32_MAX; // find_rebar_memory_type, at construction
     VkDevice _device = VK_NULL_HANDLE;
     VkQueue _queue = VK_NULL_HANDLE; // owned by the device, not destroyed
     u32 _queue_family_index = 0;

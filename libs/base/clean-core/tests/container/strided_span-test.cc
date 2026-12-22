@@ -617,3 +617,12 @@ TEST("strided_span - negative stride")
         CHECK(!s.is_contiguous());
     }
 }
+
+TEST("strided_span - contains sees only the strided elements")
+{
+    int data[] = {0, 10, 1, 11, 2, 12};
+    auto const s = cc::strided_span<int>{data, 3, static_cast<isize>(2 * sizeof(int))};
+    CHECK(s.contains(2));
+    CHECK(!s.contains(10)); // skipped by the stride
+    CHECK(!cc::strided_span<int>{}.contains(0));
+}

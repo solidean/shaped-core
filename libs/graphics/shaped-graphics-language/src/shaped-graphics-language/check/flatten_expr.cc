@@ -1,4 +1,5 @@
 #include <clean-core/math/bit.hh>
+#include <shaped-graphics-language/builtins/impl/soft_math.hh>
 #include <shaped-graphics-language/check/impl/flattener.hh>
 
 using namespace sgl;
@@ -386,7 +387,15 @@ auto sgl::check::impl::flattener::flatten_number(ast::expr_id id, type_id type) 
             type, id, flat_int_literal{.value = i32(u32(v)), .is_unsigned = is_unsigned, .is_hex = is_hex_literal(text)});
     }
     auto const value = parse_plain_float(text);
-    return value.has_value() ? literal(value.value()) : fail();
+    if (!value.has_value())
+        return fail();
+    // CHK-253: a float or a half literal is the one nearest its decimal, rounded once from the decimal itself
+    if (is_half)
+        return add_expr(type, id,
+                        flat_literal{.value = f64(builtins::impl::float_of_half_bits(parse_plain_half(text).value()))});
+    if (type == c.prelude_type(builtins::k_float))
+        return add_expr(type, id, flat_literal{.value = f64(parse_plain_single(text).value())});
+    return literal(value.value());
 }
 
 auto sgl::check::impl::flattener::flatten_folded(ast::expr_id id, type_id type, number_literal const& n) -> flat_expr_id
@@ -406,7 +415,11 @@ auto sgl::check::impl::flattener::flatten_folded(ast::expr_id id, type_id type, 
     }
     if (!is_float)
         return fail();
-    auto const v = n.is_integer ? f64(n.integer) : n.real;
+    // CHK-394: a float literal is what its own type's operations fold it to
+    auto const v = n.is_integer                              ? f64(n.integer)
+                 : is_half                                   ? f64(builtins::impl::float_of_half_bits(n.half))
+                 : type == c.prelude_type(builtins::k_float) ? f64(n.single)
+                                                             : n.real;
     return add_expr(type, id, flat_literal{.value = is_half ? f64(scalar::of_half(v).widened().as_float()) : v});
 }
 

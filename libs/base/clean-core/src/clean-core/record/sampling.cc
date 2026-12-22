@@ -69,6 +69,8 @@ cc::mutex<cc::rec::sampling_config> g_config;
 }
 cc::atomic<bool> g_running = false;
 cc::atomic<bool> g_stop = false;
+/// The longest the sampler sleeps between two looks at g_stop.
+constexpr f64 stop_slice_secs = 0.01;
 
 cc::atomic<u64> g_taken = 0;
 cc::atomic<u64> g_failed = 0;
@@ -656,11 +658,16 @@ void sampler_main()
 
         auto const interval = cfg.rate_hz > 0 ? 1.0 / cfg.rate_hz : 0.001;
         auto const wobble = cfg.jitter > 0 ? 1.0 + cfg.jitter * (rng.uniform(0.0, 2.0) - 1.0) : 1.0;
+        // In slices, so stop_sampling waits one slice at most rather than a slow sampler's whole interval,
+        // which every process ending with one running would otherwise pay; a fast sampler sleeps one slice a tick.
+        for (auto left = interval * wobble; left > 0 && !g_stop.load(cc::memory_order_acquire); left -= stop_slice_secs)
+        {
 #if defined(_WIN32)
-        timer.sleep(interval * wobble);
+            timer.sleep(cc::min(left, stop_slice_secs));
 #else
-        cc::this_thread_sleep_secs(interval * wobble);
+            cc::this_thread_sleep_secs(cc::min(left, stop_slice_secs));
 #endif
+        }
 
         if (g_stop.load(cc::memory_order_acquire))
             break;

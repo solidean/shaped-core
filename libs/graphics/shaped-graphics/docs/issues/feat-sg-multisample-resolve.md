@@ -1,4 +1,5 @@
 ---
+priority: next
 created: 2026-11-13
 tags: [raster, api]
 refs:

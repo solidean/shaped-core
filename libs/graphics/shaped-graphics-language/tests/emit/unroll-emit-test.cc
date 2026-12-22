@@ -693,11 +693,12 @@ TEST("sgl emit - @unroll(n) with @max_iterations(m) is two loops of constant bou
     CHECK(sevens.contains("const uint count = min(span, 6u) + 1u;\n")).dump("text", sevens);
     CHECK(sevens.contains("for (int k = 0; k < 2; ++k)\n"));
     CHECK(sevens.contains("for (int k_1 = 0; k_1 < 2; ++k_1)\n"));
-    CHECK(occurrences(sevens, "total = total + i") == 4);
+    // EMIT-302 bounds each copy's sum with `min` on dx12
+    CHECK(occurrences(sevens, "total = min(total + i") == 4);
     auto const short_bound = text_of(bounded_source("a ..< b", 4, 3), target::hlsl_dx12);
     CHECK(occurrences(short_bound, "for (") == 1).dump("text", short_bound);
     CHECK(short_bound.contains("for (int k = 0; k < 3; ++k)\n"));
-    CHECK(occurrences(short_bound, "total = total + i") == 1);
+    CHECK(occurrences(short_bound, "total = min(total + i") == 1);
 
     // a step whose values pass an int from the first is summed in uint and converted, so no product overflows
     auto const wide = text_of(bounded_source("(a ..< b).by(1000000000)", 2, 7), target::hlsl_dx12);
@@ -710,7 +711,8 @@ TEST("sgl emit - @unroll(n) with @max_iterations(m) is two loops of constant bou
         {
             auto const text = text_of(source, t);
             CHECK(!text.contains("[unroll")).dump("text", text);
-            CHECK(occurrences(text, "total = total + i") == 3).dump("text", text);
+            auto const sum = t == target::hlsl_dx12 ? "total = min(total + i" : "total = total + i";
+            CHECK(occurrences(text, sum) == 3).dump("text", text);
         }
 }
 

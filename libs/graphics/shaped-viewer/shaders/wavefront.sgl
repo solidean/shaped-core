@@ -21,7 +21,7 @@ use tracer
 @compute(64) fun extend(@thread_id id: int3){tracer.traced, tracer.bindless, tracer.wavefront_step}:
     tracer.wavefront_extend(tracer.thread_index(id))
 
-@compute(64) fun segment(@thread_id id: int3){tracer.traced, tracer.wavefront_step}:
+@compute(64) fun segment(@thread_id id: int3){tracer.traced, tracer.bindless, tracer.wavefront_step}:
     tracer.wavefront_segment(tracer.thread_index(id))
 
 @compute(64) fun sort(@thread_id id: int3){tracer.traced, tracer.wavefront_step}:

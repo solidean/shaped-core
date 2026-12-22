@@ -1,3 +1,5 @@
+#include <clean-core/common/assertf.hh>
+#include <clean-core/common/utility.hh> // cc::memcpy
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
 #include <shaped-graphics/raytracing/impl/software_trace.hh>
@@ -68,10 +70,105 @@ void impl::set_build_record(blas const& blas, blas_geometry geometry, int hit_re
     b._hit_record_stride = hit_record_stride;
 }
 
+impl::geometry_layout impl::layout_of(blas_triangles const& geometry)
+{
+    return {.count = geometry.vertex_count,
+            .stride_in_bytes = geometry.vertex_stride_in_bytes,
+            .index_count = geometry.indices != nullptr ? geometry.index_count : 0,
+            .index_type = geometry.indices != nullptr ? geometry.index_type : index_format::uint32,
+            .micromap = geometry.micromap.get(),
+            .micromap_index_type = geometry.micromap != nullptr ? geometry.micromap_index_type : index_format::uint32,
+            .pose_count = geometry.later_poses.size(),
+            .is_indexed = geometry.indices != nullptr,
+            .has_transform = geometry.transform != nullptr,
+            .is_opaque = geometry.is_opaque};
+}
+
+impl::geometry_layout impl::layout_of(blas_aabbs const& geometry)
+{
+    return {.count = geometry.aabb_count,
+            .stride_in_bytes = geometry.aabb_stride_in_bytes,
+            .is_opaque = geometry.is_opaque};
+}
+
+void impl::set_layouts(blas const& blas, cc::vector<geometry_layout> layouts)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    const_cast<sg::blas&>(blas)._layouts = cc::move(layouts);
+}
+
+cc::span<impl::geometry_layout const> impl::layouts_of(blas const& blas)
+{
+    return blas._layouts;
+}
+
+void impl::count_refit(blas const& blas)
+{
+    blas._refits.fetch_add(1, std::memory_order_relaxed);
+}
+
+u64 impl::refits_of(blas const& blas)
+{
+    return blas._refits.load(std::memory_order_relaxed);
+}
+
+void impl::set_updatable_blases(tlas const& tlas, cc::vector<updatable_blas> blases)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    const_cast<sg::tlas&>(tlas)._updatable = cc::move(blases);
+}
+
+cc::span<impl::updatable_blas const> impl::updatable_blases_of(tlas const& tlas)
+{
+    return tlas._updatable;
+}
+
+void impl::check_current([[maybe_unused]] tlas const& tlas, [[maybe_unused]] cc::string_view what)
+{
+#if CC_ASSERT_ENABLED
+    for (auto const& u : updatable_blases_of(tlas))
+        if (auto const blas = u.blas.lock())
+            CC_ASSERTF(refits_of(*blas) == u.refits,
+                       "{}: a tlas is traced over a BLAS refit since the tlas was built, so the trace would see it "
+                       "only "
+                       "in part; build the tlas again after the refit",
+                       what);
+#endif
+}
+
 void impl::set_micromaps(blas const& blas, cc::vector<micromap_handle> micromaps)
 {
     // Only ever called on a structure nobody else holds yet, and never on one created const.
     const_cast<sg::blas&>(blas)._micromaps = cc::move(micromaps);
+}
+
+void impl::set_compacted_size(blas const& blas, bytes_future sizes, isize index)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    auto& to = const_cast<sg::blas&>(blas);
+    to._compacted_sizes = cc::move(sizes);
+    to._compacted_size_index = index;
+}
+
+void impl::copy_build_records(blas const& source, blas const& copy)
+{
+    // Only ever called on a structure nobody else holds yet, and never on one created const.
+    auto& to = const_cast<sg::blas&>(copy);
+    to._geometry = source._geometry;
+    to._hit_record_stride = source._hit_record_stride;
+    to._micromaps = source._micromaps;
+    to._layouts = source._layouts;
+}
+
+cc::optional<isize> blas::compacted_size_in_bytes() const
+{
+    auto const bytes = _compacted_sizes.try_get_bytes();
+    auto const offset = _compacted_size_index * isize(sizeof(u64));
+    if (!bytes.has_value() || bytes.value().size() < offset + isize(sizeof(u64)))
+        return {};
+    auto size = u64(0);
+    cc::memcpy(&size, bytes.value().data() + offset, sizeof(u64));
+    return isize(size);
 }
 
 void impl::set_software_region(blas const& blas, software_region region)

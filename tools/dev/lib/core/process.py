@@ -58,6 +58,7 @@ def msvc_env(toolset: str | None = None, arch: str = "x64") -> dict[str, str] | 
     A path-valued toolset never reaches here — it is the clang/gcc compiler-override path's.
     `arch` selects the vcvars target architecture, so an arm64 preset gets the arm64 toolchain.
     Raises visual_studio.MsvcEnvError when the environment comes without a Windows SDK, rather than leaving configure to fail on kernel32.lib.
+    The capture is cached across runs, one file per user, and checked against the install before it is reused (visual_studio.cached_developer_env).
     """
     if platform.system() != "Windows":
         return None
@@ -77,7 +78,9 @@ def msvc_env(toolset: str | None = None, arch: str = "x64") -> dict[str, str] | 
         return None
 
     vcvars_ver = f" -vcvars_ver={pinned}" if pinned else ""
-    return visual_studio.load_developer_env(vsdevcmd, f"-arch={arch}{vcvars_ver}", arch)
+    return visual_studio.cached_developer_env(
+        vsdevcmd, f"-arch={arch}{vcvars_ver}", arch, visual_studio.default_env_cache_file()
+    )
 
 
 # ---------------------------------------------------------------------------

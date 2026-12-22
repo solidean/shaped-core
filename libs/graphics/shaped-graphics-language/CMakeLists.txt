@@ -7,6 +7,7 @@ project(shaped-graphics-language LANGUAGES CXX)
 # The syntactic half, the AST pass, the check pass and the emitters need clean-core and nothing else.
 # It must stay that way: an editor integration links this to parse, and should not pull in a graphics API to do it.
 add_library(shaped-graphics-language
+    src/shaped-graphics-language/float_environment.cc
     src/shaped-graphics-language/fwd.cc
 
     src/shaped-graphics-language/source/diagnostic.cc
@@ -62,6 +63,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/ir.cc
     src/shaped-graphics-language/ir/pipeline.cc
     src/shaped-graphics-language/ir/cleanup.cc
+    src/shaped-graphics-language/ir/invariant.cc
     src/shaped-graphics-language/ir/chain_sums.cc
     src/shaped-graphics-language/ir/load_parts.cc
     src/shaped-graphics-language/ir/recompute.cc
@@ -81,6 +83,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/ir/spirv/impl/writer_operations.cc
     src/shaped-graphics-language/ir/spirv/impl/writer_variables.cc
     src/shaped-graphics-language/ir/dominance.cc
+    src/shaped-graphics-language/ir/integer_compare.cc
     src/shaped-graphics-language/ir/simplify.cc
     src/shaped-graphics-language/ir/ssa.cc
     src/shaped-graphics-language/ir/tables.cc
@@ -161,6 +164,7 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/legalize/legalize_lengths.cc
     src/shaped-graphics-language/legalize/legalize_selects.cc
     src/shaped-graphics-language/legalize/legalize_powers.cc
+    src/shaped-graphics-language/legalize/legalize_remainders.cc
     src/shaped-graphics-language/legalize/legalize_erase.cc
     src/shaped-graphics-language/legalize/legalize_lets.cc
     src/shaped-graphics-language/legalize/legalize_onces.cc
@@ -173,6 +177,7 @@ add_library(shaped-graphics-language
 
     src/shaped-graphics-language/emit/emit.cc
     src/shaped-graphics-language/emit/reserved_words.cc
+    src/shaped-graphics-language/emit/impl/discard_forms.cc
     src/shaped-graphics-language/emit/impl/hlsl.cc
     src/shaped-graphics-language/emit/impl/layout.cc
     src/shaped-graphics-language/emit/impl/memory_form.cc
@@ -198,6 +203,8 @@ add_library(shaped-graphics-language
     src/shaped-graphics-language/driver/signatures.cc
     src/shaped-graphics-language/driver/format.cc
     src/shaped-graphics-language/driver/outline.cc
+    src/shaped-graphics-language/driver/module_manifest.cc
+    src/shaped-graphics-language/driver/dependencies.cc
     src/shaped-graphics-language/driver/completions.cc
 )
 
@@ -295,6 +302,7 @@ target_sources(shaped-graphics-language
     TYPE HEADERS
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES
+    src/shaped-graphics-language/float_environment.hh
     src/shaped-graphics-language/fwd.hh
 
     src/shaped-graphics-language/source/diagnostic.hh
@@ -364,6 +372,7 @@ target_sources(shaped-graphics-language
     src/shaped-graphics-language/emit/emit.hh
     src/shaped-graphics-language/emit/reserved_words.hh
     src/shaped-graphics-language/emit/impl/dialect.hh
+    src/shaped-graphics-language/emit/impl/discard_forms.hh
     src/shaped-graphics-language/emit/impl/layout.hh
     src/shaped-graphics-language/emit/impl/memory_form.hh
     src/shaped-graphics-language/emit/impl/plan.hh
@@ -432,9 +441,12 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
         tools/sgl/emit_command.cc
         tools/sgl/link_command.cc
         tools/sgl/prelude_command.cc
+        tools/sgl/scan_command.cc
         tools/sgl/test_command.cc
         tools/sgl/format_command.cc
         tools/sgl/lsp_command.cc
+        tools/sgl/build_stamp.hh
+        tools/sgl/version_command.cc
         # the SGL half of the language server, which translates what the library answers into LSP
         tools/sgl/lsp/analysis.hh
         tools/sgl/lsp/analysis.cc
@@ -447,12 +459,13 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
         tools/sgl/lsp/run_tests.cc
         tools/sgl/lsp/server.hh
         tools/sgl/lsp/server.cc
-        # the tests of the language server, both halves; `sgl` carries them as a nexus binary of kind `tests`
+        # the tests of the language server, both halves, and of the commands; `sgl` carries them as a nexus binary of kind `tests`
         tools/sgl/lsp/tests/lsp-test-support.hh
         tools/sgl/lsp/tests/protocol-test.cc
         tools/sgl/lsp/tests/server-test.cc
         tools/sgl/lsp/tests/language-server-test.cc
         tools/sgl/lsp/tests/language-server-benchmark.cc
+        tools/sgl/tests/module-scan-test.cc
     )
     # The language server's tests are compiled in either way, but run only where this build runs ours:
     # as a subdirectory of another project (SC_BUILD_TESTS off) `sgl` is a tool, and that project's test runs must not reach it.
@@ -461,6 +474,18 @@ if(SC_BUILD_TOOLS OR SC_BUILD_SGL)
     else()
         sc_nexus_binary(sgl KINDS tool)
     endif()
+    # `sgl version` names the commit the binary was built from, so the stamp is rewritten on every build;
+    # an unchanged commit and tree leave its text, and so the binary, as they were.
+    set(_sgl_build_stamp "${CMAKE_CURRENT_BINARY_DIR}/generated/sgl_build_stamp.cc")
+    add_custom_target(sgl-build-stamp
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${_sgl_build_stamp}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/sgl/build_stamp.cmake"
+        BYPRODUCTS "${_sgl_build_stamp}"
+        COMMENT "Stamping sgl with its commit"
+        VERBATIM)
+    target_sources(sgl PRIVATE "${_sgl_build_stamp}")
+    target_include_directories(sgl PRIVATE tools/sgl)
+    add_dependencies(sgl sgl-build-stamp)
     # babel-data writes `describe`'s JSON; the tool may take it, and the library must not.
     target_link_libraries(sgl PRIVATE shaped-graphics-language sgl-lsp-protocol babel-data nexus)
     sc_target_source_paths(sgl PRIVATE
@@ -492,6 +517,7 @@ if(SC_BUILD_TESTS)
         tests/ast/statement-test.cc
 
         tests/builtins/registry-test.cc
+        tests/builtins/transcendental-accuracy-test.cc
 
         tests/check/check-test-support.hh
         tests/check/autodiff-fuzz-test.cc
@@ -551,6 +577,8 @@ if(SC_BUILD_TESTS)
         tests/legalize/short-long-division-guard-test.cc
         tests/legalize/inclusive-range-test.cc
         tests/legalize/power-test.cc
+        tests/legalize/power-forms-test.cc
+        tests/legalize/remainder-forms-test.cc
         tests/legalize/selected-array-test.cc
         tests/legalize/buffer-guard-test.cc
         tests/legalize/workgroup-guard-test.cc
@@ -588,9 +616,13 @@ if(SC_BUILD_TESTS)
         tests/emit/swizzle-emit-test.cc
         tests/emit/vector-emit-test.cc
         tests/emit/logical-emit-test.cc
+        tests/emit/loop-sum-emit-test.cc
         tests/emit/sixteen-bit-emit-test.cc
         tests/emit/sixty-four-bit-emit-test.cc
         tests/emit/double-maths-emit-test.cc
+        tests/emit/reciprocal-emit-test.cc
+        tests/emit/float-scope-emit-test.cc
+        tests/emit/int-compare-emit-test.cc
         tests/emit/native-debug-support.hh
         tests/emit/native-debug-variables-test.cc
         tests/emit/native-line-table-test.cc
@@ -598,10 +630,12 @@ if(SC_BUILD_TESTS)
         tests/ir/branch-ir-test.cc
         tests/ir/container-ir-test.cc
         tests/ir/debug-ir-test.cc
+        tests/ir/discard-form-ir-test.cc
         tests/ir/ir-test-support.hh
         tests/ir/optimize-ir-test.cc
         tests/ir/passes-ir-test.cc
         tests/ir/ray-query-flags-ir-test.cc
+        tests/ir/ray-query-loads-ir-test.cc
         tests/ir/recompute-ir-test.cc
         tests/ir/signature-ir-test.cc
         tests/ir/sweep-ir-test.cc
@@ -615,22 +649,28 @@ if(SC_BUILD_TESTS)
         tests/emit/early-depth-emit-test.cc
         tests/emit/native-buffer-load-emit-test.cc
         tests/emit/clip-distances-emit-test.cc
+        tests/emit/invariant-emit-test.cc
 
         tests/driver/classify-test.cc
         tests/driver/references-test.cc
         tests/driver/format-test.cc
         tests/driver/outline-test.cc
+        tests/driver/module-manifest-test.cc
+        tests/driver/dependencies-test.cc
         tests/driver/compile-to-text-test.cc
         tests/driver/link-test.cc
         tests/driver/compile-profile-test.cc
         tests/driver/options-test.cc
         tests/driver/float-guarantee-test.cc
+        tests/driver/constant-folding-test.cc
         tests/driver/compile-target-test.cc
         tests/driver/target-text-test.cc
         tests/driver/target-type-test.cc
         tests/driver/target-layout-test.cc
         tests/driver/describe-test.cc
         tests/driver/callable-section-test.cc
+        tests/driver/file-sampler-order-test.cc
+        tests/driver/first-program-layer-test.cc
         tests/driver/entry-interface-test.cc
         tests/driver/source-differential-test.cc
         tests/driver/test-source-test.cc

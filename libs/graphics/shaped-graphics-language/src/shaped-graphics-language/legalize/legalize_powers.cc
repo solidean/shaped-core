@@ -4,7 +4,8 @@
 #include <shaped-graphics-language/legalize/impl/walk.hh>
 
 // LEGAL-74, right after G1: a `pow` whose exponent is a constant integer 0 to 256 is a chain of multiplications
-// (EMIT-294), so every target and both native routes write the same operations.
+// (EMIT-294), and one of `-n`, `n + 0.5` or `-(n + 0.5)` that chain with a square root and a division (EMIT-300), so
+// every target and both native routes write the same operations.
 
 using namespace sgl;
 using namespace sgl::check;
@@ -12,11 +13,11 @@ using namespace sgl::check::impl;
 
 namespace
 {
-/// A `pow` of the tree and the `n` of its exponent.
+/// A `pow` of the tree and the form of its exponent.
 struct power
 {
     flat_expr_id call = flat_expr_id::none;
-    i32 n = -1;
+    builtins::impl::written_exponent w;
 };
 
 /// The calls of `pow` with such an exponent that the body reaches once, found before anything is rewritten.
@@ -78,7 +79,20 @@ struct power_finder
         for_each_body_of(e, s, [&](ast::range_of<flat_stmt_id> inner) { body(inner, depth + 1); });
     }
 
+    /// Whether `record` gives a float, a half or a double, or a vector of one.
+    [[nodiscard]] bool gives_float(builtins::function_record const& record) const
+    {
+        if (!is_valid(record.result))
+            return false;
+        auto const kind = m.builtins->at(record.result).leaf_kind;
+        return kind == value_kind::scalar_float || kind == value_kind::scalar_half || kind == value_kind::scalar_double;
+    }
+
     /// The leaves of `id` where it is constant, reading through immutable lets and pure builtins; false elsewhere.
+    /// At `.ieee` a float builtin is constant where F1 folds it there: IEEE 754 fixes it, or it has no IEEE operation,
+    /// `exp` or `sin`, and is rounded once; a float `%` is neither.
+    /// A NaN or an infinity on the way, or a zero whose sign F1 leaves to the target, makes nothing constant, as F1
+    /// folds none, by its own rule (`folds_float_call_of`).
     [[nodiscard]] bool leaves_of(flat_expr_id id, int depth, cc::vector<scalar>& into) const
     {
         if (!is_known(e, id) || depth > k_max_depth)
@@ -113,40 +127,58 @@ struct power_finder
             || record->is_quad_operation || record->is_barrier || record->is_atomic || record->differs_between_invocations
             || record->bytes_words > 0 || record->mark != builtins::index_mark::none)
             return false;
+        auto const is_float = gives_float(*record);
+        auto const is_stated_precision = builtins::has_stated_precision(*m.builtins, *record);
+        if (float_level_at(m, e, x.inlined_through) == float_level::ieee && is_float
+            && !builtins::is_ieee_fixed(*m.builtins, *record) && !is_stated_precision)
+            return false;
         auto arguments = cc::vector<scalar>();
         for (auto const a : e.at(call->arguments))
             if (!leaves_of(a, depth + 1, arguments))
                 return false;
         if (arguments.empty() || (record->undefined_when != nullptr && !record->undefined_when(arguments).empty()))
             return false;
+        if (is_float && !folds_float_call_of(record->name, is_stated_precision, arguments))
+            return false;
         auto result = cc::vector<scalar>();
         record->evaluate(arguments, result);
         if (result.empty())
             return false;
+        // an evaluator computes at 32 bits, and a 16-bit result is rounded once from what it gives, as the interpreter
+        // rounds it: `half(0.50001)` is 0.5
+        if (is_valid(record->result))
+            for (auto& leaf : result)
+            {
+                leaf = leaf.narrowed_to(m.builtins->at(record->result).leaf_kind).widened();
+                if (is_non_finite(leaf))
+                    return false;
+            }
         into.push_back_range(result);
         return true;
     }
 
-    /// The `n` every lane of `pow`'s exponent is, where each is the same integer 0 to 256; -1 elsewhere.
-    [[nodiscard]] i32 exponent_of(flat_call const& call) const
+    /// The form every lane of `pow`'s exponent has, where each is the same exponent EMIT-294 or EMIT-300 writes out;
+    /// one that is not written elsewhere.
+    [[nodiscard]] builtins::impl::written_exponent exponent_of(flat_call const& call) const
     {
         auto lanes = cc::vector<scalar>();
         if (!leaves_of(e.at(call.arguments)[1], 0, lanes) || lanes.empty())
-            return -1;
-        auto n = -1;
+            return {};
+        auto w = builtins::impl::written_exponent();
         for (auto const& lane : lanes)
         {
             auto const wide = lane.widened();
             auto const value = wide.kind == value_kind::scalar_float ? f64(wide.as_float())
                              : wide.kind == value_kind::scalar_int   ? f64(wide.as_int())
                              : wide.kind == value_kind::scalar_uint  ? f64(wide.as_uint())
-                                                                     : -1.0;
-            auto const k = builtins::impl::multiplied_exponent(value);
-            if (k < 0 || (n >= 0 && k != n))
-                return -1;
-            n = k;
+                                                                     : 0.25;
+            auto const k = builtins::impl::written_exponent_of(value);
+            if (!k.is_written()
+                || (w.is_written() && (k.n != w.n || k.has_half != w.has_half || k.is_negative != w.is_negative)))
+                return {};
+            w = k;
         }
-        return n;
+        return w;
     }
 
     [[nodiscard]] cc::vector<power> find(cc::span<flat_stmt_id const> top)
@@ -158,19 +190,19 @@ struct power_finder
         auto result = cc::vector<power>();
         for (auto const id : calls)
             if (reached[index_of(id)] == 1)
-                if (auto const n = exponent_of(e.at(id).node.as<flat_call>()); n >= 0)
-                    result.push_back({.call = id, .n = n});
+                if (auto const w = exponent_of(e.at(id).node.as<flat_call>()); w.is_written())
+                    result.push_back({.call = id, .w = w});
         return result;
     }
 };
 
-/// The `*` of two values of `type`; none where the prelude has none.
-[[nodiscard]] symbol_id multiply_of(checked_module const& m, type_id type)
+/// The operator `spelling`, `*`, `/` or `+`, of two values of `type`; none where the prelude has none.
+[[nodiscard]] symbol_id operator_of(checked_module const& m, type_id type, cc::string_view spelling)
 {
     for (auto i = isize(0); i < m.symbols.size(); ++i)
     {
         auto const& s = m.symbols[i];
-        if (s.kind != symbol_kind::function || !is_valid(s.intrinsic) || s.info < 0 || s.operator_spelling != "*")
+        if (s.kind != symbol_kind::function || !is_valid(s.intrinsic) || s.info < 0 || s.operator_spelling != spelling)
             continue;
         auto const& f = m.functions[s.info];
         auto const parameters = m.at(f.parameters);
@@ -180,12 +212,12 @@ struct power_finder
     return symbol_id::none;
 }
 
-/// 1 of `type`, a float or a half or a vector of either.
-[[nodiscard]] flat_expr_id one_of(flat_builder& out, type_id type)
+/// `value`, 0 or 1, of `type`, a float or a half or a vector of either.
+[[nodiscard]] flat_expr_id constant_of(flat_builder& out, type_id type, f64 value)
 {
     auto const scalar_one = [&](type_id t)
     {
-        auto lane = out.literal(1.0);
+        auto lane = out.literal(value);
         if (out.m.name_of(t) != builtins::k_float)
             lane = out.call(out.m.name_of(t), cc::span<flat_expr_id const>(&lane, 1));
         return lane;
@@ -224,14 +256,22 @@ struct power_finder
     return flat_expr_id(out.e.exprs.size() - 1);
 }
 
-/// `p.call` as a block that binds its base and leaves with the chain of `multiplied_power`.
+/// `p.call` as a block that binds its base and leaves with the chain of `multiplied_power`, and for an exponent of
+/// EMIT-300 with that chain's square root and division in the form its float guarantee takes.
 void lower_power(flat_builder& out, power const& p)
 {
     auto const x = out.e.at(p.call);
     auto const& call = x.node.as<flat_call>();
     auto const base = out.e.at(call.arguments)[0];
-    auto const multiply = multiply_of(out.m, x.type);
-    if (!is_valid(multiply) && p.n > 1)
+    auto const multiply = operator_of(out.m, x.type, "*");
+    auto const divide = operator_of(out.m, x.type, "/");
+    auto const add = operator_of(out.m, x.type, "+");
+    // `.precise` and `.ieee` divide by a square root, as `normalize` does there (EMIT-281); the others take `rsqrt`
+    // CHK-435: the power's own scope, the functions it was inlined through, not the entry point's strictest
+    auto const level = float_level_at(out.m, out.e, x.inlined_through);
+    auto const is_ordered = u8(level) >= u8(float_level::precise);
+    if ((!is_valid(multiply) && (p.w.n > 1 || (p.w.n > 0 && p.w.has_half))) || (!is_valid(divide) && p.w.is_negative)
+        || (!is_valid(add) && p.w.has_half && level == float_level::ieee))
         return;
     out.from = x.from;
     out.inlined_through = x.inlined_through;
@@ -247,22 +287,28 @@ void lower_power(flat_builder& out, power const& p)
     auto const stable = is_stable(out.e, base, 0);
     auto const base_local = stable ? local_id::none : bound("base", base);
     auto const base_read = [&] { return stable ? copied(out, base, 0) : out.local(base_local); };
-    auto const product = [&](flat_expr_id a, flat_expr_id b)
+    auto const binary = [&](symbol_id op, flat_expr_id a, flat_expr_id b)
     {
         flat_expr_id const operands[] = {a, b};
         auto const args = out.expr_list(operands);
         return out.add_expr(
-            x.type,
-            flat_call{.callee = multiply, .intrinsic = out.m.at(multiply).intrinsic, .is_pure = true, .arguments = args});
+            x.type, flat_call{.callee = op, .intrinsic = out.m.at(op).intrinsic, .is_pure = true, .arguments = args});
+    };
+    auto const product = [&](flat_expr_id a, flat_expr_id b) { return binary(multiply, a, b); };
+    auto const reciprocal = [&](flat_expr_id a) { return binary(divide, constant_of(out, x.type, 1.0), a); };
+    auto const of_base = [&](cc::string_view name)
+    {
+        auto const operand = base_read();
+        return out.call(name, cc::span<flat_expr_id const>(&operand, 1));
     };
 
-    auto value = flat_expr_id::none;
-    if (p.n == 0)
-        value = one_of(out, x.type);
-    else
+    auto const n = p.w.n;
+    auto const chain = [&]
     {
+        if (n == 0)
+            return constant_of(out, x.type, 1.0);
         auto top = 0;
-        while ((p.n >> (top + 1)) != 0)
+        while ((n >> (top + 1)) != 0)
             ++top;
         // the chain `multiplied_power` computes, so the interpreter meets the bits every target does
         auto r = base_read();
@@ -275,10 +321,40 @@ void lower_power(flat_builder& out, power const& p)
                 auto const power = bound("power", r);
                 r = product(out.local(power), out.local(power));
             }
-            if (((p.n >> bit) & 1) != 0)
+            if (((n >> bit) & 1) != 0)
                 r = product(r, base_read());
         }
-        value = r;
+        return r;
+    };
+
+    auto value = flat_expr_id::none;
+    if (!p.w.has_half)
+        // `-n` is the chain first and one division after it, at every level: a writer marks the division as its level
+        // lets it be approximated
+        value = p.w.is_negative ? reciprocal(chain()) : chain();
+    else if (!p.w.is_negative)
+    {
+        // `n + 0.5`: the chain times the square root; at `.ieee` that plus 0, which makes the power of ±0 +0 for every
+        // `n`, as IEEE's pow is, and changes no other value
+        auto const powered = n == 0 ? flat_expr_id::none : chain();
+        auto const root = of_base("sqrt");
+        value = n == 0 ? root : product(powered, root);
+        if (level == float_level::ieee)
+            value = binary(add, value, constant_of(out, x.type, 0.0));
+    }
+    else if (is_ordered)
+    {
+        // `-(n + 0.5)` where the order is kept: one division by the chain times the square root
+        auto const powered = n == 0 ? flat_expr_id::none : chain();
+        auto const root = of_base("sqrt");
+        value = reciprocal(n == 0 ? root : product(powered, root));
+    }
+    else
+    {
+        // and where it is not: `-n`'s reciprocal of the chain times `-0.5`'s `rsqrt`
+        auto const inverse = n == 0 ? flat_expr_id::none : reciprocal(chain());
+        auto const root = of_base("inverse_sqrt");
+        value = n == 0 ? root : product(inverse, root);
     }
     stmts.push_back(out.leave(label, value));
     auto const block = out.block_expr(label, x.type, stmts);

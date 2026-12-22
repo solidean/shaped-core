@@ -4,6 +4,18 @@
 #include <clean-core/string/string.hh>
 #include <shaped-graphics/fwd.hh>
 
+#include <compare> // std::strong_ordering, which the language requires for operator<=>
+
+/// A vendor's own driver release, as its release notes number it: NVIDIA's 621.47 is major 621, minor 47.
+/// Ordered, unlike `adapter_info::driver_version`, and the same number on every backend of one driver.
+struct sg::driver_release
+{
+    u32 major = 0;
+    u32 minor = 0;
+
+    [[nodiscard]] constexpr auto operator<=>(driver_release const&) const = default;
+};
+
 /// Which GPU a context is actually running on.
 ///
 /// Read it for a log line or a bug report, and to key anything the driver produced: a serialized pipeline blob is
@@ -31,6 +43,9 @@ struct sg::adapter_info
     /// "Mesa 26.2.0-devel (git-5c65d4fc31)".
     /// Free text: match the prefix a known issue names, never parse it.
     cc::string driver_info;
+    /// The vendor's release number, the one thing about a driver that may be ordered: a known driver bug's fix is keyed on it.
+    /// Read for NVIDIA's hardware on dx12 and vulkan so far; absent elsewhere, which must read as unknown, never as old.
+    cc::optional<driver_release> release;
 
     /// Memory physically on the card, as the adapter reports it.
     ///

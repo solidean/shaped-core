@@ -24,7 +24,7 @@ namespace sg::backend::vulkan
 } // namespace sg::backend::vulkan
 
 /// Vulkan implementation of sg::raw_buffer.
-/// Holds the VkBuffer and its backing device-local VkDeviceMemory — sg exposes no host-visible buffers.
+/// Holds the VkBuffer and its backing device-local VkDeviceMemory, which only a rebar buffer's maps.
 /// Both are VK_NULL_HANDLE for an empty (size 0) buffer.
 class sg::backend::vulkan::vulkan_buffer final : public sg::raw_buffer
 {
@@ -64,6 +64,9 @@ public:
     // Freeing them here could pull memory out from under a GPU still reading them.
     // Body in vulkan_buffer.cc.
     ~vulkan_buffer() override;
+
+    // Body in vulkan_buffer.cc, where the context is complete.
+    void set_debug_name(cc::string_view name) const override;
 
 protected:
     // A transient buffer expires when its epoch advances, and its storage goes then rather than at destruction:

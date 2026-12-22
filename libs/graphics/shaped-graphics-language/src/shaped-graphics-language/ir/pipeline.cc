@@ -37,6 +37,7 @@ void assert_whole([[maybe_unused]] program const& p,
     assert_whole(p, control_flow::structured, "lowering");
     construct_ssa(p);
     assert_whole(p, control_flow::structured, "construct_ssa");
+    keep_invariant_positions(p);
     state_constant_tables(p);
     assert_whole(p, control_flow::structured, "state_constant_tables");
     return {};
@@ -47,6 +48,7 @@ cc::optional<cc::string> sgl::ir::compile_spirv(emit::impl::plan const& plan, pr
 {
     if (auto gap = lower_to_ssa(plan, p); gap.has_value())
         return gap;
+    p.stores_table_rows = plan.compiled_for.device_features.has(check::feature::float3_table_workaround);
     // DXIL's passes, each keeping what a SPIR-V header names: its merge, and a loop's continue target
     simplify(p, control_flow::structured);
     assert_whole(p, control_flow::structured, "simplify");
@@ -93,8 +95,12 @@ cc::optional<cc::string> sgl::ir::compile_dxil(emit::impl::plan const& plan, pro
     assert_whole(p, flow, "hoist_common_values");
     remove_unused(p);
     assert_whole(p, flow, "remove_unused");
-    // EMIT-296: a discard a branch alone guards is DXIL's one conditional discard, as DXC writes `clip`
-    flatten_branches(p, flow, discard_form::conditional);
+    // EMIT-296: a discard a branch alone guards is DXIL's one conditional discard, as DXC writes `clip`, where nothing
+    // costly follows it; judged here, since no pass after this one adds or moves an operation across a discard
+    auto const loads = plan.compiled_for.device_features.has(check::feature::ray_query_load_workaround)
+                         ? load_speculation::nonuniform_after_ray_query
+                         : load_speculation::none;
+    flatten_branches(p, flow, discard_form::conditional, loads);
     assert_whole(p, flow, "flatten_branches");
     chain_sums(p);
     assert_whole(p, flow, "chain_sums");

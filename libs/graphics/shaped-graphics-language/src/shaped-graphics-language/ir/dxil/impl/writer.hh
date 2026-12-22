@@ -1,5 +1,6 @@
 #pragma once
 
+#include <clean-core/container/map.hh>
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/function/function_ref.hh>
@@ -342,6 +343,8 @@ private:
     /// EMIT-267: an `llvm.dbg.declare` of a variable a local in memory holds.
     void declare(instruction const& i);
     /// `locate` for a debug operation, at its variable's line where it has none of its own; false where neither has one.
+    /// One standing in a function inlined into the variable's is located at the call the variable's function makes, as
+    /// a variable and its location name one subprogram (EMIT-267).
     [[nodiscard]] bool locate_debug(instruction const& i);
     /// The `DIType` of `t` as DXC writes HLSL's, made once; 0 for a type a debugger shows no value of.
     [[nodiscard]] u32 debug_type(type_ref t);
@@ -381,6 +384,8 @@ private:
     void dx_lanes(u32 index, instruction const& i, dx_op op);
     void negate_lanes(u32 index, instruction const& i);
     void not_lanes(u32 index, instruction const& i);
+    /// `not b` of a bool, as `icmp eq b, false` and never `xor b, true` (EMIT-303).
+    [[nodiscard]] ll_value negated_bool(ll_value b);
     void reduce_bools(u32 index, instruction const& i, bool is_all);
     void select_lanes(u32 index, instruction const& i);
     void linear_algebra(u32 index, instruction const& i);
@@ -584,6 +589,11 @@ private:
         u32 declared_leaves = 0;
     };
     cc::vector<debug_key> _debug_keys;
+    /// EMIT-267: where a caller's variable is stated whose value a function inlined into it computes: the place of the
+    /// call its function makes there, with the variable's own chain of calls; each a location key after the statements'.
+    cc::vector<source_place> _call_site_places;
+    /// The key of each of `_call_site_places`, by the call's position in `line_table::calls` and the end of its chain.
+    cc::map<u64, u32> _call_site_keys;
     /// Parallel to `_p.types`: each one's `DIType` once made, plus one; 0 before.
     cc::vector<u32> _debug_types;
     /// The `DIFile` of the entry point's body, which a class type names (EMIT-267).

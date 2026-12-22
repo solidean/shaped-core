@@ -1,7 +1,10 @@
 # NVIDIA: a reordering raygen loses its payload beside a pipeline of the other qualifier setting
 
-**Status:** open, reproduced standalone, not yet filed upstream, worked around in SGL's DXIL writer; measured on 2026-11-09.
+**Status:** open, reproduced standalone, filed with NVIDIA, worked around in SGL's DXIL writer; measured on 2026-11-09.
+**Filed:** NVIDIA bug 7188552, <https://developer.nvidia.com/bugs/7188552>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** still reproduces on 2026-12-04 on an RTX 5080 with driver 621.47: both mixed arms lose the payload and every control keeps it.
 **Affects:** NVIDIA D3D12 driver 621.01, GeForce RTX 5070 Ti, Windows 11; the Agility SDK 1.620.1 at Shader Model 6.9, DXC 1.9.2602.24.
+Also driver 610.88 on a GeForce RTX 5080, `run.py` unchanged (2026-12-02).
 **Found by:** `sg - an SGL raygen that reorders its invocations traces what it would have traced` in shaped-graphics-test.
 There it failed on one of the two dx12 contexts in every run, and which one moved between runs.
 
@@ -80,6 +83,28 @@ SGL's native writer now states every payload's access as DXC does for SGL's text
 The annotations are what DXC writes anyway, so they stay when NVIDIA fixes the driver.
 
 An application still meets it with a single route: two of its pipelines need only disagree, as code from two compilers or compiled with two flag sets would.
+
+## Draft upstream report
+
+Posted as NVIDIA bug 7188552 on 2026-12-02, in a fuller form: the whole shader, the host setup and the six arms inline.
+The repro followed by email, with a batch file in place of `run.py`.
+
+> **Summary:** D3D12 ray tracing: a raygen calling MaybeReorderThread loses its closest hit's payload write when another state object on the same device disagrees on payload access qualifiers
+>
+> **Relevant area:** D3D12 driver, ray tracing (Shader Model 6.9, shader execution reordering)
+>
+> **System:** GeForce RTX 5070 Ti, driver 621.01, Windows 11; Agility SDK 1.620.1, DXC 1.9.2602.24.
+>
+> **Description:** two ray-tracing state objects are created on one device from one HLSL file, one compiled with payload access qualifiers and one with `-disable-payload-qualifiers`.
+> Their raygens call `dx::MaybeReorderThread` before `TraceRay`.
+> In the state object created second, the raygen reads back the payload value it stored before the trace, as if the closest hit never ran; this is the case in either creation order.
+> Every call succeeds and the debug layer reports nothing.
+> Both pipelines qualified, both unqualified, the mixed pair on a device each, and the mixed pair without the reorder are each correct.
+> Whether a payload carries access qualifiers is a property of each state object, so one state object should not be affected by another's choice.
+>
+> **Reproduction:** `shader.hlsl` (40 lines) and a plain D3D12 harness `repro.cc`.
+> `uv run run.py` builds against the Agility SDK and runs the two mixed arms and four controls, each in its own process.
+> A payload word of 10 is right and 0 is the loss; it exits 1 when it reproduces.
 
 ## What to re-check
 

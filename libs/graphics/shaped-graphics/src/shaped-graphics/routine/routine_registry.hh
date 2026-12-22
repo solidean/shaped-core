@@ -5,6 +5,7 @@
 #include <clean-core/container/map.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
+#include <clean-core/thread/async_backlog.hh>
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/fwd.hh> // sg::context
@@ -62,6 +63,21 @@ struct routine_progress_signal
                 return out;
             });
         if (node != nullptr)
+            node->push_value(cc::unit{});
+    }
+};
+/// What routine_registry::progress hands out until it fires: the first of a phase settling or one asking for a window fires it.
+struct routine_progress_latch
+{
+    cc::shared_async<cc::unit> node;
+    cc::atomic<bool> fired = false;
+
+    /// What fires it, held here since a backlog's entries are weak.
+    cc::vector<cc::shared_async<cc::unit>> watchers;
+
+    void fire()
+    {
+        if (!fired.exchange(true))
             node->push_value(cc::unit{});
     }
 };
@@ -153,6 +169,14 @@ public:
     /// Unbounded by construction, so never on a frame path.
     [[nodiscard]] cc::shared_async<routine_tick_result> idle_completion();
 
+    /// Settles once a routine coming up moves: a running phase settles, or work on `ctx.backlog` does, where routines build what they acquire as they execute.
+    ///
+    /// What a frame that a routine declined awaits before the next, so it neither spins nor waits for everything.
+    /// Only what was running when it was called wakes it, and callers share one node until it settles.
+    /// **Ready at once where only a tick can move anything**: nothing running, a phase waiting for a command list, or a
+    /// thread-bound context's phase queued on the ticking thread.
+    [[nodiscard]] cc::shared_async<cc::unit> progress();
+
     /// Where `routine` stands, folding in everything it depends on.
     ///
     /// A routine whose dependency is not up is not usable either, so a token's holder is refused until its subtree is
@@ -174,6 +198,8 @@ private:
     friend class context;
     template <class, class>
     friend class render_routine;
+    // A phase it starts is tracked in _phases.
+    friend class render_routine_base;
 
     explicit routine_registry(context& ctx) : _ctx(ctx) {}
 
@@ -298,6 +324,12 @@ private:
     // Fired by next_window, so a phase parked on a window wakes whoever waits between ticks.
     // One slot, so of two concurrent idle_completion waiters only the later one hears a window request.
     cc::mutex<std::shared_ptr<impl::routine_progress_signal>> _progress;
+
+    // Every phase a routine starts, which progress() watches; nothing awaits it settled, since a parked phase needs a tick.
+    cc::async_backlog _phases = cc::async_backlog("sg.routines.phases");
+
+    // What progress() hands out until it fires, shared by every caller meanwhile.
+    cc::mutex<std::shared_ptr<impl::routine_progress_latch>> _progress_latch;
 
     // One window at a time, and one mutex around it: every routine initialized in a tick records into the same list,
     // from whichever worker its coroutine happens to be on.

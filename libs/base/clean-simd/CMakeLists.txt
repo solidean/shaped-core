@@ -19,6 +19,7 @@ target_sources(clean-simd
     src/clean-simd/fwd.hh
     src/clean-simd/all.hh
     src/clean-simd/kernel.hh
+    src/clean-simd/local.hh
     src/clean-simd/simd.hh
     src/clean-simd/dispatch.hh
     src/clean-simd/impl/intrinsics.hh

@@ -12,6 +12,7 @@ namespace
 constexpr u32 vendor_amd = 0x1002;
 constexpr u32 vendor_nvidia = 0x10de;
 constexpr u32 vendor_intel = 0x8086;
+constexpr u32 vendor_microsoft = 0x1414;
 
 [[nodiscard]] bool is_hardware(sg::context const& ctx, u32 vendor)
 {
@@ -65,17 +66,37 @@ constexpr sg::known_issue registry[] = {
      .affects
      = [](sg::context const& ctx) { return ctx.backend() == sg::backend_kind::dx12 && is_hardware(ctx, vendor_amd); }},
     {.id = "amd-vulkan-cutout-trace-after-another-hangs",
-     .symptom = "AMD's vulkan driver traces sv's stochastic cutout black, or hangs, after some other ray-tracing "
-                "pipelines traced in the process, from the very modules it traces right alone",
+     .symptom = "AMD's vulkan driver, on its older proprietary compiler, runs reads of an any-hit's untaken branch; "
+                "sv's cutout reader clamps what they index, and the vulkan cutout still differs from dx12's in about "
+                "170 pixels; LLPC (26.11.2) traces it right",
      .affects =
          [](sg::context const& ctx)
      {
          return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
-             && ctx.metrics.adapter().driver_name != "radv";
+             && ctx.metrics.adapter().driver_name != "radv"
+             && !cc::string_view(ctx.metrics.adapter().driver_info).ends_with("(LLPC)");
+     }},
+    {.id = "amd-vulkan-maximal-reconvergence-atomic-loops-crash-compiler",
+     .symptom = "AMD's vulkan driver, on its LLPC compiler, crashes creating a compute pipeline whose maximally "
+                "reconverging entry point updates a binding array's element in two atomic loops; seen up to 26.11.2",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         return ctx.backend() == sg::backend_kind::vulkan && is_hardware(ctx, vendor_amd)
+             && cc::string_view(ctx.metrics.adapter().driver_info).ends_with("(LLPC)");
      }},
     {.id = "nvidia-mesh-groupshared-atomics-lost",
      .symptom = "NVIDIA's driver loses workgroup atomics of some mesh-shader invocations",
      .affects = [](sg::context const& ctx) { return is_hardware(ctx, vendor_nvidia); }},
+    {.id = "warp-procedural-refit-keeps-old-boxes",
+     .symptom = "WARP 1.0.21 refits a procedural BLAS in place and keeps some of its boxes where they were built",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         auto const& adapter = ctx.metrics.adapter();
+         return ctx.backend() == sg::backend_kind::dx12 && adapter.vendor_id == vendor_microsoft
+             && cc::string_view(adapter.driver_version).starts_with("1.0.21.0 ");
+     }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "
                 "stale values",

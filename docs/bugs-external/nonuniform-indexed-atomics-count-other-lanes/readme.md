@@ -1,7 +1,11 @@
 # Intel and AMD: an atomic on a non-uniformly indexed buffer counts the lanes that picked another buffer
 
-**Status:** open, not yet filed upstream with either vendor; worked around in SGL on Intel and AMD, by an sg feature only those adapters report.
+**Status:** open, reported to AMD, not yet filed with Intel; worked around in SGL on Intel and AMD, by an sg feature only those adapters report.
+**Filed:** with AMD on 2026-12-03 through the AMD Bug Report Tool 1.7 (Adrenalin 26.11.2), which returns no ticket number or link.
+The report covers AMD's form alone: both `repro.cc`, `shader.hlsl`, the five bug and control rows pre-compiled to DXIL and SPIR-V, and a `cl` build script, with no Python.
+A reply comes by email, if any.
 **Affects:** Intel Arc B580 (driver 32.0.101.9150) and an AMD Radeon iGPU, RDNA 2 (driver 32.0.21042.62), on D3D12 and on vulkan alike, Windows 11; WARP is not affected.
+Reproduced again on 2026-12-03 on the same AMD iGPU, D3D12 driver 32.0.21045.29003 and vulkan 2.0.353 (Adrenalin 26.11.2), the bug rows as before.
 **Found by:** `sg - an atomic update reaches the element of an SGL binding array a thread picks` in `shaped-graphics-test`, failing on every hardware arm since it landed in 16ac91582 (2026-11-22).
 **Known elsewhere:** [R0Y00/Xbox2Windows#369](https://github.com/R0Y00/Xbox2Windows/issues/369), from 2026-11-21, has the same signature on RDNA 2 to 4 and on Intel UHD, and NVIDIA right.
 

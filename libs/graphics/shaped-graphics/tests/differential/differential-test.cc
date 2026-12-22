@@ -31,7 +31,9 @@ struct configuration
 };
 
 /// Holds a configuration's differences from a ground truth: each fails, unless the file knows its driver diverges.
-/// A known divergence that no longer shows fails too, so a fixed driver retires its line.
+/// A known `bug-` divergence that no longer shows fails too, so a fixed driver bounds its line.
+/// A `debt-` one names a difference both APIs allow, which a driver may show or not, so agreement only logs.
+/// So does a bounded one, since a release known to diverge may compute it right on another GPU.
 void judge(sg_diff::workload const& w,
            configuration const& c,
            cc::string_view against,
@@ -45,9 +47,17 @@ void judge(sg_diff::workload const& w,
             CHECK(false).context(cc::format("{} {} on {} against {}: {}", w.file, w.entry, c.label, against, line));
         return;
     }
-    if (lines.empty())
-        CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: remove that `known` "
-                                        "line, and check whether the issue is fixed",
+    if (lines.empty() && cc::string_view(known->issue).starts_with("debt-"))
+        CC_LOG_INFO("differential: {} {} on {} agrees with {}, which {} allows", w.file, w.entry, c.label, against,
+                    known->issue);
+    else if (lines.empty() && known->through.has_value())
+        CC_LOG_INFO("differential: {} {} on {} agrees with {}, though {} knows its releases up to {}.{} to diverge",
+                    w.file, w.entry, c.label, against, known->issue, known->through.value().major,
+                    known->through.value().minor);
+    else if (lines.empty())
+        CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: if the driver "
+                                        "fixed it, bound that `known` line by the newest release that diverged, "
+                                        "`nvidia<=610.88`, and check the issue",
                                         w.file, w.entry, c.label, against, known->issue));
     else
         CC_LOG_INFO("differential: {} {} on {} diverges from {} as {} says: {}", w.file, w.entry, c.label, against,
@@ -440,4 +450,65 @@ ASYNC_TEST("sg differential - every corpus entry point computes at a precise flo
             CC_LOG_INFO("differential: {} {} uses {} of its across {} at a precise floor", w.file, w.entry, used,
                         w.across.to_string());
     }
+}
+
+TEST("sg differential - a steps tolerance counts in the resolution of the channel a value was stored in")
+{
+    using sg_diff::channel_format;
+    using enum channel_format::encoding;
+    auto const one_step = sg_diff::tolerance::parse("steps 1");
+    REQUIRE(one_step.has_value());
+    CHECK(one_step.value().to_string() == "steps 1");
+
+    auto const run_of = [](f32 value, cc::vector<channel_format> channels)
+    {
+        auto o = sg_diff::output{.name = "target", .channels = cc::move(channels)};
+        o.bytes = cc::vector<byte>::create_copy_of(cc::span<f32 const>(&value, 1).as_bytes());
+        auto r = sg_diff::run_result();
+        r.outputs.push_back(cc::move(o));
+        return r;
+    };
+    auto const agree = [&](f32 a, f32 b, channel_format format)
+    {
+        auto const forth = sg_diff::differences(run_of(a, {format}), run_of(b, {format}), one_step.value()).empty();
+        auto const back = sg_diff::differences(run_of(b, {format}), run_of(a, {format}), one_step.value()).empty();
+        CHECK(forth == back);
+        return forth;
+    };
+
+    auto const half = channel_format{.kind = small_float, .bits = 10};
+    auto const float11 = channel_format{.kind = small_float, .bits = 6};
+    auto const float10 = channel_format{.kind = small_float, .bits = 5};
+
+    // one pair of values, a step of an 11-bit float apart, is eight steps or more of the finer formats
+    CHECK(agree(0.9609375f, 0.96875f, float11));
+    CHECK(agree(0.9609375f, 0.96875f, float10));
+    CHECK(!agree(0.9609375f, 0.96875f, half));
+    CHECK(!agree(0.953125f, 0.96875f, float11));
+
+    // steps grow with the value, and halve below a power of two
+    CHECK(agree(96.0f, 97.0f, float11));
+    CHECK(!agree(96.0f, 98.0f, float11));
+    CHECK(agree(1.0f, 1.015625f, float11));
+    CHECK(agree(1.0f, 0.9921875f, float11));
+    CHECK(!agree(1.0f, 0.984375f, float11));
+
+    // denormals are evenly spaced down to zero and through it
+    auto const denormal = 1.0f / 16384.0f / 1024.0f;
+    CHECK(agree(0.0f, denormal, half));
+    CHECK(!agree(0.0f, 2 * denormal, half));
+    CHECK(agree(1023 * denormal, 1024 * denormal, half));
+    CHECK(!agree(-denormal, denormal, half));
+
+    for (auto const bits : {2, 8, 10})
+    {
+        auto const format = channel_format{.kind = unorm, .bits = bits};
+        auto const top = f32((1 << bits) - 1);
+        CHECK(agree((top - 1) / top, 1.0f, format));
+        CHECK(!agree((top - 2) / top, 1.0f, format));
+    }
+
+    // an output that names no format has no step to allow
+    CHECK(!sg_diff::differences(run_of(0.5f, {}), run_of(0.50001f, {}), one_step.value()).empty());
+    CHECK(sg_diff::differences(run_of(0.5f, {}), run_of(0.5f, {}), one_step.value()).empty());
 }

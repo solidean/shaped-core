@@ -277,6 +277,8 @@ if(SC_BUILD_TESTS)
 
     # The pipeline test walks the SGL prelude, which slib itself links privately.
     target_link_libraries(shaped-shader-library-test PRIVATE shaped-shader-library shaped-graphics-language blob-cache nexus)
+    # babel-data reads back the DXIL DXC writes, to test what SGL's text leads it to.
+    target_link_libraries(shaped-shader-library-test PRIVATE babel-data)
     if(TARGET shaped-shader-compiler-dxc)
         target_sources(shaped-shader-library-test PRIVATE
             tests/sgl-native-compile-benchmark.cc
@@ -288,6 +290,7 @@ if(SC_BUILD_TESTS)
             tests/sgl-loop-hint-dxil-test.cc
             tests/sgl-native-dxil-test.cc
             tests/sgl-native-line-table-test.cc
+            tests/sgl-pow-forms-dxil-test.cc
             tests/sgl-real-shaders-test.cc
             tests/sgl-recompute-dxil-test.cc
             tests/sgl-signed-wrap-dxil-test.cc

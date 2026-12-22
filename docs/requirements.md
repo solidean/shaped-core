@@ -49,6 +49,11 @@ Configured per platform via presets.
 | Android  | NDK (r29)           | `android-ndk-arm64-*` presets; `uv run dev.py install android-sdk`, or `$ANDROID_NDK_ROOT`. |
 | WASM     | Emscripten (emsdk)  | `emscripten-*` presets (single-threaded). See below.        |
 
+**LLVM clang 21 is the floor**, as `clang-cl` and as `clang++`, and dev.py refuses to configure below it, naming the compiler and its version.
+Older ones lack C++23 the code uses, and the Visual Studio Build Tools' bundled clang-cl 19 crashes compiling typed-geometry.
+Inside the Visual Studio developer environment, dev.py keeps a `clang-cl` already on `PATH` ahead of the Build Tools' own.
+Apple clang and Emscripten's clang version themselves apart from LLVM and are not checked; `toolset.CLANG_FLOOR` holds the number.
+
 See [platforms.md](platforms.md) for the full tier matrix — which platforms are actively tested, which are supported, and which are planned.
 
 ### macOS: deployment target and SDK
@@ -264,6 +269,22 @@ uv run dev.py install android-sdk --accept-license   # into ~/tools/android-sdk,
 **Every dev.py run then points `ANDROID_NDK_ROOT` at it**, unless that is set already.
 It needs no Java, since it fetches the archives directly rather than through sdkmanager.
 `apksigner`, one of those build-tools, does need a Java runtime, which `feat-android-apk` has yet to settle.
+
+### Nsight Graphics
+
+NVIDIA's profiler for D3D12 and Vulkan: GPU Trace, the shader profiler with per-instruction stall reasons, and frame capture.
+Nsight Compute profiles CUDA kernels only, so it cannot see a graphics API's work.
+
+```bash
+uv run dev.py install nsight-graphics --accept-license   # into ~/tools/nsight-graphics/<version>, checked against the SHA-256 tools/nsight-graphics.version pins
+```
+
+**The flag is yours to pass**, after reading [NVIDIA's license](https://docs.nvidia.com/nsight-graphics/CopyrightAndLicenses/index.html); nothing passes it for you.
+The installer is unpacked rather than run, so it needs no admin rights, and `--uninstall` removes the folder.
+`host/windows-desktop-nomad-x64/ngfx-ui.exe` in it is the application, and `ngfx.exe` beside it the command line.
+**GPU Trace reads the GPU's performance counters**, which NVIDIA's driver keeps for administrators by default.
+The NVIDIA Control Panel can allow them to all users ([ERR_NVGPUCTRPERM](https://developer.nvidia.com/ERR_NVGPUCTRPERM)).
+Windows x64 only so far.
 
 ### Monado
 

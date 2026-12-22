@@ -1,6 +1,8 @@
+#include <clean-core/algorithm/sort.hh>
 #include <clean-core/common/assert.hh>
 #include <clean-core/common/assertf.hh>
 #include <clean-core/common/log.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/string/format.hh>
 #include <shaped-graphics/binding/binding_group.hh>
 #include <shaped-graphics/command_list/command_list.hh>
@@ -36,7 +38,7 @@ void command_list::bind_raytracing_group(int group_index, binding_group const& g
 
 void command_list::dispatch_rays(raytracing_shader_table const& table, raygen_index raygen, int width, int height, int depth)
 {
-    check_cluster_pools(_raytracing_groups, "dispatch_rays");
+    check_bound_tlases(_raytracing_groups, "dispatch_rays");
     if (context().hit_record_checks() && check_hit_records(table))
     {
         CC_LOG_ERROR("dispatch_rays skipped a dispatch whose hit records reach past the shader table's end");
@@ -45,18 +47,21 @@ void command_list::dispatch_rays(raytracing_shader_table const& table, raygen_in
     raytracing_dispatch_rays(table, raygen, width, height, depth);
 }
 
-void command_list::check_cluster_pools(cc::span<binding_group const* const> groups, cc::string_view what) const
+void command_list::check_bound_tlases(cc::span<binding_group const* const> groups, cc::string_view what) const
 {
-    if (!context().hit_record_checks())
+    auto const checks_pools = context().hit_record_checks();
+    if (!checks_pools && !CC_ASSERT_ENABLED)
         return;
     for (auto const* group : groups)
         if (group != nullptr)
             for (auto const& tlas : impl::tlases_of(*group))
-                CC_ASSERTF(!impl::reaches_rebuilt_pool(*tlas),
+            {
+                impl::check_current(*tlas, what);
+                CC_ASSERTF(!checks_pools || !impl::reaches_rebuilt_pool(*tlas),
                            "{}: a bound tlas reaches a cluster BLAS whose pool was rebuilt since the tlas was built, "
-                           "so "
-                           "the clusters it lists are gone",
+                           "so the clusters it lists are gone",
                            what);
+            }
 }
 
 bool command_list::check_hit_records(raytracing_shader_table const& table)
@@ -106,11 +111,114 @@ bool command_list_raytracing_scope::is_supported() const
     return _cmd.raytracing_is_supported();
 }
 
+namespace
+{
+/// Keeps what a refit of `blas` is checked against, where its build allows one.
+template <class Geometry>
+void record_layouts(blas const& blas, cc::span<Geometry const> geometries, accel_build_flags flags)
+{
+    if (!flags.has(accel_build_flag::allow_update))
+        return;
+    auto layouts = cc::vector<impl::geometry_layout>();
+    layouts.reserve(geometries.size());
+    for (auto const& g : geometries)
+        layouts.push_back(impl::layout_of(g));
+    impl::set_layouts(blas, cc::move(layouts));
+}
+
+/// The first field `refit` gives otherwise than `built`, which an update may not change; empty where none.
+[[maybe_unused]] cc::string_view first_difference(impl::geometry_layout const& refit, impl::geometry_layout const& built)
+{
+    if (refit.count != built.count)
+        return "vertex or AABB count";
+    if (refit.stride_in_bytes != built.stride_in_bytes)
+        return "stride";
+    if (refit.is_indexed != built.is_indexed)
+        return "being indexed";
+    if (refit.index_count != built.index_count)
+        return "index count";
+    if (refit.index_type != built.index_type)
+        return "index format";
+    if (refit.has_transform != built.has_transform)
+        return "having a transform";
+    if (refit.is_opaque != built.is_opaque)
+        return "is_opaque";
+    if (refit.micromap != built.micromap)
+        return "micromap";
+    if (refit.micromap_index_type != built.micromap_index_type)
+        return "micromap index format";
+    if (refit.pose_count != built.pose_count)
+        return "number of later poses";
+    return {};
+}
+
+/// What every refit checks of its target and geometries, before the backend records it.
+template <class Geometry>
+void check_refit([[maybe_unused]] blas const& target,
+                 [[maybe_unused]] cc::span<Geometry const> geometries,
+                 [[maybe_unused]] blas_geometry kind)
+{
+    CC_ASSERT(!target.is_expired(), "refit_blas: the BLAS is expired");
+    CC_ASSERT(target.allows_update(), "refit_blas: the BLAS was built without accel_build_flag::allow_update");
+    CC_ASSERT(!target.build_flags().has(accel_build_flag::software_trace),
+              "refit_blas: a BLAS built with accel_build_flag::software_trace is not refit, so build it again instead");
+    CC_ASSERT(target.geometry() == kind, "refit_blas: a BLAS is refit from the kind of geometry it was built from");
+#if CC_ASSERT_ENABLED
+    auto const layouts = impl::layouts_of(target);
+    CC_ASSERTF(geometries.size() == layouts.size(), "refit_blas: {} geometries for a BLAS built from {}",
+               geometries.size(), layouts.size());
+    for (auto i = isize(0); i < geometries.size(); ++i)
+    {
+        auto const difference = first_difference(impl::layout_of(geometries[i]), layouts[i]);
+        CC_ASSERTF(difference.empty(), "refit_blas: geometry {} differs from its build in its {}, which a refit keeps",
+                   i, difference);
+    }
+#endif
+}
+} // namespace
+
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles const> geometries,
                                                       accel_build_flags flags,
-                                                      int hit_record_stride)
+                                                      int hit_record_stride,
+                                                      allocation_info const& storage)
 {
+    auto blas = record_build(
+        {.geometries = geometries, .flags = flags, .hit_record_stride = hit_record_stride, .storage = storage});
+    write_compacted_sizes(cc::span<blas_handle const>(&blas, 1));
+    return blas;
+}
+
+cc::vector<blas_handle> command_list_raytracing_scope::build_blases(cc::span<blas_build const> builds)
+{
+    auto built = cc::vector<blas_handle>();
+    built.reserve(builds.size());
+    for (auto const& b : builds)
+        built.push_back(record_build(b));
+    write_compacted_sizes(built);
+    return built;
+}
+
+void command_list_raytracing_scope::write_compacted_sizes(cc::span<blas_handle const> built)
+{
+    auto compacting = cc::vector<blas_handle>();
+    for (auto const& b : built)
+        if (b != nullptr && b->build_flags().has(accel_build_flag::allow_compaction))
+            compacting.push_back(b);
+    if (compacting.empty())
+        return;
+    auto sizes = _cmd.raytracing_write_compacted_sizes(compacting);
+    if (sizes == nullptr)
+        return;
+    auto const bytes = _cmd.download.bytes_from_buffer(cc::move(sizes), 0, compacting.size() * isize(sizeof(u64)));
+    for (auto i = isize(0); i < compacting.size(); ++i)
+        impl::set_compacted_size(*compacting[i], bytes, i);
+}
+
+blas_handle command_list_raytracing_scope::record_build(blas_build const& build)
+{
+    auto const& [geometries, flags, hit_record_stride, storage] = build;
     CC_ASSERT(hit_record_stride >= 1, "build_blas: hit_record_stride must be >= 1");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_blas: a BLAS is persistent, and so is its storage");
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
     // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
     auto const has_native_trace
@@ -136,7 +244,7 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         micromaps.push_back(g.micromap);
     }
     _cmd._stats.add(stat::blas_builds);
-    auto blas = _cmd.raytracing_build_blas_triangles(geometries, flags, hit_record_stride);
+    auto blas = _cmd.raytracing_build_blas_triangles(geometries, flags, hit_record_stride, storage);
     if (blas != nullptr)
     {
         if (pool != nullptr)
@@ -144,12 +252,16 @@ blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_triangles co
         impl::set_build_record(*blas, blas_geometry::triangles, hit_record_stride);
         if (!micromaps.empty())
             impl::set_micromaps(*blas, cc::move(micromaps));
+        record_layouts(*blas, geometries, flags);
     }
     return blas;
 }
 
-micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles)
+micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles const& triangles,
+                                                              allocation_info const& storage)
 {
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_micromap: a micromap is persistent, and so is its "
+                                                           "storage");
     CC_ASSERT(_cmd.context().supports(feature::opacity_micromap),
               "build_micromap: this context has no sg::feature::opacity_micromap (check ctx.supports first)");
     CC_ASSERT(triangles.states != nullptr && triangles.descriptors != nullptr, "build_micromap: the states and the "
@@ -158,24 +270,127 @@ micromap_handle command_list_raytracing_scope::build_micromap(micromap_triangles
     for (auto const& u : triangles.usage)
         maps += isize(u.count);
     CC_ASSERT(maps > 0, "build_micromap: the usage names no map");
-    return _cmd.raytracing_build_micromap(triangles);
+    return _cmd.raytracing_build_micromap(triangles, storage);
 }
 
 blas_handle command_list_raytracing_scope::build_blas(cc::span<blas_aabbs const> geometries,
                                                       accel_build_flags flags,
-                                                      int hit_record_stride)
+                                                      int hit_record_stride,
+                                                      allocation_info const& storage)
 {
     CC_ASSERT(hit_record_stride >= 1, "build_blas: hit_record_stride must be >= 1");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "build_blas: a BLAS is persistent, and so is its storage");
     _cmd._stats.add(stat::blas_builds);
-    auto blas = _cmd.raytracing_build_blas_aabbs(geometries, flags, hit_record_stride);
+    auto blas = _cmd.raytracing_build_blas_aabbs(geometries, flags, hit_record_stride, storage);
     if (blas != nullptr)
     {
         if (auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr)
             impl::set_software_region(*blas, impl::build_software_blas(*pool, geometries));
         impl::set_build_record(*blas, blas_geometry::aabbs, hit_record_stride);
+        record_layouts(*blas, geometries, flags);
+        write_compacted_sizes(cc::span<blas_handle const>(&blas, 1));
     }
     return blas;
 }
+
+void command_list_raytracing_scope::refit_blas(blas const& target, cc::span<blas_triangles const> geometries)
+{
+    check_refit(target, geometries, blas_geometry::triangles);
+    _cmd.raytracing_refit_blas_triangles(target, geometries);
+    impl::count_refit(target);
+}
+
+void command_list_raytracing_scope::refit_blas(blas const& target, cc::span<blas_aabbs const> geometries)
+{
+    check_refit(target, geometries, blas_geometry::aabbs);
+    _cmd.raytracing_refit_blas_aabbs(target, geometries);
+    impl::count_refit(target);
+}
+
+blas_handle command_list_raytracing_scope::compact_blas(blas const& source, allocation_info const& storage)
+{
+    CC_ASSERT(!source.is_expired(), "compact_blas: the BLAS is expired");
+    CC_ASSERT(storage.scope == lifetime_scope::persistent, "compact_blas: a BLAS is persistent, and so is its storage");
+    CC_ASSERT(!source.build_flags().has(accel_build_flag::software_trace),
+              "compact_blas: a BLAS built with accel_build_flag::software_trace keeps no compacted form");
+    auto const size = source.compacted_size_in_bytes();
+    CC_ASSERT(size.has_value(), "compact_blas: the BLAS has no compacted size yet: its build allows no compaction, "
+                                "has not run, or its backend compacts nothing");
+    CC_ASSERT(storage.is_dedicated() || storage.size_in_bytes >= size.value(), "compact_blas: the storage placed for "
+                                                                               "it holds less than its compacted size");
+    _cmd._stats.add(stat::blas_builds);
+    auto copy = _cmd.raytracing_compact_blas(source, size.value(), storage);
+    if (copy != nullptr)
+        impl::copy_build_records(source, *copy);
+    return copy;
+}
+
+namespace
+{
+/// What every TLAS build checks of its instances, held or borrowed.
+template <class Instance>
+void check_instances([[maybe_unused]] command_list const& cmd,
+                     cc::span<Instance const> instances,
+                     [[maybe_unused]] bool software)
+{
+    // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
+    [[maybe_unused]] auto const has_native_trace
+        = cmd.context().implementation_of(feature::ray_query) == feature_implementation::native
+       && cmd.context().implementation_of(feature::ray_tracing_motion_blur) != feature_implementation::native;
+    for ([[maybe_unused]] auto const& instance : instances)
+    {
+        CC_ASSERT(impl::blas_of(instance) == nullptr || !impl::blas_of(instance)->is_stale(),
+                  "build_tlas: an instance's cluster BLAS is stale: its pool was rebuilt since");
+        CC_ASSERT(!instance.transform_at_end.has_value() || cmd.context().supports(feature::ray_tracing_motion_blur),
+                  "build_tlas: an instance moves, and this context has no sg::feature::ray_tracing_motion_blur");
+        CC_ASSERT(!instance.transform_at_end.has_value() || !has_native_trace || software,
+                  "build_tlas: an instance moves, which only the software walk sees, so the build takes "
+                  "accel_build_flag::software_trace");
+    }
+}
+
+/// What a built TLAS records beyond its backend's structure: its software walk, and what the hit-record check reads.
+/// The check's records hold each BLAS, borrowed or not, since a check may run after the BLAS is gone.
+template <class Instance>
+void record_built(command_list const& cmd,
+                  tlas const& built,
+                  cc::span<Instance const> instances,
+                  impl::software_acceleration_pool* pool)
+{
+    if (pool != nullptr)
+        impl::set_software_region(built, impl::build_software_tlas(*pool, instances));
+
+    // What a refit may change under it, once each, which its traces declare and check it is current for.
+    auto refittable = cc::vector<blas const*>();
+    for (auto const& inst : instances)
+        if (auto const* const blas = impl::blas_of(inst); blas != nullptr && blas->allows_update())
+            refittable.push_back(blas);
+    if (!refittable.empty())
+    {
+        cc::sort_and_dedup(refittable);
+        auto updatable = cc::vector<impl::updatable_blas>();
+        updatable.reserve(refittable.size());
+        for (auto const* const blas : refittable)
+            updatable.push_back({.blas = blas->weak_from_this(), .refits = impl::refits_of(*blas)});
+        impl::set_updatable_blases(built, cc::move(updatable));
+    }
+
+    // Only what the hit-record check at dispatch_rays reads, and only where it runs.
+    if (cmd.context().hit_record_checks())
+    {
+        auto records = cc::vector<impl::tlas_instance_record>();
+        records.reserve(instances.size());
+        for (auto const& inst : instances)
+        {
+            auto const* const blas = impl::blas_of(inst);
+            records.push_back({.blas = blas == nullptr ? nullptr : blas->shared_from_this(),
+                               .hit_group_offset = inst.hit_group_offset,
+                               .mask = inst.mask});
+        }
+        impl::set_instance_records(built, cc::move(records));
+    }
+}
+} // namespace
 
 tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances,
                                                       accel_build_flags flags,
@@ -183,34 +398,139 @@ tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance con
 {
     _cmd._stats.add(stat::tlas_builds);
     auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
-    // a native trace that sees no motion leaves it to the software walk, whose structure only a flagged build writes
-    auto const has_native_trace
-        = _cmd.context().implementation_of(feature::ray_query) == feature_implementation::native
-       && _cmd.context().implementation_of(feature::ray_tracing_motion_blur) != feature_implementation::native;
-    for (auto const& instance : instances)
-    {
-        CC_ASSERT(instance.blas == nullptr || !instance.blas->is_stale(), "build_tlas: an instance's cluster BLAS is "
-                                                                          "stale: its pool was rebuilt since");
-        CC_ASSERT(!instance.transform_at_end.has_value() || _cmd.context().supports(feature::ray_tracing_motion_blur),
-                  "build_tlas: an instance moves, and this context has no sg::feature::ray_tracing_motion_blur");
-        CC_ASSERT(!instance.transform_at_end.has_value() || !has_native_trace || pool != nullptr,
-                  "build_tlas: an instance moves, which only the software walk sees, so the build takes "
-                  "accel_build_flag::software_trace");
-    }
+    check_instances(_cmd, instances, pool != nullptr);
     auto tlas = _cmd.raytracing_build_tlas(instances, flags, scope);
-    if (tlas != nullptr && pool != nullptr)
-        impl::set_software_region(*tlas, impl::build_software_tlas(*pool, instances));
+    if (tlas != nullptr)
+        record_built(_cmd, *tlas, instances, pool);
+    return tlas;
+}
 
-    // Only what the hit-record check at dispatch_rays reads, and only where it runs.
-    if (tlas != nullptr && _cmd.context().hit_record_checks())
+tlas_handle command_list_raytracing_scope::build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                accel_build_flags flags)
+{
+    _cmd._stats.add(stat::tlas_builds);
+    auto* const pool = flags.has(accel_build_flag::software_trace) ? _cmd.context().software_pool() : nullptr;
+    check_instances(_cmd, instances, pool != nullptr);
+    auto tlas = _cmd.raytracing_build_transient_tlas(instances, flags);
+    if (tlas != nullptr)
+        record_built(_cmd, *tlas, instances, pool);
+    return tlas;
+}
+
+namespace
+{
+/// Checks the records a compute pass wrote, which the build then copies beside the host's instances.
+void validate_written([[maybe_unused]] command_list const& cmd,
+                      [[maybe_unused]] gpu_tlas_instances const& written,
+                      [[maybe_unused]] accel_build_flags flags)
+{
+    CC_ASSERT(cmd.context().supports(feature::gpu_written_tlas), "build_tlas: this context has no "
+                                                                 "sg::feature::gpu_written_tlas");
+    CC_ASSERT(!flags.has(accel_build_flag::software_trace), "build_tlas: a TLAS of GPU-written instances takes no "
+                                                            "software_trace, whose walk reads them on the host");
+    CC_ASSERTF(written.count > 0, "build_tlas: {} written instances", written.count);
+    CC_ASSERT(written.records != nullptr, "build_tlas: the written instances have no records buffer");
+    CC_ASSERTF(written.offset_in_bytes >= 0 && written.offset_in_bytes % 16 == 0,
+               "build_tlas: the written instances start at {}, which is no multiple of 16", written.offset_in_bytes);
+    CC_ASSERTF(written.offset_in_bytes + isize(written.count) * isize(sizeof(gpu_tlas_instance))
+                   <= written.records->size_in_bytes(),
+               "build_tlas: {} written instances from {} overrun their buffer of {}", written.count,
+               written.offset_in_bytes, written.records->size_in_bytes());
+    CC_ASSERT(written.records->usage().has(buffer_usage::copy_src), "build_tlas: the written instances' buffer needs "
+                                                                    "buffer_usage::copy_src");
+    CC_ASSERT(!written.tables.empty(), "build_tlas: written instances name the BLASes of at least one table");
+    for ([[maybe_unused]] auto const& table : written.tables)
+        CC_ASSERT(table != nullptr, "build_tlas: a table of the written instances is null");
+}
+
+/// What a TLAS of written instances records beyond record_built: the BLASes a refit may change under it, of its tables.
+void record_written(tlas const& built, gpu_tlas_instances const& written)
+{
+    auto refittable = cc::vector<blas const*>();
+    for (auto const& u : impl::updatable_blases_of(built))
+        if (auto const blas = u.blas.lock(); blas != nullptr)
+            refittable.push_back(blas.get());
+    for (auto const& table : written.tables)
+        for (auto const& blas : table->blases())
+            if (blas->allows_update())
+                refittable.push_back(blas.get());
+    if (refittable.empty())
+        return;
+    cc::sort_and_dedup(refittable);
+    auto updatable = cc::vector<impl::updatable_blas>();
+    updatable.reserve(refittable.size());
+    for (auto const* const blas : refittable)
+        updatable.push_back({.blas = blas->weak_from_this(), .refits = impl::refits_of(*blas)});
+    impl::set_updatable_blases(built, cc::move(updatable));
+}
+} // namespace
+
+tlas_handle command_list_raytracing_scope::build_tlas(cc::span<tlas_instance const> instances,
+                                                      gpu_tlas_instances const& written,
+                                                      accel_build_flags flags,
+                                                      lifetime_scope scope)
+{
+    if (written.count == 0)
+        return build_tlas(instances, flags, scope);
+    validate_written(_cmd, written, flags);
+    _cmd._stats.add(stat::tlas_builds);
+    check_instances(_cmd, instances, false);
+    auto tlas = _cmd.raytracing_build_written_tlas(instances, written, flags, scope);
+    if (tlas != nullptr)
     {
-        auto records = cc::vector<impl::tlas_instance_record>();
-        records.reserve(instances.size());
-        for (auto const& inst : instances)
-            records.push_back({.blas = inst.blas, .hit_group_offset = inst.hit_group_offset, .mask = inst.mask});
-        impl::set_instance_records(*tlas, cc::move(records));
+        // what the records name is the GPU's to know, so no hit-record check follows the structure
+        record_built(_cmd, *tlas, instances, nullptr);
+        impl::clear_instance_records(*tlas);
+        record_written(*tlas, written);
     }
     return tlas;
+}
+
+tlas_handle command_list_raytracing_scope::build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                gpu_tlas_instances const& written,
+                                                                accel_build_flags flags)
+{
+    if (written.count == 0)
+        return build_transient_tlas(instances, flags);
+    validate_written(_cmd, written, flags);
+    _cmd._stats.add(stat::tlas_builds);
+    check_instances(_cmd, instances, false);
+    auto tlas = _cmd.raytracing_build_written_transient_tlas(instances, written, flags);
+    if (tlas != nullptr)
+    {
+        record_built(_cmd, *tlas, instances, nullptr);
+        impl::clear_instance_records(*tlas);
+        record_written(*tlas, written);
+    }
+    return tlas;
+}
+
+tlas_handle command_list::raytracing_build_written_tlas(cc::span<tlas_instance const>,
+                                                        gpu_tlas_instances const&,
+                                                        accel_build_flags,
+                                                        lifetime_scope)
+{
+    CC_ASSERT(false, "a backend that reports sg::feature::gpu_written_tlas overrides raytracing_build_written_tlas");
+    return nullptr;
+}
+
+tlas_handle command_list::raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const>,
+                                                                  gpu_tlas_instances const&,
+                                                                  accel_build_flags)
+{
+    CC_ASSERT(false, "a backend that reports sg::feature::gpu_written_tlas overrides "
+                     "raytracing_build_written_transient_tlas");
+    return nullptr;
+}
+
+tlas_handle command_list::raytracing_build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                          accel_build_flags flags)
+{
+    auto held = cc::vector<tlas_instance>();
+    held.reserve(instances.size());
+    for (auto const& inst : instances)
+        held.push_back(inst.held());
+    return raytracing_build_tlas(held, flags, lifetime_scope::transient);
 }
 
 void command_list::raytracing_update_partitioned_tlas(partitioned_tlas const&,
@@ -229,6 +549,17 @@ void command_list::raytracing_update_partitioned_tlas_indirect(partitioned_tlas 
 {
     CC_ASSERT(false, "a backend that reports sg::feature::partitioned_tlas overrides "
                      "raytracing_update_partitioned_tlas_indirect");
+}
+
+raw_buffer_handle command_list::raytracing_write_compacted_sizes(cc::span<blas_handle const>)
+{
+    return nullptr;
+}
+
+blas_handle command_list::raytracing_compact_blas(blas const&, isize, allocation_info const&)
+{
+    CC_ASSERT(false, "a backend that writes a compacted size overrides raytracing_compact_blas");
+    return nullptr;
 }
 
 cluster_set_handle command_list::raytracing_build_clusters(cc::span<cluster_triangles const>, accel_build_flags)

@@ -224,6 +224,9 @@ value_ref lowering::expr(flat_expr_id id)
 {
     auto const& x = _e.at(id);
     auto result = value_ref::none;
+    // CHK-435: each operation keeps the guarantee of the functions it stands in, not the entry point's strictest
+    auto const outer = _guarantee;
+    _guarantee = float_level_at(_m, _e, x.inlined_through);
     x.node.visit(
         [&](flat_invalid const&) { unsupported("an unfilled node"); },
         [&](flat_literal const&) { result = literal(x); }, //
@@ -332,5 +335,6 @@ value_ref lowering::expr(flat_expr_id id)
         [&](flat_by_target const&) { unsupported("a trace's two forms in a core tree"); });
     if (_out.describes_variables && check::is_valid(x.names))
         describe_read(id, result);
+    _guarantee = outer;
     return result;
 }

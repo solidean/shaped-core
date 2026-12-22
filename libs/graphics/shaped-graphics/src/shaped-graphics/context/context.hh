@@ -32,6 +32,7 @@
 #include <shaped-graphics/context/upload.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/present/swapchain.hh>
+#include <shaped-graphics/raytracing/acceleration_structure.hh>
 #include <shaped-graphics/resource/texture_region.hh>
 #include <shaped-graphics/routine/routine_registry.hh>
 #include <shaped-graphics/transfer/stream.hh>
@@ -83,6 +84,17 @@ public:
 
     /// The pool a build with `accel_build_flag::software_trace` writes into, where this backend keeps one: dx12 and vulkan.
     [[nodiscard]] virtual impl::software_acceleration_pool* software_pool() { return nullptr; }
+
+    /// What building `geometries` into a BLAS with `flags` takes, which storage the caller places for that build must hold at least:
+    /// the flow is these sizes, then a placement in a memory_heap, then cmd.raytracing.build_blas with it.
+    /// It reads the geometries' counts, formats, poses and micromaps, never their bytes, and may be asked from any thread.
+    /// Requires ray tracing, as the build does; `geometries` must be what the build is given.
+    [[nodiscard]] blas_build_sizes blas_build_sizes_for(cc::span<blas_triangles const> geometries,
+                                                        accel_build_flags flags = accel_build_flag::fast_trace) const;
+    [[nodiscard]] blas_build_sizes blas_build_sizes_for(cc::span<blas_aabbs const> geometries,
+                                                        accel_build_flags flags = accel_build_flag::fast_trace) const;
+    /// What building `triangles` into an opacity micromap takes, as blas_build_sizes_for does for a BLAS; requires sg::feature::opacity_micromap.
+    [[nodiscard]] micromap_build_sizes micromap_build_sizes_for(micromap_triangles const& triangles) const;
 
     /// What `shader` needs that this context lacks, which is what building a pipeline from it would be refused for.
     /// Empty for a shader whose `required_features` is unknown: nothing about it can be named.
@@ -196,10 +208,10 @@ public:
     /// Whether SGL shaders for this context are written as SPIR-V by SGL itself rather than compiled through DXC, where
     /// SGL has a lowering for them yet: a vulkan context, unless it was created with `vulkan_config::native_spirv` off.
     /// shaped-shader-library asks it, as it asks `weakens_float_guarantees`.
-    [[nodiscard]] virtual bool prefers_native_spirv() const { return false; }
+    [[nodiscard]] virtual bool prefers_native_spirv() const { return false; } // vulkan overrides: true by default
 
     /// The same of DXIL: a dx12 context, unless it was created with `dx12_config::native_dxil` off.
-    [[nodiscard]] virtual bool prefers_native_dxil() const { return false; }
+    [[nodiscard]] virtual bool prefers_native_dxil() const { return false; } // dx12 overrides: true by default
     /// What SGL's own SPIR-V and DXIL carry of the source, for a debugger (EMIT-257): the config's `native_debug_info`,
     /// or `SC_SG_NATIVE_DEBUG_INFO` where it is set (`native_debug_info_from_environment`).
     [[nodiscard]] virtual sg::native_debug_info native_debug_info() const { return sg::native_debug_info::none; }
@@ -546,6 +558,7 @@ protected:
     // The try_* virtuals below are the fallible core a backend implements; the public façades add the throwing flavor (see docs/error-handling.md).
     // A backend also implements the public pure virtuals above — submit / drop, the epoch surface, is_submission_complete — and usually overrides shutdown.
     friend class context_persistent_scope;
+    friend class blas_slots;
     friend class context_transient_scope;
     friend class context_upload_scope;
     friend class context_download_scope;
@@ -557,6 +570,14 @@ protected:
 
     /// The backend's half of advance_epoch; the public one then counts the epoch and records the stats it closed.
     virtual void do_advance_epoch() = 0;
+
+    /// The backend's half of blas_build_sizes_for, which every backend with ray tracing answers; the public one checks the inputs.
+    [[nodiscard]] virtual blas_build_sizes query_blas_build_sizes(cc::span<blas_triangles const> geometries,
+                                                                  accel_build_flags flags) const;
+    [[nodiscard]] virtual blas_build_sizes query_blas_build_sizes(cc::span<blas_aabbs const> geometries,
+                                                                  accel_build_flags flags) const;
+    /// The backend's half of micromap_build_sizes_for, which every backend with opacity micromaps answers.
+    [[nodiscard]] virtual micromap_build_sizes query_micromap_build_sizes(micromap_triangles const& triangles) const;
 
     /// Decodes the records still in flight and releases the windows.
     /// A backend calls it in its shutdown once the final epoch has retired, while its download path still runs.
@@ -804,6 +825,14 @@ protected:
     /// A backend that cannot place textures returns an error for a `textures` heap.
     [[nodiscard]] virtual cc::result<memory_heap_handle> try_create_memory_heap(isize size_in_bytes,
                                                                                 memory_heap_contents contents) = 0;
+    /// Asks the OS to evict other video memory before `heap`, which is this context's: the transient heaps', written and read every epoch.
+    /// A hint, so a backend without one does nothing.
+    virtual void keep_resident_longest(memory_heap const& heap) { (void)heap; }
+
+    /// Allocates a dedicated persistent buffer in device memory the CPU writes through a lasting mapping, reached through ctx.persistent.create_rebar_buffer.
+    /// Size must be >= 0, and an empty buffer has a null mapping.
+    /// Only a backend that reports `sg::feature::rebar` overrides it.
+    [[nodiscard]] virtual cc::result<rebar_allocation> try_create_rebar_buffer(isize size_in_bytes, buffer_usages usage);
 
     /// Allocates an empty partitioned_tlas, reached through ctx.persistent.create_partitioned_tlas.
     /// Only a backend that reports `sg::feature::partitioned_tlas` overrides it.
@@ -811,7 +840,7 @@ protected:
         partitioned_tlas_description const& desc);
 
     /// The GPU address a record names `blas` by, which only a blas_table hands out.
-    /// Only a backend that reports `sg::feature::partitioned_tlas` overrides it.
+    /// Only a backend that reports `sg::feature::partitioned_tlas` or `gpu_written_tlas` overrides it.
     [[nodiscard]] virtual u64 blas_address_of(blas const& blas) const;
 
     /// The GPU address a record names `buffer` by, which only a buffer_table hands out.
@@ -906,6 +935,10 @@ protected:
 
     // What ctx.metrics.stats() reads; a backend adds to it directly, and folds each list's counts in at submit.
     impl::stat_totals _stats;
+
+    // What ctx.metrics.committed_memory() reads, where the backend counts it.
+    std::shared_ptr<impl::committed_memory> _committed_memory = std::make_shared<impl::committed_memory>();
+    bool _counts_committed_memory = false;
 
     // The reading the last advance_epoch recorded into cc::rec, which the next one differences against.
     sg::stats _recorded_stats;

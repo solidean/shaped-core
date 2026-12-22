@@ -99,6 +99,19 @@ The reactor is a semantic thread in clean-core's sense, so a `SC_THREADS=OFF` bu
 `cc::thread_pump_all()` every other unthreaded system here goes through.
 [structure.md](../libs/base/clean-net/docs/structure.md) carries the support matrix and the roadmap.
 
+### clean-simd — namespace `cimd` — depends on clean-core
+
+[readme](../libs/base/clean-simd/readme.md) ·
+[cheat-sheet](../libs/base/clean-simd/cheat-sheet.md) ·
+[docs](../libs/base/clean-simd/docs/_index.md)
+
+Fixed-width SIMD lane types, `cimd::f32x8<K>` and its siblings, templated on the kernel `K` they compile for: `scalar`, `sse2`, `sse42`, `avx2`, `avx512`, `neon`, `simd128`.
+**Production code stays templated on `K`**, so one binary instantiates a routine for AVX2 and AVX-512 and picks one at run time.
+`cimd::local` is the explicit spelling for code that runs where it was built.
+The layout is one on every kernel, and `cimd::storage<T, N>` is the kernel-free form a data structure holds.
+Masks are opaque, so AVX-512 keeps them in k-registers.
+The types are committed codegen from `tools/gen-simd.py`, and [design.md](../libs/base/clean-simd/docs/design.md) has the decisions.
+
 ## data
 
 Understanding data: the formats it arrives in, and the structures that outlive a session — documents, their history, and the files they live in.
@@ -220,6 +233,39 @@ Two-step: `preprocess` resolves `#include`s through a caller-supplied resolver, 
 On top of that sits an async, content-keyed `shader_cache`.
 **Windows-only**, and built only once DXC has been fetched — `extern/dxc` downloads a pinned release on demand.
 
+### shaped-shader-compiler-msl — namespace `ssc::msl` — depends on shaped-graphics
+
+[readme](../libs/graphics/shaped-shader-compiler-msl/readme.md) ·
+[cheat-sheet](../libs/graphics/shaped-shader-compiler-msl/cheat-sheet.md)
+
+The Metal counterpart of the DXC wrapper: MSL into an `sg::compiled_shader`, plus the async `ssc::msl::shader_cache` slib's metal edge is.
+A compile yields a metallib where Apple's separately-installed Metal toolchain is present, and MSL source for the driver to compile where it is not.
+Reflection reads the source text, because a metallib carries none and Metal's own reflection needs a device and a built pipeline.
+**Apple-only, and built there unconditionally**: the toolchain is looked up at run time rather than gated at configure time, since one arm needs no toolchain at all.
+
+### shaped-graphics-language — namespace `sgl` — depends on clean-core
+
+[readme](../libs/graphics/shaped-graphics-language/readme.md) ·
+[cheat-sheet](../libs/graphics/shaped-graphics-language/cheat-sheet.md) ·
+[spec](../libs/graphics/shaped-graphics-language/docs/spec/_index.md) ·
+[architecture](../libs/graphics/shaped-graphics-language/docs/architecture.md)
+
+SGL, our own shading language, and its whole toolchain in one library: compiler, linter and language server.
+One `.sgl` source compiles to readable shader text for dx12, vulkan, webgpu and metal, and slib's SGL compiler edge is what calls it.
+The language has generics, modules, sum types, ray tracing (emulated on webgpu), and `test` declarations run on its interpreter.
+**Depending on clean-core alone is a requirement**: an editor links the library to parse.
+The `sgl` tool is its command line — `emit`, `test`, and `lsp`, the server behind the VS Code extension in `tools/vscode-extension/`.
+
+### shader-analysis — namespace `shan` — depends on clean-core, babel-data
+
+[readme](../libs/graphics/shader-analysis/readme.md) ·
+[cheat-sheet](../libs/graphics/shader-analysis/cheat-sheet.md)
+
+What a shader binary costs, read off the binary alone: operations by kind, register pressure, critical paths, and a diff of two modules of one entry point.
+SPIR-V and DXIL alike, parsed by babel-data's readers as stored; shan says what they mean.
+**The metrics compare two modules of one entry point, SGL's own against DXC's above all; they model no GPU.**
+`uv run dev.py run shan -- diff native.dxil dxc.dxil` is its command line.
+
 ### shaped-shader-library — namespace `slib` — depends on shaped-graphics, and on shaped-shader-compiler-dxc where DXC exists
 
 [readme](../libs/graphics/shaped-shader-library/readme.md) ·
@@ -244,6 +290,27 @@ Concrete routines acquire their shaders through shaped-shader-library, which is 
 Home to the **Dear ImGui renderer** (`sr::imgui_context` + `sr::imgui_routine`), drawn entirely through sg — see [imgui.md](../libs/graphics/shaped-rendering/docs/imgui.md).
 Also home to the **window abstraction** (`sr::window_system` / `sr::window`), backed by SDL3 and exposing none of it, whose native handle feeds `sg::swapchain_description`.
 The API is always present: without a backend, because SDL3 was not fetched, `window_system::try_create` fails rather than the types disappearing, and `SR_HAS_WINDOW` says whether one was compiled in.
+
+### shaped-animation — namespace `sanim` — depends on clean-core, typed-geometry, babel-serializer
+
+[readme](../libs/graphics/shaped-animation/readme.md) ·
+[cheat-sheet](../libs/graphics/shaped-animation/cheat-sheet.md)
+
+Skeletal animation on the CPU: skeletons, the clips that move them, poses sampled and blended from clips, and linear blend skinning.
+Everything is plain data, and each step from a clip to posed vertices is a free function taking a value and returning one.
+`sanim::load_gltf` reads a skinned model, its clips and its mesh through babel's glTF reader.
+Skinning on the CPU suits a handful of characters; a renderer that skins on the GPU takes the skinning matrices instead.
+
+### shaped-xr — namespace `sxr` — depends on shaped-rendering, plus the OpenXR loader and an sg backend where the build has them
+
+[readme](../libs/graphics/shaped-xr/readme.md) ·
+[cheat-sheet](../libs/graphics/shaped-xr/cheat-sheet.md) ·
+[design](../libs/graphics/shaped-xr/docs/design.md)
+
+sg rendering in a headset through OpenXR: the runtime, its session and frame loop, and the images it composes; Quest 3 over Quest Link first.
+The runtime dictates the GPU, so `sxr::system::create_context` makes the sg context to its spec, on vulkan or dx12.
+**Views are in tg's frame**: OpenXR's right-handed space is converted at the session's edge, and no public header names an OpenXR type.
+[testing.md](../libs/graphics/shaped-xr/docs/testing.md) is how to run it without a headset, on Monado's simulated one.
 
 ### shaped-viewer — namespace `sv` — depends on shaped-rendering + babel-serializer
 

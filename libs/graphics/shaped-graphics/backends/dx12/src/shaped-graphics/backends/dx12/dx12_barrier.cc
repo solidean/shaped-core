@@ -24,6 +24,8 @@ D3D12_BARRIER_SYNC d3d12_sync_from(sg::pipeline_stage_flags stages)
         out |= D3D12_BARRIER_SYNC_RAYTRACING;
     if (stages.has(sg::pipeline_stage_flag::accel_build))
         out |= D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+    if (stages.has(sg::pipeline_stage_flag::clear))
+        out |= D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW;
     return out;
 }
 

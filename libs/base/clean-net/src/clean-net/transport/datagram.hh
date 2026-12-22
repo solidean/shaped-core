@@ -97,6 +97,12 @@ struct cnet::datagram_options
     /// What path MTU discovery is built on.
     bool dont_fragment = false;
 
+    /// Allow sending to a broadcast address, `ip_address::broadcast()` or a subnet's own, which reaches every socket on that port
+    /// of the network; the OS refuses such a send without it, as `permission_denied`.
+    /// IPv4 only, since IPv6 has no broadcast.
+    /// A virtual network has no subnets, so a broadcast there reaches every socket bound to the port, the sender's own included.
+    bool broadcast = false;
+
     /// The IPv4 TOS / IPv6 traffic class byte; 0 leaves it unset.
     /// **Best effort**: Windows ignores it without a QoS policy, and a network is free to rewrite it.
     u8 traffic_class = 0;

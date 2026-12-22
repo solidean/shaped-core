@@ -62,4 +62,5 @@ namespace nx::bench
 struct hw_counter_info;
 struct hw_counter_sample;
 struct hw_measurement;
+struct hw_process_measurement;
 } // namespace nx::bench

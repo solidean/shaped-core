@@ -47,7 +47,16 @@ constexpr isize k_named_elements = 4;
     return (bits & 0x8000'0000u) != 0 ? -i64(bits & 0x7fff'ffffu) : i64(bits);
 }
 
-[[nodiscard]] bool within(u32 a, u32 b, sg_diff::tolerance t)
+/// Element `e`'s channel format, or nullptr for an output that names none.
+[[nodiscard]] sg_diff::channel_format const* channel_of(sg_diff::output const& o, isize e)
+{
+    return o.channels.empty() ? nullptr : &o.channels[e % o.channels.size()];
+}
+
+/// What decoding a channel to a float and back may move its position by.
+constexpr double k_position_rounding = 0.001;
+
+[[nodiscard]] bool within(u32 a, u32 b, sg_diff::tolerance t, sg_diff::channel_format const* channel)
 {
     if (a == b)
         return true;
@@ -65,13 +74,20 @@ constexpr isize k_named_elements = 4;
     // an infinity is near only itself, which the bit compare above has already said
     if (fa - fa != 0.0 || fb - fb != 0.0)
         return false;
+    if (t.kind == sg_diff::tolerance::measure::steps)
+    {
+        if (channel == nullptr)
+            return false;
+        auto const apart = channel->position_of(f32(fa)) - channel->position_of(f32(fb));
+        return (apart < 0 ? -apart : apart) <= t.amount + k_position_rounding;
+    }
     auto const scale = cc::max(1.0, cc::max(fa < 0 ? -fa : fa, fb < 0 ? -fb : fb));
     auto const delta = fa - fb;
     return (delta < 0 ? -delta : delta) <= t.amount * scale;
 }
 
 /// How much of a tolerance of `measure` holding `b` to `a` takes: 0 where they are equal, infinity where none does.
-[[nodiscard]] double needed(u32 a, u32 b, sg_diff::tolerance::measure measure)
+[[nodiscard]] double needed(u32 a, u32 b, sg_diff::tolerance::measure measure, sg_diff::channel_format const* channel)
 {
     if (a == b)
         return 0;
@@ -87,6 +103,13 @@ constexpr isize k_named_elements = 4;
     auto const fb = double(cc::bit_cast<f32>(b));
     if (fa - fa != 0.0 || fb - fb != 0.0)
         return never;
+    if (measure == sg_diff::tolerance::measure::steps)
+    {
+        if (channel == nullptr)
+            return never;
+        auto const apart = channel->position_of(f32(fa)) - channel->position_of(f32(fb));
+        return apart < 0 ? -apart : apart;
+    }
     auto const scale = cc::max(1.0, cc::max(fa < 0 ? -fa : fa, fb < 0 ? -fb : fb));
     auto const delta = fa - fb;
     return (delta < 0 ? -delta : delta) / scale;
@@ -95,7 +118,12 @@ constexpr isize k_named_elements = 4;
 /// Whether `b` is within `t` of the range `least` to `most`; a range with an infinite end bounds nothing.
 /// Held `exact` where the range is no hull, `b` must be one of the ends, bit for bit: the range is then a conversion's
 /// two roundings, and a value between those is no rounding of the conversion.
-[[nodiscard]] bool within_range(f32 least, f32 most, u32 b, sg_diff::tolerance t, bool is_hull)
+[[nodiscard]] bool within_range(f32 least,
+                                f32 most,
+                                u32 b,
+                                sg_diff::tolerance t,
+                                bool is_hull,
+                                sg_diff::channel_format const* channel)
 {
     if (least - least != 0.0f || most - most != 0.0f)
         return true;
@@ -106,7 +134,7 @@ constexpr isize k_named_elements = 4;
     auto const fb = cc::bit_cast<f32>(b);
     if (fb >= least && fb <= most)
         return true;
-    return within(cc::bit_cast<u32>(fb < least ? least : most), b, t);
+    return within(cc::bit_cast<u32>(fb < least ? least : most), b, t, channel);
 }
 
 /// Whether two GPU results `a` and `b` of one element both lie within `t` of the range `ranges` allows it.
@@ -117,7 +145,8 @@ constexpr isize k_named_elements = 4;
                                  isize e,
                                  u32 a,
                                  u32 b,
-                                 sg_diff::tolerance t)
+                                 sg_diff::tolerance t,
+                                 sg_diff::channel_format const* channel)
 {
     if (ranges == nullptr || output >= ranges->outputs.size() || ranges->outputs[output].name != name)
         return false;
@@ -128,8 +157,8 @@ constexpr isize k_named_elements = 4;
     auto const most = bounds[2 * e + 1];
     if (least - least != 0.0f || most - most != 0.0f)
         return false;
-    return within_range(least, most, a, t, ranges->ranges_are_hulls)
-        && within_range(least, most, b, t, ranges->ranges_are_hulls);
+    return within_range(least, most, a, t, ranges->ranges_are_hulls, channel)
+        && within_range(least, most, b, t, ranges->ranges_are_hulls, channel);
 }
 
 [[nodiscard]] cc::string text_of(u32 bits, sg_diff::tolerance t)
@@ -142,8 +171,33 @@ constexpr isize k_named_elements = 4;
 
 namespace
 {
+/// `major.minor` as a driver's release notes write it, 610.88; none for anything else.
+[[nodiscard]] cc::optional<sg::driver_release> release_of(cc::string_view text)
+{
+    auto release = sg::driver_release();
+    auto* part = &release.major;
+    auto digits = 0;
+    for (auto const c : text)
+    {
+        if (c == '.' && part == &release.major && digits > 0)
+        {
+            part = &release.minor;
+            digits = 0;
+            continue;
+        }
+        if (c < '0' || c > '9')
+            return cc::nullopt;
+        *part = *part * 10 + u32(c - '0');
+        ++digits;
+    }
+    if (part != &release.minor || digits == 0)
+        return cc::nullopt;
+    return release;
+}
+
 /// `nvidia vulkan bug-...`: a vendor by its PCI id, a backend, and the issue that explains the divergence.
 /// The vendor may name its drivers, `amd/mesa` for Mesa's or `amd/own` for AMD's own, which tell RADV from AMD's.
+/// It may end in the newest release known to diverge, `nvidia<=610.88`, where sg reads releases: NVIDIA's so far.
 [[nodiscard]] cc::optional<sg_diff::known_divergence> known_divergence_of(cc::string_view text)
 {
     auto words = cc::vector<cc::string_view>();
@@ -162,6 +216,16 @@ namespace
     if (words.size() == 4)
         result.scope = cc::string(words[3]);
     auto vendor = words[0];
+    for (auto i = isize(0); i + 1 < vendor.size(); ++i)
+    {
+        if (vendor[i] != '<' || vendor[i + 1] != '=')
+            continue;
+        result.through = release_of(vendor.subview(i + 2));
+        if (!result.through.has_value())
+            return cc::nullopt;
+        vendor = vendor.subview({.offset = 0, .size = i});
+        break;
+    }
     if (vendor.ends_with("/mesa"))
     {
         result.driver = sg_diff::known_divergence::drivers::mesa;
@@ -181,6 +245,8 @@ namespace
     else if (vendor == "nvidia")
         result.vendor_id = 0x10DE;
     else
+        return cc::nullopt;
+    if (result.through.has_value() && vendor != "nvidia")
         return cc::nullopt;
 
     if (words[1] == "dx12")
@@ -205,7 +271,9 @@ sg_diff::known_divergence const* sg_diff::workload::known_on(sg::context const& 
     {
         auto const drives
             = k.driver == known_divergence::drivers::any || (k.driver == known_divergence::drivers::mesa) == is_mesa;
-        if (k.vendor_id == adapter.vendor_id && drives && k.backend == ctx.backend() && k.scope == scope)
+        auto const released
+            = !k.through.has_value() || (adapter.release.has_value() && adapter.release.value() <= k.through.value());
+        if (k.vendor_id == adapter.vendor_id && drives && released && k.backend == ctx.backend() && k.scope == scope)
             return &k;
     }
     return nullptr;
@@ -233,6 +301,8 @@ cc::optional<sg_diff::tolerance> sg_diff::tolerance::parse(cc::string_view text)
         return with_amount("ulps", measure::ulps);
     if (text.starts_with("relative "))
         return with_amount("relative", measure::relative);
+    if (text.starts_with("steps "))
+        return with_amount("steps", measure::steps);
     return cc::nullopt;
 }
 
@@ -246,8 +316,24 @@ cc::string sg_diff::tolerance::to_string() const
         return cc::format("ulps {}", amount);
     case measure::relative:
         return cc::format("relative {}", amount);
+    case measure::steps:
+        return cc::format("steps {}", amount);
     }
     return {};
+}
+
+double sg_diff::channel_format::position_of(f32 value) const
+{
+    if (kind == encoding::unorm)
+        return double(value) * double((1u << bits) - 1);
+
+    auto const magnitude = double(value < 0 ? -value : value);
+    auto const per_octave = double(1u << bits);
+    // the smallest normal value is 2^-14, and the denormals below it are spaced as the octave above it
+    auto const exponent = cc::max(int((cc::bit_cast<u32>(value) >> 23) & 0xffu) - 127, -14);
+    auto const octave = exponent < 0 ? 1.0 / double(1u << -exponent) : double(1ull << cc::min(exponent, 63));
+    auto const position = (double(exponent + 14) + magnitude / octave) * per_octave;
+    return value < 0 ? -position : position;
 }
 
 cc::vector<sg_diff::setup>& sg_diff::setups()
@@ -332,7 +418,8 @@ sg_diff::corpus sg_diff::read_corpus()
             {
                 auto const t = tolerance::parse(value);
                 if (!t.has_value())
-                    problem = cc::format("'{}' is no tolerance; one is `exact`, `ulps <n>` or `relative <x>`", value);
+                    problem = cc::format(
+                        "'{}' is no tolerance; one is `exact`, `ulps <n>`, `relative <x>` or `steps <n>`", value);
                 else if (key == "routes")
                     routes = t;
                 else
@@ -346,7 +433,7 @@ sg_diff::corpus sg_diff::read_corpus()
                 else
                     problem = cc::format("'{}' is no known divergence; one is `known <vendor> <backend> <issue>`, the "
                                          "vendor amd, apple, intel or nvidia, with `/mesa` or `/own` for those drivers "
-                                         "alone, the backend "
+                                         "alone and `<=610.88` for nvidia's releases up to one, the backend "
                                          "dx12, vulkan, metal or "
                                          "webgpu, and a trailing `precise` or `across` for the strict-floor twin or "
                                          "the GPU-to-GPU tests alone",
@@ -497,9 +584,11 @@ cc::vector<cc::string> sg_diff::differences(run_result const& a, run_result cons
             auto const least = is_bounded ? x.bounds[2 * e] : 0.0f;
             auto const most = is_bounded ? x.bounds[2 * e + 1] : 0.0f;
             auto const is_ranged = is_bounded && least == least && most == most;
-            if (is_ranged ? within_range(least, most, ys[e], kept, a.ranges_are_hulls) : within(xs[e], ys[e], kept))
+            auto const* const channel = channel_of(y, e);
+            if (is_ranged ? within_range(least, most, ys[e], kept, a.ranges_are_hulls, channel)
+                          : within(xs[e], ys[e], kept, channel))
                 continue;
-            if (!is_bounded && both_in_range(ranges, i, x.name, e, xs[e], ys[e], kept))
+            if (!is_bounded && both_in_range(ranges, i, x.name, e, xs[e], ys[e], kept, channel))
                 continue;
             if (differing < k_named_elements)
                 named.appendf("{}[{}] {} against {}{}", named.empty() ? "" : ", ", e, text_of(ys[e], kept),
@@ -530,17 +619,19 @@ double sg_diff::tolerance_used(run_result const& a, run_result const& b, toleran
         {
             auto const least = is_bounded ? x.bounds[2 * e] : 0.0f;
             auto const end = is_bounded ? x.bounds[2 * e + 1] : 0.0f;
+            auto const* const channel = channel_of(y, e);
             auto used = 0.0;
             if (!is_bounded || least != least)
-                used = needed(xs[e], ys[e], t.kind);
+                used = needed(xs[e], ys[e], t.kind, channel);
             else if (least - least != 0.0f || end - end != 0.0f)
                 used = 0;
             else
             {
                 auto const fy = cc::bit_cast<f32>(ys[e]);
-                used = is_nan_bits(ys[e])       ? needed(cc::bit_cast<u32>(least), ys[e], t.kind)
-                     : fy >= least && fy <= end ? 0.0
-                                                : needed(cc::bit_cast<u32>(fy < least ? least : end), ys[e], t.kind);
+                used = is_nan_bits(ys[e]) ? needed(cc::bit_cast<u32>(least), ys[e], t.kind, channel)
+                     : fy >= least && fy <= end
+                         ? 0.0
+                         : needed(cc::bit_cast<u32>(fy < least ? least : end), ys[e], t.kind, channel);
             }
             most = used > most ? used : most;
         }
@@ -691,8 +782,10 @@ cc::vector<cc::string> sg_diff::against_reference(cc::string_view reference,
                     cc::format("{}: the line '{}' does not parse, or names no element of {}", o.name, line, count));
                 continue;
             }
-            if (within(u32(bits.value()), words[index.value()], w.across)
-                || both_in_range(ranges, output, o.name, index.value(), u32(bits.value()), words[index.value()], w.across))
+            auto const* const channel = channel_of(o, index.value());
+            if (within(u32(bits.value()), words[index.value()], w.across, channel)
+                || both_in_range(ranges, output, o.name, index.value(), u32(bits.value()), words[index.value()],
+                                 w.across, channel))
                 continue;
             if (differing < k_named_elements)
                 named.appendf("{}[{}] {} against {}", named.empty() ? "" : ", ", index.value(),

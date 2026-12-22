@@ -973,8 +973,10 @@ ASYNC_INVOCABLE_TEST("sv - a raster layer's capture finishes on its first drawn 
     // Shader compiles are what the first frame waits on, never accumulation: a traced layer at the cap would run for
     // thousands of frames, past the timeout.
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-capture"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-capture");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(camera);
         f.register_capture("front", [](sv::capture_context const&) {});
@@ -1007,7 +1009,9 @@ ASYNC_INVOCABLE_TEST("sv - a raster layer's capture finishes on its first drawn 
 //
 // One SGL source serves both: the vertex stage pulling triangles, the generated pixel stage, the lights and the G-buffer.
 // So inside every face the two images agree to rounding; an edge is left out, since the two rasterizers may cover it apart.
-ASYNC_TEST("sv vulkan - the raster path draws what it draws on dx12, to rounding")
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
+ASYNC_TEST("sv vulkan - the raster path draws what it draws on dx12, to rounding",
+           nx::config::exclusive("capture-environment"))
 {
     // what one SGL source draws on two APIs is the shader compiler's, which no preset's flags change
     if (nx::is_smoke())

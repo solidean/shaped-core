@@ -1,0 +1,36 @@
+// differential: setup words
+// An integer converted to a float and compared with a constant, which SGL's own routes write as the integer's comparison
+// (EMIT-306) and the interpreter keeps as the float one: every result is exact on every route and API.
+// The integers are small ones, those either side of 2^24, where the conversion starts to round, the setup's edges and
+// its hashed bits.
+use diff_words
+
+fun bit(b: bool, n: uint) -> uint => (b as uint) << n
+
+// A comparison of a small integer with constants either side of it, of every kind and from either side.
+fun small(x: int) -> uint:
+    let f = float(x)
+    return bit(f <= 7.5, 0u) | bit(f < 7.5, 1u) | bit(f >= 7.5, 2u) | bit(f > 7.5, 3u) | bit(f == 7.0, 4u)
+        | bit(f != 7.0, 5u) | bit(f == 7.5, 6u) | bit(f <= -7.5, 7u) | bit(f > -0.3, 8u) | bit(f >= -0.0, 9u)
+        | bit(f < 0.3, 10u) | bit(-7.5 < f, 11u) | bit(7.0 >= f, 12u)
+
+// A comparison with the largest float under 2^24, which takes the integer's form, and with 2^24, which keeps the float's.
+fun large(x: int) -> uint:
+    let f = float(x)
+    return bit(f <= 16777215.0, 0u) | bit(f > 16777215.0, 1u) | bit(f < -16777215.0, 2u) | bit(f >= 16777216.0, 3u)
+        | bit(f == 16777216.0, 4u) | bit(f == 16777215.0, 5u)
+
+// A uint's: never below a negative constant, and unsigned past the ints.
+fun unsigned(u: uint) -> uint:
+    let f = float(u)
+    return bit(f <= 7.5, 0u) | bit(f < -0.5, 1u) | bit(f >= -0.5, 2u) | bit(f >= 16777215.0, 3u)
+        | bit(f > 4294967040.0, 4u)
+
+@compute(64) fun integer_compares(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let word = diff_words.io.input[i]
+    let x = reinterpret_as_int(word)
+    diff_words.io.output[4 * i] = small((x & 31) - 16)
+    diff_words.io.output[4 * i + 1] = large(16777216 + (x & 7) - 4) | (large(-16777216 + (x & 7) - 4) << 8u)
+    diff_words.io.output[4 * i + 2] = small(x) | (large(x) << 16u)
+    diff_words.io.output[4 * i + 3] = unsigned(word) | (unsigned(16777216u + (word & 7u) - 4u) << 8u)
