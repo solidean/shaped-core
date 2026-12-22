@@ -41,9 +41,10 @@ bool is_baseline(hw_counter c)
     return c == hw_counter::elapsed_nanoseconds || c == hw_counter::reference_cycles;
 }
 
-constexpr char const* s_setup_hint = "run tools/setup-pmu-access.ps1 (elevated, once) to grant non-admin PMU "
-                                     "access — Performance Log Users, Performance Monitor Users, SeSystemProfilePrivilege, "
-                                     "and the ETW session-GUID ACLs — then sign out and back in, or run elevated.";
+constexpr char const* s_setup_hint
+    = "run tools/setup-pmu-access.ps1 (elevated, once) to grant non-admin PMU "
+      "access — Performance Log Users, Performance Monitor Users, SeSystemProfilePrivilege, "
+      "and the ETW session-GUID ACLs — then sign out and back in, or run elevated.";
 
 // Private logger name and fixed session GUID for our SystemTraceProvider session.
 // A non-admin process may start this session only if setup-pmu-access.ps1 has ACL'd the user's SID onto this exact GUID (EventAccessControl).
@@ -172,9 +173,9 @@ constexpr raw_event s_zen5_events[] = {
 // AMD family 19h, Zen 3, from AMD's event list as Linux perf carries it (amdzen3/cache.json).
 // The same events as Zen 5's, whose unit masks name fewer sources here: 0x41's loads and stores, 0x43's fills from beyond the local L2.
 constexpr raw_event s_zen3_events[] = {
-    {"Zen3L1DMisses", 0x41, 0x03}, // ls_mab_alloc.loads | .stores: miss address buffers for demand loads and stores
+    {"Zen3L1DMisses", 0x41, 0x03},     // ls_mab_alloc.loads | .stores: miss address buffers for demand loads and stores
     {"Zen3LLCReferences", 0x43, 0x5e}, // ls_dmnd_fills_from_sys, all but local L2: demand fills that reached L3 or beyond
-    {"Zen3LLCMisses", 0x43, 0x48},     // ls_dmnd_fills_from_sys.mem_io_local | .mem_io_remote: demand fills from DRAM or IO
+    {"Zen3LLCMisses", 0x43, 0x48}, // ls_dmnd_fills_from_sys.mem_io_local | .mem_io_remote: demand fills from DRAM or IO
 };
 
 // The events this CPU needs registered, or none.
