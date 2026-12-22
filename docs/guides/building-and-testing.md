@@ -526,6 +526,7 @@ It auto-applies every unambiguous fix it can (clang-tidy, shaped-linter, then cl
 uv run dev.py check            # run every check -> one verdict
 uv run dev.py check --fix      # apply fixable checks (clang-format -i), then report
 uv run dev.py check --no-test  # static checks only — skip the build+test tail (docs-only re-check)
+uv run dev.py check --slow     # that tail alone: the test suite and a project's own slow gates
 uv run dev.py check --all      # widen lint, shaped-lint and format to the whole tree
 uv run dev.py check --dirty-only     # narrow them to uncommitted work alone
 uv run dev.py check --commit <rev>   # check a commit or range instead
@@ -663,7 +664,8 @@ Where the tool cannot be built — `SC_BUILD_TOOLS` off, or an emscripten preset
 [adding-a-builtin.md](../../libs/graphics/shaped-graphics-language/docs/adding-a-builtin.md) is what the registry is.
 
 `test` is the slow tail and runs **only after the static checks pass** — no point building a tree that already fails a cheap lint — and `--no-test` skips it.
-It is an `always` gate: which binaries a change selects is its own question, answered inside it from the CMake graph.
+A project's own gate declared `requires_green` is of the same tail: `check --slow` runs the tail alone, and `--skip <name>` leaves a gate out of any run.
+`test` is an `always` gate: which binaries a change selects is its own question, answered inside it from the CMake graph.
 
 **Which test binaries run comes from the CMake File API, not from paths anyone writes down.**
 Every preset is built in full, so a compile break anywhere still fails; the selection is what *runs*.
@@ -751,7 +753,7 @@ The command runs between the merge and the push, so it has to be quick, and its 
 
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
 That question is asked right after the static gates and before the test tail, so a formatter's rewrite costs a minute rather than the whole run.
-The gate is `check --fix --no-test`, then the dirty check, then `check test`.
+The gate is `check --fix --no-test`, then the dirty check, then `check --slow`: the test suite and every other slow gate the change touches.
 `--dry-run` says what would be bumped and pushed.
 
 `--closes <id>[,<id>] [--resolution fixed]`, repeatable, closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.

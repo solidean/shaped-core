@@ -174,7 +174,8 @@ So the logic lives in a standalone script with its own PEP 723 block, and the `c
 Both scripts stay runnable on their own, which is what keeps the seam honest rather than a private calling convention.
 
 **Add a pre-commit check.** Checks are a registry in [cmd/check.py](../tools/dev/cmd/check.py): a list of `dev.Check(name, description, supports_fix, run, requires_green=…)`.
-Add one, and the generic runner in `lib/quality/checks.py` sequences the static checks first and the slow `requires_green` tail — the test suite — only if they pass.
+Add one, and the generic runner in `lib/quality/checks.py` sequences the static checks first and the slow `requires_green` tail — the test suite, and any slow gate a project adds — only if they pass.
+The tail's `builds` are built as it begins.
 A check's `run` prints its own summary and returns a bool.
 
 **Add machinery.** A new reusable helper goes in the matching `lib/<group>/`, respecting the dependency direction, and is then exported from the facade.

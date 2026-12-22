@@ -202,13 +202,13 @@ def _ship_while_main_moves(base: Path, gates_merges: bool) -> tuple[list[str], s
 
 def test_live_a_project_that_trusts_merges_gates_its_change_once(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=False)
-    assert gates == ["check --fix --no-test", "check test --memo"], gates
+    assert gates == ["check --fix --no-test", "check --slow"], gates
     assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
 
 
 def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=True)
-    assert gates == ["check --fix --no-test", "check test --memo", "check --fix --no-test"], gates
+    assert gates == ["check --fix --no-test", "check --slow", "check --fix --no-test"], gates
     assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
 
 

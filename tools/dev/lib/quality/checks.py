@@ -130,7 +130,7 @@ def run_checks(
     A `requires_green` check runs last, only if no static gate failed and `no_test` is False: there is no point building and testing a tree that already fails a cheap lint.
     `scope` is handed to every check identically; a check that is always repo-wide ignores it.
     `skipped` is reported, so a gate selection is visible rather than silent.
-    `memo` skips a watched gate that passed before on identical inputs, and records each pass; an `always` gate is never memoized.
+    `memo` skips a watched gate that passed before on identical inputs, a slow one too, and records each pass; an `always` gate is never memoized.
     """
     failed: list[str] = []
     timings: list[tuple[str, float]] = []
@@ -141,16 +141,18 @@ def run_checks(
         ui.write_line(console.dim(f"--- skipped {c.name} (nothing it watches changed) ---"))
 
     static = [c for c in selected if not c.requires_green]
+    slow = [c for c in selected if c.requires_green and not no_test]
 
     # Keyed before anything runs, so a fixer's rewrite cannot make a later gate look already-passed.
     keys: dict[str, str | None] = {}
     if memo is not None:
-        for c in static:
+        for c in static + slow:
             keys[c.name] = memo.gate_key(c.name, c._watch, c.stamp)
-    done = [c for c in static if memo is not None and memo.gate_passed_before(c.name, keys.get(c.name))]
+    done = [c for c in static + slow if memo is not None and memo.gate_passed_before(c.name, keys.get(c.name))]
     for c in done:
         ui.write_line(console.dim(f"--- skipped {c.name} (passed before on identical inputs) ---"))
     static = [c for c in static if c not in done]
+    slow = [c for c in slow if c not in done]
 
     writers = [c for c in static if fix and c.supports_fix]
     readers = [c for c in static if c not in writers]
@@ -161,21 +163,22 @@ def run_checks(
 
     # One build for every static gate that needs one: two ninja processes in one build directory fight over the cores
     # and over ninja's own bookkeeping, so a gate never builds for itself.
+    # The slow tail's targets are built as it begins, since a red static gate makes them moot.
     unbuilt: set[str] = set()
-    targets = sorted({t for c in static for t in c.builds})
 
-    def build_targets() -> None:
-        nonlocal unbuilt
+    def build_targets(of: list[Check]) -> None:
+        targets = sorted({t for c in of for t in c.builds})
         if not targets or build is None:
             return
-        ui.write_line(console.dim(f"\n--- building for {', '.join(c.name for c in static if c.builds)} ---"))
+        ui.write_line(console.dim(f"\n--- building for {', '.join(c.name for c in of if c.builds)} ---"))
         started = time.monotonic()
         with profile.span("gate builds", type="check-gate"):
             ok = build(targets)
         timings.append(("build", time.monotonic() - started))
         if not ok:
-            unbuilt = {c.name for c in static if c.builds}
-            failed.extend(sorted(unbuilt))
+            cannot = {c.name for c in of if c.builds}
+            unbuilt.update(cannot)
+            failed.extend(sorted(cannot))
 
     # The gate list is known upfront, so the region can say which gate of how many is running.
     with ui.phase("check", total=len(selected)) as gates:
@@ -183,7 +186,7 @@ def run_checks(
             gates.advance(c.name)
 
         def remember(c: Check, ok: bool) -> None:
-            if memo is None or c.requires_green:
+            if memo is None:
                 return
             if not ok:
                 memo.forget_gate(c.name)
@@ -237,20 +240,22 @@ def run_checks(
                 ui.write_line(console.yellow(f"\n--- skipped {c.name} (a build-free gate failed) ---"))
                 gates.advance(c.name)
         else:
-            build_targets()
+            build_targets(static)
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(run_one, after_build))
             for c in writers:
                 run_one(c)
 
+        if slow and not failed:
+            build_targets(slow)
         for c in selected:
-            if not c.requires_green:
+            if not c.requires_green or c in done:
                 continue
             if no_test:
                 ui.write_line(console.yellow(f"\n--- skipped {c.name} (--no-test) ---"))
                 gates.advance(c.name)
-            elif failed:
-                ui.write_line(console.yellow(f"\n--- skipped {c.name} (static checks failed) ---"))
+            elif failed and c.name not in unbuilt:
+                ui.write_line(console.yellow(f"\n--- skipped {c.name} (a gate before it failed) ---"))
                 gates.advance(c.name)
             else:
                 run_one(c)

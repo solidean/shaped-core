@@ -98,7 +98,12 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     a.change_scope(p, default_all=False)
     a.server(p)
     p.add_argument("--no-test", action="store_true",
-                   help="Skip the test suite (build + run); just the static checks")
+                   help="Skip the slow tail, the test suite first of all; just the static checks")
+    p.add_argument("--slow", action="store_true",
+                   help="Only the slow tail that --no-test skips: the test suite, and a project's own slow gates the change touches. "
+                        "What `ship` runs once the static checks are green.")
+    p.add_argument("--skip", metavar="NAME", action="append", default=[],
+                   help="Leave this gate out; repeatable")
     p.add_argument("--list", action="store_true", help="List registered checks and exit")
     p.add_argument("--memo", action="store_true",
                    help="Read the verdict memo even for gates named on the command line, which otherwise run afresh. "
@@ -1058,6 +1063,10 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         selected = [c for c in checks if c.name in wanted]
     else:
         selected = list(checks)
+    for name in args.skip:
+        if name not in by_name:
+            ctx.die(f"unknown check {name!r}. Available: {', '.join(by_name)}")
+    selected = [c for c in selected if c.name not in args.skip and (c.requires_green or not args.slow)]
 
     # Default: everything changed against the default branch's merge base, working tree included.
     # There is no working-tree fallback: a gate scoped to dirty files empties as you commit, so the run right before

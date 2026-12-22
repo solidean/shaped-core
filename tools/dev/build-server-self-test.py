@@ -544,8 +544,8 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
     ship._thorough = lambda ctx: calls.append(("thorough",)) or True
     ctx = _ship_ctx(None)
     try:
-        for proven, expected in ((True, [("check", "--fix", "--no-test"), ("thorough",)]),
-                                 (None, [("check", "--fix", "--no-test"), ("check", "test", "--memo")])):
+        for proven, expected in ((True, [("check", "--fix", "--no-test"), ("thorough",), ("check", "--slow", "--skip", "test")]),
+                                 (None, [("check", "--fix", "--no-test"), ("check", "--slow")])):
             calls.clear()
             ship._prove = lambda ctx, server, p=proven: p
             ship._gate(ctx, tests=True, prover=object())
@@ -560,7 +560,7 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
         assert calls == [("check", "--fix", "--no-test")], "and the full gate does not run after it"
         calls.clear()
         ship._gate(ctx, tests=True)
-        assert calls[-1] == ("check", "test", "--memo"), "without a prover the gate is today's"
+        assert calls[-1] == ("check", "--slow"), "without a prover the gate is today's"
         calls.clear()
         ship._prove = lambda ctx, server: True
         ship._thorough = lambda ctx: False
