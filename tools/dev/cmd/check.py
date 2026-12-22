@@ -267,19 +267,19 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
             return True
 
         # Per preset, since the memo answers per artifact: a binary that passed before on identical bytes, and on identical
-        # files it reads at run time, is skipped on that preset alone, and a pass or failure is recorded the same way.
+        # files it reads and programs it starts at run time, is skipped on that preset alone, and a pass or failure is recorded the same way.
         # A build server keeps the memo out: it knows what each binary read when it ran, which the memo can only approximate.
-        from tools.dev.lib.project.targets import load_runtime_sources
+        from tools.dev.lib.project.targets import load_runtime_inputs
 
         test_memo = memo if ctx.build_server(gate=True) is None else None
         records: list[dict] = []
         for preset in presets:
             to_run = list(names)
             artifacts: dict[str, Path] = {}
-            runtime_sources = load_runtime_sources(preset.build_dir)
+            runtime_inputs = load_runtime_inputs(preset.build_dir)
             if test_memo is not None and names:
                 artifacts = {t.name: t.artifact for t in ctx.discover(preset) if t.name in names and t.artifact}
-                done = test_memo.tests_passed_before(preset.name, artifacts.items(), runtime_sources)
+                done = test_memo.tests_passed_before(preset.name, artifacts.items(), runtime_inputs)
                 if done:
                     dev.ui.write_line(console.dim(
                         f"test: {preset.name}: {len(done)} of {len(names)} binaries passed before on identical artifacts"))
@@ -301,7 +301,7 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
                     preset.name,
                     [(r["name"], artifacts[r["name"]]) for r in preset_records if r["returncode"] == 0 and r["name"] in artifacts],
                     [r["name"] for r in preset_records if r["returncode"] != 0],
-                    runtime_sources,
+                    runtime_inputs,
                 )
         ok = dev.report.summarize_tests(records, presets, ctx.root, table=False) if names else True
 

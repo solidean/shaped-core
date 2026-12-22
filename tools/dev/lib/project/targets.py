@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import profile
-from ..core.models import Target
+from ..core.models import RuntimeInputs, Target
 
 
 class NotConfiguredError(Exception):
@@ -158,17 +158,19 @@ def load_nexus_timeouts(build_dir: Path) -> dict[str, float]:
     return {name: float(secs) for name, secs in data.get("timeouts", {}).items()}
 
 
-def load_runtime_sources(build_dir: Path) -> tuple[str, ...] | None:
-    """The source-tree directories binaries read at run time, relative to the source root, from the same manifest.
+def load_runtime_inputs(build_dir: Path) -> RuntimeInputs | None:
+    """What binaries read and start at run time, from the same manifest.
 
-    None where the manifest predates them, which a caller treats as unknown rather than as none.
+    None where the manifest predates either, which a caller treats as unknown rather than as none.
     """
     try:
         data = json.loads((build_dir / "nexus-binaries.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    listed = data.get("runtime_sources")
-    return tuple(listed) if isinstance(listed, list) else None
+    sources, starts = data.get("runtime_sources"), data.get("starts")
+    if not isinstance(sources, list) or not isinstance(starts, dict):
+        return None
+    return RuntimeInputs(sources=tuple(sources), programs={name: tuple(map(Path, files)) for name, files in starts.items()})
 
 
 def carries_tests(target: Target) -> bool:

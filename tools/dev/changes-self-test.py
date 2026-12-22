@@ -34,6 +34,8 @@ from tools.dev.lib.quality.changes import (  # noqa: E402
     touched_paths,
 )
 from tools.dev.lib.quality.checks import Check, CheckRegistryError  # noqa: E402
+from tools.dev.lib.core.models import RuntimeInputs  # noqa: E402
+from tools.dev.lib.project.targets import load_runtime_inputs  # noqa: E402
 from tools.dev.lib.quality.memo import CheckMemo, file_ids  # noqa: E402
 from tools.dev.lib.quality.test_selection import read_by_tests, select_test_binaries_for_change  # noqa: E402
 from tools.dev.lib.quality.watch import Watch  # noqa: E402
@@ -327,7 +329,7 @@ def test_memo_keys_a_test_binary_on_its_artifact(root: Path) -> None:
     exe = root / "build" / "fake-test.exe"
     exe.parent.mkdir(exist_ok=True)
     exe.write_bytes(b"v1")
-    none: tuple[str, ...] = ()
+    none = RuntimeInputs()
     assert memo.tests_passed_before("p", [("fake-test", exe)], none) == set()
     memo.record_tests("p", [("fake-test", exe)], [], none)
     assert memo.tests_passed_before("p", [("fake-test", exe)], none) == {"fake-test"}
@@ -349,8 +351,8 @@ def test_memo_keys_a_test_binary_on_what_it_reads_at_run_time(root: Path) -> Non
     exe.write_bytes(b"v1")
     # a directory of data the binary reads at run time, untracked as a fresh shader would be, so hashed from disk
     write(root, "data/read.txt", "one\n")
-    reads = ("data",)
-    unrelated = ("no-such-dir",)
+    reads = RuntimeInputs(sources=("data",))
+    unrelated = RuntimeInputs(sources=("no-such-dir",))
     memo.invalidate_files()
     memo.record_tests("p", [("fake-test", exe)], [], reads)
     memo.record_tests("q", [("fake-test", exe)], [], unrelated)
@@ -365,6 +367,35 @@ def test_memo_keys_a_test_binary_on_what_it_reads_at_run_time(root: Path) -> Non
     memo.invalidate_files()
     assert memo.tests_passed_before("p", [("fake-test", exe)], reads) == {"fake-test"}, "and reverting restores it"
     (root / "data" / "read.txt").unlink()
+
+
+def test_memo_keys_a_test_binary_on_the_programs_it_starts(root: Path) -> None:
+    memo = CheckMemo(root, root / "build" / "memo4.json")
+    exe, other, program = (root / "build" / n for n in ("fake-test.exe", "other-test.exe", "program.exe"))
+    exe.parent.mkdir(exist_ok=True)
+    for f in (exe, other, program):
+        f.write_bytes(b"v1")
+    both = [("fake-test", exe), ("other-test", other)]
+    starts = RuntimeInputs(programs={"fake-test": (program,)})
+    memo.record_tests("p", both, [], starts)
+    assert memo.tests_passed_before("p", both, starts) == {"fake-test", "other-test"}
+    program.write_bytes(b"v2")
+    assert memo.tests_passed_before("p", both, starts) == {"other-test"}, "only the test that starts it runs"
+    program.write_bytes(b"v1")
+    assert memo.tests_passed_before("p", both, starts) == {"fake-test", "other-test"}, "and restoring it restores the pass"
+    program.unlink()
+    assert memo.tests_passed_before("p", both, starts) == {"other-test"}, "a program not built cannot be keyed"
+
+
+def test_the_manifest_gives_what_binaries_read_and_start_or_nothing(root: Path) -> None:
+    build = root / "build"
+    build.mkdir(exist_ok=True)
+    manifest = build / "nexus-binaries.json"
+    manifest.write_text('{"runtime_sources": ["data"], "starts": {"fake-test": ["/x/program"]}}', encoding="utf-8")
+    assert load_runtime_inputs(build) == RuntimeInputs(sources=("data",), programs={"fake-test": (Path("/x/program"),)})
+    manifest.write_text('{"runtime_sources": ["data"]}', encoding="utf-8")
+    assert load_runtime_inputs(build) is None, "a manifest older than `starts` knows no program a test starts"
+    manifest.unlink()
 
 
 def test_resolve_range_expands_a_single_commit_to_its_first_parent(root: Path) -> None:

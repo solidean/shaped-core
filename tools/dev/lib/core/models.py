@@ -5,7 +5,8 @@ Frozen dataclasses with no behavior, so a function's inputs and outputs are visi
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -85,6 +86,16 @@ class Target:
     nexus_kinds: tuple[str, ...] | None = None
     # How long a test run of it may take, from sc_nexus_binary's TIMEOUT; None for dev.py's default.
     timeout_secs: float | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeInputs:
+    """What test binaries depend on that their own bytes never show, from the build's nexus-binaries.json."""
+
+    # The source-tree directories binaries read, relative to the source root; which of them a binary reads is not known.
+    sources: tuple[str, ...] = ()
+    # Per binary, the executables of the build its tests start (sc_nexus_binary's STARTS).
+    programs: Mapping[str, tuple[Path, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,8 @@ A gate whose key is unchanged since it last passed is skipped, and the run says 
 A watched gate's key is the blob id of every tracked file its globs match, with a dirty or untracked file hashed from disk instead, plus a stamp naming the tool that runs it.
 A test binary's key is the hash of its artifact, which already folds in every source it compiled from, plus the preset,
 plus the ids of every file under the directories binaries read at run time, shader sources above all, which no artifact's bytes see.
-Where those directories are unknown, a build configured before the manifest listed them, a test is never memoized.
+The executables of the build it starts are hashed too, those its `sc_nexus_binary` names with STARTS.
+Where these are unknown, a build configured before the manifest listed them, a test is never memoized.
 An environment stamp is part of it too, the platform and the GPU driver, because a driver update is exactly the change git never sees.
 
 Never memoized: an `always` gate, whose inputs are the whole tree, and a thorough trigger, which is a decision about this change.
@@ -27,6 +28,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ..core import profile
+from ..core.models import RuntimeInputs
 from .watch import Watch
 
 _VERSION = 1
@@ -191,11 +193,14 @@ class CheckMemo:
             self._env = environment_stamp(driver)
         return self._env
 
-    def test_key(self, preset_name: str, artifact: Path, runtime_sources: Iterable[str] | None) -> str | None:
+    def test_key(self, preset_name: str, name: str, artifact: Path, inputs: RuntimeInputs | None) -> str | None:
         """The key for one test binary on one preset, or None when it cannot be keyed and must run:
-        the artifact is not there to hash, or the directories it may read at run time are unknown or unlisted by git.
+        the artifact or a program it starts is not there to hash, or what it may read at run time is unknown or unlisted by git.
         """
-        if not artifact.is_file() or runtime_sources is None:
+        if not artifact.is_file() or inputs is None:
+            return None
+        programs = inputs.programs.get(name, ())
+        if not all(p.is_file() for p in programs):
             return None
         ids = self._file_ids()
         if ids is None:
@@ -203,8 +208,10 @@ class CheckMemo:
         h = hashlib.sha256()
         h.update(f"test:{preset_name}\n{self._environment()}\n".encode())
         h.update(_sha256_file(artifact).encode())
+        for program in programs:
+            h.update(f"starts:{program.name}\0{_sha256_file(program)}\n".encode())
         # what a binary reads at run time, which its bytes never change with; the root itself is every file
-        prefixes = tuple(sorted({d.strip("/") + "/" if d.strip("/") else "" for d in runtime_sources}))
+        prefixes = tuple(sorted({d.strip("/") + "/" if d.strip("/") else "" for d in inputs.sources}))
         for path in sorted(ids):
             if any(path.startswith(p) for p in prefixes):
                 h.update(f"{path}\0{ids[path]}\n".encode())
@@ -215,23 +222,23 @@ class CheckMemo:
         return h.hexdigest()
 
     def tests_passed_before(self, preset_name: str, artifacts: Iterable[tuple[str, Path]],
-                            runtime_sources: Iterable[str] | None) -> set[str]:
+                            inputs: RuntimeInputs | None) -> set[str]:
         """The binaries among `artifacts` (name, path) whose current key is recorded as passed."""
         if not self.read:
             return set()
         done: set[str] = set()
         for name, artifact in artifacts:
-            key = self.test_key(preset_name, artifact, runtime_sources)
+            key = self.test_key(preset_name, name, artifact, inputs)
             if key is not None and self._data["tests"].get(f"{preset_name}/{name}") == key:
                 done.add(name)
         return done
 
     def record_tests(self, preset_name: str, passed: Iterable[tuple[str, Path]], failed: Iterable[str],
-                     runtime_sources: Iterable[str] | None) -> None:
+                     inputs: RuntimeInputs | None) -> None:
         for name in failed:
             self._data["tests"].pop(f"{preset_name}/{name}", None)
         for name, artifact in passed:
-            key = self.test_key(preset_name, artifact, runtime_sources)
+            key = self.test_key(preset_name, name, artifact, inputs)
             if key is not None:
                 self._data["tests"][f"{preset_name}/{name}"] = key
         self._save()

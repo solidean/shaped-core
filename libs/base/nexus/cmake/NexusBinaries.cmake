@@ -5,21 +5,24 @@
 # from the manifest this writes at the end of configure.
 # The CMake File API reports no custom target property, which is why the manifest exists at all.
 #
-#   sc_nexus_binary(<target> KINDS <tests|examples|tool|stub>... [TIMEOUT <seconds>])
+#   sc_nexus_binary(<target> KINDS <tests|examples|tool|stub>... [TIMEOUT <seconds>] [STARTS <target>...])
 #       Records `target` as a nexus binary holding those kinds. Call it once per target, after add_executable.
 #       `stub` marks a stand-in that only says why its example is not built here: no nexus runner, so no test run starts it.
 #       TIMEOUT is how long a test run of it may take, when that is more than dev.py's default.
 #       It is for a binary whose cost the machine sets rather than the code, such as one that runs WARP on a GPU-less host.
+#       STARTS names the executables of this build its tests start as processes of their own, defined already.
+#       The binary then depends on them, and `check` runs it again once one of them changed, which the binary's own bytes never show.
 #       On Windows the binary's manifest makes UTF-8 its code page, so argv arrives as UTF-8 and a test name outside ASCII matches.
 #
 #   sc_write_nexus_binary_manifest()
 #       Writes <build>/nexus-binaries.json at generate time, the end of configure.
 #       Called once, at the end of the top-level CMakeLists.
 #       `binaries` holds each binary's kinds and `timeouts` the declared TIMEOUTs.
+#       `starts` maps a binary to the output files of the executables it named with STARTS.
 #       `paths` maps every nexus binary to its absolute output file, which is how a tool outside dev.py finds one — the SGL editor extension finds `sgl` this way.
 
 function(sc_nexus_binary target)
-    cmake_parse_arguments(PARSE_ARGV 1 NB "" "TIMEOUT" "KINDS")
+    cmake_parse_arguments(PARSE_ARGV 1 NB "" "TIMEOUT" "KINDS;STARTS")
     if(NOT NB_KINDS)
         message(FATAL_ERROR "sc_nexus_binary(${target}): KINDS is required")
     endif()
@@ -45,6 +48,18 @@ function(sc_nexus_binary target)
         endif()
         set_property(GLOBAL APPEND PROPERTY SC_NEXUS_BINARY_TIMEOUTS "${target}=${NB_TIMEOUT}")
     endif()
+
+    foreach(_program IN LISTS NB_STARTS)
+        set(_type "")
+        if(TARGET ${_program})
+            get_target_property(_type ${_program} TYPE)
+        endif()
+        if(NOT _type STREQUAL "EXECUTABLE")
+            message(FATAL_ERROR "sc_nexus_binary(${target}): STARTS names '${_program}', which is no executable defined before it")
+        endif()
+        add_dependencies(${target} ${_program})
+        set_property(GLOBAL APPEND PROPERTY SC_NEXUS_BINARY_STARTS "${target}=${_program}")
+    endforeach()
 endfunction()
 
 # Whether `all` leaves `target` out: its own property, or that of any directory from its own up to the top.
@@ -101,6 +116,24 @@ function(sc_write_nexus_binary_manifest)
     endforeach()
     list(JOIN _path_entries ",\n" _path_body)
 
+    # one array per binary, its programs gathered from the flat list of pairs
+    get_property(_starts GLOBAL PROPERTY SC_NEXUS_BINARY_STARTS)
+    set(_starting "")
+    foreach(_start IN LISTS _starts)
+        string(REPLACE "=" ";" _parts "${_start}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _program)
+        list(APPEND _starting "${_name}")
+        list(APPEND _starts_of_${_name} "\"$<TARGET_FILE:${_program}>\"")
+    endforeach()
+    list(REMOVE_DUPLICATES _starting)
+    set(_start_entries "")
+    foreach(_name IN LISTS _starting)
+        list(JOIN _starts_of_${_name} ", " _programs)
+        list(APPEND _start_entries "    \"${_name}\": [${_programs}]")
+    endforeach()
+    list(JOIN _start_entries ",\n" _start_body)
+
     # the directories binaries read at run time, which sc_record_runtime_sources gathered
     get_property(_runtime GLOBAL PROPERTY SC_RUNTIME_SOURCE_DIRS)
     if(_runtime)
@@ -116,5 +149,5 @@ function(sc_write_nexus_binary_manifest)
     # file(GENERATE) because the paths are generator expressions; it rewrites the file only when its content changed.
     # Every preset uses the single-config Ninja generator, so one OUTPUT without $<CONFIG> in its name is fine.
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/nexus-binaries.json"
-        CONTENT "{\n  \"binaries\": {\n${_body}\n  },\n  \"timeouts\": {\n${_timeout_body}\n  },\n  \"paths\": {\n${_path_body}\n  },\n  \"runtime_sources\": [\n${_runtime_body}\n  ]\n}\n")
+        CONTENT "{\n  \"binaries\": {\n${_body}\n  },\n  \"timeouts\": {\n${_timeout_body}\n  },\n  \"paths\": {\n${_path_body}\n  },\n  \"starts\": {\n${_start_body}\n  },\n  \"runtime_sources\": [\n${_runtime_body}\n  ]\n}\n")
 endfunction()
