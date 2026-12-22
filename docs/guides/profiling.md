@@ -139,6 +139,20 @@ Calibrated on a Ryzen 9 9950X3D2 under Windows 11 against row- and column-major 
 **The miss counters count demand fills**, so a line the prefetchers brought in first is not a miss.
 The column-major walk misses L1 on nearly every load and still fills little from DRAM on demand: its 8192 live lines fit in L2, and the prefetchers fetch the next ones.
 
+### What Windows registers on a Zen 3
+
+nexus registers three events on a Zen 3 too, from Linux perf's `amdzen3/cache.json`, whose unit masks name fewer sources than Zen 5's:
+
+| source | logical counter |
+|---|---|
+| `Zen3L1DMisses`: event 0x41, unit 0x03, `ls_mab_alloc` | `cache_l1d_misses` |
+| `Zen3LLCReferences`: event 0x43, unit 0x5e, `ls_dmnd_fills_from_sys` | `cache_llc_references` |
+| `Zen3LLCMisses`: event 0x43, unit 0x48, `ls_dmnd_fills_from_sys` | `cache_llc_misses` |
+
+Zen 3 and Zen 4 share CPU family 19h and are told apart by model; Zen 4 registers nothing.
+**Where a CPU has a registered event for a counter, only that event serves it**, on Zen 3 and Zen 5 alike:
+a built-in source of the same name may count something else, so a denied registration leaves the counter unavailable, and the setup hint says so.
+
 ### Caveats
 
 - **Limited PMC budget.**

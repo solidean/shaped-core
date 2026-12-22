@@ -40,8 +40,8 @@ bool is_baseline(hw_counter c)
 }
 
 constexpr char const* s_setup_hint = "run tools/setup-pmu-access.ps1 (elevated, once) to grant non-admin PMU "
-                                     "access — Performance Log Users, SeSystemProfilePrivilege, and the ETW "
-                                     "session-GUID ACLs — then sign out and back in, or run elevated.";
+                                     "access — Performance Log Users, Performance Monitor Users, SeSystemProfilePrivilege, "
+                                     "and the ETW session-GUID ACLs — then sign out and back in, or run elevated.";
 
 // Private logger name and fixed session GUID for our SystemTraceProvider session.
 // A non-admin process may start this session only if setup-pmu-access.ps1 has ACL'd the user's SID onto this exact GUID (EventAccessControl).
@@ -164,7 +164,16 @@ constexpr raw_event s_zen5_events[] = {
     {"Zen5LLCMisses", 0x43, 0x48},     // ls_dmnd_fills_from_sys.dram_io_all: demand fills from DRAM or IO
 };
 
+// AMD family 19h, Zen 3, from AMD's event list as Linux perf carries it (amdzen3/cache.json).
+// The same events as Zen 5's, whose unit masks name fewer sources here: 0x41's loads and stores, 0x43's fills from beyond the local L2.
+constexpr raw_event s_zen3_events[] = {
+    {"Zen3L1DMisses", 0x41, 0x03}, // ls_mab_alloc.loads | .stores: miss address buffers for demand loads and stores
+    {"Zen3LLCReferences", 0x43, 0x5e}, // ls_dmnd_fills_from_sys, all but local L2: demand fills that reached L3 or beyond
+    {"Zen3LLCMisses", 0x43, 0x48},     // ls_dmnd_fills_from_sys.mem_io_local | .mem_io_remote: demand fills from DRAM or IO
+};
+
 // The events this CPU needs registered, or none.
+// Family 19h is Zen 3 and Zen 4 both, told apart by model as the Linux kernel does; Zen 4 registers nothing, as before.
 cc::span<raw_event const> missing_events()
 {
 #if !defined(CC_ARCH_X64) && !defined(CC_ARCH_X86)
@@ -177,10 +186,23 @@ cc::span<raw_event const> missing_events()
     auto const eax = cc::impl::cpuid(1).eax;
     auto const base_family = (eax >> 8) & 0xf;
     auto const family = base_family == 0xf ? base_family + ((eax >> 20) & 0xff) : base_family;
+    auto const model = ((eax >> 4) & 0xf) | (base_family == 0xf ? ((eax >> 16) & 0xf) << 4 : 0);
     if (family == 0x1a)
         return s_zen5_events;
+    if (family == 0x19 && (model <= 0x0f || (model >= 0x20 && model <= 0x5f)))
+        return s_zen3_events;
     return {};
 #endif
+}
+
+// Whether a profile source is one of the events registered for this CPU, which outrank a built-in source of the same counter:
+// a built-in AMD source may count something else, where it counts at all.
+bool is_registered(cc::string const& name)
+{
+    for (auto const& e : missing_events())
+        if (iequals(name, e.name))
+            return true;
+    return false;
 }
 
 void register_missing_events()
@@ -612,19 +634,23 @@ cc::vector<bool> const& silent_sources()
 
         while (true)
         {
-            // each counter's candidate: its first matching source not known to be silent
+            // each counter's candidate: its first matching source not known to be silent, a registered event first, as find_source picks
             cc::vector<isize> batch;
             for (auto const c : s_pmu_counters)
-                for (auto i = isize(0); i < sources.size(); ++i)
-                    if (!out[i] && source_matches(c, sources[i].name))
-                    {
-                        auto queued = false;
-                        for (auto const b : batch)
-                            queued = queued || b == i;
-                        if (!probed[i] && !queued)
-                            batch.push_back(i);
-                        break;
-                    }
+            {
+                auto candidate = isize(-1);
+                for (auto const registered : {true, false})
+                    for (auto i = isize(0); i < sources.size() && candidate < 0; ++i)
+                        if (!out[i] && is_registered(sources[i].name) == registered && source_matches(c, sources[i].name))
+                            candidate = i;
+                if (candidate < 0)
+                    continue;
+                auto queued = false;
+                for (auto const b : batch)
+                    queued = queued || b == candidate;
+                if (!probed[candidate] && !queued)
+                    batch.push_back(candidate);
+            }
             if (batch.empty())
                 return out;
 
@@ -649,15 +675,45 @@ cc::vector<bool> const& silent_sources()
     return silent;
 }
 
-// Index of the first not-yet-claimed, counting profile source matching `c`, or -1.
+// Whether this CPU has an event of its own for `c`: then only that event serves `c`, and a built-in source never does,
+// since what the built-in one counts was not calibrated, and the registration may have been denied.
+bool needs_registered(hw_counter c)
+{
+    for (auto const& e : missing_events())
+        if (source_matches(c, cc::string(e.name)))
+            return true;
+    return false;
+}
+
+// Index of the first not-yet-claimed, counting profile source matching `c`, or -1; a registered event before a built-in source.
 isize find_source(hw_counter c, cc::span<bool> used)
 {
     auto const& sources = profile_sources();
     auto const& silent = silent_sources();
-    for (auto i = isize(0); i < sources.size(); ++i)
-        if (!used[i] && !silent[i] && source_matches(c, sources[i].name))
-            return i;
+    for (auto const registered : {true, false})
+    {
+        if (!registered && needs_registered(c))
+            break;
+        for (auto i = isize(0); i < sources.size(); ++i)
+            if (!used[i] && !silent[i] && is_registered(sources[i].name) == registered
+                && source_matches(c, sources[i].name))
+                return i;
+    }
     return -1;
+}
+
+// Whether an event this CPU needs did not register, which the kernel refuses outside Administrators and Performance Monitor Users.
+bool registration_denied()
+{
+    for (auto const& e : missing_events())
+    {
+        auto found = false;
+        for (auto const& s : profile_sources())
+            found = found || iequals(s.name, e.name);
+        if (!found)
+            return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -686,7 +742,7 @@ cc::vector<backend_counter> backend_enumerate_counters()
 
 cc::string backend_setup_hint()
 {
-    if (!profile_sources().empty() && !pmu_readable())
+    if (!profile_sources().empty() && (!pmu_readable() || registration_denied()))
         return cc::string(s_setup_hint);
     return {};
 }
