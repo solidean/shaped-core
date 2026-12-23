@@ -909,7 +909,9 @@ def _move(ws: Workspace, issue: Issue, new_path: Path, updates: dict[str, str | 
     old_dir, new_dir = old_path.parent, new_path.parent
 
     def rebase(target: str) -> str | None:
-        return Path(os.path.relpath((old_dir / target).resolve(), new_dir)).as_posix()
+        rebased = Path(os.path.relpath((old_dir / target).resolve(), new_dir)).as_posix()
+        # A link to a folder keeps its slash, which a link checker reads as a folder rather than a missing file.
+        return rebased + "/" if target.endswith("/") and not rebased.endswith("/") else rebased
 
     text = _rewrite_links(set_fields(issue.text, updates), rebase)
     new_dir.mkdir(parents=True, exist_ok=True)
