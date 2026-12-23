@@ -91,6 +91,7 @@ Concretely:
   Don't wrap at 80, at 100, or at 120 out of habit.
   The 120-column limit binds *code*, not prose; clang-format does not reflow comments.
 - **Line length is free.** Typically 20–150 characters, whatever the point needs; **200 is the hard ceiling**.
+  A markdown link counts as its text: its target is where the reader goes, not what they read.
   A point that long usually holds two — split it at the seam rather than wrapping it.
 - **A short orphan line is the tell.** A line carrying only a few trailing words of the line above means you wrapped early — join them.
   Every line is either a whole point, or long enough that it plainly had to break.
