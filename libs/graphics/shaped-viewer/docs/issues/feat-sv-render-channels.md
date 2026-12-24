@@ -32,6 +32,11 @@ A bake wants any channel a caller names, at the primary hit, averaged over the j
 - `sv::render_settled` reads them back as `settled_image::channels`, each a float4 mean a pixel.
 - Tested in headless-viewer-test: a floor seen straight down by an orthographic view, every channel's value known.
 
+## Done, 2026-12-24
+
+- `render_channel::radiance`: the linear radiance of the surfaces alone, premultiplied by its coverage in .w, summed as each path ends.
+  A caller composites it over another image, which the displayed image has no alpha for.
+
 ## Left
 
 - **Integrator channels**: occlusion, the bent normal and horizons, from extra rays at the primary hit, capped at a reach.

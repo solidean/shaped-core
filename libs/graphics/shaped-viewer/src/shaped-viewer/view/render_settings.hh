@@ -153,6 +153,9 @@ enum class sv::render_channel : sv::u32
     material = 32,
     /// The hit instance's index in .x, and a number in [0, 1) of it in .y, the same for every hit on it.
     instance = 64,
+    /// The linear radiance the surface sends to the camera, and its coverage in .w, before exposure and display.
+    /// A sample whose camera ray escaped adds nothing, so it is premultiplied and holds no backdrop: an image to composite over another.
+    radiance = 128,
 };
 
 /// View-wide render settings — everything that applies to a whole view rather than a single scene item.

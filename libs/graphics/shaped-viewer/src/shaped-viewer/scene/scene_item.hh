@@ -68,4 +68,8 @@ struct sv::scene_item
     triangle_geometry frame_geometry;
 
     tg::affine_transform3f transform = {};
+
+    /// False keeps it out of the camera's own rays alone: it still casts shadows, bounces light and shows in reflections and refractions.
+    /// A `raster_bound` layer's shadow maps are drawn from what the camera sees, so there it casts none.
+    bool visible_to_camera = true;
 };

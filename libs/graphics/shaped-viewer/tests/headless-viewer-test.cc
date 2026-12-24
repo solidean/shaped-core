@@ -1151,6 +1151,151 @@ ASYNC_INVOCABLE_TEST("sv - a settled render hands back the channels a wavefront 
             CHECK(at(ch, x, y) == tg::vec4f(0, 0, 0, 0)).dump("channel", ch).dump("x", x).dump("y", y);
 }
 
+// The radiance channel is the image of the surfaces alone: linear, premultiplied by its coverage, whatever the backdrop is.
+// A quad of radiance (0.25, 0.5, 2) seen by an orthographic view, its right edge through the middle of a pixel column.
+ASYNC_INVOCABLE_TEST("sv - the radiance channel is premultiplied by its coverage and holds no backdrop",
+                     (sg::context_handle const& ctx_h))
+{
+    auto& ctx = *ctx_h;
+
+    {
+        auto probe = ctx.create_command_list();
+        auto const supported = probe->raytracing.is_supported();
+        ctx.drop_command_list(cc::move(probe));
+        if (!supported)
+            SKIP("device reports no ray tracing support");
+    }
+
+    if (!sv_test::shared_env().has_compiler)
+        SKIP("no SGL compiler for this backend to build the path-tracing shaders");
+
+    auto& lib = sv_test::shared_material_library();
+    auto const color = tg::vec3f(0.25f, 0.5f, 2.0f);
+    auto const material
+        = lib.acquire(sv::material::create("radiance test", lib.acquire_type(sv::builtin_material::unlit).value(),
+                                           {sv::material_attribute_binding::of("color", color)}));
+    // 32 pixels span 4 m, so a half-width of 1 m plus half a pixel ends in the middle of a column on either side
+    auto const h = 1.0625f;
+    auto const positions = cc::vector<tg::pos3f>{tg::pos3f(-h, -h, 0), tg::pos3f(-h, h, 0), tg::pos3f(h, h, 0),
+                                                 tg::pos3f(-h, -h, 0), tg::pos3f(h, h, 0),  tg::pos3f(h, -h, 0)};
+    auto const quad = sv::mesh{.name = "radiance test quad",
+                               .geometry = sv::triangle_geometry::create_from_positions(positions),
+                               .material = material};
+
+    auto const size = tg::vec2i(32, 32);
+    auto cam = sv::camera::looking_at(tg::pos3d(0, 0, -3), tg::pos3d(0, 0, 0));
+    cam.projection.kind = sv::projection_kind::orthographic;
+    cam.projection.view_height = 4.0;
+    cam.projection.far_plane = 20.0;
+    auto const body = [&](sv::frame& f)
+    {
+        auto view = f.window().view();
+        view.camera(cam);
+        auto scene = view.add_scene();
+        scene.settings({.channels = u32(sv::render_channel::position) | u32(sv::render_channel::radiance),
+                        .mode = sv::render_mode::wavefront});
+        scene.background(sv::background::uniform(tg::vec3f(1, 1, 1)));
+        scene.add_mesh(quad);
+    };
+    auto const rendering
+        = sv::render_settled(ctx, "sv-test/radiance", {.size = size, .samples = 64, .timeout_seconds = 120.0}, body);
+    auto const image = co_await cc::async_as_result(rendering);
+    co_await cc::async_settled(sv::background_work(ctx));
+    REQUIRE(image.has_value()).context(image.has_error() ? image.error().underlying().to_string() : cc::string());
+    REQUIRE(image.value().channels.size() == 2);
+    REQUIRE(image.value().channels[1].channel == sv::render_channel::radiance);
+
+    auto const at = [&](i32 x, i32 y) { return image.value().channels[1].values[isize(y) * size[0] + x]; };
+    CHECK(at(1, 1) == tg::vec4f(0, 0, 0, 0));
+    CHECK(tg::abs(at(16, 16)[3] - 1.0f) < 1e-6f).dump("coverage", at(16, 16)[3]);
+    // columns 7 and 24 are the ones the edges halve
+    for (auto const x : {7, 24})
+        CHECK(tg::abs(at(x, 16)[3] - 0.5f) < 0.3f).dump("x", x).dump("coverage", at(x, 16)[3]);
+    for (auto const x : {7, 16, 24})
+        for (auto c = 0; c < 3; ++c)
+            CHECK(tg::abs(at(x, 16)[c] - color[c] * at(x, 16)[3]) < 1e-4f)
+                .dump("x", x)
+                .dump("radiance", at(x, 16)[c])
+                .dump("coverage", at(x, 16)[3]);
+}
+
+// An item hidden from the camera is missing from the image and from nothing else: the floor behind it shows, in its shadow.
+// A glowing blocker over the middle of a floor, seen and lit from straight above: seen, it is bright; hidden, the middle is darker than the rim.
+ASYNC_INVOCABLE_TEST("sv - an item hidden from the camera still casts its shadow", (sg::context_handle const& ctx_h))
+{
+    auto& ctx = *ctx_h;
+
+    {
+        auto probe = ctx.create_command_list();
+        auto const supported = probe->raytracing.is_supported();
+        ctx.drop_command_list(cc::move(probe));
+        if (!supported)
+            SKIP("device reports no ray tracing support");
+    }
+
+    if (!sv_test::shared_env().has_compiler)
+        SKIP("no SGL compiler for this backend to build the path-tracing shaders");
+
+    auto& lib = sv_test::shared_material_library();
+    auto const gray
+        = lib.acquire(sv::material::create("hidden test gray", lib.acquire_type(sv::builtin_material::openpbr).value(),
+                                           {sv::material_attribute_binding::of("base_color", tg::vec3f(0.5f, 0.5f, 0.5f)),
+                                            sv::material_attribute_binding::of("specular_weight", 0.0f)}));
+    auto const white
+        = lib.acquire(sv::material::create("hidden test white", lib.acquire_type(sv::builtin_material::unlit).value(),
+                                           {sv::material_attribute_binding::of("color", tg::vec3f(1, 1, 1))}));
+    auto const quad = [&](cc::string_view name, float half, float y, sv::material_id material)
+    {
+        auto const positions
+            = cc::vector<tg::pos3f>{tg::pos3f(-half, y, -half), tg::pos3f(-half, y, half), tg::pos3f(half, y, half),
+                                    tg::pos3f(-half, y, -half), tg::pos3f(half, y, half),  tg::pos3f(half, y, -half)};
+        return sv::mesh{.name = cc::string(name),
+                        .geometry = sv::triangle_geometry::create_from_positions(positions),
+                        .material = material};
+    };
+    auto const floor = quad("hidden test floor", 2.0f, 0.0f, gray);
+    auto const blocker = quad("hidden test blocker", 0.5f, 1.0f, white);
+
+    auto const size = tg::vec2i(32, 32);
+    auto cam = sv::camera::looking_at(tg::pos3d(0, 5, 0), tg::pos3d(0, 0, 0), tg::vec3d(0, 0, 1));
+    cam.projection.kind = sv::projection_kind::orthographic;
+    cam.projection.view_height = 4.0;
+    cam.projection.far_plane = 20.0;
+
+    // Not raster, whose capture of these two materials may never settle (issue: bug-sv-capture-never-accumulates).
+    for (auto const [mode, name] : {cc::pair<sv::render_mode, cc::string_view>{sv::render_mode::wavefront, "wavefront"},
+                                    {sv::render_mode::megakernel, "megakernel"},
+                                    {sv::render_mode::hybrid, "hybrid"}})
+        for (auto const visible : {true, false})
+        {
+            auto const body = [&](sv::frame& f)
+            {
+                auto view = f.window().view();
+                view.camera(cam);
+                auto scene = view.add_scene();
+                scene.settings({.mode = mode});
+                scene.background(sv::background::uniform(tg::vec3f(0, 0, 0)));
+                scene.add_directional_light("sun", tg::vec3f(0, -1, 0)).lux(3.0f);
+                scene.add_mesh(floor);
+                scene.add_mesh(blocker).visible_to_camera(visible);
+            };
+            auto const rendering = sv::render_settled(ctx, cc::format("sv-test/hidden-{}-{}", name, visible),
+                                                      {.size = size, .samples = 16, .timeout_seconds = 120.0}, body);
+            auto const image = co_await cc::async_as_result(rendering);
+            co_await cc::async_settled(sv::background_work(ctx));
+            REQUIRE(image.has_value()).context(image.has_error() ? image.error().underlying().to_string() : cc::string());
+
+            auto const at = [&](i32 x, i32 y) { return i32(image.value().rgba[(isize(y) * size[0] + x) * 4 + 1]); };
+            auto const middle = at(16, 16);
+            auto const rim = at(3, 3);
+            CHECK(rim > 20).dump("renderer", name).dump("rim", rim);
+            if (visible)
+                CHECK(middle > 250).dump("renderer", name).dump("middle", middle);
+            else
+                CHECK(middle < rim / 2).dump("renderer", name).dump("middle", middle).dump("rim", rim);
+        }
+}
+
 // A guest render lives inside its host's frames: it records and submits on the host's home, between them, and the host
 // alone advances epochs, so a library rendering this way never disturbs the frame pacing of the app it runs in.
 // Here the host is a thread of the test's own: it pumps the home, then advances, as an app's loop does once a frame.
