@@ -669,3 +669,83 @@ TEST("parallel - an own_pool async test keeps every segment on its private pool"
         CHECK(r.first_scheduler.load() == r.after_scheduler.load());
     }
 }
+
+#if CC_HAS_THREADS
+namespace
+{
+/// Tests that wait for a thread of its own to open them, and how many of them had begun meanwhile.
+struct held_tests
+{
+    cc::atomic<int> open = {0};
+    cc::atomic<int> peak = {0};
+    cc::atomic<int> left = {0};
+    cc::mutex<cc::vector<cc::shared_async<cc::unit>>> gates;
+};
+
+cc::shared_async<cc::unit> wait_to_be_let_go(held_tests* h)
+{
+    auto const now = h->open.fetch_add(1) + 1;
+    auto seen = h->peak.load();
+    while (seen < now && !h->peak.compare_exchange_weak(seen, now))
+    {
+    }
+    auto const gate = cc::make_async_manual<cc::unit>();
+    h->gates.lock([&](cc::vector<cc::shared_async<cc::unit>>& gates) { gates.push_back(gate); });
+    co_await gate;
+    CHECK(true);
+    h->open.fetch_sub(1);
+    h->left.fetch_sub(1);
+}
+} // namespace
+
+TEST("parallel - no more async tests are open at once than --jobs says, though every one of them awaits", no_scheduler)
+{
+    // An await gives the worker back, which used to begin another test, until all of them were open.
+    for (auto const jobs : {2, 3})
+    {
+        constexpr auto tests = 32;
+        held_tests h;
+        h.left.store(tests);
+        nx::test_registry reg;
+        for (auto i = 0; i < tests; ++i)
+            reg.add_async_declaration(cc::format("t{:02}", i), {}, [&h](nx::impl::async_test_sink& sink)
+                                      { nx::impl::submit_test_async(sink, wait_to_be_let_go(&h)); });
+
+        // Lets go of the tests that wait only once each worker had many a chance to begin another.
+        auto opener = cc::native_thread::start(
+            [&]
+            {
+                while (h.left.load() > 0)
+                {
+                    auto waiting = cc::vector<cc::shared_async<cc::unit>>();
+                    h.gates.lock(
+                        [&](cc::vector<cc::shared_async<cc::unit>>& gates)
+                        {
+                            waiting = cc::move(gates);
+                            gates = {};
+                        });
+                    if (waiting.empty())
+                    {
+                        cc::this_thread_yield();
+                        continue;
+                    }
+                    // Queued behind the tests that could begin; this thread is no worker of the run.
+                    for (auto i = 0; i < 50; ++i)
+                    {
+                        auto const passed = cc::make_async_scheduled_on(cc::compute_scheduler(), [] { return 1; });
+                        while (!passed->is_ready())
+                            cc::this_thread_yield();
+                    }
+                    for (auto const& gate : waiting)
+                        gate->push_value(cc::unit{});
+                }
+            });
+        auto const schedule = nx::test_schedule::create({}, reg);
+        auto const exec = nx::execute_tests(schedule, with_jobs(jobs));
+        opener.join();
+        CHECK(exec.count_failed_tests() == 0);
+        CHECK(exec.count_total_tests() == tests);
+        CHECK(h.peak.load() <= jobs);
+    }
+}
+#endif

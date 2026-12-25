@@ -2681,8 +2681,11 @@ private:
 };
 
 /// One lock per exclusion tag, plus the phase-wide shared lock every test holds and exclusive() holds alone.
+/// Beside them the slots of --jobs, one for each test that has begun and not ended.
 struct phase_locks
 {
+    explicit phase_locks(int jobs) : slots(jobs) {}
+
     struct tag_lock
     {
         explicit tag_lock(cc::string_view t) : tag(t) {}
@@ -2692,6 +2695,10 @@ struct phase_locks
     };
 
     cc::async_shared_mutex<cc::unit> global;
+
+    // A test that awaits gives its worker back but keeps its slot.
+    // Without it that worker would begin the next test, and a phase of async tests would have all of them begun at once.
+    cc::async_semaphore slots;
 
     // Looked up from any thread, since an async invocation takes a child's tags while the phase runs.
     // Each lock is boxed, so a reference handed out stays valid as the list grows.
@@ -2867,10 +2874,12 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
          pending_tag = cc::shared_async<cc::async_mutex_guard<cc::unit>>(),
          held_exclusive = cc::optional<cc::async_mutex_guard<cc::unit>>(),
          held_shared = cc::optional<cc::async_shared_guard<cc::unit>>(),
-         held_tags = cc::vector<cc::async_mutex_guard<cc::unit>>(), main_done = cc::shared_async<cc::unit>(),
+         held_tags = cc::vector<cc::async_mutex_guard<cc::unit>>(),
+         pending_slot = cc::shared_async<cc::async_semaphore_permit>(),
+         held_slot = cc::optional<cc::async_semaphore_permit>(), main_done = cc::shared_async<cc::unit>(),
          async_state = cc::unique_ptr<async_test_state>()](cc::async_context<cc::unit>& actx) mutable -> cc::async_step_status
         {
-            // The locks, one at a time and in a fixed order: the phase lock, then each tag.
+            // The locks, one at a time and in a fixed order: the phase lock, then each tag, then a slot of --jobs.
             // A frame is re-polled after every park, so each step picks up where the last one parked.
             if (exclusive && !held_exclusive.has_value())
             {
@@ -2898,6 +2907,17 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
                     return actx.wait_for_dependencies();
                 held_tags.push_back(pending_tag->take_value());
                 pending_tag = nullptr;
+            }
+
+            // The slot last, so a test waiting for a lock keeps none from a test that could run.
+            if (!held_slot.has_value())
+            {
+                if (pending_slot == nullptr)
+                    pending_slot = locks.slots.acquire_async();
+                if (!actx.require(pending_slot))
+                    return actx.wait_for_dependencies();
+                held_slot = pending_slot->take_value();
+                pending_slot = nullptr;
             }
 
             // An async test suspends, so it needs state across polls and a finalize that runs on whichever poll finishes it.
@@ -3063,7 +3083,7 @@ nx::test_schedule_execution nx::execute_tests(test_schedule const& schedule, tes
         // exclusive() tests run as a second batch, once every other test of the phase has finished.
         // Interleaved, each one would split the phase into waves as long as their slowest test.
         // The lock is writer-preferring, so a waiting exclusive() holds back every test arriving after it.
-        phase_locks locks;
+        phase_locks locks(cc::max(jobs, 1));
         main_body_queue main_bodies;
         auto phase_has_main_thread = false;
 
@@ -3209,7 +3229,7 @@ struct nx::impl::test_run::state
         }
 
         // A graph phase runs one node at a time here whatever --jobs says, which is what a -j1 run does.
-        locks = cc::make_unique<phase_locks>();
+        locks = cc::make_unique<phase_locks>(1);
         main_bodies = cc::make_unique<main_body_queue>();
         auto exclusive_nodes = cc::vector<cc::shared_async<cc::unit>>();
         for (auto const i : phase.indices)
