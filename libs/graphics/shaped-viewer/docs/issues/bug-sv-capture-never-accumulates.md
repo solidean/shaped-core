@@ -29,3 +29,8 @@ Seen again 2026-12-24, on an idle machine, dx12 on an RTX 5070 Ti, by a smaller 
 - It failed in 5 runs and passed in 4, those with `--rec` or with a wavefront or a hybrid capture before it among them; what decides it is open.
 - **So a loaded machine is not needed**, and the raster capture itself is what never finishes.
 - **Hypothesis, not checked**: `raster_layer` keeps `samples` at 0 while a stand-in is pending, and one permutation's stage in `raster_routine` stays pending for good.
+
+Seen again 2026-12-27, dx12 on an RTX 5070 Ti, relwithdebinfo, by `sv - a denoised capture is smoother than the raw one` and the quadric raster test:
+
+- **Measured**: each run alone on an idle machine with `--repeat 2`, both failed within the two runs, at the 110 s limit.
+- In a full run of the suite, `sv - the wavefront traces the megakernel's quadrics and decals` stopped progressing too, until the watchdog ended the binary; alone it passed 4 of 4.
