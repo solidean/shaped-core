@@ -346,6 +346,8 @@ The first red step of a command, a build, a gate or a test binary, gives everyth
 - A test is red as soon as its output says so, a judged `nexus: check failed` or the build server's verdict on a binary, not only once the binary has ended.
 - A binary dev.py runs itself gets `--fail-grace 10`, so it stops starting tests by then and ends with its report.
   One the build server runs does not, since the server keys its results on the arguments.
+- Of a request to the build server that ends so, the binaries it said are red count as failed and the rest as `did not finish`.
+  Nothing is written beside a binary then: a red one's report stays to be read, and the server may still be storing what it finds there.
 - `build --keep-going` turns it off, since it asks for every error the build has.
 - `ship`'s proof and its run of red tests at the change's base are exempt: a red there may be the remote's, and telling which is their job.
   A dev.py that one of them starts runs with `DEV_FAIL_FAST=0` for the same reason.
@@ -395,6 +397,7 @@ It is never required: where it is not installed, everything builds and tests the
   That covers a missing client, a server that cannot be started, another protocol version, a server restarting, and a server failing on its own.
 - **A compile error through the server is a failed build** with the compiler's output, as with ninja, and never a rebuild without it.
 - **Tests run through it too**: it serves a stored pass when nothing a test binary executes or reads changed, and runs the rest side by side.
+  A pass whose own JUnit report names a failure is no evidence: that binary runs again, and without the server where it says so again.
   Each binary's line says whether it `ran` or was `cached`, and the table marks the cached ones.
   A failure reads as without the server: the output's tail, the run logs, resolved sites, and the kept failure folder test_diag reads.
   A failing test is a failure, never rerun without the server; `--repeat` has every binary run, whatever is stored.

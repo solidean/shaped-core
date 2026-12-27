@@ -268,7 +268,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
             break
 
     if args.merged_xml_report:
-        parts = [Path(r["artifact"]).parent / f"{Path(r['artifact']).name}.results.xml" for r in records]
+        parts = [Path(r["artifact"]).parent / f"{Path(r['artifact']).name}.results.xml" for r in records if r["junit"]]
         dev.merge_junit(parts, Path(args.merged_xml_report))
 
     sys.exit(0 if dev.report.summarize_tests(records, presets, ctx.root) else 1)

@@ -15,6 +15,9 @@ The client contract, which is all dev.py knows of a server:
 - it prints a JSON array on stdout, one object per binary: `name`, `path`, `status` (Passed, Failed, TimedOut, NoTests, Cancelled, Missing),
   `cached`, `verified`, `exit_code`, `ms`, `stored_ms`, `seed`, and `log`, a file with the binary's whole console output;
 - each binary's JUnit report is `<binary>.results.xml` beside it, where dev.py keeps its own;
+  a client that is gone ends a run only some time later, and until then the server may still store a pass with the report as it finds it,
+  so dev.py writes none there after a request that ended early;
+- while it runs, a line on stderr says how each binary ended, `ccs: test <name> passed (...)` or `ccs: test <name> FAILED (...)`;
 - exit 0, or 1 when any binary failed, with that array is a finished test run, 130 a cancelled one, 10-13 as above;
 - `<client> proof <build-dir> --json --delta [-j N]` builds the dir and proves its source state from the server's records: every test green at least once,
   the ones without such a result run, then the ones most likely affected within a short budget;
@@ -55,7 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, MutableMapping
 
-from ..core import console, memory_guard, ui
+from ..core import console, fail_fast, memory_guard, ui
 from ..core.models import StepResult
 
 ENV_ENABLE = "SC_BUILD_SERVER"
@@ -307,6 +310,7 @@ class Session:
         """Runs the test binaries `names` of `build_dir` through the server with `run` (a run_step); None means run them the plain way.
 
         Returns one result per binary, in the client's JSON shape.
+        None with `fail_fast.aborted()` is a request the failing command ended, whose binaries are not to be run at all.
         A failing test is a result like any other, never run again without the server: only a server that could not serve falls back.
         `timeout` holds for every binary named (None or 0: none), so a caller whose binaries differ in it asks once per timeout.
         """
@@ -326,6 +330,8 @@ class Session:
             cmd += ["--", *runner_args]
         result = run(cmd)
         rc = result.returncode
+        if rc == fail_fast.ABORTED_RC:
+            return None  # the command is failing and ended the request: no fault of the server's, and nothing runs in its place
         if rc in (0, 1, CANCELLED):
             results = _test_results(result.stdout_log)
             if results is not None and {r["name"] for r in results} >= set(names):
