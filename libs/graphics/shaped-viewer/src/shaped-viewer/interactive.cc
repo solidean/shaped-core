@@ -79,6 +79,9 @@ struct async_frames::state
     bool started = false;
     bool done = false;
 
+    /// Whether the viewer opens a window, which keeps every step on the main thread.
+    bool windowed = false;
+
     /// The frame `next()` handed out, which the next call ends; null between frames.
     frame* current = nullptr;
 
@@ -249,6 +252,11 @@ cc::shared_async<frame*> async_frames::advance(state& s)
         else
             req = apply_environment_capture(s.config);
 
+        // A window is opened, polled and closed on one thread, and this step may run on any after its first await.
+        s.windowed = !s.config.headless && !s.config.surface.has_value();
+        if (s.windowed)
+            co_await cc::async_resume_on_main();
+
         // Brought up on the context acquired above, which `acquire_viewer_context` now hands back too.
         auto created = s.ctx != nullptr ? viewer::try_create(*s.ctx, s.id, cc::move(s.config))
                                         : viewer::try_create(s.id, cc::move(s.config));
@@ -261,6 +269,8 @@ cc::shared_async<frame*> async_frames::advance(state& s)
             s.owned->install_capture(cc::move(req));
         s.owned->begin_frames();
     }
+    else if (s.windowed)
+        co_await cc::async_resume_on_main();
 
     auto& v = *s.owned;
     if (s.current != nullptr)

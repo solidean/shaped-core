@@ -1,6 +1,7 @@
 #include "viewer_test_env.hh"
 
 #include <clean-core/common/time.hh>
+#include <clean-core/thread/thread.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
 #include <shaped-graphics/all.hh>
@@ -140,4 +141,26 @@ ASYNC_TEST("sv - viewer window (manual)", nx::config::manual, main_thread)
     ctx.advance_epoch();
     co_await ctx.idle_completion();
     CHECK(true); // manual visual test — reaching here means the frame loop ran and tore down cleanly
+}
+
+// The awaited loop's helpers run on any worker, and a window lives on one thread: the loop opens, polls and closes it on main.
+// Ends by itself after a few frames.
+//   uv run dev.py test "sv - an awaited loop keeps its window on the main thread (manual)" --manual
+ASYNC_TEST("sv - an awaited loop keeps its window on the main thread (manual)", nx::config::manual, main_thread)
+{
+    if (sr::window_system::try_create().has_error())
+        SKIP("no window backend (SDL3 not built) — cannot open a window");
+
+    auto drawn = 0;
+    {
+        auto frames = sv::interactive_async("awaited window", {.width = 320, .height = 200});
+        while (auto* f = co_await frames.next())
+        {
+            CHECK(cc::current_thread_id() == cc::thread_id::main);
+            (void)f->window().view();
+            if (++drawn == 5)
+                break;
+        }
+    }
+    CHECK(drawn == 5);
 }

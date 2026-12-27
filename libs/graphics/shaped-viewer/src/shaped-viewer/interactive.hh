@@ -74,6 +74,10 @@ namespace sv
 /// and its background work.
 /// The frame is good until the next call to `next()`, which must not start before the one before it settled.
 ///
+/// **A viewer with a window lives on the main thread**: `next()` hops there itself, so the main home must be pumped, as nexus and a blocking wait on main do.
+/// The loop's own coroutine must be homed to main too, as an ASYNC_APP's or ASYNC_EXAMPLE's body is, since the range's destructor closes the window.
+/// A headless or surface viewer runs wherever it is awaited.
+///
 /// A loop left early, through a `break` or an exception, leaves the viewer to the destructor.
 /// It finishes there on a context that may block; on one that never blocks, it finishes in the background, which `sv::background_work` covers.
 class sv::async_frames
