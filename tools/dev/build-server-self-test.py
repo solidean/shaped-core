@@ -37,7 +37,7 @@ VERBOSE = "-v" in sys.argv
 
 # The fake client: its behaviour comes from FAKE_SERVER (`ensure=<rc>,build=<rc>,failed`), and every call is appended to FAKE_SERVER_LOG.
 # Under `test` it answers from FAKE_TESTS, a JSON object of binary name to the result's fields plus `out`, the binary's console output.
-# `stale` there is a pass stored with a report that names a failure, which a `--rerun` clears, or with `stale: 2` does not.
+# `stale` there is a pass stored with a report that names a failure, which a `--rerun` clears, or with `stale: 2` does not; `bare` is a stored one without any report, which `bare: 2` never writes.
 # `red=<name>` says on stderr that the binary failed, and then answers nothing for half a minute.
 # Under `proof` it prints FAKE_PROOF, a report, and exits by its verdict, or exits `proof=<rc>` without one.
 FAKE = r'''
@@ -70,7 +70,9 @@ if sys.argv[1] == "test":
         time.sleep(30)
     for name in names:
         a = dict(answers[name])
-        stale = a.pop("stale", 0)
+        stale, bare = a.pop("stale", 0), a.pop("bare", 0)
+        if bare and "--rerun" not in words:
+            a["cached"] = True
         exe = build / f"{name}.exe"
         log = build / f"{name}.exe.server.log"
         log.write_text(a.pop("out", ""), encoding="utf-8")
@@ -81,6 +83,8 @@ if sys.argv[1] == "test":
         if stale > (1 if "--rerun" in words else 0):
             (build / f"{name}.exe.results.xml").write_text(
                 '<testsuites><testsuite name="s" tests="1" failures="1"/></testsuites>', encoding="utf-8")
+        if bare > (1 if "--rerun" in words else 0):
+            (build / f"{name}.exe.results.xml").unlink(missing_ok=True)
         results.append({"name": name, "path": str(exe), "status": "Passed", "cached": False, "verified": None,
                         "exit_code": 0, "ms": 5, "stored_ms": 0, "seed": 7, "log": str(log), **a})
     print(json.dumps(results, indent=2))
@@ -380,6 +384,14 @@ def test_a_pass_whose_report_names_a_failure_is_no_evidence_and_runs_again(f: Te
     asked = [c.split(" --json")[0] + (" --rerun" if "--rerun" in c else "") for c in f.calls()]
     assert asked == [f"test {f.dir} a stale worse", f"test {f.dir} stale worse --rerun"], asked
     assert not f.session.warnings, f.session.warnings
+
+
+@with_tests({"bare": {"bare": 1}, "mute": {"bare": 2}})
+def test_a_stored_pass_without_a_report_runs_once_more(f: TestFixture) -> None:
+    records, left = f.run()
+    assert not left, "a runner that writes no report is taken at its word once it ran"
+    assert [(r["name"], r["returncode"], r["junit"]["tests"]) for r in records] == [("bare", 0, 2), ("mute", 0, 1)], records
+    assert [("--rerun" in c) for c in f.calls()] == [False, True], f.calls()
 
 
 @with_tests({"bad": {}, "slow": {}, "old": {}}, "red=bad")

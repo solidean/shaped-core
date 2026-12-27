@@ -409,7 +409,10 @@ def _ended_request(group: list[Target], preset: Preset) -> list[dict]:
 
 
 def _contradicted(results: list[dict], group: list[Target]) -> list[str]:
-    """The binaries said to have passed whose own report names a failure: a stored pass with another run's report, and so no evidence."""
+    """The binaries said to have passed whose own report does not say so, and so no evidence: it names a failure, or a stored pass has none.
+
+    One that ran just now and wrote no report is taken at its word, as a runner need not write any.
+    """
     artifact = {t.name: t.artifact for t in group}
     out = []
     for r in results:
@@ -417,7 +420,7 @@ def _contradicted(results: list[dict], group: list[Target]) -> list[str]:
             continue
         exe = artifact[r["name"]]
         summary = parse_junit(exe.parent / f"{exe.name}.results.xml")
-        if summary is not None and summary.failures + summary.errors > 0:
+        if (r.get("cached") if summary is None else summary.failures + summary.errors > 0):
             out.append(r["name"])
     return out
 
@@ -471,7 +474,7 @@ def _test_through_server(
         )
         results = ask([t.name for t in group], rerun=rerun)
         if results is not None and (again := _contradicted(results, group)):
-            ui.write_line(console.yellow(f"  run again, as its report names a failure the build server's pass does not: {', '.join(again)}"))
+            ui.write_line(console.yellow(f"  run again, as its report does not say what the build server's stored pass does: {', '.join(again)}"))
             fresh = ask(again, rerun=True) or []
             told = {r["name"]: r for r in fresh}
             doubted = {n for n in again if n not in told} | set(_contradicted(fresh, group))

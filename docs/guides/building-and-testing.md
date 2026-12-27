@@ -397,7 +397,7 @@ It is never required: where it is not installed, everything builds and tests the
   That covers a missing client, a server that cannot be started, another protocol version, a server restarting, and a server failing on its own.
 - **A compile error through the server is a failed build** with the compiler's output, as with ninja, and never a rebuild without it.
 - **Tests run through it too**: it serves a stored pass when nothing a test binary executes or reads changed, and runs the rest side by side.
-  A pass whose own JUnit report names a failure is no evidence: that binary runs again, and without the server where it says so again.
+  A pass whose own JUnit report names a failure, or a stored one without a report, is no evidence: that binary runs again, and without the server where it names one again.
   Each binary's line says whether it `ran` or was `cached`, and the table marks the cached ones.
   A failure reads as without the server: the output's tail, the run logs, resolved sites, and the kept failure folder test_diag reads.
   A failing test is a failure, never rerun without the server; `--repeat` has every binary run, whatever is stored.
