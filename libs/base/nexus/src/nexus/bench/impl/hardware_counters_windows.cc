@@ -736,11 +736,19 @@ bool needs_registered(hw_counter c)
     return false;
 }
 
+// Whether no code runs without counting some of `c`, so that its source needs no probe: a silent one reads as 0, which is no reading.
+// Probing is several sessions, each of which takes the system some 0.5 s to end, and most callers want instructions alone.
+bool counts_in_any_run(hw_counter c)
+{
+    return c == hw_counter::instructions_retired || c == hw_counter::core_cycles;
+}
+
 // Index of the first not-yet-claimed, counting profile source matching `c`, or -1; a registered event before a built-in source.
 isize find_source(hw_counter c, cc::span<bool> used)
 {
     auto const& sources = profile_sources();
-    auto const& silent = silent_sources();
+    static auto const none_silent = cc::vector<bool>::create_defaulted(sources.size());
+    auto const& silent = counts_in_any_run(c) ? none_silent : silent_sources();
     for (auto const registered : {true, false})
     {
         if (!registered && needs_registered(c))
@@ -868,7 +876,7 @@ cc::vector<hw_counter_sample> measure_with(cc::function_ref<void()> body,
             // run.folds is part of the condition because run.live only says the session programmed them.
             // A host that delivers no PMC data leaves every total at 0, and reporting that as a reading is what makes a
             // zero indistinguishable from a counter that never flowed.
-            if (run.live && i < run.configured && run.folds > 0)
+            if (run.live && i < run.configured && run.folds > 0 && (run.totals[i] > 0 || !counts_in_any_run(c)))
             {
                 value = run.totals[i];
                 valid = true;

@@ -98,6 +98,9 @@ There is no user-mode API that reads PMU counters directly on Windows, so `nx::b
 - **A source can program and run and never count.**
   So once per process, every candidate source runs through a short workload that misses every cache and mispredicts, and one that still reads 0 is not offered.
   The first query or measurement pays for it: 0.23–0.27 s on a Zen 5, two probe sessions of four sources, each session about 75 ms.
+  With many devices on the machine a session takes some 0.5 s, as the system writes them all down when it ends.
+- **Instructions and cycles alone are never probed**, as no code runs without either: a measurement that asks for nothing else is one session.
+  Name them in `hw_measure_config::counters` where that is all a test needs.
 - nexus starts its own private `SystemTraceProvider` session under a fixed GUID, enables `CSWITCH`, and attaches the chosen PMC sources.
   `TracePmcCounterListInfo` picks the counters and `TracePmcEventListInfo` stamps them onto context-switch events.
   Both calls are required: counters attached to no event produce context-switch records carrying no PMC payload at all.
