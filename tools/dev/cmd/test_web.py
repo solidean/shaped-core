@@ -59,6 +59,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         ctx.die(f"no page at {ctx.rel(page_path)} - "
                 + (f"library {args.library!r} has no web runner?" if args.library else "build may have failed"))
 
+    # The build is done, and the server runs until Ctrl-C.
+    dev.checkout_lock.release()
+
     env = dev.emsdk_env(args.emsdk_path)
     if env is None:
         ctx.die("emsdk not found - pass --emsdk-path or activate emsdk (see: uv run dev.py doctor)")

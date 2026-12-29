@@ -299,6 +299,19 @@ The implementation is nexus'.
 The page itself is the shared renderer [nexus-web-driver.js](../../libs/base/nexus/web/nexus-web-driver.js).
 Its template is [nexus-web-page.html.in](../../libs/base/nexus/web/nexus-web-page.html.in).
 
+## One dev.py at a time
+
+Two runs of dev.py in one checkout never overlap: they would configure, fetch and build into the same folders, and corrupt them.
+- **A second run waits**, and names the command and the process it waits for.
+  There is no time limit; end the run it names if that one hangs.
+- `run`, `example` and `test-web` let the next run go once their program or server starts, so an open window holds nobody up.
+  A benchmark keeps it, since a build beside it would spoil the measurement.
+- `issues`, `list-presets` and `list-toolsets` touch no build and never wait.
+- A run that dev.py starts itself, as `ship` does, passes through; another checkout, a worktree or a submodule, has a lock of its own.
+- The lock is the OS's, on `.tmp/dev.lock`, so a killed run releases it; the file staying behind means nothing.
+
+[checkout_lock.py](../../tools/dev/lib/core/checkout_lock.py) has the details, and [its self-test](../../tools/dev/checkout-lock-self-test.py) runs with `check`.
+
 ## The memory guard
 
 Everything dev.py starts runs under a memory guard, so a runaway process or a pile of parallel links fails instead of swapping the machine to a halt.

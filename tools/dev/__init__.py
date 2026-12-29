@@ -11,6 +11,7 @@ from __future__ import annotations
 # and what it imports, and no more: that is what lets check run a self-test only when what it imports changed.
 # The table is what `lib/quality/imports.py` reads to follow a `dev.X` use to the module behind it.
 _LAZY: dict[str, tuple[str, str]] = {
+    'checkout_lock': ('.lib.core', 'checkout_lock'),
     'console': ('.lib.core', 'console'),
     'profile': ('.lib.core', 'profile'),
     'report': ('.lib.core', 'report'),
@@ -160,6 +161,7 @@ __all__ = [
     "build",
     "clangd",
     "Companion",
+    "checkout_lock",
     "console",
     "ui",
     "profile",

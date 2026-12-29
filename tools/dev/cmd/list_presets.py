@@ -10,6 +10,8 @@ from . import args as a
 from .context import Context
 
 NAME = "list-presets"
+# It touches no build folder and no fetched dependency (lib/core/checkout_lock.py).
+TAKES_CHECKOUT_LOCK = False
 
 
 def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:

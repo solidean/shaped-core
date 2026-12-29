@@ -156,6 +156,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
 
     print(console.dim(f"{example.name}  ({example.target}, {example.file}:{example.line})"), file=sys.stderr)
 
+    # The build is done, and the program may stay open for hours.
+    dev.checkout_lock.release()
+
     # An environment variable rather than a flag: the example binary is a program dev.py did not write, and nexus has no say over what a window system does.
     # sr::window_system reads this one; see docs/guides/examples.md.
     env = None

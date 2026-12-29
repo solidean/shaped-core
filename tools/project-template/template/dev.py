@@ -253,6 +253,9 @@ def main() -> None:
     # Registered last, so it runs first: the progress region has to be gone before the summaries above print.
     atexit.register(dev.ui.shutdown)
 
+    # Before the Context, whose guards may start reading the build; a command that touches none opts out in its module.
+    if getattr(commands[args.command], "TAKES_CHECKOUT_LOCK", True):
+        dev.checkout_lock.acquire(ROOT, " ".join(sys.argv[1:]))
     ctx = cmd.Context(root=ROOT, policy=build_policy())
     try:
         with dev.profile.span(args.command, type="invocation", extra={"argv": sys.argv[1:]}):
