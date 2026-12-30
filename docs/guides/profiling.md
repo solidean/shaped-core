@@ -101,6 +101,10 @@ There is no user-mode API that reads PMU counters directly on Windows, so `nx::b
   With many devices on the machine a session takes some 0.5 s, as the system writes them all down when it ends.
 - **Instructions and cycles alone are never probed**, as no code runs without either: a measurement that asks for nothing else is one session.
   Name them in `hw_measure_config::counters` where that is all a test needs.
+- **Several measurements in a row share a session while an `nx::bench::hw_counter_session` lives**, as ending one is nearly all that a measurement takes.
+  Each flushes the session instead and waits for its own events, 15 to 50 ms.
+  Events of two CPUs are not delivered in their order, so it waits for a switch of a second flush, which comes after all of the first.
+  A measurement during which the system dropped events is no reading.
 - nexus starts its own private `SystemTraceProvider` session under a fixed GUID, enables `CSWITCH`, and attaches the chosen PMC sources.
   `TracePmcCounterListInfo` picks the counters and `TracePmcEventListInfo` stamps them onto context-switch events.
   Both calls are required: counters attached to no event produce context-switch records carrying no PMC payload at all.

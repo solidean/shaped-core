@@ -33,6 +33,9 @@ cc::vector<backend_counter> backend_enumerate_counters();
 /// Baseline counters are always valid; a PMU counter degrades to `valid == false` when it cannot be read.
 cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc::span<hw_counter const> counters);
 
+/// Between a call with true and its one with false, `backend_measure` may keep open what is dear to open for each measurement.
+void backend_keep_session(bool on);
+
 /// What `backend_measure_process` saw of a process run to its end.
 struct backend_process_run
 {

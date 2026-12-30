@@ -106,6 +106,11 @@ cc::vector<backend_counter> backend_enumerate_counters()
     return out;
 }
 
+// Opening the counters costs nothing worth keeping here.
+void backend_keep_session(bool)
+{
+}
+
 cc::string backend_setup_hint()
 {
     // If the PMU is present but perf_event_open is blocked, point at the paranoid knob; otherwise say nothing.

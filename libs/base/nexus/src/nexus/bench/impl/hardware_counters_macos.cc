@@ -72,6 +72,11 @@ cc::vector<backend_counter> backend_enumerate_counters()
     return out;
 }
 
+// Opening the counters costs nothing worth keeping here.
+void backend_keep_session(bool)
+{
+}
+
 cc::string backend_setup_hint()
 {
     // No setup makes the configurable counters readable without root, so there is nothing to point at.

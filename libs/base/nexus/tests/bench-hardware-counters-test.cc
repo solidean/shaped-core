@@ -232,3 +232,35 @@ TEST("nexus bench - a child process is counted over its whole run", exclusive("n
     CHECK(long_run.value() > short_run.value() + 8'000'000).dump("short", short_run.value()).dump("long", long_run.value());
 }
 #endif
+
+TEST("nexus bench - measurements of one session count as those of their own do", exclusive("nx-hw-counters"), thorough_only)
+{
+    using nx::bench::hw_counter;
+    auto const instructions = [](u64 iterations)
+    {
+        return nx::bench::measure_hw_counters([&] { run_workload(iterations); },
+                                              {.counters = cc::vector<hw_counter>{hw_counter::instructions_retired}})
+            .value_of(hw_counter::instructions_retired);
+    };
+    auto const alone = instructions(2'000'000);
+    if (!alone.has_value())
+    {
+        SUCCEED("PMU counters did not flow on this machine");
+        return;
+    }
+    auto const session = nx::bench::hw_counter_session();
+    // Of several lengths in turn, so that a reading that kept something of the one before shows; the last runs through many quanta.
+    for (auto const times : {1, 4, 1, 100, 1, 2})
+    {
+        auto const n = instructions(2'000'000 * u64(times));
+        REQUIRE(n.has_value());
+        auto const ratio = f64(n.value()) / f64(alone.value()) / times;
+        CHECK(ratio > 0.97).context(cc::format("{} times", times));
+        CHECK(ratio < 1.03).context(cc::format("{} times", times));
+    }
+    // Other counters take the session's place, and it goes on with those.
+    auto const m = nx::bench::measure_hw_counters([] { run_workload(2'000'000); },
+                                                  {.counters = cc::vector<hw_counter>{hw_counter::core_cycles}});
+    CHECK(m.value_of(hw_counter::core_cycles).has_value());
+    CHECK(instructions(2'000'000).has_value());
+}

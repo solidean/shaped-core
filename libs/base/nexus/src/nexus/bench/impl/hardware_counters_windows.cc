@@ -1,4 +1,6 @@
+#include <clean-core/common/macros.hh>
 #include <clean-core/common/time.hh>
+#include <clean-core/common/utility.hh>
 #include <clean-core/container/fixed_vector.hh>
 #include <clean-core/container/map.hh>
 #include <clean-core/platform/impl/cpuid.hh>
@@ -393,8 +395,8 @@ bool pmu_readable()
 }
 
 // Shared state between the measuring thread and the real-time consumer thread.
-// The consumer is the only writer of totals / last_in / running.
-// The measuring thread reads totals only after the consumer has stopped and been joined, so no locking is needed there.
+// The consumer is the only writer of totals / last_in / running, and clears them itself as it first sees a new `epoch`.
+// The measuring thread reads totals only once the consumer is joined, or has passed the end of the window: no event past it is counted.
 // t_arm / t_disarm bound the counted window and are read live by the consumer, so they are atomic.
 struct pmc_state
 {
@@ -412,6 +414,11 @@ struct pmc_state
     isize counter_count = 0;
     std::atomic<i64> t_arm = {0};
     std::atomic<i64> t_disarm = {INT64_MAX};
+    /// One more for each measurement of a kept session.
+    std::atomic<u32> epoch = {0};
+    u32 epoch_seen = 0;
+    /// When the target last left a CPU, of the events that were delivered.
+    std::atomic<i64> last_out = {0};
 
     bool running[max_cpus] = {};
     u64 last_in[max_cpus][MAX_HW_COUNTERS] = {};
@@ -458,7 +465,25 @@ void WINAPI on_event(EVENT_RECORD* rec)
     if (pmc == nullptr)
         return;
 
+    if (auto const epoch = st->epoch.load(std::memory_order_acquire); epoch != st->epoch_seen)
+    {
+        st->epoch_seen = epoch;
+        st->folds = 0;
+        for (auto& r : st->running)
+            r = false;
+        for (auto& t : st->totals)
+            t = 0;
+    }
+
     auto const ts = i64(rec->EventHeader.TimeStamp.QuadPart);
+    // Told as this event ends, so that who waits for it finds its interval folded in.
+    auto const is_out = rec->UserDataLength >= 8 && static_cast<u32 const*>(rec->UserData)[1] == st->target_tid;
+    CC_DEFER
+    {
+        if (is_out && ts > st->last_out.load(std::memory_order_relaxed))
+            st->last_out.store(ts, std::memory_order_release);
+    };
+
     if (ts < st->t_arm.load(std::memory_order_relaxed) || ts > st->t_disarm.load(std::memory_order_relaxed))
         return;
 
@@ -536,8 +561,151 @@ struct source_run
     u64 cycles = 0;
 };
 
+// The clock of the event timestamps (FILETIME).
+i64 now_ts()
+{
+    auto ft = FILETIME{};
+    ::GetSystemTimePreciseAsFileTime(&ft);
+    return i64((u64(ft.dwHighDateTime) << 32) | u64(ft.dwLowDateTime));
+}
+
+// One trace session with its consumer thread: open() starts both, close() ends them and delivers every event.
+// Only a limited number of sources can be programmed at once, so `configured` may come back short of what was asked for.
+struct pmc_session
+{
+    pmc_state state;
+    isize configured = 0;
+    bool live = false;
+    /// What was asked for, by which a kept session is taken again.
+    cc::fixed_vector<ULONG, MAX_HW_COUNTERS> sources;
+
+    TRACEHANDLE trace = 0;
+    TRACEHANDLE consumer = 0;
+    HANDLE thread = nullptr;
+    alignas(8) unsigned char props[s_props_size] = {};
+
+    EVENT_TRACE_PROPERTIES* properties() { return reinterpret_cast<EVENT_TRACE_PROPERTIES*>(props); }
+
+    void open(ULONG const* source_ids, isize count, bool threads)
+    {
+        for (auto i = isize(0); i < count; ++i)
+            sources.push_back(source_ids[i]);
+        if (count == 0)
+            return;
+        enable_system_profile_privilege();
+
+        // Configuring every source fails with ERROR_BUSY when the budget, a few per core minus what other ETW sessions hold, is short.
+        // Degrade to as many as fit: drop the last source and retry, so a caller gets its highest-priority counters rather than nothing.
+        // Each attempt needs a fresh session, because one whose PMC configuration was rejected will not then accept a smaller one.
+        for (auto want = count; want >= 1; --want)
+        {
+            if (start_session(trace, props) == ERROR_SUCCESS && configure_session_pmc(trace, source_ids, want, threads))
+            {
+                configured = want;
+                break;
+            }
+            if (trace != 0)
+            {
+                ::ControlTraceA(trace, nullptr, properties(), EVENT_TRACE_CONTROL_STOP);
+                trace = 0;
+            }
+        }
+        if (configured == 0)
+            return;
+
+        state.counter_count = configured; // the consumer reads exactly this many PMC values per event
+
+        auto logfile = EVENT_TRACE_LOGFILEA{};
+        logfile.LoggerName = const_cast<char*>(s_session_name);
+        logfile.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        logfile.EventRecordCallback = &on_event;
+        logfile.Context = &state;
+
+        consumer = ::OpenTraceA(&logfile);
+        if (consumer != INVALID_PROCESSTRACE_HANDLE)
+        {
+            thread = ::CreateThread(nullptr, 0, &consumer_proc, &consumer, 0, nullptr);
+            live = thread != nullptr;
+        }
+    }
+
+    // Stop the session (flushes buffers) and drain the consumer.
+    // False where the consumer did not end, whose thread then still uses this: it is never to be freed.
+    [[nodiscard]] bool close()
+    {
+        if (trace != 0)
+            ::ControlTraceA(trace, nullptr, properties(), EVENT_TRACE_CONTROL_STOP);
+        auto const has_consumer = consumer != 0 && consumer != INVALID_PROCESSTRACE_HANDLE;
+        auto is_ended = thread == nullptr || ::WaitForSingleObject(thread, 10'000) == WAIT_OBJECT_0;
+        // Closing the consumer's handle has it end where the stop was lost.
+        if (has_consumer)
+            ::CloseTrace(consumer);
+        is_ended = is_ended || ::WaitForSingleObject(thread, 5'000) == WAIT_OBJECT_0;
+        if (thread != nullptr && is_ended)
+            ::CloseHandle(thread);
+        trace = 0;
+        consumer = 0;
+        thread = nullptr;
+        live = false;
+        return is_ended;
+    }
+
+    // How many events the system dropped, as where the consumer could not keep up.
+    u64 lost()
+    {
+        alignas(8) unsigned char buffer[s_props_size] = {};
+        auto* const p = init_session_props(buffer);
+        if (::ControlTraceA(trace, nullptr, p, EVENT_TRACE_CONTROL_QUERY) != ERROR_SUCCESS)
+            return ~u64(0);
+        return u64(p->EventsLost) + u64(p->RealTimeBuffersLost);
+    }
+
+    // Delivers what this thread did up to now without ending the session, which is 15 to 50 ms for the 500 that ending one takes.
+    // False where that never comes, as when another process ended the session.
+    [[nodiscard]] bool deliver()
+    {
+        // A CPU's events come in their order, those of two CPUs do not.
+        // So a switch of a second flush is waited for: whatever the first one flushed was delivered before it.
+        for (auto pass = 0; pass < 2; ++pass)
+        {
+            auto const from = now_ts();
+            auto const limit = cc::current_time_steady_secs() + 3;
+            while (state.last_out.load(std::memory_order_acquire) < from)
+            {
+                if (cc::current_time_steady_secs() > limit)
+                    return false;
+                force_context_switch();
+                alignas(8) unsigned char buffer[s_props_size] = {};
+                if (::ControlTraceA(trace, nullptr, init_session_props(buffer), EVENT_TRACE_CONTROL_FLUSH)
+                    != ERROR_SUCCESS)
+                    return false;
+            }
+        }
+        return true;
+    }
+};
+
+// The session that measurements share while a hw_counter_session lives, made by the first of them; `kept_by` counts those that live.
+// A plain pointer, as no destructor at the end of the process may free what a thread still reads.
+pmc_session* kept = nullptr;
+int kept_by = 0;
+
+// Ends it and frees it; false where that did not work, and then it is left as it is.
+bool end_session(pmc_session* s)
+{
+    if (!s->close())
+        return false;
+    delete s;
+    return true;
+}
+
+void end_kept()
+{
+    if (kept != nullptr)
+        (void)end_session(cc::exchange(kept, nullptr));
+}
+
 // Runs `body` once with `count` profile sources attached to the context switches that bracket it, and reads the baseline tightly around it.
-// Only a limited number of sources can be programmed at once, so `configured` may come back short of `count`.
 /// With `target_pid`, every thread of the process it names once `body` sets it is counted, over the whole session,
 /// rather than this thread over `body`.
 source_run run_with_sources(cc::function_ref<void()> body,
@@ -546,69 +714,41 @@ source_run run_with_sources(cc::function_ref<void()> body,
                             std::atomic<u32> const* target_pid = nullptr)
 {
     auto run = source_run{};
-    auto state = pmc_state{};
-    state.target_tid = ::GetCurrentThreadId();
-    state.target_pid = target_pid;
+    auto const is_kept = kept_by > 0 && target_pid == nullptr && count > 0;
 
-    auto trace_session = TRACEHANDLE(0);
-    auto consumer_handle = TRACEHANDLE(0);
-    auto consumer_thread = HANDLE(nullptr);
-    alignas(8) unsigned char session_props[s_props_size] = {};
-
-    if (count > 0)
+    // The system has one session under our name, so a kept one of other sources makes room.
+    if (kept != nullptr)
     {
-        enable_system_profile_privilege();
-
-        // Configuring every source fails with ERROR_BUSY when the budget, a few per core minus what other ETW sessions hold, is short.
-        // Degrade to as many as fit: drop the last source and retry, so a caller gets its highest-priority counters rather than nothing.
-        // Each attempt needs a fresh session, because one whose PMC configuration was rejected will not then accept a smaller one.
-        for (auto want = count; want >= 1; --want)
-        {
-            if (start_session(trace_session, session_props) == ERROR_SUCCESS
-                && configure_session_pmc(trace_session, source_ids, want, target_pid != nullptr))
-            {
-                run.configured = want;
-                break;
-            }
-            if (trace_session != 0)
-            {
-                ::ControlTraceA(trace_session, nullptr, reinterpret_cast<EVENT_TRACE_PROPERTIES*>(session_props),
-                                EVENT_TRACE_CONTROL_STOP);
-                trace_session = 0;
-            }
-        }
-
-        if (run.configured > 0)
-        {
-            state.counter_count = run.configured; // the consumer reads exactly this many PMC values per event
-
-            auto logfile = EVENT_TRACE_LOGFILEA{};
-            logfile.LoggerName = const_cast<char*>(s_session_name);
-            logfile.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-            logfile.EventRecordCallback = &on_event;
-            logfile.Context = &state;
-
-            consumer_handle = ::OpenTraceA(&logfile);
-            if (consumer_handle != INVALID_PROCESSTRACE_HANDLE)
-            {
-                consumer_thread = ::CreateThread(nullptr, 0, &consumer_proc, &consumer_handle, 0, nullptr);
-                run.live = consumer_thread != nullptr;
-            }
-        }
+        auto is_same = is_kept && kept->sources.size() == count;
+        for (auto i = isize(0); is_same && i < count; ++i)
+            is_same = kept->sources[i] == source_ids[i];
+        if (!is_same)
+            end_kept();
     }
 
-    // Arm the counted window and bracket the single body() call with forced context switches.
-    // The window clock must match the event timestamps (FILETIME).
-    auto now_ts = [&]
+    auto* own = static_cast<pmc_session*>(nullptr);
+    if (kept == nullptr)
     {
-        auto ft = FILETIME{};
-        ::GetSystemTimePreciseAsFileTime(&ft);
-        return i64((u64(ft.dwHighDateTime) << 32) | u64(ft.dwLowDateTime));
-    };
+        own = new pmc_session();
+        own->state.target_pid = target_pid;
+        own->open(source_ids, count, target_pid != nullptr);
+        if (is_kept && own->live)
+            kept = cc::exchange(own, nullptr);
+    }
+    auto& session = is_kept && kept != nullptr ? *kept : *own;
+    auto& state = session.state;
+    run.live = session.live;
+    run.configured = session.configured;
+    auto const is_shared = &session == kept;
+    auto const lost = is_shared ? session.lost() : 0;
 
+    // Arm the counted window and bracket the single body() call with forced context switches.
     if (run.live && target_pid == nullptr)
     {
+        state.target_tid = ::GetCurrentThreadId();
         state.t_arm.store(now_ts(), std::memory_order_relaxed);
+        state.t_disarm.store(INT64_MAX, std::memory_order_relaxed);
+        state.epoch.fetch_add(1, std::memory_order_release);
         force_context_switch(); // switch out + back in -> a switch-in event snapshots the start counters
     }
 
@@ -624,23 +764,27 @@ source_run run_with_sources(cc::function_ref<void()> body,
         state.t_disarm.store(now_ts(), std::memory_order_relaxed);
     }
 
-    // Stop the session (flushes buffers), drain the consumer, then read the accumulated totals.
-    if (trace_session != 0)
-        ::ControlTraceA(trace_session, nullptr, reinterpret_cast<EVENT_TRACE_PROPERTIES*>(session_props),
-                        EVENT_TRACE_CONTROL_STOP);
-    if (consumer_thread != nullptr)
-    {
-        ::WaitForSingleObject(consumer_thread, INFINITE);
-        ::CloseHandle(consumer_thread);
-    }
-    if (consumer_handle != 0 && consumer_handle != INVALID_PROCESSTRACE_HANDLE)
-        ::CloseTrace(consumer_handle);
+    // Deliver every event, then read the accumulated totals.
+    // One that lost events counted too little, which is no reading.
+    auto is_whole = true;
+    if (is_shared)
+        is_whole = session.deliver() && session.lost() == lost;
+    else
+        is_whole = session.close();
 
     run.secs = secs_end - secs_begin;
     run.cycles = cycles_end - cycles_begin;
-    run.folds = state.folds;
-    for (auto i = isize(0); i < run.configured; ++i)
-        run.totals[i] = state.totals[i];
+    if (is_whole)
+    {
+        run.folds = state.folds;
+        for (auto i = isize(0); i < run.configured; ++i)
+            run.totals[i] = state.totals[i];
+    }
+    else
+        end_kept();
+    // One that would not end is no reading, and is left to its thread.
+    if (own != nullptr && is_whole)
+        delete own;
     return run;
 }
 
@@ -797,6 +941,13 @@ cc::vector<backend_counter> backend_enumerate_counters()
             out.push_back({.id = c, .available = false});
     }
     return out;
+}
+
+void backend_keep_session(bool on)
+{
+    kept_by += on ? 1 : -1;
+    if (kept_by == 0)
+        end_kept();
 }
 
 cc::string backend_setup_hint()

@@ -601,6 +601,7 @@ if (auto const ins = m.value_of(nx::bench::hw_counter::instructions_retired); in
 
 auto const p = nx::bench::measure_process_hw_counters("\"x.exe\" --tests", "C:/dir");  // a child run to its end,
 p.value().exit_code;  p.value().counts.value_of(nx::bench::hw_counter::instructions_retired);  // all its threads counted
+auto const s = nx::bench::hw_counter_session();  // many measurements in a row: Windows takes 0.5 s for each without it, 50 ms with it
 nx::bench::available_hw_counters();      // what THIS machine can measure right now (the runtime source of truth)
 nx::bench::print_hw_counters();          // the same, printed;  `uv run dev.py profiling counters` is the CLI
 ```
