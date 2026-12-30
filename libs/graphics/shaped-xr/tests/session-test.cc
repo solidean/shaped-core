@@ -20,6 +20,8 @@ namespace
 {
 void require_simulated_headset()
 {
+    if (!SXR_HAS_OPENXR)
+        SKIP("this build has no OpenXR loader");
     if (!cc::environment_variable("XRT_COMPOSITOR_NULL").has_value())
         SKIP("needs Monado's simulated headset, see shaped-xr's docs/testing.md");
 }
