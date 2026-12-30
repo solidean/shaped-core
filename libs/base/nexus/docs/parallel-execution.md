@@ -138,14 +138,17 @@ TEST("sg - clears the backbuffer", exclusive("gpu")) { … }   // never runs bes
 TEST("env - rewrites the global config", exclusive())        // runs alone, beside nothing at all
 ```
 
-Each phase holds one `cc::async_shared_mutex` and one `cc::async_mutex` per tag.
-A test node takes them before its body: the phase lock shared — or exclusively, for `exclusive()` — and then each of its tags.
+Each phase holds one `cc::async_shared_mutex`, and per tag one `cc::async_mutex` and a second one to queue at.
+A test node takes them before its body: the phase lock shared — or exclusively, for `exclusive()` — then its turn at each of its tags, its slot of `--jobs`, and last the tags themselves.
 It releases them when it resolves, and an `ASYNC_TEST` holds them across every suspend of its graph.
 
 A waiting test parks instead of blocking a worker, so the pool runs other tests while it waits.
 That is what lets an `exclusive()` test, an `ASYNC_TEST` and a `main_thread` test all be ordinary nodes in the shared phase, with no barrier and no routing around the graph.
 
 - **Tags are taken in name order, after the phase lock, one at a time**, which is what keeps two multi-tag tests from deadlocking.
+- **A tag is taken after the slot, never before it.**
+  A child of an async invocation takes its tags while its driver holds a slot, so a test that held a tag and waited for a slot would close a cycle.
+- **Tests sharing a tag queue for their turn first, before the slot**, so however many wait for one tag, at most one of them holds a slot meanwhile.
 - **The phase lock is writer-preferring**: once an `exclusive()` test waits, tests arriving after it wait behind it.
 - **So `exclusive()` tests run as a second batch**, once every other test of the phase has finished, wherever they are declared.
   Interleaved, each one would cut the phase into waves, every wave as long as its slowest test.

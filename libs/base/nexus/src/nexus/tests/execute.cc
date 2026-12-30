@@ -2691,6 +2691,10 @@ struct phase_locks
         explicit tag_lock(cc::string_view t) : tag(t) {}
 
         cc::string_view tag;
+
+        // Where scheduled tests of this tag queue, ahead of their slot: only the front one takes a slot and then waits for `mutex`.
+        // A child of an async invocation takes `mutex` alone, under its driver's slot.
+        cc::async_mutex<cc::unit> turn;
         cc::async_mutex<cc::unit> mutex;
     };
 
@@ -2704,16 +2708,16 @@ struct phase_locks
     // Each lock is boxed, so a reference handed out stays valid as the list grows.
     cc::mutex<cc::vector<cc::unique_ptr<tag_lock>>> tags;
 
-    cc::async_mutex<cc::unit>& for_tag(cc::string_view tag)
+    tag_lock& for_tag(cc::string_view tag)
     {
         return *tags.lock(
-            [&](cc::vector<cc::unique_ptr<tag_lock>>& all) -> cc::async_mutex<cc::unit>*
+            [&](cc::vector<cc::unique_ptr<tag_lock>>& all) -> tag_lock*
             {
                 for (auto const& t : all)
                     if (t->tag == tag)
-                        return &t->mutex;
+                        return t.get();
                 all.push_back(cc::make_unique<tag_lock>(tag));
-                return &all.back()->mutex;
+                return all.back().get();
             });
     }
 };
@@ -2849,7 +2853,7 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
     CC_ASSERT(test_config.rerun_on_count <= nx::config::max_rerun_on_globs, "a test asked for more rerun_on globs than "
                                                                             "nx::config::max_rerun_on_globs holds");
 
-    cc::vector<cc::async_mutex<cc::unit>*> tag_locks;
+    cc::vector<phase_locks::tag_lock*> tag_locks;
     {
         auto tag_names = cc::vector<cc::string_view>();
         for (auto t = 0; t < test_config.exclusion_tag_count; ++t)
@@ -2874,12 +2878,15 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
          pending_tag = cc::shared_async<cc::async_mutex_guard<cc::unit>>(),
          held_exclusive = cc::optional<cc::async_mutex_guard<cc::unit>>(),
          held_shared = cc::optional<cc::async_shared_guard<cc::unit>>(),
+         held_turns = cc::vector<cc::async_mutex_guard<cc::unit>>(),
          held_tags = cc::vector<cc::async_mutex_guard<cc::unit>>(),
          pending_slot = cc::shared_async<cc::async_semaphore_permit>(),
          held_slot = cc::optional<cc::async_semaphore_permit>(), main_done = cc::shared_async<cc::unit>(),
          async_state = cc::unique_ptr<async_test_state>()](cc::async_context<cc::unit>& actx) mutable -> cc::async_step_status
         {
-            // The locks, one at a time and in a fixed order: the phase lock, then each tag, then a slot of --jobs.
+            // The locks, one at a time and in a fixed order: the phase lock, a turn at each tag, a slot of --jobs, then each tag.
+            // The tags come after the slot, since an async invocation's child waits for its tags while its driver holds a slot.
+            // The other way round, a test holding a tag waits for the slots of drivers whose children wait for that tag.
             // A frame is re-polled after every park, so each step picks up where the last one parked.
             if (exclusive && !held_exclusive.has_value())
             {
@@ -2899,17 +2906,17 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
                 held_shared = pending_shared->take_value();
                 pending_shared = nullptr;
             }
-            while (held_tags.size() < tag_locks.size())
+            // Tests sharing a tag queue here, so at most one of them keeps a slot from a test that could run.
+            while (held_turns.size() < tag_locks.size())
             {
                 if (pending_tag == nullptr)
-                    pending_tag = tag_locks[held_tags.size()]->lock_async();
+                    pending_tag = tag_locks[held_turns.size()]->turn.lock_async();
                 if (!actx.require(pending_tag))
                     return actx.wait_for_dependencies();
-                held_tags.push_back(pending_tag->take_value());
+                held_turns.push_back(pending_tag->take_value());
                 pending_tag = nullptr;
             }
 
-            // The slot last, so a test waiting for a lock keeps none from a test that could run.
             if (!held_slot.has_value())
             {
                 if (pending_slot == nullptr)
@@ -2918,6 +2925,16 @@ cc::shared_async<cc::unit> make_test_node(nx::test_execution* execution,
                     return actx.wait_for_dependencies();
                 held_slot = pending_slot->take_value();
                 pending_slot = nullptr;
+            }
+
+            while (held_tags.size() < tag_locks.size())
+            {
+                if (pending_tag == nullptr)
+                    pending_tag = tag_locks[held_tags.size()]->mutex.lock_async();
+                if (!actx.require(pending_tag))
+                    return actx.wait_for_dependencies();
+                held_tags.push_back(pending_tag->take_value());
+                pending_tag = nullptr;
             }
 
             // An async test suspends, so it needs state across polls and a finalize that runs on whichever poll finishes it.
@@ -3076,7 +3093,7 @@ nx::test_schedule_execution nx::execute_tests(test_schedule const& schedule, tes
         //
         // Exclusion is LOCKS, taken by the node before its body and released when it resolves.
         // Every test holds the phase's shared lock, exclusive() holds it alone, and each tag is a mutex of its own.
-        // Tags are taken in name order after the global lock, one at a time, which is what rules out a lock-order deadlock between two multi-tag tests.
+        // Tags are taken in name order, one at a time, which is what rules out a lock-order deadlock between two multi-tag tests.
         // Holders are served in arrival order, so -jN no longer fixes their order; -j1 still runs each batch in schedule order.
         // Declared ahead of the nodes, which must all have released before the locks go away.
         //
@@ -3397,7 +3414,7 @@ cc::shared_async<cc::unit> run_invoked_child(cc::shared_async<cc::unit> child,
         }
         cc::sort(names); // the same order a top-level test takes them in, which is what keeps acquisition acyclic
         for (auto const& name : names)
-            held.push_back(co_await locks->for_tag(name).lock());
+            held.push_back(co_await locks->for_tag(name).mutex.lock());
     }
 
     co_await child;
