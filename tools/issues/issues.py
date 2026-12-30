@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -472,7 +473,7 @@ def cmd_new(ws: Workspace, args: argparse.Namespace) -> int:
 
 def _claim_label(issue: Issue) -> str:
     by = issue.get("claimed-by")
-    return f"@{by} {(issue.get('claimed-at') or '')[:10]}".rstrip() if by else ""
+    return f"@{_claim_text(issue.meta)} {(issue.get('claimed-at') or '')[:10]}".rstrip() if by else ""
 
 
 def _is_blocked(ws: Workspace, issue: Issue) -> bool:
@@ -491,7 +492,7 @@ def _matches_list_filters(ws: Workspace, issue: Issue, args: argparse.Namespace,
     by = issue.get("claimed-by")
     if args.claimed and not by or args.unclaimed and by:
         return False
-    if me is not None and not (by and me.lower() in by.lower()):
+    if me is not None and not (by and me.lower() in by.lower() and issue.get("claimed-as") in (None, _session() or issue.get("claimed-as"))):
         return False
     if args.stale is not None:
         at = issue.get("claimed-at")
@@ -833,6 +834,57 @@ def _who(ws: Workspace, repo: Repo) -> str:
     return name
 
 
+# What sessions are called: a name is what its session's id picks from these, so a word that is added, dropped or moved renames them all.
+_NAME_COLORS = (
+    "amber apricot azure beige black blue brass bronze brown cerulean cobalt copper coral cream crimson cyan "
+    "ebony emerald fuchsia gold gray green hazel indigo ivory jade khaki lavender lemon lilac lime magenta "
+    "mahogany maroon mauve mint mustard navy ochre olive orange peach pearl pink plum purple red rose "
+    "ruby russet rust saffron salmon sapphire scarlet sepia silver tan teal topaz turquoise umber violet white").split()
+_NAME_ADJECTIVES = (
+    "agile alert ample avid bold brave brisk bright calm careful cheery clever cosmic cozy crisp curious "
+    "daring deft eager early earnest easy fair fearless fleet fond frank gentle glad grand happy hardy "
+    "honest humble jolly keen kind lively loyal lucky mellow merry mighty modest neat nimble noble patient "
+    "placid plucky polite proud quick quiet ready serene sharp sleek snug steady sturdy sunny swift witty").split()
+_NAME_CREATURES = (
+    "albatross alpaca antelope badger beaver bison bobcat camel caribou cheetah cougar crane cricket dolphin dragonfly eagle "
+    "egret falcon ferret finch fox gazelle gecko gibbon goose hare hawk hedgehog heron ibex iguana jackal "
+    "jaguar kestrel kingfisher koala lemur leopard lizard llama lynx magpie marmot marten meerkat mole moose narwhal "
+    "newt ocelot octopus orca osprey otter owl panda pelican penguin puffin raven seal stork tapir wombat").split()
+
+
+def session_name(session_id: str) -> str:
+    """What a session is called everywhere, as `teal-quiet-heron`: made of its id alone, so nothing has to be kept."""
+    bits = int.from_bytes(hashlib.sha256(session_id.encode("utf-8")).digest()[:8], "big")
+    words = []
+    for names in (_NAME_COLORS, _NAME_ADJECTIVES, _NAME_CREATURES):
+        bits, at = divmod(bits, len(names))
+        words.append(names[at])
+    return "-".join(words)
+
+
+def _session() -> str | None:
+    """The name of the agent session this runs in; None for a person."""
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    return session_name(session_id) if session_id else None
+
+
+def _claim_text(meta: dict) -> str:
+    session = meta.get("claimed-as")
+    return f"{meta.get('claimed-by')} as {session}" if session else f"{meta.get('claimed-by')}"
+
+
+def _is_own(meta: dict, who: str, session: str | None) -> bool:
+    """Whether a claim is ours: a person's are those of all their sessions, and a session's are its own and those that name no session."""
+    held_by = meta.get("claimed-as")
+    return claimant(meta["claimed-by"]) == who and (session is None or held_by is None or held_by == session)
+
+
+def cmd_whoami(ws: Workspace, args: argparse.Namespace) -> int:
+    who, session = _who(ws, ws.top), _session()
+    print(f"{who} as {session}" if session else who)
+    return 0
+
+
 def claimant(claimed_by: str) -> str:
     """The identity a claim belongs to: a claim made under the retired label `Claude (for <name>)` is `<name>`'s."""
     legacy = re.fullmatch(r"Claude \(for (.+)\)", claimed_by.strip())
@@ -843,7 +895,8 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
     issue = ws.resolve(args.id)
     if issue.closed:
         raise IssueError(f"{issue.qid} is closed")
-    who = _who(ws, issue.repo)
+    who, session = _who(ws, issue.repo), _session()
+    me = f"{who} as {session}" if session else who
     if args.renew and args.force:
         raise IssueError("--renew refreshes one's own claim and --force takes over another's; pass one of them")
 
@@ -853,11 +906,11 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
         if args.renew:
             if not by:
                 raise IssueError(f"{issue.qid} is not claimed; claim it without --renew")
-            if claimant(by) != who:
-                raise IssueError(f"{issue.qid} is claimed by {by}, not {who}; --renew refreshes only one's own claim")
+            if not _is_own(meta, who, session):
+                raise IssueError(f"{issue.qid} is claimed by {_claim_text(meta)}, not {me}; --renew refreshes only one's own claim")
         elif by and not args.force:
-            raise IssueError(f"{issue.qid} is claimed by {by} since {meta.get('claimed-at') or '?'}; --force takes it over")
-        claimed = set_fields(text, {"claimed-by": who, "claimed-at": _now_stamp()})
+            raise IssueError(f"{issue.qid} is claimed by {_claim_text(meta)} since {meta.get('claimed-at') or '?'}; --force takes it over")
+        claimed = set_fields(text, {"claimed-by": who, "claimed-as": session, "claimed-at": _now_stamp()})
         # A claim skips the pre-push gate, so it runs the issues gate on what it pushes, against the commit it pushes onto:
         # an issue or file that exists only in this checkout would fail every other checkout's gate.
         problems = _check_issue(ws, _load_issue(issue.repo, issue.path, claimed), at=base)
@@ -872,15 +925,16 @@ def cmd_claim(ws: Workspace, args: argparse.Namespace) -> int:
 
 def cmd_release(ws: Workspace, args: argparse.Namespace) -> int:
     issue = ws.resolve(args.id)
-    who = _who(ws, issue.repo)
+    who, session = _who(ws, issue.repo), _session()
+    me = f"{who} as {session}" if session else who
 
     def mutate(text: str, base: str) -> str:
-        by = _parse_meta(text)[0].get("claimed-by")
-        if not by:
+        meta = _parse_meta(text)[0]
+        if not meta.get("claimed-by"):
             raise IssueError(f"{issue.qid} is not claimed")
-        if claimant(by) != who and not args.force:
-            raise IssueError(f"{issue.qid} is claimed by {by}, not {who}; --force releases someone else's claim, and only when asked")
-        return set_fields(text, {"claimed-by": None, "claimed-at": None})
+        if not args.force and not _is_own(meta, who, session):
+            raise IssueError(f"{issue.qid} is claimed by {_claim_text(meta)}, not {me}; --force releases someone else's claim, and only when asked")
+        return set_fields(text, {"claimed-by": None, "claimed-as": None, "claimed-at": None})
 
     _publish(ws, issue, "release", mutate)
     return 0
@@ -948,7 +1002,7 @@ def cmd_close(ws: Workspace, args: argparse.Namespace) -> int:
     year, month = date[:4], date[5:7]
     new_path = issue.repo.root / issue.scope / "docs" / "issues" / CLOSED_DIR / year / month / f"{issue.id}.md"
     # The claim ends with the work: a closed issue still carrying one is the leftover the guide tells people to clear.
-    _move(ws, issue, new_path, {"closed": date, "resolution": args.resolution, "claimed-by": None, "claimed-at": None})
+    _move(ws, issue, new_path, {"closed": date, "resolution": args.resolution, "claimed-by": None, "claimed-as": None, "claimed-at": None})
     print(f"closed {issue.qid} as {args.resolution}: {ws.show_path(new_path)}")
     print("commit it together with the change that resolves it", file=sys.stderr)
     return 0
@@ -1051,7 +1105,7 @@ def _check_issue(ws: Workspace, issue: Issue, at: str | None = None) -> list[tup
     for key, allowed in (("priority", PRIORITIES), ("resolution", RESOLUTIONS)):
         if key in meta and meta[key] not in allowed:
             problems.append((line(key), f"{key} is one of {', '.join(allowed)}"))
-    for key in ("claimed-by", "parent"):
+    for key in ("claimed-by", "claimed-as", "parent"):
         if key in meta and not isinstance(meta[key], str):
             problems.append((line(key), f"{key} is a single value"))
     for key in ("tags", "blocked-by"):
@@ -1061,6 +1115,8 @@ def _check_issue(ws: Workspace, issue: Issue, at: str | None = None) -> list[tup
             problems.append((line(key), f"{key} is a list of values"))
     if ("claimed-by" in meta) != ("claimed-at" in meta):
         problems.append((line("claimed-by" if "claimed-by" in meta else "claimed-at"), "claimed-by and claimed-at go together"))
+    if "claimed-as" in meta and "claimed-by" not in meta:
+        problems.append((line("claimed-as"), "claimed-as names the session of a claim, which claimed-by makes"))
 
     if issue.closed:
         for key in ("closed", "resolution"):
@@ -1177,7 +1233,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     q.add_argument("--repo", help="only this repository, by name")
     q.add_argument("--claimed", action="store_true")
     q.add_argument("--unclaimed", action="store_true")
-    q.add_argument("--mine", action="store_true", help="claimed by a name containing your git user.name")
+    q.add_argument("--mine", action="store_true", help="claimed by a name containing your git user.name, and in an agent's session by no other session")
     q.add_argument("--stale", type=float, metavar="DAYS", help="claimed longer ago than DAYS")
     q.add_argument("--closed", action="store_true", help="only closed ones")
     q.add_argument("--all", action="store_true", help="open and closed")
@@ -1194,9 +1250,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                        ("release", "release a claim, pushed the same way")):
         q = sub.add_parser(verb, help=text)
         q.add_argument("id")
-        q.add_argument("--force", action="store_true", help="take over or release a claim another identity holds")
+        q.add_argument("--force", action="store_true", help="take over or release a claim another identity or session holds")
         if verb == "claim":
             q.add_argument("--renew", action="store_true", help="refresh one's own claim's claimed-at, so --stale no longer lists it")
+
+    sub.add_parser("whoami", help="the name a claim is made under: the git identity, and an agent session's own name")
 
     q = sub.add_parser("close", help=f"move an issue to docs/issues/{CLOSED_DIR}/<yyyy>/<mm>/ (commits nothing)")
     q.add_argument("id")
@@ -1231,7 +1289,7 @@ def cmd_serve(ws: Workspace, args: argparse.Namespace) -> int:
 
 
 COMMANDS = {"new": cmd_new, "list": cmd_list, "show": cmd_show, "known": cmd_known, "claim": cmd_claim,
-            "release": cmd_release, "close": cmd_close, "reopen": cmd_reopen, "move": cmd_move, "check": cmd_check,
+            "release": cmd_release, "whoami": cmd_whoami, "close": cmd_close, "reopen": cmd_reopen, "move": cmd_move, "check": cmd_check,
             "serve": cmd_serve}
 
 

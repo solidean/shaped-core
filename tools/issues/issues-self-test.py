@@ -34,6 +34,8 @@ sys.modules["issues_serve"] = serve
 _spec.loader.exec_module(serve)
 
 VERBOSE = "-v" in sys.argv
+# A test is a person unless it says which session it is.
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
 
 
 def git(cwd: Path, *argv: str) -> str:
@@ -279,6 +281,37 @@ def test_a_claim_under_the_retired_agent_label_is_its_identity_s(base: Path):
     git(b, "pull", "-q", "--no-rebase")
     assert cli(b, "release", "feat-shiny")[0] == 2, "Bob's release of Alice's claim is refused"
     assert cli(a, "release", "feat-shiny")[0] == 0, "Alice releases it without --force"
+
+
+def as_session(session_id: str, cwd: Path, *argv: str) -> tuple[int, str, str]:
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session_id
+    try:
+        return cli(cwd, *argv)
+    finally:
+        del os.environ["CLAUDE_CODE_SESSION_ID"]
+
+
+def test_two_sessions_of_one_person_hold_claims_of_their_own(base: Path):
+    a, _ = setup(base)
+    one, two = issues.session_name("one"), issues.session_name("two")
+    assert one == "amber-noble-crane", "a name never changes, as claims are held under it: " + one
+    assert as_session("one", a, "whoami")[1] == f"Alice as {one}\n" and cli(a, "whoami")[1] == "Alice\n"
+    assert as_session("one", a, "claim", "feat-shiny")[0] == 0
+    text = (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+    assert "claimed-by: Alice\n" in text and f"claimed-as: {one}\n" in text, text
+
+    for argv in (("claim", "feat-shiny"), ("claim", "feat-shiny", "--renew"), ("release", "feat-shiny")):
+        code, _, err = as_session("two", a, *argv)
+        assert code == 2 and f"claimed by Alice as {one}" in err, err
+    assert "feat-shiny" in as_session("one", a, "list", "--mine")[1] and "feat-shiny" in cli(a, "list", "--mine")[1]
+    assert "feat-shiny" not in as_session("two", a, "list", "--mine")[1]
+
+    # Renewed within the same minute there is nothing to push, which is another refusal than whose claim it is.
+    assert "claimed by" not in as_session("one", a, "claim", "feat-shiny", "--renew")[2]
+    assert as_session("two", a, "claim", "feat-shiny", "--force")[0] == 0
+    assert f"claimed-as: {two}\n" in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+    assert cli(a, "release", "feat-shiny")[0] == 0, "a person releases what any of their sessions holds"
+    assert "claimed-" not in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
 
 
 def test_a_claim_in_an_agent_session_carries_the_trailer(base: Path):
