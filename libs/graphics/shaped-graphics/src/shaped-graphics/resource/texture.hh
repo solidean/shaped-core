@@ -75,6 +75,9 @@ public:
     [[nodiscard]] int mip_levels() const { return _raw->mip_levels(); }
     [[nodiscard]] int width() const { return _raw->width(); }
 
+    /// Names the texture in debuggers and capture tools; see raw_texture::set_debug_name.
+    void set_debug_name(cc::string_view name) const { _raw->set_debug_name(name); }
+
     // Shape-gated queries — present only where the shape has that axis.
     [[nodiscard]] int height() const
         requires(Traits::dimension != texture_dimension::d1)

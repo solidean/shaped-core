@@ -80,6 +80,7 @@ stream_upload_handle context_stream_scope::bytes_to_buffer(raw_buffer_handle buf
 {
     CC_ASSERT(buffer != nullptr, "stream upload target buffer is null");
     impl::assert_async_transfer_target(*buffer);
+    impl::assert_upload_target_not_frozen(*buffer);
     CC_ASSERT(offset_in_bytes >= 0 && offset_in_bytes + data.size() <= buffer->size_in_bytes(),
               "stream upload range is out of the buffer's bounds");
     assert_buffer_scope(buffer, scope);
@@ -99,6 +100,7 @@ stream_upload_handle context_stream_scope::bytes_to_texture(raw_texture_handle t
 {
     CC_ASSERT(texture != nullptr, "stream upload target texture is null");
     impl::assert_async_transfer_target(*texture);
+    impl::assert_upload_target_not_frozen(*texture);
     impl::assert_writable_from_bytes(texture);
     impl::assert_valid_subresource(texture, subresource);
     texture_region const box = region.has_value() ? region.value() : impl::full_subresource_region(texture, subresource);
@@ -118,6 +120,7 @@ stream_upload_handle context_stream_scope::from_source_to_buffer(raw_buffer_hand
 {
     CC_ASSERT(buffer != nullptr, "stream upload target buffer is null");
     impl::assert_async_transfer_target(*buffer);
+    impl::assert_upload_target_not_frozen(*buffer);
     CC_ASSERT(source != nullptr, "stream upload source is null");
     CC_ASSERT(offset_in_bytes >= 0 && offset_in_bytes <= buffer->size_in_bytes(), "stream upload offset is out of the "
                                                                                   "buffer's bounds");
@@ -134,6 +137,7 @@ stream_upload_handle context_stream_scope::from_source_to_texture(raw_texture_ha
 {
     CC_ASSERT(texture != nullptr, "stream upload target texture is null");
     impl::assert_async_transfer_target(*texture);
+    impl::assert_upload_target_not_frozen(*texture);
     CC_ASSERT(source != nullptr, "stream upload source is null");
     impl::assert_writable_from_bytes(texture);
     impl::assert_valid_subresource(texture, subresource);

@@ -88,6 +88,34 @@ TEST("file_access - code past clean-core declares what it touches", exclusive("c
     CHECK(find(directory).listed);
 }
 
+TEST("file_access - GPU use is noted by its API, apart from any file of that name", exclusive("cc-file-access"))
+{
+    recording_scope const recording;
+    cc::file_access::note_gpu("cc-file-access-api");
+    cc::file_access::note_gpu("cc-file-access-api");
+    cc::file_access::note_read("cc-file-access-api");
+    auto gpu = 0;
+    auto file = 0;
+    auto const context = cc::file_access::current_context();
+    for (auto const& r : cc::file_access::snapshot())
+    {
+        if (r.context != context || cc::string_view(r.path) != "cc-file-access-api")
+            continue;
+        if (r.gpu)
+        {
+            ++gpu;
+            CHECK(!r.read);
+        }
+        else
+        {
+            ++file;
+            CHECK(r.read);
+        }
+    }
+    CHECK(gpu == 1); // noted twice, recorded once
+    CHECK(file == 1);
+}
+
 TEST("file_access - nothing is noted while recording is off", exclusive("cc-file-access"))
 {
     if (cc::file_access::is_recording())

@@ -70,7 +70,8 @@ struct sgl::described_sampler
 struct sgl::described_file_sampler
 {
     cc::string name;
-    /// Its position among the file's samplers in declaration order, which is its index in every pipeline layout.
+    /// Its index in every pipeline layout (EMIT-133): its position among the samplers of the modules the program reaches,
+    /// those of each module after those of the modules it uses.
     i32 index = 0;
     /// Its `sg::sampler_binding_type`: `filtering`, `non_filtering` or `comparison`.
     cc::string sampler_type;

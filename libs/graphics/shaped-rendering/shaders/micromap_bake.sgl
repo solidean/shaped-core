@@ -68,6 +68,8 @@ fun component_of(c: float4, i: int) -> float:
     address_v: int
     // 1 where the trace samples the nearest texel, 0 where it blends the four around it
     is_nearest: int
+    // how many words a row of the dispatch covers: a bake of more words than one dimension's groups hold runs in rows
+    row: int
 
 binding classify_io:
     @unfilterable
@@ -204,12 +206,13 @@ fun classify(map: int4, index: uint){classify_io, classify_constants} -> uint:
     return if guess >= classify_constants.cutoff => 3u else 2u
 
 @compute(64) fun classify_cs(@thread_id id: int3){classify_io, classify_constants}:
-    if id.x >= classify_constants.word_count => return
-    let map = classify_io.maps[classify_io.word_maps[id.x]]
+    let w = id.x + id.y * classify_constants.row
+    if id.x >= classify_constants.row or w >= classify_constants.word_count => return
+    let map = classify_io.maps[classify_io.word_maps[w]]
     let count = 1u << ((2 * map.y) as uint)
-    let first = ((id.x - map.z) * 16) as uint
+    let first = ((w - map.z) * 16) as uint
     let mut word = 0u
     for k in 0 ..< 16:
         let index = first + (k as uint)
         if index < count => word = word | (classify(map, index) << ((2 * k) as uint))
-    classify_io.states[id.x] = word
+    classify_io.states[w] = word

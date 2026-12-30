@@ -42,10 +42,11 @@ struct stream_poll;                   // value type — a source poll's status a
 class stream_source;                  // the lazy chunk sequence feeding a streaming upload
 
 class context;
-struct adapter_info;               // which GPU a context runs on (see context/adapter_info.hh)
-struct known_issue;                // a driver bug docs/bugs-external reproduces (see context/known_issues.hh)
-struct cold_caches;                // which persistent caches a process runs cold (see context/cold_caches.hh)
-enum class feature;                // a capability a context has or has not (see context/capabilities.hh)
+struct adapter_info;   // which GPU a context runs on (see context/adapter_info.hh)
+struct driver_release; // value type — a vendor's ordered driver release, NVIDIA's 621.47 (see context/adapter_info.hh)
+struct known_issue;    // a driver bug docs/bugs-external reproduces (see context/known_issues.hh)
+struct cold_caches;    // which persistent caches a process runs cold (see context/cold_caches.hh)
+enum class feature;    // a capability a context has or has not (see context/capabilities.hh)
 enum class feature_implementation; // whether a context has a feature natively, emulated or not at all (see context/capabilities.hh)
 enum class execution_model;   // whether a caller may block on this context at all (see context/capabilities.hh)
 enum class device_error_kind; // what kind of deferred error a backend reported (see context/device_error.hh)
@@ -94,6 +95,7 @@ class command_list_query_scope;
 class command_list_raster_scope;
 class command_list_raster_manual_scope;
 class rendering_scope;
+class debug_marker_scope;          // a named GPU marker region, open while it lives (see command_list/command_list.hh)
 class command_list_slot_allocator; // per-recorder slot pool (see barrier/command_list_slot.hh)
 struct viewport;                   // value type — one viewport of a rendering_info
 struct rendering_info;             // value type — what opens a rendering scope
@@ -105,6 +107,9 @@ struct buffer_data_copy;
 struct buffer_texture_copy;
 struct texture_texture_copy;
 struct texture_buffer_copy;
+struct buffer_fill;
+struct texture_clear_float;
+struct texture_clear_uint;
 struct array_buffer_access;
 struct array_texture_access;
 class array_access_declaration; // a live array declaration, ended when it dies (see command_list/array_access_declaration.hh)
@@ -116,13 +121,17 @@ class blas;                         // bottom-level acceleration structure (see 
 class tlas;                         // top-level acceleration structure (see raytracing/acceleration_structure.hh)
 struct blas_pose;                   // value type — where a moving blas_triangles's vertices stand at a later time
 struct blas_triangles;              // value type — one triangle geometry input to build_blas
+struct blas_build;                  // value type — one BLAS of a build_blases call
 struct blas_aabbs;                  // value type — one procedural (AABB) geometry input to build_blas
+struct blas_build_sizes;            // value type — what one BLAS build takes, context::blas_build_sizes_for
 struct tlas_instance;               // value type — one instance input to build_tlas
+struct tlas_instance_ref;           // value type — one instance input to build_transient_tlas, its blas borrowed
 enum class accel_build_flag;        // one build-time trade-off; a set of them is accel_build_flags
 enum class instance_cull_mode : u8; // per-instance triangle cull selection
 enum class blas_geometry : u8;      // what a blas was built from: triangles or AABBs
 class micromap;                     // opacity micromap a blas_triangles names (see raytracing/micromap.hh)
 struct micromap_triangles;          // value type — the input to build_micromap
+struct micromap_build_sizes;        // value type — what one micromap build takes, context::micromap_build_sizes_for
 struct micromap_usage;              // value type — how many maps of one level and format
 struct micromap_descriptor;         // the GPU record of one map: where its states start, its level and format
 enum class micromap_format : u16;   // 2-state or 4-state
@@ -135,21 +144,24 @@ struct ptlas_update;                 // value type — replaces one instance's b
 struct ptlas_translation;            // value type — moves one partition
 struct ptlas_operations;             // value type — one update's writes, updates, clears and translations
 class blas_table;                    // BLASes, held, and a buffer of their addresses (see raytracing/blas_table.hh)
-struct gpu_blas_ref;                 // value type — SGL's accel.blas_ref, a BLAS's address
-struct gpu_ptlas_write;              // value type — SGL's accel.ptlas_write, opaque on the host
-struct gpu_ptlas_update;             // value type — SGL's accel.ptlas_update
-struct gpu_ptlas_translation;        // value type — SGL's accel.ptlas_translation
-struct indirect_records;             // value type — one kind of record a compute pass wrote, and its count
-struct ptlas_indirect_operations;    // value type — one GPU-written update of a partitioned_tlas
-class cluster_set;                   // immutable clusters one build made (see raytracing/clusters.hh)
-struct cluster_triangles;            // value type — one cluster's indexed triangles
-struct cluster_range;                // value type — the clusters of a set one cluster BLAS lists
-class cluster_pool;                  // a cluster set rebuilt in place from GPU-written records
-struct cluster_pool_description;     // value type — the capacities a cluster_pool is created with
-struct cluster_indirect_build;       // value type — one GPU-written cluster build's records and tables
-class buffer_table;                  // buffers, held, and a buffer of their addresses (see raytracing/blas_table.hh)
-struct gpu_buffer_ref;               // value type — SGL's accel.buffer_ref, a buffer's address
-struct gpu_clas_triangles;           // value type — SGL's accel.clas_triangles, opaque on the host
+class blas_slots;        // BLASes in numbered slots, each assigned and released alone (see raytracing/blas_slots.hh)
+struct gpu_blas_ref;     // value type — SGL's accel.blas_ref, a BLAS's address
+struct gpu_ptlas_write;  // value type — SGL's accel.ptlas_write, opaque on the host
+struct gpu_ptlas_update; // value type — SGL's accel.ptlas_update
+struct gpu_ptlas_translation;     // value type — SGL's accel.ptlas_translation
+struct gpu_tlas_instance;         // value type — SGL's accel.tlas_instance, opaque on the host
+struct gpu_tlas_instances;        // value type — instances a shader wrote, which a TLAS build takes after the host's
+struct indirect_records;          // value type — one kind of record a compute pass wrote, and its count
+struct ptlas_indirect_operations; // value type — one GPU-written update of a partitioned_tlas
+class cluster_set;                // immutable clusters one build made (see raytracing/clusters.hh)
+struct cluster_triangles;         // value type — one cluster's indexed triangles
+struct cluster_range;             // value type — the clusters of a set one cluster BLAS lists
+class cluster_pool;               // a cluster set rebuilt in place from GPU-written records
+struct cluster_pool_description;  // value type — the capacities a cluster_pool is created with
+struct cluster_indirect_build;    // value type — one GPU-written cluster build's records and tables
+class buffer_table;               // buffers, held, and a buffer of their addresses (see raytracing/blas_table.hh)
+struct gpu_buffer_ref;            // value type — SGL's accel.buffer_ref, a buffer's address
+struct gpu_clas_triangles;        // value type — SGL's accel.clas_triangles, opaque on the host
 
 struct reserved_binding_address;
 struct known_issue;
@@ -252,6 +264,9 @@ struct raw_tlas_view;                   // erased acceleration-structure-view pa
 struct tlas_view;                       // the typed acceleration-structure view (see resource/views.hh)
 template <class T>
 class buffer; // a typed buffer facade (see resource/buffer.hh)
+template <class T>
+class rebar_buffer; // a buffer<T> in device memory the CPU writes through a lasting mapping (see resource/rebar_buffer.hh)
+struct rebar_allocation; // what a backend hands back for one: the buffer and its mapping
 
 // Render-target / depth-stencil views (see resource/views.hh) — a texture bound as a color / depth-stencil target.
 // Not shader-facing; they do not erase to raw_view.
@@ -262,6 +277,7 @@ class depth_stencil_view;
 
 // Window presentation (see present/swapchain.hh) — a chain of back buffers presented to an OS window.
 struct swapchain_description; // value type — input to create_swapchain
+struct present_statistics;    // value type — when the display showed what a swapchain presented
 class swapchain;
 enum class present_mode : u8; // frame pacing (vsync / immediate)
 
@@ -347,16 +363,18 @@ class slot_table;           // a bindless_array's key -> element-index map (bind
 class bindless_array_state; // what a bindless_array owns, shared so an element may outlive it
 class transfer_drain; // outstanding-job count a transfer system is drained against (transfer/impl/transfer_drain.hh)
 struct transfer_pin;  // the subresources a texture's transfers in flight hold in their layout (barrier/transfer_pin.hh)
+class freeze_state;   // where a resource stands on its way to being frozen (barrier/freeze.hh)
 void notify_transfer_drained(sg::context& ctx); // a drain reached zero; defined in context/context.cc
 struct stat_counts;                             // what one command list counted while recording (context/metrics.hh)
 class stat_totals;                              // a context's running stat totals
-class gpu_wait_scope;                           // times a CPU wait on the GPU into gpu_wait_nanoseconds
-struct slot_use;                                // how a pipeline's code touches one binding slot (barrier/footprint.hh)
-class pipeline_footprint;                       // a pipeline's footprint, resolved against its layout
-class debug_windows;                            // what shaders write print and assert records into
-struct view_access;                             // the access and stages a bound view is declared with at an op
-struct array_declarations;                      // what a dispatch's declarations say about one bound array
-struct array_plan;                              // how a dispatch tracks one bound array, given its declarations
+class committed_memory; // the device-local bytes a context holds in committed resources and heaps (context/metrics.hh)
+class gpu_wait_scope;   // times a CPU wait on the GPU into gpu_wait_nanoseconds
+struct slot_use;        // how a pipeline's code touches one binding slot (barrier/footprint.hh)
+class pipeline_footprint;  // a pipeline's footprint, resolved against its layout
+class debug_windows;       // what shaders write print and assert records into
+struct view_access;        // the access and stages a bound view is declared with at an op
+struct array_declarations; // what a dispatch's declarations say about one bound array
+struct array_plan;         // how a dispatch tracks one bound array, given its declarations
 struct array_declaration_link; // what a live array declaration and its list share (command_list/array_access_declaration.hh)
 using array_declaration_token = std::shared_ptr<array_declaration_link>;
 class array_declaration_book; // one bind point's live array declarations (barrier/array_declarations.hh)
@@ -368,6 +386,10 @@ struct array_site; // one array binding of one bound group, as an op meets it
 stat_counts const& recorded_stats(command_list const& cmd);
 // ends every array declaration made on `cmd` that is alive, silently, which every backend's submit calls; command_list/command_list.cc
 void end_array_declarations_at_submit(command_list& cmd);
+// marks every resource `cmd` froze as frozen; a backend's submit calls it once the list is in its queue's order, command_list/command_list.cc
+void complete_freezes_at_submit(command_list& cmd);
+// whether `cmd` froze anything, which a backend whose lists carry state between them answers with a barrier at its end
+[[nodiscard]] bool has_freezes(command_list const& cmd);
 void record_stats(sg::stats const& delta); // each non-zero counted stat as one CC_RECORD_ACCUM; context/metrics.cc
 } // namespace impl
 
@@ -552,10 +574,11 @@ using tlas_handle = std::shared_ptr<tlas const>;         // shared-immutable: in
 using micromap_handle = std::shared_ptr<micromap const>; // shared-immutable: an opaque, driver-built micromap
 using partitioned_tlas_handle = std::shared_ptr<partitioned_tlas const>; // a tlas updated in place by recorded operations
 using blas_table_handle = std::shared_ptr<blas_table const>;             // immutable — BLASes and their addresses
-using cluster_set_handle = std::shared_ptr<cluster_set const>;           // immutable — the clusters one build made
-using cluster_pool_handle = std::shared_ptr<cluster_pool const>;         // a cluster set rebuilt in place
-using buffer_table_handle = std::shared_ptr<buffer_table const>;         // immutable — buffers and their addresses
-using memory_heap_handle = std::shared_ptr<memory_heap const>;         // immutable resource — it tracks no allocations
+using blas_slots_handle = std::shared_ptr<blas_slots>;           // mutable — slots assigned, replaced and released
+using cluster_set_handle = std::shared_ptr<cluster_set const>;   // immutable — the clusters one build made
+using cluster_pool_handle = std::shared_ptr<cluster_pool const>; // a cluster set rebuilt in place
+using buffer_table_handle = std::shared_ptr<buffer_table const>; // immutable — buffers and their addresses
+using memory_heap_handle = std::shared_ptr<memory_heap const>;   // immutable resource — it tracks no allocations
 using compiled_shader_handle = std::shared_ptr<compiled_shader const>; // immutable compiled shader + reflection
 using binding_group_layout_handle = std::shared_ptr<binding_group_layout const>; // immutable per-group schema
 using pipeline_layout_handle = std::shared_ptr<pipeline_layout const>;           // immutable ordered group layouts

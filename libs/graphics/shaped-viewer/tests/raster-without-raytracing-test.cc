@@ -91,8 +91,10 @@ ASYNC_TEST("sv dx12 - a raster layer draws on a device without ray tracing",
 
     auto const before = ctx.metrics.stats();
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-without-raytracing"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-without-raytracing");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(cornell_camera());
         f.register_capture("front", [](sv::capture_context const&) {});
@@ -131,7 +133,9 @@ ASYNC_TEST("sv dx12 - a raster layer draws on a device without ray tracing",
 // Beside it, a traced layer on the same device: it cannot be drawn, so it is declined, and it says so exactly once.
 //
 // The raster view converging is what shows the renderer was up and reached both layers; a few frames more show the error is not repeated.
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
 ASYNC_TEST("sv dx12 - a traced layer on a device without ray tracing is declined, and says so once",
+           nx::config::exclusive("capture-environment"),
            nx::config::thorough_only)
 {
     if (!sv_test::shared_env().has_compiler)
@@ -156,28 +160,34 @@ ASYNC_TEST("sv dx12 - a traced layer on a device without ray tracing is declined
     auto traced_samples = u32(0);
     auto traced_converged = false;
     auto const start = cc::current_time_steady_secs();
-    for (auto f : viewer.frames())
+    while (viewer.is_running())
     {
-        auto columns = f.window().view().layout_columns();
-        auto const place = [&](sv::view_ref view, sv::render_mode mode)
+        auto& f = viewer.begin_frame();
+        if (f.is_open())
         {
-            view.camera(cornell_camera());
-            auto scene = view.add_scene();
-            scene.add_mesh(mesh);
-            scene.add_rect_light("key", tg::pos3f(0, 0.99f, 0), tg::vec3f(0.35f, 0, 0), tg::vec3f(0, 0, 0.35f)).nits(40);
-            scene.settings({.mode = mode});
-        };
-        auto rastered = columns.add_view("rastered");
-        auto traced = columns.add_view("traced");
-        place(rastered, sv::render_mode::raster);
-        place(traced, sv::render_mode::megakernel);
+            auto columns = f.window().view().layout_columns();
+            auto const place = [&](sv::view_ref view, sv::render_mode mode)
+            {
+                view.camera(cornell_camera());
+                auto scene = view.add_scene();
+                scene.add_mesh(mesh);
+                scene.add_rect_light("key", tg::pos3f(0, 0.99f, 0), tg::vec3f(0.35f, 0, 0), tg::vec3f(0, 0, 0.35f)).nits(40);
+                scene.settings({.mode = mode});
+            };
+            auto rastered = columns.add_view("rastered");
+            auto traced = columns.add_view("traced");
+            place(rastered, sv::render_mode::raster);
+            place(traced, sv::render_mode::megakernel);
 
-        traced_samples = cc::max(traced_samples, traced.accumulated_samples());
-        traced_converged = traced_converged || traced.is_accumulation_converged();
-        if (rastered.is_accumulation_converged() && ++frames_after_converged > 3)
-            viewer.request_close();
-        REQUIRE(cc::current_time_steady_secs() - start < 35.0);
+            traced_samples = cc::max(traced_samples, traced.accumulated_samples());
+            traced_converged = traced_converged || traced.is_accumulation_converged();
+            if (rastered.is_accumulation_converged() && ++frames_after_converged > 3)
+                viewer.request_close();
+            REQUIRE(cc::current_time_steady_secs() - start < 35.0);
+        }
+        co_await viewer.end_frame_async();
     }
+    co_await viewer.finish();
     co_await cc::async_settled(sv::background_work(ctx));
 
     CHECK(traced_samples == 0);

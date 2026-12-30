@@ -177,6 +177,8 @@ public:
     }
 
 
+    void set_debug_name(cc::string_view name) const override { set_dx12_debug_name(_resource.Get(), name); }
+
 protected:
     // Release the GPU storage, deferred to epoch retire, when the texture is expired — see sg::raw_texture.
     void on_expired() const override;

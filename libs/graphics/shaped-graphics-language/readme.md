@@ -41,7 +41,7 @@ The convolution is faster because SGL unrolls the loops the HLSL marks `[unroll]
 ## Where to look
 
 * **To write SGL**: [docs/spec/](docs/spec/_index.md) is the language, and [sgl-cube](../../../examples/graphics/sgl-cube/shaders/cube.sgl) is a shader that draws.
-  **To port HLSL**: [docs/migrating-from-hlsl.md](docs/migrating-from-hlsl.md) maps what carries over and names the traps a real port fell into.
+  **To port HLSL**: [docs/porting-an-hlsl-renderer.md](docs/porting-an-hlsl-renderer.md) maps what carries over and names the traps a real port fell into.
 * **To work on the compiler**: [docs/architecture.md](docs/architecture.md) is the map of the pipeline, and [cheat-sheet.md](cheat-sheet.md) the API.
   [docs/issues/](docs/issues/) holds what is known to be open, and the [spec incubator](docs/spec/incubator/_index.md) the far-off ideas.
 * **To work on the language server**: [docs/lsp.md](docs/lsp.md) is its design, what it measures and where it grows.
@@ -61,10 +61,21 @@ uv run dev.py run sgl -- prelude                        # prelude/builtins.sgl a
 uv run dev.py run sgl -- prelude --check <path>         # exit 2, and where the texts part, when the file differs
 uv run dev.py run sgl -- prelude --write <path>         # what `uv run dev.py check sgl-prelude --fix` runs
 uv run dev.py run sgl -- describe shader.sgl            # what slib's package generator reads, as JSON
+uv run dev.py run sgl -- version                        # `sgl 0.1 <commit>`, `-dirty` after it where the tree had changes
 uv run dev.py test sgl                                  # the language server's tests, which the binary carries
 ```
 
 `sgl lsp` is the language server, which an editor starts and talks to over stdin and stdout; the extension below does.
+
+### Installing sgl
+
+**A program that runs sgl should run an installed copy, never one in `build/`**, which is removed when it goes stale and rebuilt on a reconfigure.
+`uv run dev.py install sgl` builds it with the release preset and copies it out of the build.
+The copy goes to `SGL_INSTALL_DIR` where that is set, else to `%LOCALAPPDATA%\sgl\bin` on Windows and `~/.local/share/sgl/bin` elsewhere.
+Running it again is the update, and it works while an installed sgl runs: the running one keeps its renamed file, and the next start takes the new one.
+`sgl version` names the commit a copy was built from, so a program can tell whether its sgl is behind a checkout.
+The line is `sgl <version> <commit>`, the commit as 12 hex digits with `-dirty` after it where the tree had uncommitted changes, and that shape is kept stable.
+`--uninstall` removes the copy again; nothing is added to `PATH`.
 
 SGL's builtins live in a C++ registry, and `prelude/builtins.sgl` is generated from it and committed.
 [docs/adding-a-builtin.md](docs/adding-a-builtin.md) is how one is added.

@@ -40,6 +40,11 @@ fun to_world_point(inst: scene.instance, p: float3) -> float3:
     let q = float4(p.x, p.y, p.z, 1.0)
     return float3(dot(inst.to_world_x, q), dot(inst.to_world_y, q), dot(inst.to_world_z, q))
 
+/// `to_world_point` by the transform `inst` was placed by last frame.
+fun to_previous_world_point(inst: scene.instance, p: float3) -> float3:
+    let q = float4(p.x, p.y, p.z, 1.0)
+    return float3(dot(inst.previous_to_world_x, q), dot(inst.previous_to_world_y, q), dot(inst.previous_to_world_z, q))
+
 /// An object-space direction of `inst` in the world, by the linear part of its placement alone.
 fun to_world_vector(inst: scene.instance, v: float3) -> float3:
     let q = float4(v.x, v.y, v.z, 0.0)
@@ -119,11 +124,14 @@ fun vertex_from(inst: scene.instance, instance: uint, vertex: int, cam: scene.ca
     let vertices = inst.vertices as int
     let object = reinterpret_as_float(tracer.bindless.buffers[vertices].load3((vertex as uint) * 12))
     let world = to_world_point(inst, object)
+    let previous = (vertex as uint) - inst.base_vertex + inst.previous_base_vertex
+    let previous_object = reinterpret_as_float(tracer.bindless.buffers[vertices].load3(previous * 12))
     return {
         position = project(cam, world, near, shift)
         instance = instance
         object = object
         world = world
+        previous_world = to_previous_world_point(inst, previous_object)
     }
 
 /// The four corners of box face `face`, counter-clockwise seen from outside, one per nibble; a corner's bits are its x, y and z in that order.
@@ -433,7 +441,7 @@ fun shade(p: varyings, ctx: material.shading_context, surface_in: openpbr.surfac
     let cam = scene.camera(..drawn.frame[0].camera)
     let inst = scene.instance(..drawn.instances[p.instance as int])
     let face = face_of(inst, ctx, p.world, scene.camera_eye_of(cam, p.world), surface_in, supplied_tangent_frame)
-    return shade_face(float2(p.position.x, p.position.y), p.world, face, surface_in, supplied_tangent_frame, occlusion)
+    return shade_face(float2(p.position.x, p.position.y), p.world, p.previous_world, face, surface_in, supplied_tangent_frame, occlusion)
 
 /// Shades the quadric pixel `p` found at `hit`, whose material evaluated to `surface_in`, and writes every target and its depth.
 fun shade_quadric(p: quadric_varyings, hit: quadric_pixel, surface_in: openpbr.surface, supplied_tangent_frame: bool, occlusion: float){drawn, tracer.bindless, slug.tables} -> quadric_targets:
@@ -441,7 +449,7 @@ fun shade_quadric(p: quadric_varyings, hit: quadric_pixel, surface_in: openpbr.s
     let cam = scene.camera(..f.camera)
     let inst = scene.instance(..drawn.instances[p.instance as int])
     let face = quadric_face_of(inst, hit.object_normal, hit.world, scene.camera_eye_of(cam, hit.world), surface_in, supplied_tangent_frame)
-    let lit = shade_face(float2(p.position.x, p.position.y), hit.world, face, surface_in, supplied_tangent_frame, occlusion)
+    let lit = shade_face(float2(p.position.x, p.position.y), hit.world, hit.world, face, surface_in, supplied_tangent_frame, occlusion)
     return with_surface_depth(lit, scene.camera_reversed_depth(cam, f.near_plane, dot(hit.world - cam.position, normalize(cam.forward))))
 
 /// `t` and the reversed depth `surface_depth` of the surface it was shaded at.
@@ -458,8 +466,8 @@ fun with_surface_depth(t: targets, surface_depth: float) -> quadric_targets:
         surface_depth = surface_depth
     }
 
-/// `shade` for the surface at world point `world` that pixel `pixel` covers, described by `face`.
-fun shade_face(pixel: float2, world: float3, face: pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool, occlusion: float){drawn, tracer.bindless, slug.tables} -> targets:
+/// `shade` for the surface at world point `world`, last frame at `previous_world`, that pixel `pixel` covers, described by `face`.
+fun shade_face(pixel: float2, world: float3, previous_world: float3, face: pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool, occlusion: float){drawn, tracer.bindless, slug.tables} -> targets:
     let f = drawn.frame[0]
     let cam = scene.camera(..f.camera)
     let n = face.n
@@ -487,7 +495,7 @@ fun shade_face(pixel: float2, world: float3, face: pixel_face, surface_in: openp
         color += ambient(surface, shading.n, v) * occlusion
 
     let prev = scene.camera(..f.previous_camera)
-    let motion = pixel + f.jitter - scene.camera_project(prev, world - prev.position, f.size)
+    let motion = pixel + f.jitter - scene.camera_project(prev, previous_world - prev.position, f.size)
     return lit_targets(color, n, view_depth, surface, motion, scene.camera_primary_depth(cam, f.near_plane, view_depth))
 
 /// What a lit pixel writes: `color`, and the guides of `surface` at view depth `view_depth`, whose turned geometric normal is `n`.

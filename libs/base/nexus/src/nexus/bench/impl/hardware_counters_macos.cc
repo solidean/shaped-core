@@ -133,4 +133,10 @@ cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc:
     }
     return out;
 }
+
+cc::result<backend_process_run> backend_measure_process(cc::string_view, cc::string_view, cc::span<hw_counter const>)
+{
+    // issue: feat-nexus-process-hw-counters-elsewhere
+    return cc::error("counting another process's hardware counters is implemented on Windows only");
+}
 } // namespace nx::bench::impl

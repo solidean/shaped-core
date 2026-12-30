@@ -156,7 +156,7 @@ fun thin(p: varyings, ctx: material.shading_context, surface_in: openpbr.surface
     let cam = scene.camera(..drawn.frame[0].camera)
     let inst = scene.instance(..drawn.instances[p.instance as int])
     let face = face_of(inst, ctx, p.world, scene.camera_eye_of(cam, p.world), surface_in, supplied_tangent_frame)
-    return thin_face(float2(p.position.x, p.position.y), p.world, face, surface_in, supplied_tangent_frame)
+    return thin_face(float2(p.position.x, p.position.y), p.world, p.previous_world, face, surface_in, supplied_tangent_frame)
 
 /// The thin G-buffer of the quadric pixel `p` found at `hit`, and its depth.
 fun thin_quadric(p: quadric_varyings, hit: quadric_pixel, surface_in: openpbr.surface, supplied_tangent_frame: bool){drawn, tracer.bindless, slug.tables} -> quadric_thin_targets:
@@ -164,7 +164,7 @@ fun thin_quadric(p: quadric_varyings, hit: quadric_pixel, surface_in: openpbr.su
     let cam = scene.camera(..f.camera)
     let inst = scene.instance(..drawn.instances[p.instance as int])
     let face = quadric_face_of(inst, hit.object_normal, hit.world, scene.camera_eye_of(cam, hit.world), surface_in, supplied_tangent_frame)
-    let t = thin_face(float2(p.position.x, p.position.y), hit.world, face, surface_in, supplied_tangent_frame)
+    let t = thin_face(float2(p.position.x, p.position.y), hit.world, hit.world, face, surface_in, supplied_tangent_frame)
     return {
         emission = t.emission
         normals = t.normals
@@ -177,8 +177,8 @@ fun thin_quadric(p: quadric_varyings, hit: quadric_pixel, surface_in: openpbr.su
         surface_depth = scene.camera_reversed_depth(cam, f.near_plane, dot(hit.world - cam.position, normalize(cam.forward)))
     }
 
-/// `thin` for the surface at world point `world` that pixel `pixel` covers, described by `face`.
-fun thin_face(pixel: float2, world: float3, face: pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool){drawn, tracer.bindless, slug.tables} -> thin_targets:
+/// `thin` for the surface at world point `world`, last frame at `previous_world`, that pixel `pixel` covers, described by `face`.
+fun thin_face(pixel: float2, world: float3, previous_world: float3, face: pixel_face, surface_in: openpbr.surface, supplied_tangent_frame: bool){drawn, tracer.bindless, slug.tables} -> thin_targets:
     let f = drawn.frame[0]
     let cam = scene.camera(..f.camera)
     let eye = scene.camera_eye_of(cam, world)
@@ -190,7 +190,7 @@ fun thin_face(pixel: float2, world: float3, face: pixel_face, surface_in: openpb
     let shading = openpbr.shading_frame(mut surface, face.n, v, face.authored, supplied_tangent_frame)
 
     let prev = scene.camera(..f.previous_camera)
-    let motion = pixel + f.jitter - scene.camera_project(prev, world - prev.position, f.size)
+    let motion = pixel + f.jitter - scene.camera_project(prev, previous_world - prev.position, f.size)
     return thin_of(surface, shading.n, face.n, face.reach, view_depth, motion, scene.camera_primary_depth(cam, f.near_plane, view_depth))
 
 /// What a pixel no surface covers holds in the thin G-buffer, as `environment` fills the lit targets.

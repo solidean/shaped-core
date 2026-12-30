@@ -280,6 +280,16 @@ private:
     /// Mutable because compiling is const, and tracking what it handed out changes nothing a caller can observe.
     mutable cc::async_backlog _backlog = cc::async_backlog("slib.shader_library");
 
+    /// The modules as read_modules last read them, kept while nothing reloads: a compile reads them all,
+    /// and reading every file again for each compile was most of what compiling from a warm cache cost.
+    /// Dropped by mounting, adding a package or a module directory; never kept, nor read, once hot reload runs, so an edit still lands.
+    mutable cc::mutex<cc::optional<module_library>> _modules_kept
+        = cc::mutex<cc::optional<module_library>>(cc::optional<module_library>());
+    /// Whether hot reload runs, set before its watcher starts: read by compiles on any thread.
+    cc::atomic<bool> _reloading = false;
+    /// Every module file read from its mount as it is now, which read_modules keeps while nothing reloads.
+    [[nodiscard]] module_library read_modules_now() const;
+
     /// The (label, warning) pairs this library has logged, each joined by a newline, which a label never holds.
     /// Per library rather than per process: tests run in parallel, and whether one sees a warning must not depend on what ran before it.
     mutable cc::mutex<cc::set<cc::string>> _logged_warnings = cc::mutex<cc::set<cc::string>>(cc::set<cc::string>());

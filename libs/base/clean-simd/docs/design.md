@@ -18,13 +18,22 @@ A per-build choice — the compiler's flags pick one tier, every symbol in a tie
 One binary has to hold several kernels, and only a type parameter lets one algorithm be instantiated for each.
 
 **`cimd::local` is explicit.**
-It names the best kernel the TU's flags allow, and there is no default argument: a default makes it too easy to depend on the local kernel from inside code that is meant to stay templated.
+It names the best kernel the TU's flags allow, and lives in `local.hh`.
+There is no default argument: one makes it too easy to depend on the local kernel from inside code that is meant to stay templated.
 
 **A kernel's code compiles only where the TU's flags allow it.**
 On clang and GCC an intrinsic compiles only in a function whose target includes its ISA.
 A template instantiation takes its target from where the template is *defined*, not from where it is called.
-So each kernel's generated header is guarded by `CIMD_HAS_<KERNEL>`, and naming an unavailable kernel is a `static_assert` in the primary template.
+So each kernel's generated header, its register layer, is guarded by `CIMD_HAS_<KERNEL>`, and using a kernel without one is a `static_assert` in that layer's primary template.
 MSVC accepts any intrinsic anywhere, so a build on Windows alone does not show a kernel compiled outside its target.
+
+**No type means two things in one program.**
+One program holds TUs compiled with different flags, so nothing a header declares may depend on them ([basic.def.odr]/14, and [temp.constr.atomic]/3 for a constraint).
+`simd<f32, 16, avx512>` is therefore the same specialization in every TU, constrained only on its shape.
+A kernel TU adds declarations the floor's TUs lack, its `impl::reg` specializations, and changes none.
+A trait saying whether the TU allows a kernel would break this, so `CIMD_HAS_*` are macros and there is no such trait.
+`cimd::local` does depend on the flags, which is why it has a header of its own that `all.hh` leaves out.
+No compiler or linker diagnoses it.
 
 ## Runtime dispatch
 

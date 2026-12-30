@@ -70,6 +70,15 @@ ASYNC_INVOCABLE_TEST("sv - a frame mesh uploads once per epoch, names its own bu
     CHECK(record.base_vertex == 0u);
     CHECK(record.first_index == 0u);
     CHECK(record.vertices != u32(resources.acquire_buffer(resources.meshes.vertex_pool().raw()->as_raw_readonly())));
+    CHECK(record.previous_base_vertex == record.base_vertex); // no previous positions: it holds its shape
+
+    // the same content with previous positions is its own upload, which holds them behind the positions
+    auto const moved = a.geometry.with_previous_positions(b.geometry.positions);
+    CHECK(moved.hash == a.geometry.hash);
+    auto const& moving = resources.acquire_frame_mesh(*cmd, moved, true);
+    CHECK(moving.vertices.raw() != first_vertices);
+    CHECK(moving.vertices.element_count() == 2 * a.geometry.vertex_count());
+    CHECK(resources.describe_instance(*cmd, moving, item.instance).previous_base_vertex == u32(a.geometry.vertex_count()));
     ctx.submit_command_list(cc::move(cmd));
     ctx.advance_epoch();
     (void)co_await ctx.idle_completion();
@@ -176,6 +185,13 @@ ASYNC_INVOCABLE_TEST("sv - a frame mesh traces in the frame it is placed, and ke
         REQUIRE(trace(view_with(moved_cloud(0))));
     CHECK(accumulated() == settled + 3);
     CHECK(resources.settling_count() == 0);
+
+    // where the mesh was is no part of the image, so given or not, the image holds
+    auto came_to_rest = moved_cloud(0);
+    came_to_rest.geometry = came_to_rest.geometry.with_previous_positions(moved_cloud(0.1f).geometry.positions);
+    REQUIRE(trace(view_with(came_to_rest)));
+    REQUIRE(trace(view_with(moved_cloud(0))));
+    CHECK(accumulated() == settled + 5);
 
     // new content restarts it, and still never streams; traced twice each, since a restart from 1 to 1 is no change to wait for
     for (auto i = 1; i <= 3; ++i)

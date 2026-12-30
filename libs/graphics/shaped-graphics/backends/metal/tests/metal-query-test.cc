@@ -1,66 +1,110 @@
 #include "metal-test-common.hh"
 
 #include <clean-core/common/time.hh>
+#include <clean-core/thread/async_coroutine.hh>
+#include <nexus/async-test.hh>
 #include <nexus/test.hh>
+#include <shaped-graphics/all.hh>
 
-// What the tier-1 query test cannot reach: the two facts metal's timestamp path is built on.
+// What the tier-1 query test cannot reach: what metal's timestamp path is built on.
 // The round trip itself is backend-agnostic and lives in tests/query/query-test.cc.
 
 namespace mtl = sg::backend::metal;
 using namespace cc::primitive_defines;
 
-TEST("sg metal - timestamps are nanoseconds on the CPU's own timebase")
+ASYNC_TEST("sg metal - the seconds between two timestamps are the wall clock's")
 {
     auto const ctx = mtl::test::make_context();
     if (ctx == nullptr)
         SKIP("no metal 4 device on this host");
-
-    // metal_query_system hands out a constant tick-to-seconds rather than querying one, because Metal offers nothing to
-    // query — so this is what says the constant is still right.
-    // A device that ever counted on its own clock would scale every measurement sg reports, silently.
     if (!ctx->queries().supports_timestamps())
         SKIP("this metal device hands out no counter heap");
-    CHECK(ctx->queries().timestamp_tick_to_seconds() == 1e-9);
 
-    MTL::Timestamp cpu_before = 0;
-    MTL::Timestamp gpu_before = 0;
-    ctx->device()->sampleTimestamps(&cpu_before, &gpu_before);
+    auto const stamp = [&]
+    {
+        auto cmd = ctx->create_command_list();
+        auto const t = cmd->query.record_gpu_timestamp();
+        ctx->submit_command_list(cc::move(cmd));
+        return t;
+    };
 
-    // A measured interval rather than a pause: a ratio needs a baseline, and this is the baseline.
-    // Short enough to cost nothing and long enough that a per-sample rounding error cannot reach 1%.
-    auto const spin_start = cc::current_time_steady_secs();
-    while (cc::current_time_steady_secs() - spin_start < 0.005)
+    // Each timestamp is taken between its submission and its landing, which bounds the time between the two from both sides.
+    auto const first_submitted = cc::current_time_steady_secs();
+    auto const first = stamp();
+    (void)co_await first.ticks();
+    auto const first_landed = cc::current_time_steady_secs();
+
+    // A measured interval rather than a pause: long enough that a wrong unit leaves the bounds.
+    while (cc::current_time_steady_secs() - first_landed < 0.005)
     {
     }
 
-    MTL::Timestamp cpu_after = 0;
-    MTL::Timestamp gpu_after = 0;
-    ctx->device()->sampleTimestamps(&cpu_after, &gpu_after);
+    auto const second_submitted = cc::current_time_steady_secs();
+    auto const second = stamp();
+    (void)co_await second.ticks();
+    auto const second_landed = cc::current_time_steady_secs();
 
-    auto const cpu_delta = double(cpu_after - cpu_before);
-    auto const gpu_delta = double(gpu_after - gpu_before);
-    REQUIRE(cpu_delta > 0);
-    REQUIRE(gpu_delta > 0);
-
-    // One timebase: the two deltas agree.
-    // A unit change would miss by orders of magnitude rather than by the percent this allows.
-    auto const timebase_ratio = gpu_delta / cpu_delta;
-    CHECK(timebase_ratio > 0.99);
-    CHECK(timebase_ratio < 1.01);
-
-    // And that timebase counts nanoseconds, which is the half the constant actually depends on.
-    auto const measured_seconds = cpu_delta * 1e-9 / (cc::current_time_steady_secs() - spin_start);
-    CHECK(measured_seconds > 0.9);
-    CHECK(measured_seconds < 1.1);
+    REQUIRE(first.try_get_seconds().has_value());
+    REQUIRE(second.try_get_seconds().has_value());
+    auto const between = second.try_get_seconds().value() - first.try_get_seconds().value();
+    CHECK(between > 0.99 * (second_submitted - first_landed));
+    CHECK(between < 1.01 * (second_landed - first_submitted));
 }
 
-TEST("sg metal - a counter heap range goes back to the free list and comes out clean")
+ASYNC_TEST("sg metal - no timestamp is lost while another list's range goes back")
+{
+    auto const ctx = mtl::test::make_context();
+    if (ctx == nullptr)
+        SKIP("no metal 4 device on this host");
+    auto& queries = ctx->queries();
+    if (!queries.supports_timestamps())
+        SKIP("this metal device hands out no counter heap");
+
+    // Lists share a heap, so one's range goes back while the GPU stamps another's.
+    // Writing to a heap in use from the CPU, its other ranges included, loses the stamp being taken, which then reads 0.
+    auto const buffer = ctx->persistent.create_buffer<u32>(1 << 20, sg::buffer_usage::copy_dst);
+    auto lost = 0;
+    auto backward = 0;
+    for (auto i = 0; i < 200; ++i)
+    {
+        auto cmd = ctx->create_command_list();
+        auto stamps = cc::vector<sg::gpu_timestamp>();
+        for (auto k = 0; k < 3; ++k)
+        {
+            stamps.push_back(cmd->query.record_gpu_timestamp());
+            cmd->copy.fill_buffer({.dst = buffer.raw(), .value = 0u});
+        }
+        ctx->submit_command_list(cc::move(cmd));
+        while (!stamps.back().is_ready())
+        {
+            auto lease = queries.acquire_lease();
+            CC_ASSERT(lease != nullptr, "the list's own range came from the same heap");
+            lease->next_slot = 1;
+            queries.release_lease(cc::move(lease));
+        }
+        ctx->advance_epoch();
+
+        auto last = u64(0);
+        for (auto const& t : stamps)
+        {
+            auto const tick = t.try_get_ticks().value_or(0);
+            lost += tick == 0 ? 1 : 0;
+            backward += tick < last ? 1 : 0;
+            last = tick;
+        }
+    }
+    CHECK(lost == 0);
+    CHECK(backward == 0);
+    co_await ctx->idle_completion();
+}
+
+TEST("sg metal - a counter heap range goes back to the free list and comes out unused")
 {
     auto const ctx = mtl::test::make_context();
     if (ctx == nullptr)
         SKIP("no metal 4 device on this host");
 
-    // Ranges are pooled, so the slots one list wrote are what the next list would read had they not been invalidated.
+    // Ranges are pooled, so the next list's slots and future must not be the last one's.
     auto& queries = ctx->queries();
     if (!queries.supports_timestamps())
         SKIP("this metal device hands out no counter heap");

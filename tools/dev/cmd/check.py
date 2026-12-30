@@ -232,6 +232,12 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
                 specs.append(sibling)
         presets = ctx.resolve_presets(specs)
 
+        # A change no test reads builds nothing: what the merge brought in was gated by whoever pushed it.
+        touched = dev.touched_paths(ctx.root, scope) if scope is not None else None
+        if touched is not None and not dev.read_by_tests(touched, build_inputs=_BUILD_INPUTS, prose=_PROSE):
+            dev.ui.write_line("test: the change touches no file a test reads, so nothing is built or run")
+            return True
+
         results = dev.build(presets, None, root=ctx.root, auto_configure=True, mirror=mirror, verbose=verbose,
                             server=ctx.build_server(gate=True))
         if not all(r.ok for r in results):
@@ -393,6 +399,12 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
         from .deps import run_licenses
 
         return run_licenses(ctx, check=True, verbose=verbose)
+
+    def check_migration_guides(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
+        # Not fixable: a missing symbol is renamed by hand, or the line becomes plain words.
+        from tools.dev.lib.quality import migration_guides
+
+        return migration_guides.gate(ctx.root, dev.ui.write_line)
 
     def check_review(*, fix: bool, scope: dev.ChangeScope | None, mirror: bool, verbose: bool) -> bool:
         # The review tool's own suite: coverage math, change identity and the entry grammar.
@@ -778,6 +790,11 @@ def shaped_core_registry(ctx: Context, standard: dict[str, dev.Check], *, memo: 
                   watches=("libs/base/clean-simd/**",)),
         standard["format"],
         standard["crossrefs"],
+        # A renamed symbol breaks a guide the change never touched, so it watches every library's sources.
+        dev.Check("migration-guides",
+                  "every one of our symbols a libs/*/*/docs/migrate-from-*.md guide maps to still exists",
+                  False, check_migration_guides,
+                  watches=("libs/**", "tools/dev/lib/quality/migration_guides.py")),
         dev.Check("deps-licenses", "verify docs/licenses/ matches the extern/ manifests, and each license is on the allowlist",
                   False, check_deps_licenses,
                   watches=("extern/**", "docs/licenses/**", "tools/dev/**")),
@@ -865,7 +882,8 @@ def _thorough_triggers(ctx: Context, preset: dev.Preset, scope: dev.ChangeScope 
     """
     if scope is None:
         return {}
-    paths = dev.touched_paths(ctx.root, scope)
+    # Prose is read by no test, so a glob reaching a readme beside the code it names does not rerun on it.
+    paths = dev.read_by_tests(dev.touched_paths(ctx.root, scope), build_inputs=_BUILD_INPUTS, prose=_PROSE)
     tracked = dev.tracked_files(ctx.root)
     targets = {t.name: t for t in ctx.discover(preset)}
     launcher = jsr.LazyLauncher(None, None)

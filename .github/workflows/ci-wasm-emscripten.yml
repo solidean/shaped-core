@@ -18,6 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # A runner has little RAM to spare, and nothing else on it to protect from swapping.
+  SC_DEV_MEMORY_FREE_GB: "1"
   EMSDK_CACHE: emsdk-cache
   # The native `sgl` the shader packages are generated with, built in the host preset: the Linux clang job's compiler.
   SC_HOST_TOOLSET: "21"

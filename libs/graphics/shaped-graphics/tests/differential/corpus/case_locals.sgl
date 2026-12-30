@@ -1,0 +1,74 @@
+// differential: setup words
+// A `case` over integers whose arms each declare locals of their own: alike by name, several values to an arm, one case inside another, and one that leaves a loop.
+// C++ refuses a label that jumps past a local's initialization, so MSL scopes each arm (EMIT-79).
+use diff_words
+
+/// Every arm declares a `t`, and the last one ends without one.
+fun stepped(x: uint) -> uint:
+    case x & 7u:
+        0u =>:
+            let t = x * 3u
+            return t ^ (t >> 5u)
+        1u or 2u =>:
+            let t = x >> 3u
+            let mut u = t + 11u
+            u += t * u
+            return u
+        5u =>:
+            let mut t = x
+            t ^= 0xffu
+            return t
+        _ => return 77u
+
+/// An arm's locals stand beside those of the case inside it, and are read after it.
+fun nested(x: uint) -> uint:
+    let mut result = 0u
+    case x & 3u:
+        0u =>:
+            let outer = (x >> 2u) & 3u
+            case outer:
+                0u =>:
+                    let inner = x + 5u
+                    result = inner * inner
+                1u =>:
+                    let inner = x ^ 0x1234u
+                    result = inner + outer
+                _ =>:
+                    let inner = x >> 1u
+                    result = inner - 1u
+            result += outer * 1000u
+        2u =>:
+            let outer = x * 7u
+            result = outer + 1u
+        _ =>:
+            let outer = ~x
+            result = outer
+    return result
+
+/// A case inside a loop: an arm that continues and one that breaks, each after a local.
+fun walked(x: uint) -> uint:
+    let mut total = 0u
+    for k in 0 ..< 10:
+        let nibble = (x >> ((k as uint) * 3u)) & 7u
+        case nibble:
+            0u =>:
+                let skipped = k as uint
+                total += skipped
+                continue
+            6u =>:
+                let last = total * 2u
+                total = last + 1u
+                break
+            _ =>:
+                let kept = nibble * 3u
+                total += kept
+        total = total * 5u + 1u
+    return total
+
+@compute(64) fun case_locals(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let x = diff_words.io.input[i]
+    diff_words.io.output[4 * i] = stepped(x)
+    diff_words.io.output[4 * i + 1] = nested(x)
+    diff_words.io.output[4 * i + 2] = walked(x)
+    diff_words.io.output[4 * i + 3] = stepped(nested(x))

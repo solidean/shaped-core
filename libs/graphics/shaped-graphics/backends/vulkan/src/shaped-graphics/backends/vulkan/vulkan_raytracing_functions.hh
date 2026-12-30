@@ -18,6 +18,8 @@ struct sg::backend::vulkan::vulkan_raytracing_functions
     PFN_vkGetAccelerationStructureBuildSizesKHR get_build_sizes = nullptr;
     PFN_vkGetAccelerationStructureDeviceAddressKHR get_device_address = nullptr;
     PFN_vkCmdBuildAccelerationStructuresKHR cmd_build_acceleration_structures = nullptr;
+    PFN_vkCmdWriteAccelerationStructuresPropertiesKHR cmd_write_properties = nullptr;
+    PFN_vkCmdCopyAccelerationStructureKHR cmd_copy_acceleration_structure = nullptr;
 
     // VK_KHR_ray_tracing_pipeline
     PFN_vkCreateRayTracingPipelinesKHR create_raytracing_pipelines = nullptr;

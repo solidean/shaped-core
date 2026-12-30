@@ -142,7 +142,9 @@ It holds the code's own scopes, stats, values and logs, coarsened by [compaction
 - **No allowed noise.** A warning or error a binary-wide `NX_ALLOW_LOGS` allows is dropped; one a test declares stays.
 - **Coarse.** Scopes under a millisecond become summaries and stat lanes fold per tenth of a second, both coarsening fourfold a round until the recording fits a megabyte.
 
-The capture compacts while the run goes, at 16 MB held, so a long binary never keeps the recorder's chunks from it and makes it drop events.
+The capture compacts while the run goes, so a long run never keeps the recorder's chunks from it, which would make it drop events, or under backpressure wait forever.
+It compacts once that releases 16 MB of chunks, or as much as the recording's own size where that is more, and never later than at a quarter of the recorder's budget.
+Past an eighth of the budget it coarsens further as it goes, so a run of hours stays bounded too, all but its logs, values and marks, which never fold.
 `--rec` beside it keeps the full capture as before, and then the compaction waits for the end.
 A 30 s shaped-viewer run measured 28.7 MiB in full and 117 KB kept this way (2026-11-14).
 

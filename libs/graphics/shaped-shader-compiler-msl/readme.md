@@ -22,6 +22,7 @@ The `sg::shader_format` on the result says which happened.
 `artifact_kind::metallib` refuses rather than falling back, which is what a build that ships bytecode asks for.
 
 **Apple ships the Metal toolchain as a component installed separately from Xcode** (`xcodebuild -downloadComponent MetalToolchain`), while the driver's own compiler ships with the OS.
+**An Xcode update removes it**: `uv run dev.py doctor` says whether it runs, and every dev.py command that runs our binaries warns where it does not.
 That is the whole reason for two arms: a machine with no toolchain still compiles shaders, it just carries source rather than bytes.
 So there is no configure-time gate here — `xcrun metal` is resolved at run time by `compiler::create()`, and `toolchain()` reports what it found.
 

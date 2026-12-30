@@ -327,5 +327,9 @@ What is left, decided with the maintainer on 2026-11-09, in this order:
 * How the files of a module are found beyond a list of directories.
   What is settled: the compiler takes a library of in-memory sources and never reads a file, and groups them by their `module` line (CHK-346).
   Finding them is the caller's: the `sgl` tool's `--module-dir`, slib's module directories, the language server's setting.
+  A build that compiles one shader per step learns which files a module has from **module manifests**.
+  `sgl scan` writes one file per module, listing its files (`sgl::module_manifests`), and touches only those that changed.
+  A step depends on the manifests of the modules it reached, its program's own module included, beside the files themselves.
+  So a file that joins or leaves a module builds that module's users again, and nothing else.
 * How an inlined early `return` is written in targets that have no `goto`.
 * How much of an inlined program's source structure the readable text can keep.

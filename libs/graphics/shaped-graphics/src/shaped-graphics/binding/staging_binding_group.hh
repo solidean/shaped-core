@@ -41,6 +41,7 @@
 /// **A view the device lacks the feature for is refused at the snapshot, not at the set**, as create_binding_group refuses it at creation.
 /// The refused view is never written, and the snapshot fails until the binding is replaced whole — `set_binding` or `set_array`.
 /// Replacing one element of an array does not lift it, since the group cannot tell which element was the refused one.
+/// A buffer view of 0 bytes set on a writable binding that is no array is refused the same way, since that binding is never null.
 /// See libs/graphics/shaped-graphics/docs/concepts/bindings.md, "Features".
 ///
 /// Snapshots are independent of the builder and of each other: mutating after a snapshot only dirties the cache,

@@ -315,6 +315,9 @@ struct sgl::emitted_source
     cc::optional<check::tessellation_polyfill_layout> tessellation_layout;
     /// The names of the library files the source reached through `use`, which an edit of any of them changes the text of.
     cc::vector<cc::string> library_files;
+    /// The modules those files are of, and the source's own where it has a `module` line: a file that joins one of them
+    /// changes the text too.
+    cc::vector<cc::string> modules;
     /// One entry per warning, `cube.sgl:12:5: warning: no-effect: ...` and its notes on the lines under it.
     /// Each is written as an error is, but with no line end after its last line.
     /// They are the source's and its library files', and those judged of this entry point's inlined body (CHK-402).
@@ -336,6 +339,8 @@ namespace sgl
 /// Total: every failure is the error of the result, as text that is meant to be read.
 /// A diagnostic is one line, `cube.sgl:12:5: error: unknown-name: foo`, and an error of any phase means there is no text.
 /// An error judged of another entry point's inlined body is that one's alone, and fails only its compile (CHK-402).
+/// Only the entry points the request names are built, every ray-tracing stage where one is, so a sibling's warnings
+/// never reach this compile; `compile_all_to_text` writes each entry point the same text.
 /// An entry point the source does not hold, and one whose stage is not `request.stage`, are errors that name what the source does hold.
 /// Warnings alone do not fail, and come back as the text's `warnings`; a failure's error holds the errors alone.
 ///

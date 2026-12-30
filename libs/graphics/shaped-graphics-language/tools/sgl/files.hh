@@ -10,6 +10,8 @@
 /// The file operations the commands share, with the reason a failure gives, and the options they all take.
 namespace sgl_tool
 {
+using namespace cc::primitive_defines;
+
 /// `--option name=value` arguments as the values a compile gives the source's options; an error names one without `=`.
 inline cc::result<cc::vector<sgl::check::option_value>, cc::string> parse_options(cc::span<cc::string const> arguments)
 {
@@ -39,17 +41,23 @@ inline cc::result<cc::string, cc::string> read_file(cc::string_view path)
 }
 
 /// Creates or truncates `path`.
-inline cc::result<cc::unit, cc::string> write_file(cc::string_view path, cc::string_view content)
+inline cc::result<cc::unit, cc::string> write_bytes(cc::string_view path, cc::span<byte const> bytes)
 {
     auto adapter = cc::file_write_stream_adapter::create(path);
     if (adapter.has_error())
         return cc::error(adapter.error().to_string());
     auto stream = adapter.value().stream();
-    if (auto const written = stream.write(cc::as_bytes(content)); written.has_error())
+    if (auto const written = stream.write(bytes); written.has_error())
         return cc::error(written.error().to_string());
     // no auto-flush: buffered bytes are lost otherwise
     if (auto const flushed = stream.flush(); flushed.has_error())
         return cc::error(flushed.error().to_string());
     return cc::unit{};
+}
+
+/// Creates or truncates `path`.
+inline cc::result<cc::unit, cc::string> write_file(cc::string_view path, cc::string_view content)
+{
+    return write_bytes(path, cc::as_bytes(content));
 }
 } // namespace sgl_tool

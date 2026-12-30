@@ -130,4 +130,10 @@ void collect_placed_structs(check::checked_module const& m,
                             check::symbol_id binding,
                             address_space space,
                             cc::vector<check::type_id>& out);
+
+/// The value at `path` of `members` as the program spells it: `l.t.color`, and empty for an empty path.
+/// `path` is a `placed_leaf::path`.
+[[nodiscard]] cc::string source_path_of(check::checked_module const& m,
+                                        cc::span<check::member_info const> members,
+                                        cc::span<i32 const> path);
 } // namespace sgl::emit::impl

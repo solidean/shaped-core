@@ -323,6 +323,63 @@ ASYNC_INVOCABLE_TEST("sg - an inline upload larger than the ring is staged anywa
     CHECK(data.value()[count - 1] == u32(count - 1));
 }
 
+// A budget is applied at the next advance, so what a list staged before asking for it, or stages after, is untouched by it.
+// A renderer sizing its rings while it records its first frame is the shape.
+ASYNC_INVOCABLE_TEST("sg - a budget set while a list records leaves what the list staged alone",
+                     (sg::context_handle const& ctx))
+{
+    REQUIRE(ctx != nullptr);
+
+    // Every invocable after this one runs on the same context, so the default rings come back whatever happens here.
+    CC_DEFER
+    {
+        ctx->upload.set_inline_budget(sg::context_upload_scope::default_inline_budget_bytes);
+        ctx->download.set_budget(isize(16) << 20); // what every backend starts with
+        if (!ctx->is_device_lost()) // a lost device throws, and this runs in the unwind of that very throw
+            ctx->advance_epoch();
+    };
+
+    auto const count = isize(1024);
+    auto const create = [&]
+    { return ctx->persistent.create_buffer<u32>(count, sg::buffer_usage::copy_dst | sg::buffer_usage::copy_src); };
+    auto const values_from = [&](u32 first)
+    {
+        auto values = cc::vector<u32>();
+        for (auto i = isize(0); i < count; ++i)
+            values.push_back(first + u32(i));
+        return values;
+    };
+    auto const before = create();
+    auto const after = create();
+
+    auto cmd = ctx->create_command_list();
+    cmd->upload.data_to_buffer(before, cc::span<u32 const>(values_from(1)));
+    auto const back_before = cmd->download.data_from_buffer(before);
+    ctx->upload.set_inline_budget(isize(1) << 20);
+    ctx->download.set_budget(isize(1) << 20);
+    cmd->upload.data_to_buffer(after, cc::span<u32 const>(values_from(5000)));
+    auto const back_after = cmd->download.data_from_buffer(after);
+    (void)ctx->submit_command_list(cc::move(cmd));
+
+    // the advance that resizes, with the copies above possibly still running
+    ctx->advance_epoch();
+    auto next = ctx->create_command_list();
+    auto const back_next = next->download.data_from_buffer(before);
+    (void)ctx->submit_command_list(cc::move(next));
+    ctx->advance_epoch();
+
+    auto const all_from = [&](cc::span<u32 const> got, u32 first)
+    {
+        auto wrong = 0;
+        for (auto i = isize(0); i < got.size(); ++i)
+            wrong += got[i] != first + u32(i) ? 1 : 0;
+        return got.size() == count && wrong == 0;
+    };
+    CHECK(all_from(co_await back_before.data(), 1));
+    CHECK(all_from(co_await back_after.data(), 5000));
+    CHECK(all_from(co_await back_next.data(), 1));
+}
+
 // The other condition: each transfer fits the ring, but one epoch's worth of them does not, with nothing in flight to
 // reclaim.
 // Waiting cannot help there either — the space is held by the epoch still being recorded.

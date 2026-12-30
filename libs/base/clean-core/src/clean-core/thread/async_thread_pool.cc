@@ -94,6 +94,16 @@ cc::async_thread_pool::async_thread_pool(int worker_count, async_inline_deps def
         _workers.push_back(cc::move(w));
     }
 
+    // A home for each real worker's sticky nodes; never for an external slot, whose thread leaves.
+    _worker_homes.reserve(worker_count);
+    for (int i = 0; i < worker_count; ++i)
+    {
+        auto h = cc::make_unique<worker_home>();
+        h->pool = this;
+        h->owner = _workers[i].get();
+        _worker_homes.push_back(cc::move(h));
+    }
+
     // start threads only after every slot exists (external ones included), so a stealer always sees all deques
     for (int i = 0; i < _thread_count; ++i)
         _workers[i]->thread = cc::native_thread::start([this, wp = _workers[i].get()] { worker_main(*wp); });
@@ -135,7 +145,53 @@ cc::async_thread_pool::~async_thread_pool()
         async_node_base* raw = nullptr;
         while (w->deque.try_take(raw))
             (void)async_node_ptr::adopt(raw); // adopt + immediate drop == release the count
+        // The pinned queues hold raw owning pointers too, the same way.
+        w->pinned.lock(
+            [](cc::vector<async_node_base*>& q)
+            {
+                for (auto* p : q)
+                    (void)async_node_ptr::adopt(p);
+                q.clear();
+            });
     }
+}
+
+cc::async_scheduler* cc::async_thread_pool::bind_sticky()
+{
+    return _worker_homes[_next_sticky.fetch_add(1, cc::memory_order_relaxed) % u32(_worker_homes.size())].get();
+}
+
+void cc::async_thread_pool::worker_home::enqueue(async_node_ptr node)
+{
+    pool->push_pinned(*owner, cc::move(node));
+}
+
+void cc::async_thread_pool::worker_home::submit(async_node_ptr node)
+{
+    pool->push_pinned(*owner, cc::move(node));
+}
+
+void cc::async_thread_pool::worker_home::participate_until_ready(async_node_base& root)
+{
+    // Its owner runs the root; whoever waits for it runs the rest of the pool's work meanwhile.
+    pool->participate_until_ready(root);
+}
+
+void cc::async_thread_pool::push_pinned(worker& w, async_node_ptr node)
+{
+    w.pinned.lock([&](cc::vector<async_node_base*>& q) { q.push_back(node.release()); });
+    w.pinned_hint.fetch_add(1, cc::memory_order_relaxed);
+
+    // Only `w` can run it, and the shared wake reaches whichever sleeper it picks: every sleeper is woken, the others sleep again.
+    // Our half of the Dekker, as in wake_one.
+    cc::atomic_thread_fence(cc::memory_order_seq_cst);
+    if (_sleepers.load(cc::memory_order_relaxed) == 0)
+        return;
+    {
+        std::lock_guard<std::mutex> const lk(_wait_m);
+        _wake_epoch.fetch_add(1, cc::memory_order_relaxed);
+    }
+    _wait_cv.notify_all();
 }
 
 void cc::async_thread_pool::enqueue(async_node_ptr node)
@@ -153,9 +209,29 @@ void cc::async_thread_pool::submit(async_node_ptr node)
     // Only genuinely foreign threads reach submit(), since a worker waking a node routes through enqueue via async_scheduler::current_or_null.
     // So the PUSH side is cold by construction and a lock-free rewrite would buy nothing.
     // Its POP side is not cold — that is what _injection_hint exists for; see the member.
-    _injection.lock([&](cc::vector<async_node_ptr>& q) { q.push_back(cc::move(node)); });
+    _injection.lock([&](injection_queue& q) { q.push(cc::move(node)); });
     _injection_hint.fetch_add(1, cc::memory_order_relaxed);
     wake_one();
+}
+
+cc::async_node_ptr cc::async_thread_pool::injection_queue::take_oldest()
+{
+    if (head >= nodes.size())
+        return nullptr;
+    auto n = cc::move(nodes[head]);
+    ++head;
+    if (head == nodes.size())
+    {
+        nodes.clear();
+        head = 0;
+    }
+    // what was taken is moved-from husks; shed them once they are most of it, so the queue stays as long as what it holds
+    else if (head >= 64 && head * 2 >= nodes.size())
+    {
+        nodes.remove_at_range({.offset = 0, .size = head});
+        head = 0;
+    }
+    return n;
 }
 
 void cc::async_thread_pool::push_local(worker& w, async_node_ptr node)
@@ -187,12 +263,50 @@ void cc::async_thread_pool::wake_one()
 
 cc::async_node_ptr cc::async_thread_pool::try_get_work(worker& w, bool authoritative)
 {
-    // 1. our own deque, LIFO (hot: freshly spawned children), uncontended in the common case.
+    auto const poll_injection = [&]() -> async_node_ptr
+    {
+        auto n = _injection.lock([](injection_queue& q) { return q.take_oldest(); });
+        if (n)
+            _injection_hint.fetch_sub(1, cc::memory_order_relaxed);
+        return n;
+    };
+
+    // 0. every injection_every picks, the injection queue first while it holds anything, so a busy pool still reaches foreign wake-ups.
+    //    The hint keeps it to an L1 read while nothing was injected.
+    if (++w.picks_since_injection >= injection_every)
+    {
+        w.picks_since_injection = 0;
+        if (_injection_hint.load(cc::memory_order_relaxed) > 0)
+            if (auto n = poll_injection())
+                return n;
+    }
+
+    // 1. what is stuck to this worker, oldest first: only it can run that, and a woken one has waited already.
+    //    The hint keeps it to an L1 read while nothing is pinned; an external slot has none.
+    if (w.id < _thread_count && w.pinned_hint.load(cc::memory_order_relaxed) > 0)
+    {
+        auto* const pinned = w.pinned.lock(
+            [](cc::vector<async_node_base*>& q) -> async_node_base*
+            {
+                if (q.empty())
+                    return nullptr;
+                auto* const first = q[0];
+                q.remove_at(0);
+                return first;
+            });
+        if (pinned != nullptr)
+        {
+            w.pinned_hint.fetch_sub(1, cc::memory_order_relaxed);
+            return async_node_ptr::adopt(pinned);
+        }
+    }
+
+    // 2. our own deque, LIFO (hot: freshly spawned children), uncontended in the common case.
     async_node_base* raw = nullptr;
     if (w.deque.try_take(raw))
         return async_node_ptr::adopt(raw); // take the strong count back out of the deque
 
-    // 2. steal from a sibling's opposite (old) end -- the oldest entry is the coldest and usually roots the biggest subtree.
+    // 3. steal from a sibling's opposite (old) end -- the oldest entry is the coldest and usually roots the biggest subtree.
     //
     //    Victims are picked at RANDOM, not scanned in order.
     //    A linear scan from worker 0 points every idle worker at the same victim, which both concentrates CAS contention on one deque and starves the rest.
@@ -216,24 +330,10 @@ cc::async_node_ptr cc::async_thread_pool::try_get_work(worker& w, bool authorita
         }
     }
 
-    // 3. the shared injection queue (foreign submits), holding strong handles, so it stays a plain mutex.
+    // 4. the shared injection queue (foreign submits), holding strong handles, so it stays a plain mutex.
     //    Taking that mutex on every scan is what made N idle workers contend on it, so it sits behind the hint,
     //    and off the authoritative path behind the poller token too.
     //    See the members for why the two filters differ.
-    auto const poll_injection = [&]() -> async_node_ptr
-    {
-        auto n = _injection.lock(
-            [](cc::vector<async_node_ptr>& q) -> async_node_ptr
-            {
-                if (q.empty())
-                    return nullptr;
-                return q.pop_back();
-            });
-        if (n)
-            _injection_hint.fetch_sub(1, cc::memory_order_relaxed);
-        return n;
-    };
-
     if (authoritative)
         return poll_injection();
 
@@ -496,7 +596,7 @@ void cc::async_thread_pool::drain_slot_to_injection(worker& w)
     bool any = false;
     while (w.deque.try_take(raw))
     {
-        _injection.lock([&](cc::vector<async_node_ptr>& q) { q.push_back(async_node_ptr::adopt(raw)); });
+        _injection.lock([&](injection_queue& q) { q.push(async_node_ptr::adopt(raw)); });
         _injection_hint.fetch_add(1, cc::memory_order_relaxed);
         any = true;
     }
@@ -821,6 +921,11 @@ void cc::async_thread_pool::submit(async_node_ptr node)
     // The threaded pool splits submit from enqueue to keep foreign pushes off the workers' deques.
     // With one thread there is no foreign, and no injection queue to route to.
     _queue.push_back(cc::move(node));
+}
+
+cc::async_scheduler* cc::async_thread_pool::bind_sticky()
+{
+    return this; // one thread runs everything
 }
 
 bool cc::async_thread_pool::try_run_one()

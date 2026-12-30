@@ -6,6 +6,10 @@
 //   repro.exe [--adapter "Radeon(TM) Graphics"] [--seconds 60] [--agility <dir holding D3D12Core.dll>]
 //             [--agility-version 620] [--no-vulkan] [--one-context] [--one-heap] [--plain-buffers] [--dxbc]
 //             [--no-raster] [--no-ray-queries] [--no-vk-raster] [--no-vk-ray-queries] [--one-vk-context]
+//             [--churn N] [--churn-iterations 3] [--no-sampler-heap] [--no-copy-queues]
+//
+// --churn adds N threads that each create a whole context, run it a few iterations and destroy it, over and over.
+// Every context carries a shader-visible sampler heap and two copy queues, as sg's do, unless switched off.
 //
 // Reads cs.dxil, vs.dxil, ps.dxil, rq.dxil, add.spv, draw-vert.spv, draw-frag.spv and rq-comp.spv from the working directory.
 // Exit 1: a D3D12 device removal, wrong values on either API, a Vulkan round that does not finish, or a Vulkan buffer inside a live D3D12 range.
@@ -54,9 +58,14 @@ int g_contexts = 2;
 bool g_dxbc = false;
 bool g_raster = true;
 bool g_ray_queries = true;
+bool g_sampler_heap = true;
+bool g_copy_queues = true;
 bool g_vk_raster = true;
 bool g_vk_ray_queries = true;
 int g_vk_contexts = 2;
+int g_churn = 0;            // threads that create, use and destroy contexts over and over
+uint64_t g_churn_iterations = 3;
+std::atomic<uint64_t> g_contexts_made = 0;
 
 struct va_range
 {
@@ -815,8 +824,9 @@ void report_removal(ID3D12Device* device)
     std::fflush(stdout);
 }
 
-int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispatches)
+int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispatches, uint64_t limit = 0)
 {
+    uint64_t const first_dispatch = dispatches;
     ComPtr<ID3D12DeviceFactory> agility;
     if (g_agility)
     {
@@ -886,15 +896,32 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
     if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap))))
         return 2;
     heap->SetName(L"repro shader-visible heap");
+    // A shader-visible sampler heap beside it, bound with it, as sg's contexts carry one.
+    auto const shd = D3D12_DESCRIPTOR_HEAP_DESC{
+        .Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, .NumDescriptors = 256, .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+    ComPtr<ID3D12DescriptorHeap> sampler_heap;
+    if (g_sampler_heap && FAILED(device->CreateDescriptorHeap(&shd, IID_PPV_ARGS(&sampler_heap))))
+        return 2;
+    if (sampler_heap)
+    {
+        auto const sd = D3D12_SAMPLER_DESC{.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+                                           .AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                           .AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                           .AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                           .MaxLOD = 1000.0f};
+        device->CreateSampler(&sd, sampler_heap->GetCPUDescriptorHandleForHeapStart());
+    }
     UINT const increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     auto const heap_range = va_range{heap->GetGPUDescriptorHandleForHeapStart().ptr,
                                      heap->GetGPUDescriptorHandleForHeapStart().ptr + uint64_t(increment) * k_heap_descriptors};
     auto heap_range_now = heap_range;
     {
         std::lock_guard lock(g_mutex);
-        g_d3d_ranges.push_back(heap_range);
+        if (limit == 0)
+            g_d3d_ranges.push_back(heap_range);
     }
-    std::printf("D3D12 heap [0x%llX, 0x%llX)\n", (unsigned long long)heap_range.begin, (unsigned long long)heap_range.end);
+    if (limit == 0)
+        std::printf("D3D12 heap [0x%llX, 0x%llX)\n", (unsigned long long)heap_range.begin, (unsigned long long)heap_range.end);
 
     // Root signature: one table of an SRV and a UAV.
     D3D12_DESCRIPTOR_RANGE ranges[2] = {
@@ -962,12 +989,50 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
     {
         std::lock_guard lock(g_mutex);
         for (auto* r : {src.Get(), dst.Get(), back.Get()})
-            g_d3d_ranges.push_back({r->GetGPUVirtualAddress(), r->GetGPUVirtualAddress() + bytes});
+            if (limit == 0)
+                g_d3d_ranges.push_back({r->GetGPUVirtualAddress(), r->GetGPUVirtualAddress() + bytes});
     }
     uint32_t* in = nullptr;
     src->Map(0, nullptr, reinterpret_cast<void**>(&in));
     for (UINT i = 0; i < k_elements; ++i)
         in[i] = i;
+
+    // Two copy queues of the context's own, as sg's upload and download actors have: an upload into a default buffer,
+    // and a readback of it, which the direct queue waits on before its first list.
+    ComPtr<ID3D12CommandQueue> copy_queues[2];
+    ComPtr<ID3D12Fence> copy_fence;
+    ComPtr<ID3D12Resource> uploaded, downloaded;
+    std::vector<ComPtr<ID3D12CommandAllocator>> copy_allocators;
+    std::vector<ComPtr<ID3D12GraphicsCommandList>> copy_lists;
+    if (g_copy_queues)
+    {
+        auto const cqd = D3D12_COMMAND_QUEUE_DESC{.Type = D3D12_COMMAND_LIST_TYPE_COPY};
+        for (auto& q : copy_queues)
+            device->CreateCommandQueue(&cqd, IID_PPV_ARGS(&q));
+        device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copy_fence));
+        uploaded = make_buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);
+        downloaded = make_buffer(D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        for (int q = 0; q < 2; ++q)
+        {
+            ComPtr<ID3D12CommandAllocator> ca;
+            device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY, IID_PPV_ARGS(&ca));
+            ComPtr<ID3D12GraphicsCommandList> cl;
+            device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, ca.Get(), nullptr, IID_PPV_ARGS(&cl));
+            if (q == 0)
+                cl->CopyBufferRegion(uploaded.Get(), 0, src.Get(), 0, bytes);
+            else
+                cl->CopyBufferRegion(downloaded.Get(), 0, uploaded.Get(), 0, bytes);
+            cl->Close();
+            copy_allocators.push_back(ca);
+            copy_lists.push_back(cl);
+            if (q == 1)
+                copy_queues[1]->Wait(copy_fence.Get(), 1);
+            ID3D12CommandList* cls[] = {cl.Get()};
+            copy_queues[q]->ExecuteCommandLists(1, cls);
+            copy_queues[q]->Signal(copy_fence.Get(), UINT64(q + 1));
+        }
+        queue->Wait(copy_fence.Get(), 2);
+    }
 
     auto const read_file = [](char const* path)
     {
@@ -1126,7 +1191,7 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
     HANDLE const event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     int result = 0;
     uint64_t heaps_made = 1;
-    while (!g_stop)
+    while (!g_stop && (limit == 0 || dispatches - first_dispatch < limit))
     {
         // A new heap now and then, the old one released once the GPU is past it (every dispatch is waited for), the way
         // a test binary's contexts come and go.
@@ -1186,8 +1251,8 @@ int d3d12_main(char const* adapter_name, std::string& d3d_name, uint64_t& dispat
 
         alloc->Reset();
         list->Reset(alloc.Get(), pso.Get());
-        ID3D12DescriptorHeap* heaps[] = {heap.Get()};
-        list->SetDescriptorHeaps(1, heaps);
+        ID3D12DescriptorHeap* heaps[] = {heap.Get(), sampler_heap.Get()};
+        list->SetDescriptorHeaps(sampler_heap ? 2 : 1, heaps);
         list->SetComputeRootSignature(root.Get());
         auto gpu = heap->GetGPUDescriptorHandleForHeapStart();
         gpu.ptr += uint64_t(slot) * increment;
@@ -1331,6 +1396,14 @@ int main(int argc, char** argv)
             g_contexts = 1;
         else if (!std::strcmp(argv[i], "--plain-buffers"))
             g_descriptor_buffers = false;
+        else if (!std::strcmp(argv[i], "--churn") && i + 1 < argc)
+            g_churn = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--churn-iterations") && i + 1 < argc)
+            g_churn_iterations = uint64_t(std::atoi(argv[++i]));
+        else if (!std::strcmp(argv[i], "--no-sampler-heap"))
+            g_sampler_heap = false;
+        else if (!std::strcmp(argv[i], "--no-copy-queues"))
+            g_copy_queues = false;
         else if (!std::strcmp(argv[i], "--one-heap"))
             g_cycle_heaps = false;
         else if (!std::strcmp(argv[i], "--agility") && i + 1 < argc)
@@ -1367,10 +1440,36 @@ int main(int argc, char** argv)
         d3d2 = std::thread([&] { d3d_result2 = d3d12_main(adapter, d3d_name2, dispatches2); });
     }
 
+    std::vector<std::thread> churners;
+    std::atomic<int> churn_result = 0;
+    std::atomic<uint64_t> churn_dispatches = 0;
+    for (int c = 0; c < g_churn; ++c)
+        churners.emplace_back([&]
+        {
+            std::string name;
+            while (!g_stop && !g_found)
+            {
+                uint64_t n = 0;
+                int const r = d3d12_main(adapter, name, n, g_churn_iterations);
+                churn_dispatches += n;
+                ++g_contexts_made;
+                if (r != 0)
+                {
+                    churn_result = r;
+                    break;
+                }
+            }
+        });
+
     auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-    while (!g_found && std::chrono::steady_clock::now() < deadline && d3d_result == 0 && d3d_result2 == 0 && vk_result == 0 && vk_result2 == 0)
+    while (!g_found && std::chrono::steady_clock::now() < deadline && d3d_result == 0 && d3d_result2 == 0 && vk_result == 0 && vk_result2 == 0 && churn_result == 0)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     g_stop = true;
+    for (auto& t : churners)
+        t.join();
+    if (churn_result == 1)
+        g_found = true;
+    std::printf("churn: %llu contexts made, %llu dispatches in them\n", (unsigned long long)g_contexts_made.load(), (unsigned long long)churn_dispatches.load());
     d3d.join();
     if (d3d2.joinable())
         d3d2.join();

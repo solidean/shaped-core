@@ -439,7 +439,8 @@ ASYNC_INVOCABLE_TEST("sv - viewer renderer composites a nested layout (headless)
 // caching of its own.
 // It deliberately clears the provider again on the way out.
 // It keeps a context of its own rather than taking the driver's, because the provider and its caching are the subject.
-TEST("sv - the rendering context is created once and shared")
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
+TEST("sv - the rendering context is created once and shared", nx::config::exclusive("capture-environment"))
 {
     auto builds = 0;
     sv::set_acquire_context(

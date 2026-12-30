@@ -58,6 +58,13 @@ namespace sv
 
 /// The same, on a context the caller owns and keeps alive.
 [[nodiscard]] async_frames interactive_async(sg::context& ctx, cc::string_view id, viewer_config config = {});
+
+/// The same, taking `capture` as `interactive` takes an explicit one: active, naming its output, the environment left untouched.
+/// What an async test runs a capture in, since `interactive`'s loop blocks the worker it runs on.
+[[nodiscard]] async_frames interactive_async(sg::context& ctx,
+                                             cc::string_view id,
+                                             viewer_config config,
+                                             sr::capture_request capture);
 } // namespace sv
 
 /// The frame loop `sv::interactive_async` returns, which owns its viewer.
@@ -96,4 +103,8 @@ private:
 
     friend async_frames interactive_async(cc::string_view id, viewer_config config);
     friend async_frames interactive_async(sg::context& ctx, cc::string_view id, viewer_config config);
+    friend async_frames interactive_async(sg::context& ctx,
+                                          cc::string_view id,
+                                          viewer_config config,
+                                          sr::capture_request capture);
 };

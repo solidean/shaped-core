@@ -3,7 +3,9 @@
 #include <clean-core/common/utility.hh>
 #include <clean-core/error/optional.hh>
 #include <shaped-graphics/fwd.hh>
+#include <shaped-graphics/resource/subresource.hh>
 #include <shaped-graphics/resource/texture_region.hh>
+#include <typed-geometry/linalg/vec.hh>
 
 #include <type_traits>
 
@@ -94,8 +96,47 @@ struct sg::texture_texture_copy
     tg::pos3i dst_offset = tg::pos3i(0, 0, 0); ///< where the box's corner lands in the destination
 };
 
+/// Arguments for filling a byte range of a buffer with one repeated 32-bit word (cmd.copy.fill_buffer).
+/// The offset and the size must be multiples of 4, which is what Vulkan and WebGPU accept.
+struct sg::buffer_fill
+{
+    raw_buffer_handle dst;                  ///< must not be null; needs buffer_usage::copy_dst
+    u32 value;                              ///< the word written at every 4-byte step, in the host's byte order
+    isize offset_in_bytes = 0;              ///< a multiple of 4
+    cc::optional<isize> size_in_bytes = {}; ///< a multiple of 4; none fills from the offset to the buffer's end
+};
+
+/// Arguments for clearing a texture of a float, unorm or snorm format to one value (cmd.copy.clear_texture_float).
+/// The value is what a shader would write: each channel converts to the format the way an image store converts it.
+struct sg::texture_clear_float
+{
+    raw_texture_handle texture;                 ///< must not be null; needs texture_usage::copy_dst
+    tg::vec4f value;                            ///< r, g, b, a; channels the format lacks are ignored
+    cc::optional<subresource_range> range = {}; ///< the mips and layers cleared; none is the whole texture
+};
+
+/// Arguments for clearing a texture of an integer format to one value (cmd.copy.clear_texture_uint).
+/// Each channel keeps its low bits, so a `_sint` format takes the two's-complement pattern of the value it should hold.
+struct sg::texture_clear_uint
+{
+    raw_texture_handle texture;                 ///< must not be null; needs texture_usage::copy_dst
+    tg::vec<4, u32> value;                      ///< r, g, b, a; channels the format lacks are ignored
+    cc::optional<subresource_range> range = {}; ///< the mips and layers cleared; none is the whole texture
+};
+
+namespace sg::impl
+{
+/// A clear value as the backends take it: four words, which are float bits unless `is_integer`.
+struct texture_clear_value
+{
+    u32 words[4] = {};
+    bool is_integer = false;
+};
+} // namespace sg::impl
+
 /// Device→device copy facade for a command list, reached as `cmd.copy`.
 /// Buffer regions, and texture boxes into a buffer, out of one, and into another texture.
+/// Fills and clears live here too: they are transfer writes, and every backend orders them as one.
 /// See libs/graphics/shaped-graphics/docs/concepts/command-recording.md.
 class sg::command_list_copy_scope
 {
@@ -142,6 +183,23 @@ public:
     /// has room for every row the region gives, and the subresource is not one an open rendering scope draws into.
     void texture_to_buffer(texture_buffer_copy args);
 
+    /// Writes `args.value` into every 4-byte word of the range, in order with this list's other commands.
+    /// An empty range is a no-op.
+    /// Native on vulkan, on dx12 where the buffer has buffer_usage::readwrite_buffer, on webgpu for a zero and on metal
+    /// for a word of four equal bytes; otherwise the words are uploaded, which costs their size in staging.
+    /// Preconditions: the offset and size are multiples of 4, and the range is in bounds.
+    void fill_buffer(buffer_fill args);
+
+    /// Clears every subresource of `args.range` to `args.value`, in order with this list's other commands.
+    /// Native on vulkan, and on dx12 where the texture has texture_usage::image; otherwise the texels are uploaded,
+    /// which costs a subresource's size in staging.
+    /// Preconditions: the format is a float, unorm or snorm one `supports_typed_uav` allows, the texture is not
+    /// multisampled, and no subresource of the range is one an open rendering scope draws into.
+    void clear_texture_float(texture_clear_float args);
+
+    /// clear_texture_float for a `_uint` or `_sint` format.
+    void clear_texture_uint(texture_clear_uint args);
+
     // Pinned to its owning command list: neither copyable nor movable.
     command_list_copy_scope(command_list_copy_scope const&) = delete;
     command_list_copy_scope(command_list_copy_scope&&) = delete;
@@ -152,6 +210,10 @@ private:
     // Only a command list constructs its own scope, and the scope reaches the list's protected backend virtuals — mutual friendship.
     friend class command_list;
     explicit command_list_copy_scope(command_list& cmd) : _cmd(cmd) {}
+
+    void clear_texture(raw_texture_handle const& texture,
+                       cc::optional<subresource_range> range,
+                       impl::texture_clear_value const& value);
 
     command_list& _cmd;
 };

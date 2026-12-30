@@ -2,6 +2,8 @@
 
 **Status:** open, filed with NVIDIA; worked around in shaped-graphics.
 **Filed:** NVIDIA bug 7188459, <https://developer.nvidia.com/bugs/7188459>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** still reproduces on 2026-12-04 on an RTX 5080 with driver 621.47 (UMD 32.0.16.2147): restored after its repeating twin, the blob had 192 wrong texels.
+The sampler through a table and WARP stay unaffected.
 **Affects:** NVIDIA D3D12 driver on Windows 11: RTX 5070 Ti with driver 32.0.15.9186, and RTX 4090 with driver 32.0.16.1088 (2026-11-14); WARP is not affected.
 **Found by:** `shaped-graphics-test`'s file-scope sampler test failing on dx12 only, depending on the order tests ran in, and only with sg's persistent pipeline cache warm.
 

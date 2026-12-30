@@ -57,9 +57,31 @@ A caller who scaled by a ratio of their own would then trace at half resolution 
 The ratio itself comes from `reconstruct_settings::scale`.
 `reconstruct_settings::quality` separately picks the network NGX runs, so the two are independent knobs here and `scale` alone decides the extents.
 
+**`dlss_rr` keeps its features in a cache per size, because making one costs the recording thread 30 to 90 ms.**
+NGX makes a feature for one render size, output size, preset and color space.
+It also rebuilds a feature's resources whenever the render size changes, even within the range it reports as dynamic:
+measured on a laptop RTX 5070 (2026-12-08), a render size's first evaluate costs as much as making a feature does, so the render size stays part of what a feature is made for.
+A history borrows its feature from the routine's cache and hands it back when its size changes or it is dropped, so a size it used before is taken back in under a millisecond.
+Another history takes only a feature no evaluation ran on yet, such as one `prepare` made: see the reset below.
+The cache keeps 8 features, those used for the most frames, so a window dragged through many sizes loses the passing ones first.
+**A feature taken back is reset, not new**: NGX's reset leaves some of its state, and its first frame differed by about 1% from a new feature's on the same inputs,
+where two new features agreed exactly (2026-12-08).
+Within the stream that used it that is invisible, its history restarting anyway; across streams it made separate renders of one scene disagree, which is why no history takes another's.
+It gets a fresh parameter map besides, since evaluate sets some values only where a call has them, the specular hit distance among them.
+`sr::reconstruct_routine::prepare` makes features ahead on a worker, for a caller that knows the sizes it will switch between: its render scales, a new window size.
+NGX runs one call at a time, so a frame evaluating DLSS meanwhile waits for each feature being made.
+
 **Its jitter is the Halton sequence, and NGX's offset is the negation of sr's.**
 FSR and MetalFX each settled theirs by a comparison against a flipped run, and dlss-rr-jitter-test is that comparison for `dlss_rr`.
 On an RTX 5070 Ti (dx12, DLSS 310.9.1) the negated jitter scores 0.046, against 0.242 with sr's passed through.
+It is jittered at the native scale too, where it runs as DLAA would: unjittered, nothing would anti-alias its frame.
+
+**Its motion is negated too**, since NGX's vector points from this frame back to the last, as FSR's, MetalFX's and NRD's scales already say.
+dlss-rr-jitter-test pans the stripes 1.5 input pixels a frame: on a laptop RTX 5070 the negated motion scores 0.067, against 0.152 with sr's passed through.
+Until that test the motion went through as it is, and every moving surface was reprojected away from where its history lay.
+
+**NGX's Ray Reconstruction reads neither `InPreExposure` nor the `MVLowRes` flag**, measured on that stream: the output does not change by a bit.
+So `reconstruct_settings::exposure` reaches `dlss_rr` and does nothing there.
 
 **NRD is a planner rather than a renderer, which is why it asks nothing of the adapter.**
 It compiles nothing at run time, owns no device memory and records nothing.
@@ -215,6 +237,17 @@ It runs as the upscaler does, through the native scope and the same SGL pass for
 **It reads the guides `dlss_rr` does**: both albedos, the world-space normal, the roughness, depth and motion, at the input extent.
 It is created for every texture's format, so a guide in a new format builds a new scaler; it takes the formats it is handed, `rgba32_float` ones included.
 It also reads the camera: `world_to_view` from the guides, and a projection made from `view_to_clip`'s x and y rows with the depth SGL wrote, `near / depth` along whichever axis the caller looks down.
+
+**A color multiplied by a changing exposure needs `reconstruct_settings::pre_exposure`.**
+MetalFX keeps its history in the color's own scale, so a factor that moves leaves every kept sample at the wrong brightness.
+It goes into the scaler's `preExposure`, and the exposure texel holds it times `exposure`, the whole way to the display:
+`preExposure` without the matching exposure has MetalFX judge brightness by the undone scale, far worse than leaving both out.
+
+**A new size costs the call that meets it 30 to 60 ms, so a caller changing its render scale prepares the scaler first.**
+The denoised scaler has no content size to change within one scaler, as the upscaler has, so each input extent is a scaler of its own.
+`sr::metalfx_rr_routine::prepare` makes one on a worker, and the first call with its extents and formats takes it.
+It holds one at a time, since one takes 200 to 540 MB at a 1600x900 output: ask for the next scale, keep drawing at the old one until the job is ready, then switch.
+`sr::reconstruct_routine::prepare` makes none of them, as it is told no texture's format.
 
 **The scene's detail belongs in the albedo.**
 On metalfx-test's stripes as albedo under lighting that is off by up to 30% per sample, 32 frames upscaled 2x end at an error of 0.091 against the scene, and 0.088 without the noise.
@@ -420,7 +453,7 @@ Instead the front's `init` prewarms every supported member, so prewarming the fr
 It is move-only, since a copy would fork a history, and the caller holds one per stream.
 
 **It holds textures, plus one object of the member's own.**
-State that is not a texture — OIDN's network today, a vendor member's *feature handle* later — sits in a type-erased `std::shared_ptr<void>`, so `reconstruct.hh` names no member's type.
+State that is not a texture — OIDN's network, `dlss_rr`'s borrowed feature — sits in a type-erased `std::shared_ptr<void>`, so `reconstruct.hh` names no member's type.
 `_prepare` drops it with the textures whenever the member or the extent changes, and it may hold only what is safe to drop mid-frame, as sg resources are.
 
 **A temporal history is large.**

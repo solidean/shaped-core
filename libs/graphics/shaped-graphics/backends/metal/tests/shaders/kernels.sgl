@@ -60,3 +60,14 @@ binding copied:
 
 @compute(1) fun copy_main(@thread_id id: int3){copied}:
     copied.target[id.x] = copied.source[id.x]
+
+// Adds one to every value, each only after a spin, so some dozens of dispatches keep the GPU busy for seconds.
+// The spin decides what is added, so no compiler can drop it; no `id` a test uses ends it at 0.
+binding worked:
+    values: mut buffer[uint]
+
+@compute(1) fun work_main(@thread_id id: int3){worked}:
+    let mut h = (id.x as uint) + 1u
+    for _ in 0 ..< 1048576:
+        h = h * 1664525u + 1013904223u
+    worked.values[id.x] = worked.values[id.x] + (if h == 0u => 2u else 1u)

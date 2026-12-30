@@ -36,7 +36,7 @@ CC_REC_DECLARE_DOMAIN(g_rec_domain);
 namespace impl
 {
 template <class T, class K, int Bits>
-struct reg; // the register layer, generated per kernel
+struct reg; // the register layer, generated per kernel (primary: simd.hh)
 template <int LaneBits, class K, int Bits>
 struct mreg;
 template <class T, int L>

@@ -1,7 +1,8 @@
-"""Known external issues: something on this machine we already know misbehaves under our code.
+"""Known external issues: something on this machine we already know misbehaves under our code, or a part of its toolchain gone missing.
 
-Each one is diagnosed in its own docs/bugs-external/<name>/ folder, and an entry here is how a machine that has it finds out.
-Probes are cheap by contract — an environment variable, a directory name, never a subprocess — since every command that runs our code asks first.
+Each one is explained in the doc it names, a docs/bugs-external/<name>/ folder for a bug, and an entry here is how a machine that has it finds out.
+Probes are cheap by contract, a few milliseconds, since every command that runs our code asks first: an environment variable, a directory name,
+and a subprocess only where nothing else tells and it answers as fast.
 That puts the warning ahead of the failure it explains, rather than after an hour of chasing it.
 `doctor` lists every entry it can answer for, affected or not.
 Every command that runs our binaries prints the active ones, once per invocation.
@@ -10,6 +11,8 @@ Every command that runs our binaries prints the active ones, once per invocation
 from __future__ import annotations
 
 import os
+import platform
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +36,7 @@ class ProbeResult:
 @dataclass(frozen=True)
 class KnownIssue:
     label: str  # the doctor row's label
-    doc: str  # the docs/bugs-external folder that diagnoses it
+    doc: str  # what explains it, the docs/bugs-external folder that diagnoses it where it is a bug
     applies_to: Callable[[Preset], bool]
     probe: Callable[[], ProbeResult | None]  # None when this machine cannot say, which reports nothing
 
@@ -78,12 +81,47 @@ def _probe_vulkan_wait_before_signal() -> ProbeResult | None:
     )
 
 
+def _probe_metal_toolchain() -> ProbeResult | None:
+    """Whether `xcrun metal` runs, which an Xcode update ends until the toolchain is downloaded again.
+
+    Asked of the compiler itself, about 10 ms: `xcrun -f metal` still finds a stub without the toolchain,
+    and the toolchain of the Xcode before stays mounted beside the new one's.
+    """
+    if platform.system() != "Darwin":
+        return None
+    try:
+        out = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return ProbeResult(True, f"xcrun metal failed to run ({e}), so no shader compiles to a metallib")
+    if out.returncode == 0:
+        lines = out.stdout.splitlines()
+        return ProbeResult(False, lines[0].strip() if lines else "xcrun metal runs")
+    if "missing Metal Toolchain" in out.stderr:
+        return ProbeResult(
+            True,
+            "Apple's Metal toolchain is not installed, which an Xcode update removes, so no shader compiles to a metallib - "
+            "run: xcodebuild -downloadComponent MetalToolchain",
+        )
+    lines = out.stderr.splitlines()
+    return ProbeResult(
+        True,
+        f"no Metal shader compiler ({lines[0].strip() if lines else f'exit code {out.returncode}'}), so no shader compiles to a metallib - "
+        f"install Xcode, select it with xcode-select, then run: xcodebuild -downloadComponent MetalToolchain",
+    )
+
+
 ISSUES: tuple[KnownIssue, ...] = (
     KnownIssue(
         label="vulkan validation layer",
         doc="docs/bugs-external/vulkan-syncval-wait-before-signal-false-race",
         applies_to=_is_native,
         probe=_probe_vulkan_wait_before_signal,
+    ),
+    KnownIssue(
+        label="shader compiler (metal)",
+        doc="libs/graphics/shaped-shader-compiler-msl/readme.md",
+        applies_to=_is_native,
+        probe=_probe_metal_toolchain,
     ),
 )
 

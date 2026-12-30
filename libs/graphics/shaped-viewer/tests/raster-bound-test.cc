@@ -45,7 +45,9 @@ using namespace cc::primitive_defines;
 }
 } // namespace
 
-TEST("sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound")
+// Never beside the hardware driver: a second direct queue on its device faults AMD's; issue: bug-sv-gpu-hang-first-run-restoring-raster-blobs
+TEST("sv raster_bound - a device without ray tracing or binding arrays resolves automatic to raster_bound",
+     nx::config::exclusive("capture-environment"))
 {
     auto created = create_webgpu_like_context();
     if (created.has_error())
@@ -137,8 +139,10 @@ namespace
     auto const mesh = sv_test::as_mesh("cornell box", box.positions, box.materials);
 
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-bound"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-bound");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         view.camera(cornell_camera());
         f.register_capture("front", [](sv::capture_context const&) {});
@@ -252,8 +256,10 @@ ASYNC_TEST("sv raster_bound - a textured material samples its texture through it
 
     auto const quad = make_textured_quad(tg::vec4f(0, 1, 0, 1));
     auto const start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/raster-bound-textured"))
+    auto loop = sv::interactive_async(ctx, "sv-test/raster-bound-textured");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         auto view = f.window().view();
         auto cam = sv::camera{.position = tg::pos3d(0, 0, -3)};
         cam.projection.vertical_fov = tg::angle_d::make_from_degree(40.0);

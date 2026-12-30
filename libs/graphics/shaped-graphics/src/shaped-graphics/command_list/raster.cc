@@ -120,6 +120,8 @@ void command_list::open_rendering(rendering_info const& info)
 
 void command_list::close_rendering()
 {
+    CC_ASSERT(_debug_markers.empty() || !_debug_markers.back(), "a debug marker region opened inside a rendering scope "
+                                                                "must end before the scope does");
     _rendering_target_set.clear();
     _rendering_targets.clear();
     _rendering_formats = {};
@@ -184,7 +186,7 @@ void command_list::bind_raster_index_buffer(index_buffer_view const& view)
 
 void command_list::check_raster_aliasing(bool indexed)
 {
-    check_cluster_pools(_raster_groups, "draw");
+    check_bound_tlases(_raster_groups, "draw");
     if (context().portability_checks())
     {
         _raster_aliasing.clear();

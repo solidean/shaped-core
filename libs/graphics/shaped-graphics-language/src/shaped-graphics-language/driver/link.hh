@@ -119,6 +119,11 @@ public:
     /// Two links of one entry that give it equal hashes emit it alike, so a cache keys its binary on the hash.
     /// Stable across processes and platforms.
     [[nodiscard]] u64 numbering_hash(isize entry) const;
+    /// The names of the library files the group is made from: its entries' own, and those they reach through `use`.
+    /// An edit of any of them may change any entry, whose numbers come from the whole group.
+    [[nodiscard]] cc::span<cc::string const> library_files() const;
+    /// The modules the group's entries reach, their own files' included; `emitted_source::modules` of them all.
+    [[nodiscard]] cc::span<cc::string const> modules() const;
     /// Entry `entry` written for `t`, one of `link_request::targets`, with the group's numbering (LINK-6).
     /// Const and checks nothing: entries may be emitted from several threads at once.
     [[nodiscard]] cc::result<emitted_source, cc::string> emit(isize entry,

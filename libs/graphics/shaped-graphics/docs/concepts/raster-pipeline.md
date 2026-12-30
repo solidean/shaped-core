@@ -121,12 +121,14 @@ See [bindings](bindings.md#array-bindings).
 
 ## Deferred
 
-**Indirect draws**, **dynamic** primitive topology and depth bias (baked into the PSO for now), and an indirect mesh draw.
+**Dynamic** primitive topology and depth bias (baked into the PSO for now).
+Indirect draws are **in**, the mesh one included: [indirect draws](indirect-draws.md).
 Geometry, tessellation, mesh and task stages are **in** (dx12 and vulkan).
 What is still open is [epic-sg-raster-gaps](../issues/epic-sg-raster-gaps.md).
 
 ## See also
 
+- [indirect draws](indirect-draws.md) — draws whose parameters, and whose count, the GPU writes, and how metal lowers the count.
 - [bindings](bindings.md) — the reflected bindings a `pipeline_layout` is built from.
 - [views](views.md) — the render-target and depth views a rendering scope is opened on.
 - [barriers](barriers.md) — the attachment transitions a rendering scope infers for you.

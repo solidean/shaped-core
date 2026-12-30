@@ -20,20 +20,23 @@
 // Accesses outside any test (static setup, a thread no test started) are listed under "unattributed": they count for every test.
 // Access past clean-core is not seen unless declared (cc::file_access::note_read and siblings).
 //
-//     {"format": "nexus-runner-report", "version": 1, "seed": 123,
+//     {"format": "nexus-runner-report", "version": 1, "gpu_noted": true, "seed": 123,
 //      "tests": [{"name": "...", "outcome": "pass" | "fail" | "skip", "seconds": 0.12,
 //                 "started": 1762500000.25, "ended": 1762500000.37,
 //                 "large_peak_bytes": 4194304, "large_allocations": 2,
+//                 "gpu": ["dx12"],
 //                 "files": [{"path": "...", "read": true, "written": false, "listed": false,
 //                            "bytes_read": 10, "bytes_written": 0}]}],
-//      "unattributed": {"files": [...]}}
+//      "unattributed": {"gpu": [...], "files": [...]}}
 //
 // One entry per scheduled test; a dispatched child is folded into its driver, which fails when any child fails.
 // "started" and "ended" are Unix epoch seconds, so a runner sampling the process's memory from outside can tell which
 // tests ran during each sample.
 // "large_peak_bytes" and "large_allocations" come from cc::large_allocations (blocks of 1 MiB and more, booked to the
 // test that allocated them and credited back when freed); present only for a test that allocated one.
-// "version" changes with anything a reader must know about.
+// "gpu" lists the APIs a test used a GPU through (cc::file_access::note_gpu, which the graphics layer calls), absent for none;
+// "gpu_noted" says this nexus writes it, so a reader can tell a test that used no GPU from a report too old to say.
+// "version" changes with anything a reader must know about; "gpu" and "gpu_noted" were added within version 1, which old readers ignore.
 //
 // Sampled functions, when the runner also sets NX_EXTERNAL_RUNNER_SAMPLE_HZ to a rate (per thread, in Hz):
 // clean-core's sampler (cc::rec sampling, with a sink) walks every recording thread at that rate for the whole run,

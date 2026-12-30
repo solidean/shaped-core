@@ -342,6 +342,11 @@ struct sgl::check::checked_module
     /// The program's callable section: the callables tables of the modules it reaches, in their order (CHK-562).
     /// Each check makes it anew, so a table of a module the program does not use is never in it.
     cc::vector<symbol_id> callable_tables;
+    /// The file-scope samplers of the modules the program reaches, each at its index (EMIT-133): the modules in the
+    /// order of the callable section's (CHK-562), and each module's samplers in declaration order.
+    /// Each check makes it anew, so it holds nothing of a module the program does not use, nor of the order a check
+    /// placed the modules in.
+    cc::vector<symbol_id> file_samplers;
 
     /// Only the entry points that checked without an error; a broken one has diagnostics and no flat tree.
     cc::vector<flat_entry_point> entry_points;

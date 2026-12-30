@@ -57,3 +57,11 @@ The gate's GPU contention made each 1.3 to 2.4 times slower than alone.
 Every shaped-viewer test over 10 s in that gate is `nx::config::thorough_only` until this is done: the 21 named in the table above and the rest of the list behind it.
 `grep thorough_only libs/graphics/shaped-viewer/tests` finds them; the fix takes each back into the default run, narrowed.
 Measured after: shaped-viewer-test's default run is 99 s alone, against 340 s, and its slowest test 8.6 s.
+
+## Measured, 2026-12-06 (RTX 4090)
+
+The default run is 26 s alone with a warm cache, 30 s through the build server, and 57 s through it from a cold test cache.
+Its slowest test, `sv size - every mode draws a lit, finite image at sizes no tile divides`, takes 3 s alone.
+A `ship` gate right after a merge that changed SGL took 274 s, and a run alone through the build server a few minutes later took 217 s; neither reproduced afterwards.
+What slowed them was first-use pipeline compiles (`black forward` waited 13.9 s for its pipelines, against 0.4 s since), not convergence.
+The server's BelowNormal priority is not the cause: a plain run at that priority takes 27 s.

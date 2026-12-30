@@ -36,3 +36,8 @@ Measured on 2026-11-30 on an NVIDIA GeForce RTX 5070 Laptop GPU, Vulkan driver 6
 `half_math.sgl` agrees with its reference and with the interpreter, through dxc and native alike, so the `known` line fails the differential tests there.
 Run seed 3678865342884912069 on relwithdebinfo-clang.
 Whether a driver update fixed it everywhere, or this GPU never showed it, is open.
+
+Bounded on 2026-12-06 as `known nvidia<=610.88 vulkan`, the newest release seen diverging, so a later driver is held as if the line were absent.
+On releases up to it the line logs whether they diverge or not.
+Every GPU seen agreeing is a Blackwell, the RTX 5080 already on 610.88, and the one seen diverging an Ada, so the fix may be the architecture rather than the driver.
+An RTX 4090 on a release after 610.88 is the measurement that would tell, and it fails there if it still diverges.

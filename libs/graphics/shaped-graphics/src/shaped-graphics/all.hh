@@ -41,6 +41,7 @@
 #include <shaped-graphics/raster/rasterization_state.hh>
 #include <shaped-graphics/raster/vertex_input.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
+#include <shaped-graphics/raytracing/blas_slots.hh>
 #include <shaped-graphics/raytracing/micromap.hh>
 #include <shaped-graphics/raytracing/partitioned_tlas.hh>
 #include <shaped-graphics/raytracing/raytracing_pipeline.hh>
@@ -49,6 +50,7 @@
 #include <shaped-graphics/resource/pixel_format.hh>
 #include <shaped-graphics/resource/raw_buffer.hh>
 #include <shaped-graphics/resource/raw_texture.hh>
+#include <shaped-graphics/resource/rebar_buffer.hh>
 #include <shaped-graphics/resource/texture.hh>
 #include <shaped-graphics/resource/views.hh>
 #include <shaped-graphics/routine/reload_generation.hh>

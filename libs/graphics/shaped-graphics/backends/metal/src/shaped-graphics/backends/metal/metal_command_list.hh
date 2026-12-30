@@ -13,6 +13,7 @@
 #include <shaped-graphics/backends/metal/metal_barrier.hh>
 #include <shaped-graphics/backends/metal/metal_binding_group.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
+#include <shaped-graphics/backends/metal/metal_draw_count.hh>
 #include <shaped-graphics/backends/metal/metal_query.hh>
 #include <shaped-graphics/backends/metal/metal_staging_ring.hh>
 #include <shaped-graphics/barrier/array_declarations.hh>
@@ -63,8 +64,8 @@ public:
         cc::unique_function<void()> copy_out; ///< memcpy out of staging and settle `completion`
         cc::shared_async<cc::unit> completion;
 
-        /// Non-null when this download overflowed the ring: a retain of its own, so the epoch's release cannot free
-        /// the bytes before the copy out reads them.
+        /// A retain on the staging buffer, the ring's or an overflow's, so neither the epoch's release nor a resize of
+        /// the ring can free the bytes before the copy out reads them.
         MTL::Buffer* staging_retained = nullptr;
 
         /// Non-null when the bytes came from the ring: the epoch's copy count, which holds its span until this runs.
@@ -173,6 +174,15 @@ private:
                                 isize dst_offset_in_bytes,
                                 isize dst_row_pitch_in_bytes) override;
 
+    // fillBuffer writes one byte, so a word of four equal bytes is native and any other takes sg::command_list's upload.
+    void copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value) override;
+
+    // Debug groups on the command buffer, between encoders; inside a rendering scope they record nothing, since the
+    // scope's encoder may close and reopen under them.
+    void debug_marker_begin(cc::string_view name, bool inside_rendering) override;
+    void debug_marker_end(bool inside_rendering) override;
+    void debug_marker_insert(cc::string_view name, bool inside_rendering) override;
+
     void compute_bind_pipeline(compute_pipeline const& pipeline) override;
     void compute_bind_group(int group_index, binding_group const& group) override;
     void compute_dispatch(int x, int y, int z) override;
@@ -217,20 +227,42 @@ private:
                                              sg::impl::geometry_polyfill_draw const& draw) override;
     void raster_draw_indexed(draw_indexed_config const& config) override;
     void raster_draw_indexed_indirect(raw_buffer_handle const& args, isize offset_in_bytes, isize count) override;
+    // In metal_draw_count.cc, beside the encoders and command buffers it runs from.
+    void raster_draw_indexed_indirect_count(raw_buffer_handle const& args,
+                                            isize offset_in_bytes,
+                                            raw_buffer_handle const& count,
+                                            isize count_offset_in_bytes,
+                                            isize max_count) override;
     void raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group) override;
     void raster_prepare_buffer(raw_buffer_handle const& buffer, pipeline_stage_flags stages, access_flags access) override;
 
     [[nodiscard]] bool raytracing_is_supported() const override;
     [[nodiscard]] blas_handle raytracing_build_blas_triangles(cc::span<blas_triangles const> geometries,
                                                               accel_build_flags flags,
-                                                              int hit_record_stride) override;
-    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles) override;
+                                                              int hit_record_stride,
+                                                              allocation_info const& storage) override;
+    [[nodiscard]] micromap_handle raytracing_build_micromap(micromap_triangles const& triangles,
+                                                            allocation_info const& storage) override;
     [[nodiscard]] blas_handle raytracing_build_blas_aabbs(cc::span<blas_aabbs const> geometries,
                                                           accel_build_flags flags,
-                                                          int hit_record_stride) override;
+                                                          int hit_record_stride,
+                                                          allocation_info const& storage) override;
+    void raytracing_refit_blas_triangles(sg::blas const& target, cc::span<blas_triangles const> geometries) override;
+    void raytracing_refit_blas_aabbs(sg::blas const& target, cc::span<blas_aabbs const> geometries) override;
+    [[nodiscard]] raw_buffer_handle raytracing_write_compacted_sizes(cc::span<sg::blas_handle const> built) override;
+    [[nodiscard]] blas_handle raytracing_compact_blas(sg::blas const& source,
+                                                      isize size_in_bytes,
+                                                      allocation_info const& storage) override;
     [[nodiscard]] tlas_handle raytracing_build_tlas(cc::span<tlas_instance const> instances,
                                                     accel_build_flags flags,
                                                     lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_tlas(cc::span<tlas_instance const> instances,
+                                                            gpu_tlas_instances const& written,
+                                                            accel_build_flags flags,
+                                                            lifetime_scope scope) override;
+    [[nodiscard]] tlas_handle raytracing_build_written_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                                      gpu_tlas_instances const& written,
+                                                                      accel_build_flags flags) override;
     void raytracing_bind_pipeline(raytracing_pipeline const& pipeline) override;
     void raytracing_bind_group(int group_index, binding_group const& group) override;
     void raytracing_dispatch_rays(raytracing_shader_table const& table,
@@ -380,18 +412,31 @@ private:
     /// A no-op for a reservation that came out of the ring.
     void adopt_overflow_staging(metal_staging_ring::reservation const& staging);
 
+    /// Writes the hit-group offset of each record `written` holds into `offsets`, from element `first` on, in one dispatch.
+    void gather_hit_group_offsets(gpu_tlas_instances const& written, raw_buffer_handle const& offsets, isize first);
+
     /// Size an acceleration structure from its descriptor, mint it, and declare it resident.
     /// The three sizes come back through the out-params because Metal answers all of them in one query.
     [[nodiscard]] MTL::AccelerationStructure* build_accel_common(MTL4::AccelerationStructureDescriptor* descriptor,
                                                                  isize& out_size,
                                                                  isize& out_build_scratch,
-                                                                 isize& out_update_scratch);
+                                                                 isize& out_update_scratch,
+                                                                 allocation_info const& storage = {});
 
     /// The half a triangle BLAS and a procedural one share, once their geometry descriptors are built.
     [[nodiscard]] blas_handle build_blas_common(MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
                                                 cc::span<raw_buffer_handle const> input_buffers,
                                                 accel_build_flags flags,
-                                                int geometry_count);
+                                                int geometry_count,
+                                                allocation_info const& storage);
+
+    /// The refit twin, in place, with transient refit scratch and no size query.
+    void refit_blas_common(sg::blas const& target,
+                           MTL4::PrimitiveAccelerationStructureDescriptor* descriptor,
+                           cc::span<raw_buffer_handle const> input_buffers);
+
+    /// What a trace against `bound` reads: its structure, and each BLAS under it that a refit may rewrite.
+    void declare_traced(tlas_handle const& bound, pipeline_stage_flags stages);
 
     /// A retain on an overflow download's staging buffer, or null for a reservation inside the ring.
     [[nodiscard]] static MTL::Buffer* retain_download_staging(metal_staging_ring::reservation const& staging);
@@ -459,6 +504,9 @@ private:
     /// Draws recorded on the open render encoder since it opened.
     /// None means every fragment-stage write is in an earlier encoder, which the boundary pair already ordered.
     isize _draws_in_render_encoder = 0;
+
+    /// What the open render encoder's GPU-counted draws run from, each over the one before; empty until the first.
+    metal_draw_count_lease _encoder_draw_commands;
 
     /// The pipeline of the open rendering scope, for the primitive type a draw is issued with.
     metal_raster_pipeline const* _bound_raster = nullptr;

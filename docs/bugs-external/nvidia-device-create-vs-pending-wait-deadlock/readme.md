@@ -1,7 +1,10 @@
 # NVIDIA: vkCreateDevice deadlocks against a pending wait-before-signal on another device
 
-**Status:** open, filed with NVIDIA; worked around in shaped-core.
+**Status:** fixed in the R610 driver branch and later, as NVIDIA replied, and not reproduced on 621.47; still worked around in shaped-core for older drivers.
 **Filed:** NVIDIA bug 7188530, <https://developer.nvidia.com/bugs/7188530>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** on 2026-12-04 on an RTX 5080 with driver 621.47 (`0x9b4bc000`), `run.py --device 1 --repeat 5` reported every case `ok`, the hanging ones included.
+The host-signal case with `--delay 3000` was `ok` in 3 of 3 runs too.
+`--device 1` matters on a machine with an iGPU: device 0 there is the iGPU, and a run on it tests nothing about NVIDIA.
 **Affects:** NVIDIA proprietary Vulkan driver on Windows 11, RTX 5070 Ti (driver version word `0x93d58000`).
 **Found by:** `shaped-graphics-test --thorough` wedging about half its relwithdebinfo runs once the transfer fuzz ran in every backend's sweep.
 

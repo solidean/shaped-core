@@ -1,0 +1,34 @@
+// differential: setup words
+// A short or ushort converted to a half and compared with a constant, which SGL's own routes write as the 16-bit
+// integer's comparison (EMIT-306), a negative bound masked to 16 bits, and the interpreter keeps as the half one.
+// Every result is exact on every route and API: each short within 2^11 of zero converts exactly, and the constants
+// are halves under 2^11, where the integer either side of them converts to itself.
+// The integers are small ones, those either side of 2^11, where the conversion starts to round, and the setup's
+// hashed bits.
+require shader_f16, shader_int16
+use diff_words
+
+fun bit(b: bool, n: uint) -> uint => (b as uint) << n
+
+// A short's comparison with constants either side of it, negative ones among them, of every kind and from either side.
+fun signed_half(s: short) -> uint:
+    let h = s as half
+    return bit(h <= 7.5, 0u) | bit(h < 7.5, 1u) | bit(h >= -7.5, 2u) | bit(h > -7.5, 3u) | bit(h == -7.0, 4u)
+        | bit(h != -7.0, 5u) | bit(h == 7.5, 6u) | bit(h <= -2047.0, 7u) | bit(h > 2047.0, 8u) | bit(-0.5 < h, 9u)
+        | bit(-7.0 >= h, 10u) | bit(h >= 2048.0, 11u)
+
+// A ushort's: never below a negative constant, and unsigned past the shorts.
+fun unsigned_half(u: ushort) -> uint:
+    let h = u as half
+    return bit(h <= 7.5, 0u) | bit(h < -0.5, 1u) | bit(h >= -0.5, 2u) | bit(h > 2047.0, 3u) | bit(h == 2047.0, 4u)
+
+@compute(64) fun integer_compares_half(@thread_id id: int3){diff_words.io}:
+    let i = id.x
+    let word = diff_words.io.input[i]
+    let x = reinterpret_as_int(word)
+    diff_words.io.output[4 * i] = signed_half(((x & 31) - 16) as short)
+    diff_words.io.output[4 * i + 1] = signed_half((2048 + (x & 7) - 4) as short)
+        | (signed_half((-2048 + (x & 7) - 4) as short) << 16u)
+    diff_words.io.output[4 * i + 2] = signed_half(((x & 8191) - 4096) as short)
+    diff_words.io.output[4 * i + 3] = unsigned_half((word & 4095u) as ushort)
+        | (unsigned_half((65535u - (word & 7u)) as ushort) << 16u)

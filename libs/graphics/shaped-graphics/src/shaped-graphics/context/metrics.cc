@@ -2,6 +2,8 @@
 #include <shaped-graphics/context/context.hh>
 #include <shaped-graphics/context/metrics.hh>
 
+using namespace cc::primitive_defines;
+
 sg::stat_info sg::info_of(stat s)
 {
     switch (s)
@@ -59,6 +61,13 @@ cc::result<sg::gpu_counters> sg::context_metrics_scope::read_gpu_counters() cons
 sg::stats sg::context_metrics_scope::stats() const
 {
     return _ctx._stats.snapshot();
+}
+
+cc::optional<i64> sg::context_metrics_scope::committed_memory() const
+{
+    if (!_ctx._counts_committed_memory)
+        return {};
+    return _ctx._committed_memory->bytes();
 }
 
 bool sg::context_metrics_scope::render_pass_split_warnings() const

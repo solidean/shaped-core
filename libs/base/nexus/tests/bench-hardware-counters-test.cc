@@ -1,5 +1,7 @@
 #include <clean-core/common/macros.hh>
 #include <clean-core/container/vector.hh>
+#include <clean-core/string/format.hh>
+#include <nexus/args/ambient.hh>
 #include <nexus/bench/bench.hh>
 #include <nexus/test.hh>
 
@@ -193,3 +195,40 @@ TEST("nexus bench - every available counter counts a workload that moves it", ex
         CHECK(v.value() > 0);
     }
 }
+
+// A child for the process counting below: it spins a million iterations for each byte of its first argument.
+COMMAND("nexus/spin")
+{
+    auto const args = nx::test_args();
+    run_workload(u64(args.empty() ? 0 : args[0].size()) * 1'000'000);
+    return 7;
+}
+
+#if defined(CC_OS_WINDOWS)
+#include <clean-core/platform/win32_sanitized.hh>
+
+TEST("nexus bench - a child process is counted over its whole run", exclusive("nx-hw-counters"), thorough_only)
+{
+    using nx::bench::hw_counter;
+    char self[1024] = {};
+    REQUIRE(::GetModuleFileNameA(nullptr, self, sizeof(self)) > 0);
+    auto const config
+        = nx::bench::hw_measure_config{.counters = cc::vector<hw_counter>{hw_counter::instructions_retired}};
+    auto const run = [&](cc::string_view spins)
+    {
+        auto m = nx::bench::measure_process_hw_counters(cc::format("\"{}\" nexus/spin {}", self, spins), {}, config);
+        REQUIRE(m.has_value()).dump("why", m.has_error() ? m.error().to_string() : cc::string());
+        CHECK(m.value().exit_code == 7); // it ran the command, to its end
+        return m.value().counts.value_of(hw_counter::instructions_retired);
+    };
+    auto const short_run = run("x");
+    auto const long_run = run("xxxxxxxxx");
+    if (!short_run.has_value() || !long_run.has_value())
+    {
+        CHECK(true); // the PMU is not readable here: only the run itself is checked
+        return;
+    }
+    // Eight million iterations more retire well over eight million instructions more, wherever the process's threads ran.
+    CHECK(long_run.value() > short_run.value() + 8'000'000).dump("short", short_run.value()).dump("long", long_run.value());
+}
+#endif

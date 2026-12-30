@@ -17,13 +17,17 @@ Every `CC_LOG_*` and `CC_RECORD_*` site in this library is attributed to it; see
 
 **Early stage.** The vocabulary, the reactor, TCP and the transport seam exist today; everything in [docs/structure.md](docs/structure.md) marked planned is not here yet.
 
-## Everything at once
+## Foundations
+
+What every call shares: failure, capability, time and cancelling.
+
+### Everything at once
 
 ```cpp
 #include <clean-net/all.hh>   // fwd.hh is the API index: every name, with the line that says what it is
 ```
 
-## Failure
+### Failure
 
 ```cpp
 #include <clean-net/common/error.hh>
@@ -44,7 +48,7 @@ cnet::backend_missing("the curl backend", "none was found"); // cnet::error
 
 `cc::result<T, cnet::error>` converts implicitly to `cc::result<T, cc::any_error>`, so a caller who does not care about the code loses nothing.
 
-## Capability level
+### Capability level
 
 ```cpp
 #include <clean-net/common/level.hh>
@@ -60,7 +64,7 @@ Ordered on purpose: code written against a level runs on every backend at that l
 `client` is the portable target — everything in it is expressible over a platform HTTP stack.
 **The transport is not on this ladder**; sockets answer `is_supported()` instead.
 
-## Time
+### Time
 
 ```cpp
 #include <clean-net/common/deadline.hh>
@@ -82,7 +86,32 @@ cnet::manual_clock(start_ns);      // a clock that moves only when a test moves 
 mc.advance_ms(5); mc.advance_ns(n); mc.set_ns(n);  // set_ns asserts it never goes backwards
 ```
 
-## Addresses
+### Cancelling
+
+```cpp
+#include <clean-net/common/cancel.hh>
+
+auto const token = cnet::cancel_token::create();   // the default cancel_token() allocates nothing and never cancels
+cnet::tcp_connect(io, where, cnet::deadline::after_secs(10), {}, token);
+conn->receive(buffer, cnet::deadline::after_secs(30), token);
+listener->accept(cnet::deadline::never(), token);
+
+token.cancel();          // every operation it was given to ends as cancelled, now or later
+token.is_cancelled();    // a token stays cancelled: a later call fails at once rather than starting
+
+auto const child = token.create_child();   // cancelled by its parent, and cancellable on its own — how a token composes downward
+```
+
+**A token groups where a deadline bounds** — one token per request, one deadline per step, which is why they are two parameters.
+**A cancelled outcome is `cc::async_error::is_cancelled()`**, not an error carrying a code, so `handle->try_error()->is_cancelled()` is the branch.
+**Cancelling ends the operation, not the connection**: the socket stays open and usable.
+[docs/cancellation.md](docs/cancellation.md) has the race and why it is not one.
+
+## Transport
+
+Sockets, names and TLS, driven by the reactor.
+
+### Addresses
 
 ```cpp
 #include <clean-net/address/ip_address.hh>
@@ -116,7 +145,7 @@ e.is_valid(); e.to_string();                // brackets an IPv6 address back
 
 A name is not an endpoint: `parse("example.com:80")` fails, because resolving needs the OS and can block.
 
-## The reactor
+### The reactor
 
 ```cpp
 #include <clean-net/io/io_system.hh>
@@ -149,7 +178,7 @@ The reactor runs two things that are not sockets, which is why an io_system exis
 A **timer** completes successfully at its deadline — a backoff, a head start, a simulated link's latency.
 A **manual** operation completes when its owner signals it, and times out if nobody does.
 
-## TCP
+### TCP
 
 ```cpp
 #include <clean-net/transport/stream.hh>
@@ -180,7 +209,7 @@ A handle closed under the reactor can be reissued to the next socket the process
 Windows retransmits the SYN of a refused connect, so probing a closed loopback port takes about 2 s without it.
 Those same retransmissions are what let a connect burst past the backlog succeed once the server accepts, and with the option on it fails at once instead.
 
-## Datagrams
+### Datagrams
 
 ```cpp
 #include <clean-net/transport/datagram.hh>
@@ -204,7 +233,7 @@ Three things worth knowing.
 **The arrival callback is told, not handed**: it calls `receive_batch` itself, and is called again at once if it leaves datagrams unread.
 [docs/datagrams.md](docs/datagrams.md) is the design.
 
-## Names
+### Names
 
 ```cpp
 #include <clean-net/address/resolver.hh>
@@ -225,7 +254,7 @@ Four things worth knowing.
 **A resolve is the one operation that can stall a threads-off process**, because the lookup then runs inside `cc::thread_pump_all()`.
 That is accepted rather than mechanised away: such builds are for debugging, and wasm — the configuration that ships single-threaded — never resolves at all.
 
-## Connecting to a name
+### Connecting to a name
 
 ```cpp
 #include <clean-net/transport/connect.hh>
@@ -240,7 +269,7 @@ Resolve and connect as one operation, racing the addresses (RFC 8305) — IPv6 f
 **Every attempt gets a child of your token**, so cancelling yours cancels the race while the race cancels only its losers.
 If every attempt fails you get the FIRST failure, which is the one about the address the OS thought best.
 
-## TLS
+### TLS
 
 ```cpp
 #include <clean-net/tls/tls.hh>
@@ -261,7 +290,11 @@ cnet::tls_make_self_signed("localhost");                // cc::result<tls_identi
 **`allow_any_certificate` is settable from code only**, never from configuration.
 [docs/tls.md](docs/tls.md) has the trust story, which is the harder half.
 
-## HTTP messages
+## HTTP & WebSockets
+
+The protocol clients, and how they behave toward a server.
+
+### HTTP messages
 
 ```cpp
 #include <clean-net/http/http_target.hh>
@@ -285,7 +318,7 @@ Three things worth knowing.
 **Credentials in a URL are refused, not dropped**: `https://evil.com@good.com/` is a URL most readers get the host of wrong.
 **Headers are validated when the request is serialized**, not when they are set — one check on the way to the wire, which is the only place it cannot be bypassed.
 
-## The HTTP client
+### The HTTP client
 
 ```cpp
 #include <clean-net/http/http_client.hh>
@@ -323,7 +356,60 @@ Its JavaScript runs on the main runtime thread, whichever thread sent the reques
 
 Redirects are followed by default, up to `max_redirects`; a 301, 302 or 303 turns anything but HEAD into a bodyless GET, and `Authorization` and `Cookie` are dropped when the origin changes.
 
-## The dev server
+### Politeness and retries
+
+```cpp
+#include <clean-net/http/polite_client.hh>
+
+auto polite = cnet::polite_http_client(*client, io, {.requests_per_second = 5, .max_concurrent_requests = 4});
+cnet::http_get(polite, "https://example.com/a");   // waits its turn, retries what is worth retrying
+```
+
+`cnet::host_policy` — `requests_per_second` + `burst` (a token bucket), `max_concurrent_requests`, `max_retries`, `backoff_base_ms`, `backoff_jitter`, `honor_retry_after`, `retry_non_idempotent`.
+
+**Retries live with the rate limit on purpose**: a retry policy without one is how a transient failure becomes a self-inflicted denial of service.
+**Only idempotent methods are retried**, and only before a byte reached your sink — after that, repeating would deliver the body twice.
+**A 429 or 503 is waited out for as long as it asked** (delta-seconds only), and the deadline covers the queueing, so a request that spends its budget waiting fails rather than being sent late.
+[docs/http.md](docs/http.md) is the reasoning.
+
+### WebSockets
+
+```cpp
+#include <clean-net/ws/websocket.hh>
+
+auto connecting = cnet::websocket_connect(io, resolver, "wss://example.com/feed");  // also (transport&, ...)
+auto ws = connecting->value();                     // cc::shared_ptr<cnet::websocket>
+
+ws->send_text("hello");                            // shared_async<cc::unit>
+ws->send_binary(bytes);
+auto msg = ws->receive();                          // shared_async<websocket_message> — one WHOLE message
+msg->value().is_text; msg->value().text(); msg->value().data;
+ws->receive(cnet::deadline::after_secs(5), token);  // both bound THIS receive; the connection is left open
+ws->close(1000, "done");                           // 4000-4999 is yours to invent in
+ws->is_open(); ws->protocol(); ws->peer();
+
+// the server half
+server->websocket_route("/feed", [&](cc::shared_ptr<cnet::websocket> ws, cnet::http_server_request const&)
+                        { sockets.push_back(cc::move(ws)); });
+```
+
+`cnet::websocket_options` — `protocols` (offered, in preference order), `max_message_bytes`, `ping_interval_ms` (30 s, 0 = off), `pong_timeout_ms` (10 s), `tls`.
+
+Five things worth knowing.
+**A server handler MUST keep its `shared_ptr`** — the server holds none, so a dropped WebSocket closes.
+**Ping, pong and close are answered here**, not by you.
+**One receive at a time**: a second while the first is outstanding would take the message the first was promised.
+A message that arrived while nobody was waiting is held in order, and delivered before the close that followed it.
+**Sends queue** rather than interleaving frames on the wire, so two senders cannot corrupt each other's message.
+**`websocket_route` is checked before the ordinary routes**, and a request that matches one without being a valid upgrade gets a 400 rather than a 404.
+**An idle connection is pinged, and an unanswered ping fails it** — which is what turns a peer that vanished into a `timed_out` instead of a `receive` that waits forever.
+[docs/websockets.md](docs/websockets.md) is the reasoning.
+
+## Testing
+
+A local server, and standing in for the network.
+
+### The dev server
 
 ```cpp
 #include <clean-net/http/http_server.hh>
@@ -363,77 +449,7 @@ Five things worth knowing.
 **`serve_directory` refuses `..`, `.`, an empty segment, `\`, `:` and NUL outright** rather than resolving them.
 It does NOT catch a symlink out of the root, because clean-core has no path resolution to catch one with.
 
-## WebSockets
-
-```cpp
-#include <clean-net/ws/websocket.hh>
-
-auto connecting = cnet::websocket_connect(io, resolver, "wss://example.com/feed");  // also (transport&, ...)
-auto ws = connecting->value();                     // cc::shared_ptr<cnet::websocket>
-
-ws->send_text("hello");                            // shared_async<cc::unit>
-ws->send_binary(bytes);
-auto msg = ws->receive();                          // shared_async<websocket_message> — one WHOLE message
-msg->value().is_text; msg->value().text(); msg->value().data;
-ws->receive(cnet::deadline::after_secs(5), token);  // both bound THIS receive; the connection is left open
-ws->close(1000, "done");                           // 4000-4999 is yours to invent in
-ws->is_open(); ws->protocol(); ws->peer();
-
-// the server half
-server->websocket_route("/feed", [&](cc::shared_ptr<cnet::websocket> ws, cnet::http_server_request const&)
-                        { sockets.push_back(cc::move(ws)); });
-```
-
-`cnet::websocket_options` — `protocols` (offered, in preference order), `max_message_bytes`, `ping_interval_ms` (30 s, 0 = off), `pong_timeout_ms` (10 s), `tls`.
-
-Five things worth knowing.
-**A server handler MUST keep its `shared_ptr`** — the server holds none, so a dropped WebSocket closes.
-**Ping, pong and close are answered here**, not by you.
-**One receive at a time**: a second while the first is outstanding would take the message the first was promised.
-A message that arrived while nobody was waiting is held in order, and delivered before the close that followed it.
-**Sends queue** rather than interleaving frames on the wire, so two senders cannot corrupt each other's message.
-**`websocket_route` is checked before the ordinary routes**, and a request that matches one without being a valid upgrade gets a 400 rather than a 404.
-**An idle connection is pinged, and an unanswered ping fails it** — which is what turns a peer that vanished into a `timed_out` instead of a `receive` that waits forever.
-[docs/websockets.md](docs/websockets.md) is the reasoning.
-
-## Politeness and retries
-
-```cpp
-#include <clean-net/http/polite_client.hh>
-
-auto polite = cnet::polite_http_client(*client, io, {.requests_per_second = 5, .max_concurrent_requests = 4});
-cnet::http_get(polite, "https://example.com/a");   // waits its turn, retries what is worth retrying
-```
-
-`cnet::host_policy` — `requests_per_second` + `burst` (a token bucket), `max_concurrent_requests`, `max_retries`, `backoff_base_ms`, `backoff_jitter`, `honor_retry_after`, `retry_non_idempotent`.
-
-**Retries live with the rate limit on purpose**: a retry policy without one is how a transient failure becomes a self-inflicted denial of service.
-**Only idempotent methods are retried**, and only before a byte reached your sink — after that, repeating would deliver the body twice.
-**A 429 or 503 is waited out for as long as it asked** (delta-seconds only), and the deadline covers the queueing, so a request that spends its budget waiting fails rather than being sent late.
-[docs/http.md](docs/http.md) is the reasoning.
-
-## Cancelling
-
-```cpp
-#include <clean-net/common/cancel.hh>
-
-auto const token = cnet::cancel_token::create();   // the default cancel_token() allocates nothing and never cancels
-cnet::tcp_connect(io, where, cnet::deadline::after_secs(10), {}, token);
-conn->receive(buffer, cnet::deadline::after_secs(30), token);
-listener->accept(cnet::deadline::never(), token);
-
-token.cancel();          // every operation it was given to ends as cancelled, now or later
-token.is_cancelled();    // a token stays cancelled: a later call fails at once rather than starting
-
-auto const child = token.create_child();   // cancelled by its parent, and cancellable on its own — how a token composes downward
-```
-
-**A token groups where a deadline bounds** — one token per request, one deadline per step, which is why they are two parameters.
-**A cancelled outcome is `cc::async_error::is_cancelled()`**, not an error carrying a code, so `handle->try_error()->is_cancelled()` is the branch.
-**Cancelling ends the operation, not the connection**: the socket stays open and usable.
-[docs/cancellation.md](docs/cancellation.md) has the race and why it is not one.
-
-## Standing something else in for the network
+### Standing something else in for the network
 
 ```cpp
 #include <clean-net/transport/backend.hh>       // the seam: connection_backend, listener_backend, datagram_backend, transport

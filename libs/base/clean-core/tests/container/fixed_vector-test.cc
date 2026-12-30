@@ -398,3 +398,12 @@ TEST("fixed_vector - replace_range object lifetimes")
                     CHECK(Tracked::alive == 0);
                 }
 }
+
+TEST("fixed_vector - contains")
+{
+    cc::fixed_vector<int, 4> v = {3, 1};
+    CHECK(v.contains(1));
+    CHECK(!v.contains(4));
+    v.push_back(4);
+    CHECK(v.contains(4));
+}

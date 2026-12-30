@@ -49,21 +49,47 @@ TEST("allocation - a block outlives the thread that allocated it, and counts unt
      main_thread,
      exclusive())
 {
-    auto const before = live();
-    auto bytes = cc::vector<byte>();
-    cc::native_thread::start(
-        [&]
-        {
-            auto made = cc::vector<byte>();
-            made.reserve(block);
-            bytes = cc::move(made);
-        })
-        .join();
-    // the thread has ended, the block still live
-    CHECK(near(live() - before, block));
-    bytes = {};
-    // freed by another thread than the one that allocated it
-    CHECK(near(live(), before));
+    // As below: another thread's publish can move the live bytes mid-attempt, so an attempt runs again until both steps hold.
+    struct offsets
+    {
+        i64 outlived = 0; // the allocating thread ended, the block still held
+        i64 freed = 0;    // freed by another thread than the one that allocated it
+    };
+    auto const attempt = [&]
+    {
+        auto out = offsets();
+        auto const before = live();
+        auto bytes = cc::vector<byte>();
+        cc::native_thread::start(
+            [&]
+            {
+                auto made = cc::vector<byte>();
+                made.reserve(block);
+                bytes = cc::move(made);
+            })
+            .join();
+        out.outlived = live() - before;
+        bytes = {};
+        out.freed = live() - before;
+        return out;
+    };
+    auto const holds = [&](offsets const& o) { return near(o.outlived, block) && near(o.freed, 0); };
+
+    constexpr auto attempts = 5;
+    auto seen = cc::vector<offsets>();
+    do
+        seen.push_back(attempt());
+    while (!holds(seen.back()) && seen.size() < attempts);
+    auto const& last = seen.back();
+    auto const all = [&]
+    {
+        auto text = cc::string();
+        for (auto const& o : seen)
+            text += cc::format("[{} {}] ", o.outlived, o.freed);
+        return text;
+    }();
+    CHECK(near(last.outlived, block)).dump("attempts", all);
+    CHECK(near(last.freed, 0)).dump("attempts", all);
 }
 
 #if CC_HAS_THREADS // the thread runs alongside the test, which a build without threads cannot do

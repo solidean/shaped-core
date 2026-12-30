@@ -12,7 +12,7 @@
 
 /// u16 lanes held in 1 register of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::is_available<K> && cimd::impl::reg_count<cimd::u16, N, K> == 1)
+    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::impl::reg_count<cimd::u16, N, K> == 1)
 struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 {
     using element_t = u16;
@@ -299,7 +299,7 @@ struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 
 /// u16 lanes held in 2 registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::is_available<K> && cimd::impl::reg_count<cimd::u16, N, K> == 2)
+    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::impl::reg_count<cimd::u16, N, K> == 2)
 struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 {
     using element_t = u16;
@@ -630,7 +630,7 @@ struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 
 /// u16 lanes held in 4 registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::is_available<K> && cimd::impl::reg_count<cimd::u16, N, K> == 4)
+    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::impl::reg_count<cimd::u16, N, K> == 4)
 struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 {
     using element_t = u16;
@@ -1031,7 +1031,7 @@ struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 
 /// u16 lanes held in 8 registers of whichever kernel K is.
 template <int N, class K>
-    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::is_available<K> && cimd::impl::reg_count<cimd::u16, N, K> == 8)
+    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::impl::reg_count<cimd::u16, N, K> == 8)
 struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 {
     using element_t = u16;
@@ -1572,7 +1572,7 @@ struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 
 /// u16 lanes held in more than 8 registers of whichever kernel K is, looped over.
 template <int N, class K>
-    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::is_available<K> && cimd::impl::reg_count<cimd::u16, N, K> > 8)
+    requires(cimd::impl::valid_shape<cimd::u16, N> && cimd::impl::reg_count<cimd::u16, N, K> > 8)
 struct alignas(cimd::impl::alignment<cimd::u16, N>) cimd::simd<cimd::u16, N, K>
 {
     using element_t = u16;

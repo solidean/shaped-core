@@ -79,6 +79,11 @@ public:
                                               cc::string_view label,
                                               cc::string_view kind);
 
+    /// Swaps in storage of `capacity_in_bytes` and hands back the old buffer, for the caller to release once no copy names it.
+    /// No list may be recording, since its reservations would name the old buffer.
+    /// An error leaves the ring as it was.
+    [[nodiscard]] cc::result<MTL::Buffer*> replace_storage(isize capacity_in_bytes);
+
     /// Reserve `size` bytes, from the ring where it fits and from a dedicated buffer where it does not.
     /// An invalid reservation means the device refused the dedicated allocation, which is the caller's transfer to
     /// fail rather than this ring's to assert on.

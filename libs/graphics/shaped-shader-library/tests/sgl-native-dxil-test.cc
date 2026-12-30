@@ -607,11 +607,12 @@ TEST("slib - SGL's DXIL marks each float call of a strict entry point `!dx.preci
     // DXC's one node, which `dx.nonuniform` names too
     CHECK(stated.contains("= !{i32 1}"));
 
-    // CHK-435: an entry point that inlines a strict function keeps that function's level, so its calls are marked too
+    // CHK-435: a strict function inlined into an entry point keeps its level, so its calls are marked; the entry
+    // point's own `sqrt(a)` beside it stands in no strict function, and SGL's DXIL keeps it fast (EMIT-185)
     auto const inlined = text_of("inlined");
     auto const reached = marks_of(inlined);
-    CHECK(reached.float_calls > 0);
-    CHECK(reached.marked == reached.float_calls).dump("text", inlined);
+    CHECK(reached.float_calls == loose.float_calls + 1).dump("text", inlined);
+    CHECK(reached.marked == loose.float_calls).dump("text", inlined);
     CHECK(reached.stray == 0);
 
     // and a request's floor marks them as if the entry point stated it

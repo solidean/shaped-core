@@ -27,6 +27,7 @@ enum class sv::mesh_lifetime : sv::u8
     /// What geometry that changes every frame wants, a simulation's above all: it draws in the frame it was placed, never as a placeholder.
     /// Topology may change from one frame to the next at no extra cost.
     /// It suits small meshes, since every frame pays the upload and the BLAS build; attributes and textures stay resident and stream as usual.
+    /// Its motion vectors are the camera's alone unless its geometry says where it was, `triangle_geometry::with_previous_positions`.
     /// It lights nothing: an emissive material on it shades the mesh itself, but no light record samples it.
     frame,
 };

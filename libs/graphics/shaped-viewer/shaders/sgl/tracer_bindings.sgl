@@ -43,7 +43,7 @@ struct light_record:
     select_pdf: float
     select_cdf: float
 
-/// `scene.instance` as `traced.instances` holds it, 256 bytes; `scene.instance` says who fills what.
+/// `scene.instance` as `traced.instances` holds it, 304 bytes; `scene.instance` says who fills what.
 struct instance_record:
     param_buffer: uint
     param_offset: uint
@@ -93,6 +93,10 @@ struct instance_record:
     frame_offset: uint
     frame_frequency: uint
     glass: uint
+    previous_base_vertex: uint
+    pad0: uint
+    pad1: uint
+    pad2: uint
     to_world_x: float4
     to_world_y: float4
     to_world_z: float4

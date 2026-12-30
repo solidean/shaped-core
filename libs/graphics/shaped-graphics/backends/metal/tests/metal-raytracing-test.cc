@@ -9,6 +9,7 @@
 #include <shaped-graphics/backends/metal/metal_acceleration_structure.hh>
 #include <shaped-graphics/backends/metal/metal_raytracing_pipeline.hh>
 #include <shaped-graphics/binding/compiled_shader.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 #include <shaped-graphics/raytracing/raytracing_shader_table.hh>
 
 // Acceleration-structure builds and the bind path that traces against one.
@@ -192,6 +193,65 @@ ASYNC_TEST("sg metal - a TLAS uploads each instance's hit-group offset for the k
     CHECK(words[0] == 0u);
     CHECK(words[1] == 2u);
     CHECK(words[2] == 4u);
+}
+
+ASYNC_TEST("sg metal - a TLAS gathers the hit-group offsets of the records a shader wrote after the host's")
+{
+    auto const ctx = mtl::test::make_context();
+    if (ctx == nullptr)
+        SKIP("no metal 4 device on this host");
+    if (!ctx->supports(sg::feature::gpu_written_tlas))
+        SKIP("this device builds no tlas from GPU-written instances");
+
+    auto const vertices = make_vertex_buffer(ctx);
+    auto cmd = ctx->create_command_list();
+    auto const geometry = sg::blas_triangles{.vertices = vertices, .vertex_count = 3};
+    auto const blas = cmd->raytracing.build_blas(cc::span<sg::blas_triangles const>(&geometry, 1));
+    REQUIRE(blas != nullptr);
+    ctx->submit_command_list(cc::move(cmd));
+    sg::blas_handle const listed[] = {blas};
+    auto const table = ctx->persistent.create_blas_table(listed);
+    sg::blas_table_handle const tables[] = {table};
+
+    // the records as a shader writes them, Metal's descriptor at sg's stride, one skipped before those built from
+    constexpr auto record_count = 4;
+    auto const stride = isize(sizeof(sg::gpu_tlas_instance));
+    auto bytes = cc::vector<byte>::create_filled(record_count * stride, byte(0));
+    for (auto i = 0; i < record_count; ++i)
+    {
+        auto d = MTL::IndirectAccelerationStructureInstanceDescriptor{};
+        d.transformationMatrix.columns[0] = {1, 0, 0};
+        d.mask = 0xff;
+        d.intersectionFunctionTableOffset = u32(10 + 3 * i);
+        d.accelerationStructureID = static_cast<mtl::metal_blas const&>(*blas).storage().resource_id();
+        cc::memcpy(bytes.data() + i * stride, &d, sizeof(d));
+    }
+    auto const records = ctx->persistent.create_raw_buffer(record_count * stride, sg::buffer_usage::readwrite_buffer
+                                                                                      | sg::buffer_usage::copy_dst
+                                                                                      | sg::buffer_usage::copy_src);
+    auto build = ctx->create_command_list();
+    build->upload.bytes_to_buffer(records, bytes);
+    sg::tlas_instance const host[] = {{.blas = blas, .hit_group_offset = 4}};
+    auto const tlas = build->raytracing.build_tlas(
+        host, sg::gpu_tlas_instances{.records = records, .offset_in_bytes = stride, .count = 3, .tables = tables});
+    REQUIRE(tlas != nullptr);
+    ctx->submit_command_list(cc::move(build));
+
+    auto const& offsets = static_cast<mtl::metal_tlas const&>(*tlas).hit_group_offsets();
+    REQUIRE(offsets != nullptr);
+    REQUIRE(offsets->size_in_bytes() == 4 * isize(sizeof(u32)));
+    auto read = ctx->create_command_list();
+    auto future = read->download.bytes_from_buffer(offsets, 0, offsets->size_in_bytes());
+    ctx->submit_command_list(cc::move(read));
+    co_await ctx->idle_completion();
+
+    auto const read_back = future.try_get_bytes();
+    REQUIRE(read_back.has_value());
+    auto const* const words = reinterpret_cast<u32 const*>(read_back.value().data());
+    CHECK(words[0] == 4u);
+    CHECK(words[1] == 13u);
+    CHECK(words[2] == 16u);
+    CHECK(words[3] == 19u);
 }
 
 ASYNC_TEST("sg metal - a binding group encodes a tlas as a resource id")

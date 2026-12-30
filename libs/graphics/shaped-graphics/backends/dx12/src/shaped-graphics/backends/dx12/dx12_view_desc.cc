@@ -335,16 +335,25 @@ void create_depth_stencil_view(ID3D12Device* device, sg::depth_stencil_view cons
 
 void create_buffer_view(ID3D12Device* device, sg::raw_buffer_view const& view, D3D12_CPU_DESCRIPTOR_HANDLE dst)
 {
-    ID3D12Resource* const resource = resource_of(view);
+    ID3D12Resource* resource = resource_of(view);
+    // A view of 0 bytes is a null descriptor, as a vacant element's is: an empty buffer has no resource, nor is a view of no element valid.
+    // Bindings refuse it where it may not be one: see libs/graphics/shaped-graphics/docs/concepts/bindings.md.
+    auto const elements = view.shape == sg::view_shape::bytes ? view.size_in_bytes / 4 : view.element_count;
+    auto const null = view.bound_as != sg::view_class::constants && (resource == nullptr || elements == 0);
+    if (null)
+        resource = nullptr;
 
     switch (view.bound_as)
     {
     case sg::view_class::constants:
     {
-        CC_ASSERT(resource != nullptr, "constants buffer view over an empty buffer");
+        // A null CBV: BufferLocation 0, size 0, whose loads read zero.
         D3D12_CONSTANT_BUFFER_VIEW_DESC desc = {};
-        desc.BufferLocation = resource->GetGPUVirtualAddress() + UINT64(view.offset_in_bytes);
-        desc.SizeInBytes = UINT((view.size_in_bytes + 255) & ~isize(255)); // CBV size is 256-aligned
+        if (resource != nullptr && view.size_in_bytes > 0)
+        {
+            desc.BufferLocation = resource->GetGPUVirtualAddress() + UINT64(view.offset_in_bytes);
+            desc.SizeInBytes = UINT((view.size_in_bytes + 255) & ~isize(255)); // CBV size is 256-aligned
+        }
         device->CreateConstantBufferView(&desc, dst);
         return;
     }
@@ -368,6 +377,13 @@ void create_buffer_view(ID3D12Device* device, sg::raw_buffer_view const& view, D
             desc.Buffer.NumElements = UINT(view.element_count);
             desc.Buffer.StructureByteStride = UINT(view.stride_in_bytes);
         }
+        if (null)
+        {
+            desc.Buffer.FirstElement = 0;
+            desc.Buffer.NumElements = 0;
+            if (view.shape != sg::view_shape::bytes && desc.Buffer.StructureByteStride == 0)
+                desc.Buffer.StructureByteStride = 4;
+        }
         device->CreateShaderResourceView(resource, &desc, dst);
         return;
     }
@@ -389,6 +405,13 @@ void create_buffer_view(ID3D12Device* device, sg::raw_buffer_view const& view, D
                 = UINT64(view.stride_in_bytes != 0 ? view.offset_in_bytes / view.stride_in_bytes : 0);
             desc.Buffer.NumElements = UINT(view.element_count);
             desc.Buffer.StructureByteStride = UINT(view.stride_in_bytes);
+        }
+        if (null)
+        {
+            desc.Buffer.FirstElement = 0;
+            desc.Buffer.NumElements = 0;
+            if (view.shape != sg::view_shape::bytes && desc.Buffer.StructureByteStride == 0)
+                desc.Buffer.StructureByteStride = 4;
         }
         device->CreateUnorderedAccessView(resource, nullptr, &desc, dst); // no counter resource
         return;

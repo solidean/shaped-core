@@ -49,9 +49,20 @@ public:
     VkAccelerationStructureKHR _accel = VK_NULL_HANDLE;
     VkDeviceAddress _address = 0;
 
+    /// What waits for the structure waits for its storage, which runs them once released and no longer in flight:
+    /// when a placement the caller gave the build is free to place again.
+    void hand_finalizers_to_storage() const
+    {
+        if (_vulkan_storage)
+            for (auto& f : _finalizers)
+                _vulkan_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
 private:
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_vulkan_storage)
             _vulkan_storage->expire();
     }
@@ -80,9 +91,19 @@ public:
     vulkan_buffer_handle _vulkan_storage;
     VkMicromapEXT _micromap = VK_NULL_HANDLE;
 
+    /// As vulkan_blas's: what waits for the micromap waits for its storage, which runs them once released and no longer in flight.
+    void hand_finalizers_to_storage() const
+    {
+        if (_vulkan_storage)
+            for (auto& f : _finalizers)
+                _vulkan_storage->add_finalizer(cc::move(f));
+        _finalizers.clear();
+    }
+
 private:
     void on_expired() const override
     {
+        hand_finalizers_to_storage();
         if (_vulkan_storage)
             _vulkan_storage->expire();
     }

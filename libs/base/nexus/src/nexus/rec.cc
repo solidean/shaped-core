@@ -1,6 +1,5 @@
 #include <clean-core/algorithm/sort.hh>
 #include <clean-core/container/map.hh>
-#include <clean-core/container/set.hh>
 #include <clean-core/platform/environment.hh>
 #include <clean-core/platform/file_path.hh>
 #include <clean-core/record/async_scope.hh>
@@ -18,6 +17,7 @@
 #include <clean-core/thread/mutex.hh>
 #include <nexus/args/ambient.hh>
 #include <nexus/impl/rec_session.hh>
+#include <nexus/impl/run_capture.hh>
 #include <nexus/rec.hh>
 #include <nexus/tests/export/runner_report.hh>
 #include <nexus/tests/logs.hh>
@@ -196,86 +196,11 @@ bool withhold_judged_records(cc::rec::event_view const& e, cc::rec::trace_id own
     return owner == cc::rec::trace_id::none || !is_judged_record(e);
 }
 
-/// Everything the run recorded, kept whole for `--rec`.
+/// The whole run's stream, for `--rec` and `--log-rec`.
 ///
 /// No slicing and no attribution: the question this answers is "what happened during the run", which is exactly what
 /// the bucketing listener above throws away in order to answer a different one.
-cc::mutex<cc::rec::recording> g_capture;
-
-/// What the recording kept with a run's logs is compacted to.
-/// Scopes under a millisecond and stat lanes under a tenth of a second come first, coarsening fourfold a round until it fits.
-constexpr auto log_compaction = cc::rec::compaction_options{
-    .min_scope_secs = 1e-3,
-    .stat_window_secs = 0.1,
-    .growth = 4,
-    .target_bytes = 1 << 20,
-};
-
-/// How much a compacting capture holds before it compacts again: a fraction of the recorder's 64 MB budget, so the
-/// chunks it releases come back before the recorder runs out and drops events the log rule needs.
-constexpr isize compact_while_running_at = 16 << 20;
-
-/// `r` with its instrumentation, a sample per thread per half second, and without what a binary-wide allowance allows, compacted.
-/// A sampler writes a reading per thread at every tick, which would be most of the file otherwise; the thinned samples
-/// are what a hang or a stall is read from.
-/// `to_target` runs the rounds down to the target, otherwise one round at the first thresholds, which is what the
-/// capture does while the run goes.
-cc::rec::recording compacted_for_logs(cc::rec::recording const& r, bool to_target)
-{
-    auto const kept = r.with_sampling_thinned(nx::impl::recorded_sample_interval_secs)
-                          .filtered(
-                              [](cc::rec::chunk_view const&, cc::rec::event_view const& e)
-                              {
-                                  if (e.kind() != cc::rec::event_kind::log || e.level() < cc::rec::level::warning)
-                                      return true;
-                                  return !nx::impl::is_allowed_everywhere(
-                                      e.level(), e.domain()->name(), e.payload.empty() ? e.name() : e.payload_as_text());
-                              });
-    auto options = log_compaction;
-    if (!to_target)
-        options.target_bytes = 0;
-    return kept.compacted(options);
-}
-
-/// Set when the capture keeps only the compacted recording, so it may compact while the run goes.
-bool g_compact_while_running = false;
-/// What the capture keeps out of the recorder's pool: **a referenced chunk pins its whole capacity**, however few of
-/// its bytes the capture's views cover.
-/// A short-lived thread fills a few hundred bytes of its 1 MB chunk, so counting the views' bytes let a run of many
-/// threads pin the whole pool well before the threshold, and the recorder dropped every event after it.
-isize g_held_bytes = 0;
-cc::set<cc::rec::chunk const*> g_held_chunks;
-isize g_compact_at = compact_while_running_at;
-
-struct capture_listener final : cc::rec::listener
-{
-    void on_chunk(cc::rec::chunk_view const& view) override
-    {
-        if (view.bytes.empty())
-            return;
-        g_capture.lock(
-            [&](cc::rec::recording& r)
-            {
-                r.append(view);
-                if (view.source == nullptr)
-                    g_held_bytes += view.bytes.size();
-                else if (g_held_chunks.insert(view.source))
-                    g_held_bytes += isize(view.source->capacity);
-                if (!g_compact_while_running || g_held_bytes < g_compact_at)
-                    return;
-
-                // The compacted recording owns its bytes, so the chunks it came from go back to the recorder.
-                r = compacted_for_logs(r, false);
-                g_held_chunks.clear();
-                g_held_bytes = r.total_bytes();
-                g_compact_at = cc::max(compact_while_running_at, 2 * g_held_bytes);
-            });
-    }
-
-    [[nodiscard]] cc::string_view listener_name() const override { return "nexus run capture"; }
-};
-
-capture_listener g_capture_listener;
+nx::impl::run_capture g_capture;
 cc::rec::listener_handle g_capture_handle;
 cc::string g_capture_path;
 cc::string g_compacted_path;
@@ -386,11 +311,8 @@ void nx::impl::begin_run_capture(cc::string_view path, cc::string_view compacted
 
     g_capture_path = cc::string(path);
     g_compacted_path = cc::string(compacted_path);
-    g_compact_while_running = path.empty();
-    g_held_bytes = 0;
-    g_held_chunks.clear();
-    g_compact_at = compact_while_running_at;
-    g_capture_handle = cc::rec::register_listener(g_capture_listener);
+    g_capture.start(path.empty(), cc::rec::current_config().budget_bytes);
+    g_capture_handle = cc::rec::register_listener(g_capture);
 
     // Whole stacks rather than stopping at the innermost scope: the report reads frames alone, and a stack cut at a
     // scope names the scope's function and nothing it called.
@@ -459,60 +381,57 @@ void nx::impl::end_run_recording(cc::string_view log_dir)
 
         auto bytes = cc::vector<byte>();
         auto compacted_bytes = cc::vector<byte>();
-        g_capture.lock(
-            [&](cc::rec::recording& r)
+        {
+            auto const r = g_capture.take();
+            if (sampled)
             {
-                if (sampled)
+                auto const hot = cc::rec::hot_functions(r, {.skip_idle = true});
+                // One block with no blank line inside, which is where dev.py's echo of it stops.
+                cc::print("\nwhere the busy time went, sampled:\n{}", hot.to_string(30));
+
+                // By total too: self time names the leaf, and the caller that owns it is what a fix changes.
+                auto by_total = hot.functions;
+                cc::sort(by_total, [](cc::rec::hot_function const& a, cc::rec::hot_function const& b)
+                         { return a.total_samples > b.total_samples; });
+                cc::println("  total%  function");
+                for (isize i = 0; i < cc::min(by_total.size(), isize(40)); ++i)
+                    cc::println("  {:5.1f}   {}", by_total[i].total_ratio * 100, by_total[i].function);
+
+                // The named work beside it, which says how often a hot function's caller ran and for how long.
+                // A scope nested in one of its own name counts twice.
+                struct scope_total
                 {
-                    auto const hot = cc::rec::hot_functions(r, {.skip_idle = true});
-                    // One block with no blank line inside, which is where dev.py's echo of it stops.
-                    cc::print("\nwhere the busy time went, sampled:\n{}", hot.to_string(30));
-
-                    // By total too: self time names the leaf, and the caller that owns it is what a fix changes.
-                    auto by_total = hot.functions;
-                    cc::sort(by_total, [](cc::rec::hot_function const& a, cc::rec::hot_function const& b)
-                             { return a.total_samples > b.total_samples; });
-                    cc::println("  total%  function");
-                    for (isize i = 0; i < cc::min(by_total.size(), isize(40)); ++i)
-                        cc::println("  {:5.1f}   {}", by_total[i].total_ratio * 100, by_total[i].function);
-
-                    // The named work beside it, which says how often a hot function's caller ran and for how long.
-                    // A scope nested in one of its own name counts twice.
-                    struct scope_total
-                    {
-                        cc::string name;
-                        isize count = 0;
-                        f64 secs = 0;
-                    };
-                    auto scopes = cc::vector<scope_total>();
-                    for (auto const& s : r.scopes())
-                    {
-                        if (s.is_open || s.desc == nullptr)
-                            continue;
-                        auto const name = cc::string_view(s.desc->name);
-                        auto* found = static_cast<scope_total*>(nullptr);
-                        for (auto& t : scopes)
-                            if (t.name == name)
-                                found = &t;
-                        if (found == nullptr)
-                            found = &scopes.push_back({.name = cc::string(name)});
-                        found->count += 1;
-                        found->secs += s.duration_secs();
-                    }
-                    cc::sort(scopes, [](scope_total const& a, scope_total const& b) { return a.secs > b.secs; });
-                    cc::println("  scope seconds  count  name");
-                    for (isize i = 0; i < cc::min(scopes.size(), isize(15)); ++i)
-                        cc::println("  {:13.3f}  {:5}  {}", scopes[i].secs, scopes[i].count, scopes[i].name);
-                    cc::println();
+                    cc::string name;
+                    isize count = 0;
+                    f64 secs = 0;
+                };
+                auto scopes = cc::vector<scope_total>();
+                for (auto const& s : r.scopes())
+                {
+                    if (s.is_open || s.desc == nullptr)
+                        continue;
+                    auto const name = cc::string_view(s.desc->name);
+                    auto* found = static_cast<scope_total*>(nullptr);
+                    for (auto& t : scopes)
+                        if (t.name == name)
+                            found = &t;
+                    if (found == nullptr)
+                        found = &scopes.push_back({.name = cc::string(name)});
+                    found->count += 1;
+                    found->secs += s.duration_secs();
                 }
-                if (!g_capture_path.empty())
-                    bytes = cc::rec::serialize(r);
-                if (!g_compacted_path.empty())
-                    compacted_bytes = cc::rec::compress_serialized(cc::rec::serialize(compacted_for_logs(r, true)));
-                r = {};
-                g_held_bytes = 0;
-                g_held_chunks.clear();
-            });
+                cc::sort(scopes, [](scope_total const& a, scope_total const& b) { return a.secs > b.secs; });
+                cc::println("  scope seconds  count  name");
+                for (isize i = 0; i < cc::min(scopes.size(), isize(15)); ++i)
+                    cc::println("  {:13.3f}  {:5}  {}", scopes[i].secs, scopes[i].count, scopes[i].name);
+                cc::println();
+            }
+            if (!g_capture_path.empty())
+                bytes = cc::rec::serialize(r);
+            if (!g_compacted_path.empty())
+                compacted_bytes = cc::rec::compress_serialized(
+                    cc::rec::serialize(nx::impl::compacted_for_logs(r, nx::impl::log_recording_bytes)));
+        }
 
         if (!g_capture_path.empty())
             if (auto const written = cc::rec::save_serialized_recording(bytes, g_capture_path); !written.has_value())

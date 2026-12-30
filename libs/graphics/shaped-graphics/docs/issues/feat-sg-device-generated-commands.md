@@ -16,4 +16,4 @@ A program table of pipelines, a buffer of records a shader writes, and one comma
 - **webgpu**: none.
 
 A GPU-written count alone, `draw_indexed_indirect_count` from [feat-sg-indirect-draws](.closed/2026/11/feat-sg-indirect-draws.md), is the first step.
-Metal lacks it so far: [feat-sg-metal-indirect-draw-count](feat-sg-metal-indirect-draw-count.md).
+Metal draws it from an indirect command buffer that a draw of the backend's own encodes in the pass (`metal_draw_count.cc`), which per-command pipelines could share.

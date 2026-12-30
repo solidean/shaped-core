@@ -194,14 +194,16 @@ public:
     void write_local(cc::string& out, local_declaration const& local) const override
     {
         auto const order = matrix_qualifier(local.type);
+        // EMIT-308: DXC stores a `const row_major` local's columns where its rows belong
+        auto const is_const = !local.is_mut && order != "row_major ";
         if (local.value.empty() && local.is_zeroed)
             out.appendf("{}{} {}{} = ({}{})0;", order, local.type, local.name, local.dimensions, local.type,
                         local.dimensions);
         else if (local.value.empty())
             out.appendf("{}{} {}{};", order, local.type, local.name, local.dimensions);
         else
-            out.appendf("{}{}{} {}{} = {};", local.is_mut ? "" : "const ", order, local.type, local.name,
-                        local.dimensions, local.value);
+            out.appendf("{}{}{} {}{} = {};", is_const ? "const " : "", order, local.type, local.name, local.dimensions,
+                        local.value);
     }
 
     void write_eval(cc::string& out, cc::string_view value) const override { out.appendf("{};", value); }
@@ -244,6 +246,9 @@ public:
         // EMIT-130: DXIL takes a conservative depth only from a pixel stage whose position is interpolated at the centroid
         if (!_is_vulkan && member.is_position && writes_conservative_depth(p))
             out += "noperspective centroid ";
+        // EMIT-310: `precise` keeps what the position is computed from exact, in DXIL and in SPIR-V alike
+        if (member.is_invariant)
+            out += "precise ";
         auto const has_location = owner != nullptr && member.location >= 0 && owner->role != struct_role::render_targets;
         if (_is_vulkan && has_location)
             out.appendf("[[vk::location({})]] ", member.location);

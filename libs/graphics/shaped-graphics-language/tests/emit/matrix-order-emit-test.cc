@@ -71,7 +71,9 @@ TEST("sgl emit - HLSL states the order of every matrix it declares, packed, in w
             CHECK(text.contains(member)).dump("target", name).dump("member", member).dump("text", text);
         CHECK(text.contains("groupshared row_major float3x4 shared_m;\n")).dump("target", name).dump("text", text);
         CHECK(text.contains("groupshared column_major float4x4 shared_v;\n")).dump("target", name).dump("text", text);
-        CHECK(text.contains("const row_major float3x4 model = pass_.model;\n")).dump("target", name).dump("text", text);
+        // EMIT-308: an affine3 local is never `const`, which DXC would store transposed
+        CHECK(text.contains("    row_major float3x4 model = pass_.model;\n")).dump("target", name).dump("text", text);
+        CHECK(!text.contains("const row_major")).dump("target", name).dump("text", text);
         CHECK(text.contains("row_major float3x4 moved = ")).dump("target", name).dump("text", text);
         CHECK(text.contains("const column_major float4x4 view = pass_.view;\n")).dump("target", name).dump("text", text);
         // no matrix declared bare: every `floatNxM ` that starts a declaration follows its order

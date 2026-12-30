@@ -116,6 +116,11 @@ public:
     void set_idle_linger_us(f64 us);
     [[nodiscard]] f64 idle_linger_us() const;
 
+    /// A sticky node homed here is bound to one worker, each in turn, which runs every segment of it.
+    /// Its home is that worker's own: only that worker takes from it, never a thief nor a participating foreign thread.
+    /// Without threads, the pool itself, which runs everything on one thread.
+    [[nodiscard]] async_scheduler* bind_sticky() override;
+
     // queries
 public:
     /// Worker THREADS, excluding the external slots that participating foreign threads borrow.
@@ -150,7 +155,44 @@ private:
 
         // The broadcast sequence this slot last joined, so a thread joins each job once; only its own thread touches it.
         u64 last_broadcast = 0;
+
+        // How many picks since this worker last looked at the injection queue ahead of its own deque; see try_get_work.
+        u32 picks_since_injection = 0;
+
+        // Its sticky nodes ready to run, taken by this worker alone and oldest first: raw pointers each owning a strong count, as the deque's are.
+        // The hint is "may be non-empty", read before taking the lock.
+        cc::mutex<cc::vector<async_node_base*>> pinned;
+        cc::atomic<int> pinned_hint = {0};
     };
+
+    /// The home of a worker's sticky nodes: what it is given goes to that worker's pinned queue, which only it takes from.
+    struct worker_home final : async_scheduler
+    {
+        async_thread_pool* pool = nullptr;
+        worker* owner = nullptr;
+
+        worker_home() : async_scheduler(false, async_inline_deps::any) {}
+        void enqueue(async_node_ptr node) override;
+        void submit(async_node_ptr node) override;
+        bool try_run_one() override { return false; }
+        void participate_until_ready(async_node_base& root) override;
+        [[nodiscard]] bool runs_here() const override { return current_worker() == owner; }
+    };
+
+    /// Foreign submits, taken oldest first: the vector from `head` on, compacted as it is taken from.
+    struct injection_queue
+    {
+        cc::vector<async_node_ptr> nodes;
+        isize head = 0;
+
+        void push(async_node_ptr node) { nodes.push_back(cc::move(node)); }
+        [[nodiscard]] async_node_ptr take_oldest();
+    };
+
+    /// How many picks a busy worker makes from its own deque and its peers' at most before it takes injected work first.
+    /// Without it a pool kept busy by its own work never reaches what foreign threads woke: an asset read's continuation,
+    /// an actor's reply, which then wait for as long as the pool stays busy.
+    static constexpr u32 injection_every = 32;
 
     void worker_main(worker& w);
 
@@ -166,6 +208,8 @@ private:
     /// Cold path; the spin path passes false.
     [[nodiscard]] async_node_ptr try_get_work(worker& w, bool authoritative = false);
     void push_local(worker& w, async_node_ptr node);
+    /// Queues `node` on `w`'s pinned queue and wakes `w` if it sleeps.
+    void push_pinned(worker& w, async_node_ptr node);
     void wake_one();
     void wake_all();
 
@@ -189,7 +233,10 @@ private:
     // Thieves scan the whole vector: an unclaimed slot is simply an empty deque.
     cc::vector<cc::unique_ptr<worker>> _workers; // unique_ptr: stable addresses for deque/thread + stealing
     int _thread_count = 0;
-    cc::mutex<cc::vector<async_node_ptr>> _injection;
+    // One per real worker, made with it; the next sticky node binds to the one `_next_sticky` names.
+    cc::vector<cc::unique_ptr<worker_home>> _worker_homes;
+    cc::atomic<u32> _next_sticky = {0};
+    cc::mutex<injection_queue> _injection;
 
     // The injection fast path, and the asymmetry it exists for: the queue is cold on the PUSH side, since only
     // foreign threads submit, but its POP side sat on every idle worker's every scan.

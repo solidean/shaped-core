@@ -4,6 +4,7 @@
 #include <shaped-graphics/binding/binding.hh>
 #include <shaped-graphics/binding/binding_group.hh>
 #include <shaped-graphics/binding/compiled_shader.hh>
+#include <shaped-graphics/resource/raw_buffer.hh>
 #include <shaped-graphics/resource/raw_texture.hh>
 #include <shaped-graphics/resource/views.hh>
 
@@ -21,6 +22,14 @@ bool judges_no_view(feature_set supported)
 {
     return supported.has(feature::float32_filtering) && supported.has(feature::norm16_filtering)
         && supported.has(feature::readwrite_norm16_image_formats);
+}
+
+/// The bytes a buffer view reaches: none where its buffer is empty.
+isize bytes_of(raw_buffer_view const& view)
+{
+    if (view.buffer == nullptr || view.buffer->size_in_bytes() == 0)
+        return 0;
+    return view.shape == view_shape::structured ? view.element_count * view.stride_in_bytes : view.size_in_bytes;
 }
 
 pixel_format read_format_of(raw_texture_view const& view)
@@ -123,6 +132,47 @@ cc::optional<cc::string> impl::find_unsupported_view(feature_set supported,
             if (b.name == v.name)
                 if (auto message = find_unsupported_view(supported, b, v.view.span()); message.has_value())
                     return message;
+    return {};
+}
+
+cc::optional<cc::string> impl::find_writable_null(binding const& b, cc::span<raw_view const> views)
+{
+    if (!b.is_writable() || is_sampler(b.type) || b.is_array())
+        return {};
+    for (auto const& view : views)
+        if (auto const* const buffer = try_as_buffer_view(view); buffer != nullptr && bytes_of(*buffer) == 0)
+            return cc::format("binding_group: '{}' is written by the stage and its view holds 0 bytes; a writable "
+                              "binding that is no array always holds memory, since metal's null is address 0, whose "
+                              "writes a later read sees",
+                              b.name);
+    return {};
+}
+
+cc::optional<cc::string> impl::find_writable_null(cc::span<binding const> bindings, cc::span<named_view const> views)
+{
+    // By binding first, so a group with no writable binding outside an array costs one pass and no name compared.
+    for (auto const& b : bindings)
+    {
+        if (!b.is_writable() || is_sampler(b.type) || b.is_array())
+            continue;
+        for (auto const& v : views)
+            if (b.name == v.name)
+                if (auto message = find_writable_null(b, v.view.span()); message.has_value())
+                    return message;
+    }
+    return {};
+}
+
+cc::optional<cc::string> impl::find_writable_null(cc::span<binding const> bindings, cc::span<slotted_view const> views)
+{
+    for (auto const& v : views)
+    {
+        auto const slot = isize(v.slot);
+        if (v.slot == binding_slot::invalid || slot >= bindings.size())
+            continue;
+        if (auto message = find_writable_null(bindings[slot], v.view.span()); message.has_value())
+            return message;
+    }
     return {};
 }
 

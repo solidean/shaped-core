@@ -36,6 +36,8 @@ ASYNC_INVOCABLE_TEST("sg - a headless swapchain presents and cycles", (sg::conte
                                             .format = sg::pixel_format::bgra8_unorm});
     REQUIRE(swapchain != nullptr);
     CHECK(!swapchain->is_windowed());
+    // no display shows a headless chain's presents
+    CHECK(!swapchain->try_present_statistics().has_value());
 
     u8 const shades[k_frames] = {10, 40, 70, 100, 130, 160, 190};
 

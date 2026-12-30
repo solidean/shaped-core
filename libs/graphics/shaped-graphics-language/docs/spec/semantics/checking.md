@@ -291,7 +291,7 @@ fun f(x: float) -> float:
   `radians(d)` and `degrees(r)` of a `float` or a plain float vector convert an angle by it.
   `log10(x)` of a `float`, a `half` or a vector of either is `log2(x)` times the value of its type nearest log10(2), on every target ([why](why/checking.md#chk-405)).
   `mod(a, b)` is the remainder that floors, `a - b * floor(a / b)`, as GLSL's does, with `b` a scalar or of `a`'s type.
-  The float `%` truncates instead, as HLSL's and MSL's `fmod` do (CHK-313).
+  The float `%` truncates instead, as C's `fmod` does (CHK-313, EVAL-83).
 * **CHK-353** `@option` on a file-scope `const` makes it an **option**: a value the host sets for each compile, whose written value is its default ([why](why/checking.md#chk-353)).
   An option is a `bool`, a scalar or an enum case, an image format among them; one of another type is `unsupported-yet`.
   A value for a `float` option is written as its literal is, an integer among them, and the option holds the float nearest it.
@@ -1091,6 +1091,11 @@ fun f() -> float:
   `@subgroup_size` and `@subgroup_invocation_id` need `subgroups` in every stage that takes them.
   `@first_instance`, the draw's first instance that `@instance_index` counts from, needs `first_instance`, which WGSL has no builtin for.
 * **CHK-90** A `@vertex fun` returns a struct with at most one field that carries `@position`, and that field is of the type `hpos4`.
+* **CHK-581** The `@position` field may carry `@invariant`: every pipeline that computes it by the same code from the same inputs gets the same bits.
+  Without it a target may compute one expression differently in two pipelines, a depth prepass's and its color pass's, since each is compiled on its own.
+  So a pass that tests depth for equal or nearer against a prepass fails at pixels a rounding apart, and leaves holes.
+  On a field without `@position` it is `invalid-entry-point`, and with an argument `invalid-attribute-arguments`.
+  It costs what the position is computed from its reordering and its contraction alone (EMIT-310).
 * **CHK-419** A field of the struct a `@vertex fun` returns may carry `@layer`, at most one, a `uint`: the layer of a layered render target its primitive draws into.
   The rasterizer reads it, so it takes no location and no `@interpolate`, and a pixel stage that takes the struct reads the layer its primitive went to.
   Each stage whose struct holds one needs `vertex_layer_output`, which WebGPU has on no device, so its WGSL is `target-lacks-feature`.
@@ -1166,12 +1171,13 @@ fun f() -> float:
   It guarantees that level for every operation in its body, and in the functions it inlines that state none stricter, and a function that states none is at `.fast`.
   An operation's guarantee is the strictest of the functions it stands in, the entry point and the compile's floor included.
   How a target keeps a scope's guarantee is the target's own (EMIT-185): it may keep it per operation, or raise the whole entry point.
-  Every route raises it today, to the strictest guarantee of every function the entry point inlines.
+  SGL's own DXIL and SPIR-V keep it per operation: each operation keeps the strictest of the functions it stands in, the entry point and the floor.
+  The HLSL and MSL texts raise the entry point, to the strictest guarantee of every function it inlines, since their compilers take one level for the whole entry point.
   Raising is a quality of implementation, never a change of meaning.
   A compile may ask for a floor, a level every entry point is raised to as if it stated it, which then names no function; one that reaches a stricter level keeps its own.
   What each level lets a target do to a float is EVAL-6's, and what a target keeps is EMIT-185's.
   Any other argument is `invalid-attribute-arguments`.
-* **CHK-436** A float compared with itself, `x != x` or `x == x`, in code an entry point compiles at `.fast` is the warning `nan-test-at-fast`.
+* **CHK-436** A float compared with itself, `x != x` or `x == x`, in code at `.fast` by its own level (CHK-435) is the warning `nan-test-at-fast`.
   It tests for a NaN, which a target may assume never arises at `.fast` and fold.
   `is_nan` and `is_inf` test the bits on every target, and hold at every level.
 * **CHK-267** `@expect(footprint = "slot: access, ...")` on an entry point pins its [footprint](../bindings.md#footprint): each touched slot once, as `read`, `write` or `read write`, in any order.
@@ -2314,7 +2320,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `unknown-builtin` | CHK-31 |
 | `expected-body` | CHK-32, CHK-236 |
 | `opaque-struct-needs-builtin` | CHK-34 |
-| `invalid-attribute-arguments` | CHK-546, CHK-547, CHK-548, CHK-36, CHK-39, CHK-204, CHK-208, CHK-211, CHK-212, CHK-220, CHK-231, CHK-267, CHK-403, CHK-292, CHK-293, CHK-301, CHK-304, CHK-384, CHK-369, CHK-370, CHK-371, CHK-431, CHK-435, CHK-480, CHK-522, CHK-526, CHK-538, CHK-564, CHK-571, CHK-576 |
+| `invalid-attribute-arguments` | CHK-546, CHK-547, CHK-548, CHK-36, CHK-39, CHK-204, CHK-208, CHK-211, CHK-212, CHK-220, CHK-231, CHK-267, CHK-403, CHK-292, CHK-293, CHK-301, CHK-304, CHK-384, CHK-369, CHK-370, CHK-371, CHK-431, CHK-435, CHK-480, CHK-522, CHK-526, CHK-538, CHK-564, CHK-571, CHK-576, CHK-581 |
 | `binding-not-listed` | CHK-45, CHK-131, CHK-228 |
 | `as-precedence` | CHK-411 |
 | `type-mismatch` | CHK-552, CHK-541, CHK-542, CHK-52, CHK-56, CHK-77, CHK-112 to CHK-118, CHK-121, CHK-167, CHK-210, CHK-214, CHK-219, CHK-236, CHK-243, CHK-275, CHK-276, CHK-279, CHK-281, CHK-287, CHK-329, CHK-344, CHK-362, CHK-375, CHK-392, CHK-429, CHK-433, CHK-434, CHK-558 |
@@ -2347,7 +2353,7 @@ A diagnostic of this pass has a kind, a file, a byte span in that file, and a de
 | `stage-not-allowed` | CHK-193, CHK-277, CHK-329, CHK-344, CHK-512, CHK-556 |
 | `ambiguous-overload` | CHK-72 |
 | `missing-field`, `unknown-field`, `duplicate-field` | CHK-178 |
-| `invalid-entry-point` | CHK-87, CHK-88, CHK-89, CHK-93, CHK-271, CHK-273, CHK-276, CHK-294, CHK-301 to CHK-306, CHK-326 to CHK-328, CHK-342, CHK-380, CHK-481, CHK-484, CHK-485, CHK-520, CHK-565, CHK-571 |
+| `invalid-entry-point` | CHK-87, CHK-88, CHK-89, CHK-93, CHK-581, CHK-271, CHK-273, CHK-276, CHK-294, CHK-301 to CHK-306, CHK-326 to CHK-328, CHK-342, CHK-380, CHK-481, CHK-484, CHK-485, CHK-520, CHK-565, CHK-571 |
 | `nesting-too-deep` | CHK-268 |
 | `invalid-pipeline` | CHK-175 to CHK-185, CHK-187, CHK-276, CHK-307, CHK-308, CHK-328, CHK-330, CHK-331, CHK-332, CHK-343, CHK-403, CHK-573 |
 | `shadows-unshadowable` | CHK-220, CHK-266 |

@@ -113,9 +113,12 @@ void remainder_integers(cc::span<check::scalar const> in, cc::vector<check::scal
 /// A negative int converted to uint.
 [[nodiscard]] cc::string_view negative_as_uint(cc::span<check::scalar const> in);
 
-/// `a % b` of floats, componentwise: `a - b * trunc(a / b)`, WGSL's definition, which HLSL's `fmod` shares.
+/// EVAL-83's float `%`: the remainder `a - b * trunc(a / b)` takes in exact arithmetic, always a float, signed as `a`.
+/// It is a NaN where `b` is zero or `a` is infinite, and `a` itself where only `b` is.
+[[nodiscard]] f32 exact_remainder(f32 a, f32 b);
+/// `a % b` of floats, componentwise: `exact_remainder`, which LEGAL-75 writes out at each float guarantee.
 void remainder_floats(cc::span<check::scalar const> in, cc::vector<check::scalar>& out);
-/// `a % b` in HLSL and WGSL, `fmod(a, b)` in MSL, which has no `%` of floats.
+/// `a % b` in HLSL and WGSL, `fmod(a, b)` in MSL, which has no `%` of floats: what a `%` LEGAL-75 leaves is written as.
 [[nodiscard]] spelling float_remainder();
 
 /// `@pure @operator("-") fun name(x: type) -> type`, written `-x` by every target.

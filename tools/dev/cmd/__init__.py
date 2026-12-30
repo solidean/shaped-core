@@ -6,6 +6,6 @@ The shared `Context` / `Policy` seam they all run against is context.py, and doc
 
 from __future__ import annotations
 
-from .context import Context, Policy
+from .context import Context, Generated, Policy
 
-__all__ = ["Context", "Policy"]
+__all__ = ["Context", "Generated", "Policy"]

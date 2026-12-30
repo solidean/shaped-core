@@ -611,6 +611,50 @@ ASYNC_INVOCABLE_TEST("sg - a tick stops at its budget and leaves the rest pendin
     second_slow::evict(*ctx);
 }
 
+// What a declined frame paces on: it waits while a phase runs, and settles once that phase does.
+ASYNC_INVOCABLE_TEST("sg - progress settles once a running phase does, and not before",
+                     (sg::context_handle const& ctx),
+                     exclusive("sg-reload-generation"))
+{
+    REQUIRE(ctx != nullptr);
+
+    using held = gated_routine<4>;
+    (void)co_await ctx->routines.idle_completion();
+    co_await cc::async_settled(ctx->backlog.settled());
+    CHECK(ctx->routines.progress()->is_ready()); // nothing running, so only a tick could move anything
+
+    held::evict(*ctx);
+    auto const gate = cc::make_async_manual<cc::unit>();
+    held::gate = gate;
+    held::prewarm(*ctx);
+    // init_once is a no-op, so a few ticks bring it to init, which parks on the gate.
+    // Budgeted on an injected clock, since an unbounded tick drives until nothing is pending, which the gate prevents.
+    for (auto i = 0; i < 4; ++i)
+        (void)ctx->routines.tick({
+            .budget_secs = 1.0,
+            .clock_seconds =
+                []
+            {
+                static auto now = 0.0;
+                return now += 0.5;
+            },
+        });
+
+    auto const progress = ctx->routines.progress();
+    CHECK(!progress->is_ready());
+    CHECK(ctx->routines.progress() == progress);
+
+    gate->push_value(cc::unit{});
+    co_await cc::async_settled(progress);
+    CHECK(held::try_acquire(*ctx).is_pending()); // settled, and the next tick collects it
+    auto const rest = co_await ctx->routines.idle_completion();
+    CHECK(rest.is_idle());
+    CHECK(held::try_acquire(*ctx)->ran);
+
+    held::gate = {};
+    held::evict(*ctx);
+}
+
 // try_acquire REPORTS; it never initializes.
 // A routine nothing has ticked reads as pending rather than quietly bringing itself up on the frame path, which is the
 // whole difference between the two entry points.

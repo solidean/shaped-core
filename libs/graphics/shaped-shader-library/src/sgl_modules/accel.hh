@@ -13,4 +13,5 @@ using clas_triangles = sg::gpu_clas_triangles;
 using ptlas_write = sg::gpu_ptlas_write;
 using ptlas_update = sg::gpu_ptlas_update;
 using ptlas_translation = sg::gpu_ptlas_translation;
+using tlas_instance = sg::gpu_tlas_instance;
 } // namespace sgl_modules::accel

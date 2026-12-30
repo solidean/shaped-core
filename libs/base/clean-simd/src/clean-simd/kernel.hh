@@ -7,12 +7,16 @@
 ///
 /// Every type is templated on a kernel, `cimd::f32x8<K>`, and production code stays templated on it so one binary
 /// can dispatch between kernels at run time (dispatch.hh).
-/// `cimd::local` names the best kernel this TU's flags allow, for code that only ever runs on the machine it was built
-/// for; there is no default argument, so local code says so.
+/// `cimd::local` (local.hh) names the best kernel this TU's flags allow, for code that only ever runs on the machine it
+/// was built for; there is no default argument, so local code says so.
 ///
 /// Every tag exists on every target, so a dispatch table can name `avx512` on arm64.
-/// What exists only where the TU's flags allow it is the kernel's code: `cimd::is_available<K>` says which, and using a
-/// type of an unavailable kernel is a static_assert naming the way out.
+/// What exists only where the TU's flags allow it is the kernel's register layer: `CIMD_HAS_<KERNEL>` says which, and
+/// using a type of any other kernel is a static_assert naming the way out.
+///
+/// **No C++ entity here may depend on the TU's flags.**
+/// TUs of one program are compiled with different flags, so an entity that did would break the one-definition rule.
+/// Only the CIMD_HAS_* macros differ between them.
 
 enum class cimd::kernel_id : cimd::u8
 {
@@ -134,34 +138,6 @@ concept kernel = requires {
 
 namespace cimd
 {
-/// Whether this TU can compile kernel `K`'s code.
-template <class K>
-inline constexpr bool is_available = //
-    K::id == kernel_id::scalar ||    //
-    (K::id == kernel_id::sse2 && CIMD_HAS_SSE2) || (K::id == kernel_id::sse42 && CIMD_HAS_SSE42)
-    || (K::id == kernel_id::avx2 && CIMD_HAS_AVX2) || (K::id == kernel_id::avx512 && CIMD_HAS_AVX512)
-    || (K::id == kernel_id::neon && CIMD_HAS_NEON) || (K::id == kernel_id::simd128 && CIMD_HAS_SIMD128);
-
-/// The best kernel this TU's flags allow.
-///
-/// It differs between TUs compiled with different flags, so it belongs in code that runs where it was built; a
-/// function shared between TUs takes `K` as a template parameter instead.
-#if CIMD_HAS_AVX512
-using local = avx512;
-#elif CIMD_HAS_AVX2
-using local = avx2;
-#elif CIMD_HAS_SSE42
-using local = sse42;
-#elif CIMD_HAS_SSE2
-using local = sse2;
-#elif CIMD_HAS_NEON
-using local = neon;
-#elif CIMD_HAS_SIMD128
-using local = simd128;
-#else
-using local = scalar;
-#endif
-
 /// Lanes of `T` in kernel `K`'s widest register.
 template <class K, class T>
 inline constexpr int native_lanes = K::native_bits / int(8 * sizeof(T));

@@ -334,3 +334,49 @@ TEST("sgl interpret bounds - a dot product may round each step in any order, at 
         CHECK(r.most(0) - r.least(0) < 4.0f * 3.0f * 2e8f / 16777216.0f * 1.01f);
     }
 }
+
+TEST("sgl interpret bounds - a float remainder is exact, and its range is what each level lets a target write")
+{
+    // EVAL-83: 7 % 7 is 0 exactly, which the interpreter gives; a GPU whose division rounds 7 / 7 below 1 gives 7
+    constexpr auto body = "    io.output[0] = io.input[0] % io.input[1]\n";
+    for (auto const level : {sgl::check::float_level::fast, sgl::check::float_level::specials})
+    {
+        auto const r = run_bounded(body, floats(7.0f, 7.0f), 1, level);
+        CHECK(r.value(0) == 0.0f);
+        // the formula's rounded steps: a divisor either way from a 2.5-ULP division, the divisor itself included,
+        // and the dividend's rounding, within a reach of three divisors
+        CHECK(r.holds(0, 7.0f));
+        CHECK(r.holds(0, -7.0f));
+        CHECK(r.holds(0, 21.0f));
+        CHECK(!r.holds(0, 21.01f));
+    }
+    // `.precise` is exact while the quotient stays below 2^22, and `.ieee` always
+    for (auto const level : {sgl::check::float_level::precise, sgl::check::float_level::ieee})
+    {
+        auto const r = run_bounded(body, floats(7.0f, 7.0f), 1, level);
+        CHECK(r.value(0) == 0.0f);
+        CHECK(r.is_exact(0));
+    }
+}
+
+TEST("sgl interpret bounds - a float remainder of a quotient past 2^22 has no bound below ieee, and is exact at ieee")
+{
+    constexpr auto body = "    io.output[0] = io.input[0] % io.input[1]\n";
+    // 3e6 / 1 is below 2^22, so `.precise` is exact; 5e6 / 1 is past it, where a 2.5-ULP division may miss by two
+    CHECK(run_bounded(body, floats(3e6f, 1.0f), 1, sgl::check::float_level::precise).is_exact(0));
+    auto const past = run_bounded(body, floats(5e6f, 1.0f), 1, sgl::check::float_level::precise);
+    CHECK(past.value(0) == 0.0f);
+    CHECK(past.holds(0, 1e30f));
+    CHECK(run_bounded(body, floats(5e6f, 1.0f), 1, sgl::check::float_level::fast).holds(0, -1e30f));
+    // a divisor below 2^-102 makes Dekker's partial products denormals, which `.precise` may flush
+    CHECK(run_bounded(body, floats(0x1p-90f, 0x1p-110f), 1, sgl::check::float_level::precise).holds(0, 1e30f));
+    CHECK(run_bounded(body, floats(0x1p-90f, 0x1p-110f), 1, sgl::check::float_level::ieee).is_exact(0));
+    // 1e9 % 3 is 1 exactly, 1e9 being 333333333 * 3 + 1
+    auto const precise = run_bounded(body, floats(1e9f, 3.0f), 1, sgl::check::float_level::precise);
+    CHECK(precise.value(0) == 1.0f);
+    CHECK(precise.holds(0, -1e30f));
+    CHECK(precise.holds(0, 1e30f));
+    auto const ieee = run_bounded(body, floats(1e9f, 3.0f), 1, sgl::check::float_level::ieee);
+    CHECK(ieee.value(0) == 1.0f);
+    CHECK(ieee.is_exact(0));
+}

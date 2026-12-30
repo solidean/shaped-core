@@ -64,8 +64,9 @@ public:
 
     // sequences
 public:
-    using base::indices; // index sequence 0 .. size()
-    using base::values;  // the elements front to back as a cc::sequence (lvalues only)
+    using base::contains; // whether some element equals v, by a linear scan
+    using base::indices;  // index sequence 0 .. size()
+    using base::values;   // the elements front to back as a cc::sequence (lvalues only)
 
     // queries
 public:

@@ -376,7 +376,11 @@ memory_form build(checked_module const& m,
                           .is_forced = is_forced,
                           .splits_rows = space == address_space::packed_constants};
     for (auto const& leaf : leaves)
+    {
         b.add_leaf(leaf, b.stem_of(members, leaf.path, element_name));
+        for (auto const field : b.form.leaves.back().fields)
+            b.form.fields[field].source_name = source_path_of(m, members, leaf.path);
+    }
     b.pad_to(stride > 0 ? stride : size);
     return cc::move(b.form);
 }

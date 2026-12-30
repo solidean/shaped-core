@@ -1,5 +1,6 @@
 #include "ir.hh"
 
+#include <clean-core/algorithm/sort.hh>
 #include <clean-core/string/format.hh>
 
 using namespace sgl;
@@ -302,6 +303,32 @@ bool sgl::ir::program::is_plain_data(type_ref t) const
     }
 }
 
+bool sgl::ir::program::holds_float3_before_scalar(type_ref t) const
+{
+    auto const& info = at(t);
+    switch (info.kind)
+    {
+    case type_kind::array:
+    case type_kind::runtime_array:
+        return holds_float3_before_scalar(info.element);
+    case type_kind::structure:
+        for (auto i = u32(0); i < info.member_count; ++i)
+        {
+            auto const& member = at(members[info.first_member + i].type);
+            if (holds_float3_before_scalar(members[info.first_member + i].type))
+                return true;
+            if (member.kind != type_kind::vector || member.count != 3 || i + 1 == info.member_count)
+                continue;
+            auto const next = at(members[info.first_member + i + 1].type).kind;
+            if (next == type_kind::bool_ || next == type_kind::int_ || next == type_kind::float_)
+                return true;
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
 sgl::ir::operand sgl::ir::operand_role(op code, isize at)
 {
     switch (code)
@@ -388,18 +415,14 @@ cc::vector<sgl::ir::block_ref> sgl::ir::blocks_in_order(program const& p)
     auto order = cc::vector<block_ref>();
     for (auto i = isize(0); i < p.blocks.size(); ++i)
         order.push_back(block_ref(i));
-    // nearly sorted, since most blocks open in the order they were made
-    for (auto i = isize(1); i < order.size(); ++i)
-    {
-        auto const moved = order[i];
-        auto at = i;
-        while (at > 0 && p.blocks[isize(order[at - 1])].first > p.blocks[isize(moved)].first)
-        {
-            order[at] = order[at - 1];
-            --at;
-        }
-        order[at] = moved;
-    }
+    // blocks opening at one instruction keep the order they were made in
+    cc::sort(order,
+             [&](block_ref a, block_ref b)
+             {
+                 auto const fa = p.blocks[isize(a)].first;
+                 auto const fb = p.blocks[isize(b)].first;
+                 return fa != fb ? fa < fb : isize(a) < isize(b);
+             });
     return order;
 }
 

@@ -23,4 +23,15 @@ inline void assert_async_transfer_target(raw_texture const& texture)
               "a transient texture cannot be the target of ctx.upload, ctx.download or ctx.stream — use cmd.upload / "
               "cmd.download");
 }
+
+/// The target of an upload, async or streamed, must not be frozen: nothing writes a frozen resource.
+inline void assert_upload_target_not_frozen(raw_buffer const& buffer)
+{
+    CC_ASSERT(!buffer.freezing().is_declared(), "an upload writes a frozen buffer, which nothing may write");
+}
+
+inline void assert_upload_target_not_frozen(raw_texture const& texture)
+{
+    CC_ASSERT(!texture.freezing().is_declared(), "an upload writes a frozen texture, which nothing may write");
+}
 } // namespace sg::impl

@@ -28,7 +28,7 @@ struct sg::backend::dx12::dx12_descriptor_ref
     cpu_descriptor_slot slot = cpu_descriptor_slot::invalid;
 };
 
-/// A small non-shader-visible CPU descriptor heap for RTV / DSV descriptors.
+/// A small non-shader-visible CPU descriptor heap for RTV / DSV descriptors, and for the UAV a clear takes.
 /// Unlike dx12_descriptor_heap — a shader-visible CBV/SRV/UAV heap with a GPU handle and epoch-scoped ring — RTV/DSV descriptors are CPU-only.
 /// They are passed to OMSetRenderTargets / Clear* by CPU handle, never bound as a table.
 /// So this is a flat slab with a bump cursor plus a free list for slot reuse.

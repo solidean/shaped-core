@@ -368,6 +368,16 @@ void writer::write_constants()
             emit(_declarations, c.low != 0 ? spv::ConstantTrue : spv::ConstantFalse, {id_of(c.type), id});
         else if (t.width == 64)
             emit(_declarations, spv::Constant, {id_of(c.type), id, c.low, c.high});
+        else if (t.kind == type_kind::int_ && t.width < 32)
+        {
+            // A narrow integer's literal fills its word, sign-extended where the type is signed and zero-extended
+            // where not, as SPIR-V asks.
+            // The IR may hold its bits either way: lowering writes a short's literal sign-extended and a fold masked.
+            auto const mask = (1u << t.width) - 1;
+            auto const bits = c.low & mask;
+            auto const negative = t.is_signed && (bits >> (t.width - 1)) != 0;
+            emit(_declarations, spv::Constant, {id_of(c.type), id, negative ? bits | ~mask : bits});
+        }
         else
             emit(_declarations, spv::Constant, {id_of(c.type), id, c.low});
     }
@@ -504,6 +514,9 @@ void writer::write_stage_elements()
             }
         if (e.system == built_in::none && e.location >= 0)
             emit(_annotations, spv::Decorate, {id, spv::Location, u32(e.location)});
+        // EMIT-310: the position a stage hands the rasterizer, computed alike in every pipeline
+        if (e.is_invariant && space == spv::Output)
+            emit(_annotations, spv::Decorate, {id, spv::Invariant});
         if (space == spv::Input && _p.stage == check::stage::pixel)
         {
             if (e.system == built_in::none)
@@ -578,6 +591,18 @@ void writer::write_globals()
         {
             auto const leaves = cc::span<u32 const>(_p.initializers.data() + g.initializer_first, g.initializer_count);
             auto at = isize(0);
+            auto const& table = _p.at(_p.at(g.type).element);
+            // EMIT-307: NVIDIA's vulkan driver places a whole-array write of such rows otherwise than an index reads them
+            if (_p.stores_table_rows && table.kind == type_kind::array && _p.holds_float3_before_scalar(table.element))
+            {
+                auto stored = stored_rows{.global = id, .row_pointer = pointer_to(spv::Private, id_of(table.element))};
+                for (auto k = u32(0); k < table.count; ++k)
+                    stored.rows.push_back(table_constant(table.element, leaves, at));
+                _stored_rows.push_back(cc::move(stored));
+                emit(_declarations, spv::Variable, {id_of(g.type), id, spv::Private});
+                name(id, _p.name_at(g.name_first, g.name_size));
+                continue;
+            }
             auto const value = table_constant(_p.at(g.type).element, leaves, at);
             emit(_declarations, spv::Variable, {id_of(g.type), id, spv::Private, value});
             name(id, _p.name_at(g.name_first, g.name_size));

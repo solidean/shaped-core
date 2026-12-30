@@ -69,6 +69,10 @@ void metal_staging_binding_group::write_view_descriptors(int first_descriptor,
         // carried alongside it the way a descriptor's would be.
         _slots[slot] = mtl_buffer.gpu_address() + u64(buffer_view->offset_in_bytes);
         _lengths[slot] = metal_binding_group::byte_length_of(*buffer_view);
+        // A writable binding outside an array is never null: address 0 takes writes a later read sees, so sg refuses one
+        // before it gets here.
+        CC_ASSERT(!b.is_writable() || b.is_array() || (mtl_buffer.gpu_address() != 0 && _lengths[slot] > 0),
+                  "a writable buffer view holds no bytes");
         _resources[slot] = buffer_view->buffer;
         _texture_resources[slot] = nullptr;
     }

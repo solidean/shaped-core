@@ -1,7 +1,9 @@
 # NVIDIA: ray-tracing work deadlocks against ray-tracing Vulkan device lifecycle, across Vulkan and D3D12
 
-**Status:** open, filed with NVIDIA together with its Vulkan-only form; worked around in shaped-graphics.
+**Status:** fixed from the R615 driver branch on, as NVIDIA replied, and not reproduced on 621.47; still worked around in shaped-graphics for older drivers.
 **Filed:** NVIDIA bug 7188512, <https://developer.nvidia.com/bugs/7188512>, visible to the reporter's NVIDIA developer account.
+**Re-tested:** on 2026-12-04 on an RTX 5080 with driver 621.47, after NVIDIA replied that it is fixed from R615 on.
+`run.py --repeat 5` ran every pair `ok` five times, the three that hung on 591.86 and 610.88 included.
 **Affects:** NVIDIA proprietary driver 591.86 on Windows 11, RTX 5070 Ti.
 Also driver 610.88 on a GeForce RTX 5080 (2026-12-02): both cross-API pairs hang on the first attempt, while `vk vs vk-pipeline` hung in one of five.
 **Found by:** `shaped-graphics-test` hanging past its 60 s timeout, once in a few runs, after its vulkan and dx12 entry drivers began overlapping.

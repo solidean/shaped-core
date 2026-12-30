@@ -74,6 +74,19 @@ What the test binary does beyond this is wide: ray-tracing pipelines, copy queue
 With Vulkan drawing and tracing too, the full harness ran clean on the Agility SDK in four runs of 120 s, each about 700,000 D3D12 iterations and 30,000 Vulkan rounds.
 Two of them kept the defaults, one kept its heaps (`--one-heap`), one churned plain Vulkan buffers (`--plain-buffers`).
 
+### On the RX 9070 XT
+
+shaped-viewer's tests fault on the RX 9070 XT too, at GPU VA 0x2_0000_0000 every time: `bug-sv-gpu-hang-first-run-restoring-raster-blobs`.
+The device hangs in the first lists of a context created while another context and its direct queue were live,
+its heaps placed at the addresses of contexts already destroyed.
+The harness gained `--churn`, contexts created, used and destroyed over and over beside the steady ones, each with a sampler heap and two copy queues.
+None of these has faulted on that GPU, the Agility SDK 1.620 and driver 32.0.32029.2010, in 120 s each:
+- the harness as it was, about 400,000 D3D12 iterations;
+- `--churn 2 --no-vulkan`, 3,367 contexts made;
+- `--churn 2` with Vulkan, 2,478 contexts made;
+- `--churn 2` with Vulkan, the sampler heaps and the copy queues, 2,104 contexts made.
+What it still lacks of shaped-viewer is above all DXR: state objects, shader tables and their local root arguments.
+
 ## The files
 
 | file | what it is |

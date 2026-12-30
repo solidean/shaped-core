@@ -3,6 +3,7 @@
 #include <clean-core/container/span.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
+#include <clean-core/error/result.hh>
 #include <clean-core/function/function_ref.hh>
 #include <clean-core/string/string.hh>
 #include <nexus/bench/fwd.hh>
@@ -91,8 +92,24 @@ struct nx::bench::hw_measure_config
     bool measure_all = false;
 };
 
+/// What measure_process_hw_counters() saw of a child process run to its end.
+struct nx::bench::hw_process_measurement
+{
+    hw_measurement counts;
+    int exit_code = -1;
+};
+
 namespace nx::bench
 {
+
+/// Runs `command_line` as a child process to its end, in `directory` unless empty, counting over every thread it runs:
+/// a program's instructions and cycles, which other load on the machine leaves alike, where its wall time does not.
+/// The counters are `config`'s; `measure_all` is ignored, as the process runs once.
+/// An error where it cannot be started, or where this platform cannot count another process: Windows only so far.
+/// A counter the machine cannot read comes back invalid, as with measure_hw_counters().
+[[nodiscard]] cc::result<hw_process_measurement> measure_process_hw_counters(cc::string_view command_line,
+                                                                             cc::string_view directory = {},
+                                                                             hw_measure_config const& config = {});
 
 /// Measure counters across invocation(s) of `body`.
 /// With the default config `body` runs exactly once and the result is whatever one call could get: counters that did not fit the hardware budget come back invalid.

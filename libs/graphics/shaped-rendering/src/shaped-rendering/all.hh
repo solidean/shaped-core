@@ -11,6 +11,7 @@
 #include <shaped-rendering/capture.hh>
 #include <shaped-rendering/display.hh>
 #include <shaped-rendering/dlss_rr_routine.hh>
+#include <shaped-rendering/flip_routine.hh>
 #include <shaped-rendering/fsr_upscale_routine.hh>
 #include <shaped-rendering/fwd.hh>
 #include <shaped-rendering/imgui_context.hh>

@@ -199,14 +199,13 @@ MTL::Buffer* metal_command_list::retain_download_staging(metal_staging_ring::res
     // An overflow buffer goes back with the epoch, which the copy out does not wait for: it runs from the commit's
     // feedback handler, and the host may have seen the fence long before.
     // One retain of its own is what keeps the bytes there until the copy has read them.
-    if (staging.owned == nullptr)
-        return nullptr;
-    return staging.owned->retain();
+    // The ring's own buffer goes the same way when the ring is resized.
+    return staging.buffer->retain();
 }
 
 cc::shared_ptr<cc::atomic<int>> metal_command_list::account_download_staging(metal_staging_ring::reservation const& staging)
 {
-    // The same problem for a reservation inside the ring, where a retain has nothing to hold: the span is charged to
+    // A reservation inside the ring needs its span kept too, not only the buffer: it is charged to
     // the open epoch's copy count instead, and the ring will not hand those bytes out again until it drops to zero.
     if (staging.owned != nullptr)
         return nullptr;
@@ -749,6 +748,53 @@ void metal_command_list::copy_buffer_region(raw_buffer_handle src,
 
     compute_encoder()->copyFromBuffer(mtl_src.buffer(), NS::UInteger(src_offset_in_bytes), mtl_dst.buffer(),
                                       NS::UInteger(dst_offset_in_bytes), NS::UInteger(size_in_bytes));
+}
+
+void metal_command_list::copy_fill_buffer(raw_buffer_handle const& dst, isize offset_in_bytes, isize size_in_bytes, u32 value)
+{
+    auto const byte_value = value & 0xffu;
+    if (value != byte_value * 0x01010101u)
+    {
+        sg::command_list::copy_fill_buffer(dst, offset_in_bytes, size_in_bytes, value);
+        return;
+    }
+    CC_ASSERT(!dst->is_expired(), "fill target is a transient buffer used past its epoch");
+
+    suspend_render_encoder("a fill");
+    declare_buffer(dst, sg::pipeline_stage_flag::copy, sg::access_flag::copy_write);
+    flush_barriers();
+
+    auto const& mtl_dst = static_cast<metal_buffer const&>(*dst);
+    compute_encoder()->fillBuffer(
+        mtl_dst.buffer(), NS::Range(NS::UInteger(offset_in_bytes), NS::UInteger(size_in_bytes)), uint8_t(byte_value));
+}
+
+void metal_command_list::debug_marker_begin(cc::string_view name, bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    auto const scope = autorelease_scope();
+    end_encoder();
+    _buffer->pushDebugGroup(ns_string(name));
+}
+
+void metal_command_list::debug_marker_end(bool inside_rendering)
+{
+    if (inside_rendering)
+        return;
+    end_encoder();
+    _buffer->popDebugGroup();
+}
+
+void metal_command_list::debug_marker_insert(cc::string_view name, bool inside_rendering)
+{
+    // MTL4's command buffer has no signpost of its own, so a point is a group of nothing.
+    if (inside_rendering)
+        return;
+    auto const scope = autorelease_scope();
+    end_encoder();
+    _buffer->pushDebugGroup(ns_string(name));
+    _buffer->popDebugGroup();
 }
 
 void metal_command_list::copy_buffer_to_texture(raw_buffer_handle src,
@@ -1312,10 +1358,16 @@ void metal_command_list::declare_bound_groups(pipeline_stage_flags stages, sg::i
     for (auto const* const bound_group : _bound_groups)
         if (bound_group != nullptr)
             for (auto const& bound : bound_group->bound_tlases())
-            {
-                auto const& mtl_tlas = static_cast<metal_tlas const&>(*bound);
-                declare_accel(bound, mtl_tlas.storage(), stages, sg::access_flag::accel_read);
-            }
+                declare_traced(bound, stages);
+}
+
+void metal_command_list::declare_traced(tlas_handle const& bound, pipeline_stage_flags stages)
+{
+    declare_accel(bound, static_cast<metal_tlas const&>(*bound).storage(), stages, sg::access_flag::accel_read);
+    // A BLAS a refit may rewrite is read by the trace too, which is what orders a refit against it.
+    for (auto const& u : sg::impl::updatable_blases_of(*bound))
+        if (auto const blas = u.blas.lock())
+            declare_accel(blas, static_cast<metal_blas const&>(*blas).storage(), stages, sg::access_flag::accel_read);
 }
 
 void metal_command_list::raster_prepare_group(raster_pipeline const& pipeline, int group_index, binding_group const& group)
@@ -1335,10 +1387,7 @@ void metal_command_list::raster_prepare_group(raster_pipeline const& pipeline, i
         if (auto const a = sg::access_at(footprint, group_index, bound.binding, bound.bound_as, stages); a.has_value())
             declare_texture(bound.texture, a.value().stages, a.value().access);
     for (auto const& bound : mtl_group.bound_tlases())
-    {
-        auto const& mtl_tlas = static_cast<metal_tlas const&>(*bound);
-        declare_accel(bound, mtl_tlas.storage(), stages, sg::access_flag::accel_read);
-    }
+        declare_traced(bound, stages);
 
     // The draw declares the pipeline's debug window too, which a reset copy may have written just before.
     if (sg::impl::debug_windows::k_enabled)
@@ -1503,6 +1552,7 @@ void metal_command_list::open_render_encoder(bool force_load)
     descriptor->release();
     CC_ASSERT(_render_encoder != nullptr, "metal refused a render command encoder");
     _draws_in_render_encoder = 0;
+    _encoder_draw_commands = {};
 
     // Several views per draw: amplification `i` renders into layer `i` of every target, which the mapping adds to
     // the layer the vertex function writes, none, so that a stage need not write it.

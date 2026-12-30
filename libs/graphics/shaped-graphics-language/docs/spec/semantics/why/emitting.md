@@ -445,6 +445,13 @@ A payload, a ray set's payloads and a memory struct named bare would then name t
 The module's name, not the program's alias, is what the host knows a module by, which is how `vertex_input` and `target_struct` already named a module's struct.
 An instance of a generic struct takes EMIT-179's name, since that is what the host's C++ calls it, and SGL's own spelling, `pair[float]`, is no identifier.
 
+## EMIT-133
+
+A sampler's index is compiled into every entry point that reads it, and the host builds its pipeline layout to the same indices, so an index depends on what the program reaches and on nothing else.
+The order of the modules is CHK-562's, for the reasons given there: it needs only the program's `use` lines and the modules' names.
+Numbering in the order a check placed the modules in made an index follow the whole library: a `use` line, an option or a file of a module the program never reaches moved its samplers.
+A host that keys a built shader by the files the shader reaches then served a stale one, its samplers bound at the wrong indices.
+
 ## EMIT-135
 
 WebGPU has no ray query, and a portable shader that traces is worth more than one refused on a whole platform.
@@ -717,6 +724,43 @@ A divisor that is not constant keeps the division.
 It would also take from the driver the choice of a precise division where the level asks for one.
 DXC's code is an observation, not a goal: from `-Gis` on it keeps every constant division but a power of two's on DXIL, where SGL's own routes write the product.
 
+## EMIT-306
+
+A loop counted in an integer and tested against a float is common in ported shaders: `while float(i) <= iterations`, `iterations` a float that inlines to 7.0.
+DXC's LLVM turns that test into an integer comparison, and SGL's routes wrote the conversion and a float comparison.
+So a driver sees a loop of an integer exit from one route and of a float exit from the other, and may treat the two apart.
+NVIDIA's dx12 driver did in the volume clouds' density loop, whose body divided by `iterations`.
+It rounded that division one way in DXC's loop and another in SGL's: 71 components apart at up to 41 units in the last place on the strict bake (2026-12-04).
+An integer exit is also one conversion less in each iteration, and a test a driver can count its loop by.
+Julius chose the rule for every level, since it is exact (2026-12-04).
+
+The proof needs two properties of the conversion, which every rounding IEEE 754 names has, to nearest or toward zero alike.
+It is exact on every integer of magnitude `2^p` and below, which a float of `p` significand bits holds.
+And it is monotone: `i <= j` gives `float(i) <= float(j)`, since rounding never swaps two values.
+A target that keeps a half's conversion at a float's precision (EVAL-96) keeps both properties.
+Take a finite `c` with `|c| < 2^p` and `k = floor(c)`: then `k` and `k + 1` lie within `2^p`, so both convert to themselves.
+Where `i <= k`, `float(i) <= float(k) = k <= c`.
+Where `i >= k + 1`, `float(i) >= float(k + 1) = k + 1 > c`.
+So `float(i) <= c` holds exactly where `i <= k`, for every integer `i`, whether `i` converts exactly or not.
+`<`, `>=` and `>` follow alike with the ceiling, and `==` is `<=` and `>=` together.
+The bound is tight: `2^24 + 1` lies halfway between two floats and rounds to `2^24` on the tie.
+So `float(2^24 + 1) <= 2^24` holds and `2^24 + 1 <= 2^24` does not.
+A check over every `int` against constants on both sides of the bound found that case and no other (2026-12-04).
+SGL converts an integer to the float of its own width alone, and each of those has integers past `2^p`: a short's past 2^11, an int's past 2^24, a long's past 2^53.
+So the bound applies to every conversion SGL has.
+A NaN or an infinity decides a comparison outright, which nothing here needs to fold.
+A denormal stays because a target that flushes reads it as a zero: `float(0) <= -1e-40` holds there and `0 <= -1` does not.
+Below `.ieee` either answer is the comparison's, and leaving it keeps the rule exact at every level without asking which.
+
+## EMIT-307
+
+NVIDIA's vulkan driver after release 610.88 places an array of `struct { float3; float }` written whole otherwise than an index reads it.
+The whole-array write packs the scalar into the `float3`'s padding, and the access chain reads it 16 bytes later, so a row past the first reads another's fields.
+[The bug's entry](../../../../../../../docs/bugs-external/nvidia-vulkan-vec3-struct-array-composite-misplaced/readme.md) reduces it to hand-written SPIR-V the validator accepts.
+A store per row reads right there, as DXC's SPIR-V, which stores element by element, always did.
+The rule holds only where sg reports the feature and only for a table of that shape, since an initializer is what every other driver and table should keep.
+A fixed driver gives the feature an upper release, and the rule goes when no supported driver needs it.
+
 ## EMIT-282
 
 At `.fast` and `.specials` a target may keep a half at a float's precision (EVAL-96), so a driver that folds `(x as half) as float` into `x` is right there.
@@ -726,3 +770,20 @@ Mesa marks a decorated `OpFConvert` exact all the same, and `spirv-val` takes it
 DXC's text has no such decoration, and its pack and unpack cost RDNA 3 one instruction more than a conversion that rounds: a price `.precise` pays, on the drivers that need it alone.
 Intel's vulkan driver folds that pack and unpack instead, and rounds the cast pair, so the spelling is the device's, as CHK-561's is.
 Intel's dx12 and NVIDIA's vulkan fold the cast pair too; neither has a spelling here yet, so neither grants the feature.
+
+## EMIT-309
+
+A target's own remainder is not one operation but a driver's choice, measured on an Intel Arc B580, an NVIDIA RTX 5080 and an AMD Radeon in 2026-12.
+On dx12 DXC writes DXIL's `frem` for both `%` and `fmod`, and Arc computes it as DXC's own `fmod` formula.
+NVIDIA computes it as the textbook form, which gives `b` itself where the quotient rounds up to an integer, and AMD exactly but for quotients past 2^24.
+On vulkan, DXC writes `OpFRem` for both, and every driver computed it bit for bit as the textbook form.
+No GPU divides exactly, D3D allowing 2.5 ULP, so none of those is exact, and the same shader wrapped a pattern's coordinate a whole period away on one card and not on another.
+
+Written out, every target computes what its level licenses, the same on every card.
+The textbook form was the fastest form on every card, so it is `.fast`'s; the two selects of `.specials` cost about one ns a thousand remainders on Arc.
+The corrected quotient was exact on all three cards and both APIs while `|a / b|` was below 2^24, their divisions being nearly exact.
+The rule claims 2^22 alone, where a division of the 2.5 ULP D3D and Vulkan allow still truncates to a quotient at most one away.
+Correcting `q` and computing `r` again matters, since adding `y` to a negative `r` loses bits where `q` was too small.
+It costs about 6 ns a thousand remainders more than the textbook form on Arc, 1.5 on NVIDIA and 140 on AMD.
+`.ieee`'s long division is exact for every pair, large quotients and denormals included, even on NVIDIA's vulkan driver, which keeps no denormal, since its steps are integer ones.
+Where the corrected quotient holds, `.ieee` costs no more than `.precise`.

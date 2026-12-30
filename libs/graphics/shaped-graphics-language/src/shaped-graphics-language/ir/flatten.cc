@@ -12,14 +12,19 @@ namespace
 constexpr u32 k_nothing = 0xffffffffu;
 /// The most scalar operations one side of a branch may hold and still run whichever way the branch would have gone.
 constexpr u32 k_most_speculated = 4;
+/// The same of a side holding a load `load_speculation` lets it run either way: its address and its decoding besides.
+constexpr u32 k_most_speculated_with_loads = 64;
 constexpr int k_most_flatten_rounds = 16;
 
 class flattener
 {
 public:
-    flattener(program& p, control_flow flow, discard_form discards)
+    flattener(program& p, control_flow flow, discard_form discards, load_speculation loads)
       : _p(p), _structured(flow == control_flow::structured), _conditional_discards(discards == discard_form::conditional)
     {
+        if (loads == load_speculation::nonuniform_after_ray_query)
+            for (auto const& i : p.instructions)
+                _speculates_loads = _speculates_loads || i.code == op::ray_query_trace;
     }
 
     void run()
@@ -265,19 +270,84 @@ private:
         }
     }
 
-    [[nodiscard]] bool body_is_small(isize b) const
+    /// Whether `value` is computed from `of` by at most `depth` operations, none a load or a phi.
+    [[nodiscard]] bool is_computed_from(u32 value, u32 of, int depth) const
+    {
+        auto const v = current(value);
+        if (v == of)
+            return true;
+        auto const ref = value_ref(v);
+        if (depth == 0 || !is_operation(ref) || index_of(ref) >= u32(_p.instructions.size()))
+            return false;
+        auto const& from = _p.instructions[index_of(ref)];
+        if (from.code == op::load || from.code == op::phi)
+            return false;
+        for (auto k = u32(0); k < from.count; ++k)
+            if (is_computed_from(_p.operands[from.first + k], of, depth - 1))
+                return true;
+        return false;
+    }
+
+    /// Whether `i` is a load `load_speculation::nonuniform_after_ray_query` lets run whichever way the branch on
+    /// `condition` goes: of a buffer the shader cannot write, through a nonuniform element of a binding array.
+    /// D3D12 reads past a buffer's end as zeros, but an element that does not exist is no buffer, so a load keeps a
+    /// branch whose condition is computed from its element's index, which may test that the element exists.
+    [[nodiscard]] bool is_speculated_load(instruction const& i, u32 condition) const
+    {
+        if (!_speculates_loads || i.code != op::load)
+            return false;
+        auto nonuniform = false;
+        auto pointer = value_ref(current(_p.operands[i.first]));
+        while (is_operation(pointer))
+        {
+            auto const& from = _p.instructions[index_of(pointer)];
+            if (from.code != op::access_chain)
+                return false;
+            // the access into the binding array itself picks the element; those after it carry its mark too
+            if (from.aux == k_ir_nonuniform && is_global(value_ref(current(_p.operands[from.first]))))
+            {
+                if (from.count < 2 || is_computed_from(condition, current(_p.operands[from.first + 1]), 8))
+                    return false;
+                nonuniform = true;
+            }
+            pointer = value_ref(current(_p.operands[from.first]));
+        }
+        if (!nonuniform || !is_global(pointer))
+            return false;
+        auto const& g = _p.globals[index_of(pointer)];
+        return (g.kind == global_kind::buffer || g.kind == global_kind::bytes) && g.is_read_only;
+    }
+
+    /// Whether `b` holds a load is_speculated_load lets run whichever way the branch on `condition` goes.
+    [[nodiscard]] bool holds_speculated_load(isize b, u32 condition) const
+    {
+        for (auto i = _head[b]; i != _tail[b]; i = _next[i])
+            if (is_speculated_load(_p.instructions[i], condition))
+                return true;
+        return false;
+    }
+
+    /// Whether `b` may run whichever way its branch on `condition` goes; `roomy` where a side of that branch holds a
+    /// load is_speculated_load lets run either way, which gives both sides room for its address and its decoding.
+    [[nodiscard]] bool body_is_small(isize b, u32 condition, bool roomy) const
     {
         auto cost = u32(0);
+        auto const most = roomy ? k_most_speculated_with_loads : k_most_speculated;
         for (auto i = _head[b]; i != _tail[b]; i = _next[i])
         {
             auto const& inst = _p.instructions[i];
             // a variable's description costs nothing and decides nothing (EMIT-267)
             if (is_debug(inst.code))
                 continue;
-            if (inst.code == op::phi || !may_speculate(inst.code))
+            if (is_speculated_load(inst, condition))
+            {
+                if (!roomy)
+                    return false;
+            }
+            else if (inst.code == op::phi || !may_speculate(inst.code))
                 return false;
             cost += cost_of(inst);
-            if (cost > k_most_speculated)
+            if (cost > most)
                 return false;
         }
         return true;
@@ -699,8 +769,12 @@ private:
 
     [[nodiscard]] outcome to_selects(isize b, u32 yes, u32 no, u32 condition)
     {
+        auto const roomy = holds_speculated_load(isize(yes), condition) || holds_speculated_load(isize(no), condition);
         auto const can_move = [&](u32 side, u32 past)
-        { return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past && body_is_small(isize(side)); };
+        {
+            return _incoming[side] == 1 && ends_in_branch_to(isize(side)) == past
+                && body_is_small(isize(side), condition, roomy);
+        };
         // EMIT-296: the discard of an arm with no other side, whose one effect it is, which then takes the condition;
         // nothing for any other arm, so `costly_follows` runs once for it
         auto const guard_of = [&](u32 side, u32 past)
@@ -955,6 +1029,8 @@ private:
     program& _p;
     bool _structured = false;
     bool _conditional_discards = false;
+    /// Where `load_speculation::nonuniform_after_ray_query` applies: the program traces a ray query.
+    bool _speculates_loads = false;
     isize _block_count = 0;
     /// Parallel to the blocks, where structured: each one's construct, and how many constructs name it.
     cc::vector<merge_kind> _merges;
@@ -980,12 +1056,13 @@ private:
 };
 } // namespace
 
-void sgl::ir::flatten_branches(program& p, control_flow flow, discard_form discards)
+void sgl::ir::flatten_branches(program& p, control_flow flow, discard_form discards, load_speculation loads)
 {
-    flattener(p, flow, discards).run();
+    flattener(p, flow, discards, loads).run();
 }
 
 void sgl::ir::flatten_branches(program& p)
 {
-    flatten_branches(p, control_flow::unstructured, discard_form::conditional);
+    flatten_branches(p, control_flow::unstructured, discard_form::conditional,
+                     load_speculation::nonuniform_after_ray_query);
 }

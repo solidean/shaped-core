@@ -1,14 +1,18 @@
 #pragma once
 
 #include <clean-core/container/span.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/string/string_view.hh>
 #include <shaped-graphics/binding/binding_group.hh> // sg::declared_binding_group, for bind<G>
 #include <shaped-graphics/command_list/array_access_declaration.hh>
 #include <shaped-graphics/fwd.hh>
+#include <shaped-graphics/memory/allocation_info.hh>
 #include <shaped-graphics/raytracing/acceleration_structure.hh>
+#include <shaped-graphics/raytracing/blas_table.hh>
 
 /// Ray-tracing recording facade for a command list, reached as `cmd.raytracing`: build acceleration structures and trace rays.
-/// A build sizes and allocates the result buffer from a prebuild query, records the GPU build with transient scratch, and returns a **persistent** handle valid across epochs.
+/// A build sizes the result from a prebuild query and allocates it, or a BLAS's goes where the caller placed it,
+/// records the GPU build with transient scratch, and returns a **persistent** handle valid across epochs.
 /// See libs/graphics/shaped-graphics/docs/concepts/acceleration-structures.md.
 /// libs/graphics/shaped-graphics/docs/concepts/raytracing-pipeline.md covers the trace path.
 class sg::command_list_raytracing_scope
@@ -29,20 +33,62 @@ public:
     /// `hit_record_stride` is the number of shader-table records one geometry of this BLAS takes: the ray count of the pipelines that trace it, and must be >= 1.
     /// Metal bakes it into the structure, setting geometry g's intersection-function-table offset to `g * hit_record_stride`.
     /// dx12 and vulkan take the multiplier per trace instead and ignore it.
+    ///
+    /// `storage` places the structure, as a create_* call's allocation_info places a buffer: dedicated by default, an allocation of its own;
+    /// or in a memory_heap, sized by context::blas_build_sizes_for for these same geometries and flags,
+    /// and acquired for a buffer of buffer_usage::accel_structure_storage, which every backend places alike.
+    /// **A placement is the caller's until the BLAS is released**, which its finalizer (blas::add_finalizer) reports: a range freed then is safe to place again.
+    /// It must be persistent; webgpu keeps every structure in its own pool and ignores it, as it ignores a buffer's.
     [[nodiscard]] blas_handle build_blas(cc::span<blas_triangles const> geometries,
                                          accel_build_flags flags = accel_build_flag::fast_trace,
-                                         int hit_record_stride = 1);
+                                         int hit_record_stride = 1,
+                                         allocation_info const& storage = {});
+
+    /// Builds several triangle BLASes, which the GPU may build side by side; result i is `builds[i]`'s, as build_blas gives it.
+    /// The compacted sizes of those that allow compaction are written together, once all of them are built:
+    /// after a build_blas each, a build waits for the one before it on a backend whose barriers name stages alone, as metal's do.
+    /// No two placements may overlap, and an empty `builds` records nothing.
+    [[nodiscard]] cc::vector<blas_handle> build_blases(cc::span<blas_build const> builds);
 
     /// Build an opacity micromap, which a later `build_blas` names in a `blas_triangles`.
     /// Requires `sg::feature::opacity_micromap`; `triangles.usage` must name at least one map, and its levels the device's maximum at most.
     /// Throws sg::allocation_exception if the result buffer cannot be allocated.
-    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles);
+    /// `storage` places it as build_blas's places a BLAS, sized by context::micromap_build_sizes_for, and is the caller's until it is released.
+    [[nodiscard]] micromap_handle build_micromap(micromap_triangles const& triangles,
+                                                 allocation_info const& storage = {});
 
     /// Build a procedural (AABB) BLAS.
     /// Same contract as the triangle overload; a BLAS is triangles or AABBs, never both.
     [[nodiscard]] blas_handle build_blas(cc::span<blas_aabbs const> geometries,
                                          accel_build_flags flags = accel_build_flag::fast_trace,
-                                         int hit_record_stride = 1);
+                                         int hit_record_stride = 1,
+                                         allocation_info const& storage = {});
+
+    /// Refits `target` in place to `geometries`: the same triangles at new positions, its handle and storage kept.
+    /// `target` must have been built with `accel_build_flag::allow_update` and without `software_trace`, which such a caller rebuilds instead.
+    /// Each geometry must match its build's in everything but the vertex positions, the transform's contents and which buffers and offsets hold them:
+    /// counts, stride, formats, whether it is indexed or transformed, `is_opaque`, its micromap and its number of later poses,
+    /// and **the index contents, which nothing checks**.
+    /// It allocates nothing but transient scratch, which is what makes it cheap enough to run on every deforming mesh every frame.
+    /// **A TLAS over `target` must be built again to see it**: one built before the refit and traced after it asserts.
+    /// A refit traces worse the further the geometry strays from the pose it was built at, so a caller rebuilds now and then.
+    /// The tracker orders it after every recorded trace that reads `target`, and before every later one.
+    /// webgpu rebuilds the structure into its own storage, which keeps the contract.
+    void refit_blas(blas const& target, cc::span<blas_triangles const> geometries);
+
+    /// The procedural form: the same boxes, by count and stride, at new places.
+    void refit_blas(blas const& target, cc::span<blas_aabbs const> geometries);
+
+    /// Copies `source` into a new BLAS of `source.compacted_size_in_bytes()`, which must have a value, so its build
+    /// allowed compaction and has run.
+    /// **`source` is left as it was**: a caller swaps the copy in where it named `source`, and drops `source`, whose
+    /// storage is released once no TLAS holds it.
+    /// The copy traces as `source` does, its geometries, flags, stride and micromaps alike, and a build with
+    /// `allow_update` may still be refit.
+    /// `storage` places it as build_blas's places a build, sized by the compacted size alone.
+    /// `source` must not have been built with `software_trace`, whose walk keeps no compacted form.
+    /// Throws sg::allocation_exception if the copy cannot be allocated.
+    [[nodiscard]] blas_handle compact_blas(blas const& source, allocation_info const& storage = {});
 
     /// Build a TLAS over `instances`.
     /// Each instance's `blas` must be non-null and already built, and the TLAS holds every referenced blas_handle alive.
@@ -58,6 +104,32 @@ public:
     [[nodiscard]] tlas_handle build_tlas(cc::span<tlas_instance const> instances,
                                          accel_build_flags flags = accel_build_flag::fast_trace,
                                          lifetime_scope scope = lifetime_scope::persistent);
+
+    /// Build a transient TLAS over `instances`, whose BLASes it borrows: build_tlas with `scope` transient, minus a
+    /// reference taken and dropped per BLAS.
+    /// Each instance's `blas` must stay alive until this call returns, and need not after it.
+    /// The TLAS must not be named after this epoch, which is already the rule for a transient one: it is what makes
+    /// borrowing safe, since a BLAS dropped in this epoch is released only once the epoch retires.
+    /// metal and webgpu, which keep no transient structures, take a reference to each BLAS after all.
+    [[nodiscard]] tlas_handle build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                   accel_build_flags flags = accel_build_flag::fast_trace);
+
+    /// Build a TLAS over `instances`, then the instances a compute pass wrote (`written`), as one structure:
+    /// instance k of the host's is k, and record j of `written` is `instances.size() + j`.
+    /// What sizes the structure is the count of both, so a pass may write fewer records and leave the rest inactive.
+    /// The TLAS holds every BLAS of `written.tables`, which every record must name one of, and the host's as build_tlas does.
+    /// No hit-record check can follow the records, so under `context::hit_record_checks` such a TLAS is not checked.
+    /// `flags` must not hold `software_trace`, whose walk reads its instances on the host.
+    /// Requires `sg::feature::gpu_written_tlas`; a `written.count` of 0 is build_tlas itself.
+    [[nodiscard]] tlas_handle build_tlas(cc::span<tlas_instance const> instances,
+                                         gpu_tlas_instances const& written,
+                                         accel_build_flags flags = accel_build_flag::fast_trace,
+                                         lifetime_scope scope = lifetime_scope::persistent);
+
+    /// build_transient_tlas with the instances a compute pass wrote after the host's, as that build_tlas takes them.
+    [[nodiscard]] tlas_handle build_transient_tlas(cc::span<tlas_instance_ref const> instances,
+                                                   gpu_tlas_instances const& written,
+                                                   accel_build_flags flags = accel_build_flag::fast_trace);
 
     /// Applies `ops` to `ptlas` in place, rebuilding only the partitions they touch; its first update builds it.
     /// A slot is named once at most across the writes, updates and clears, and each blas they name must be built.
@@ -154,5 +226,20 @@ private:
     friend class command_list;
     explicit command_list_raytracing_scope(command_list& cmd) : _cmd(cmd) {}
 
+    /// Records one BLAS's build, its compacted size left to write_compacted_sizes.
+    [[nodiscard]] blas_handle record_build(blas_build const& build);
+    /// Writes and downloads the compacted sizes of those of `built` whose build allows compaction, where the backend compacts.
+    void write_compacted_sizes(cc::span<blas_handle const> built);
+
     command_list& _cmd;
+};
+
+/// One BLAS of a build_blases call, its members as build_blas takes them.
+struct sg::blas_build
+{
+    /// Must stay valid until the call returns.
+    cc::span<blas_triangles const> geometries;
+    accel_build_flags flags = accel_build_flag::fast_trace;
+    int hit_record_stride = 1;
+    allocation_info storage = {};
 };

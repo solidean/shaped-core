@@ -1079,6 +1079,35 @@ TEST("sgl ir chain_sums - a total meets each product alone, and each addition ke
     CHECK(b.p.instructions[index_of(outer)].statement == 2);
 }
 
+TEST("sgl ir chain_sums - a block split ahead of a sum does not turn its order around")
+{
+    // `x + x + y` rounds once where `y + x + x` rounds twice, so a loop elsewhere must not pick between them
+    auto const order_of = [](bool is_split)
+    {
+        auto b = program_builder();
+        b.blocks(is_split ? 2 : 1);
+        b.open(0);
+        auto const x = unknown(b);
+        auto const y = unknown(b);
+        if (is_split)
+        {
+            b.branch(1);
+            b.open(1);
+        }
+        auto const inner = b.add(op::fadd, b.float_type, {u32(x), u32(x)});
+        auto const outer = b.add(op::fadd, b.float_type, {u32(inner), u32(y)});
+        b.keep(outer);
+        b.finish();
+        chain_sums(b.p);
+        require_whole(b.p, control_flow::structured);
+        auto const in = b.p.operands_of(b.p.instructions[index_of(inner)]);
+        auto const out = b.p.operands_of(b.p.instructions[index_of(outer)]);
+        return in[0] == u32(x) && in[1] == u32(x) && out[0] == u32(inner) && out[1] == u32(y);
+    };
+    CHECK(order_of(false));
+    CHECK(order_of(true));
+}
+
 TEST("sgl ir chain_sums - a guarantee above fast holds a sum where it stands")
 {
     auto b = program_builder();
@@ -1150,4 +1179,30 @@ TEST("sgl ir passes - a stage load is a pure value, and a stage store runs wheth
     require_whole(b.p, control_flow::unstructured);
     CHECK(count_of(b.p, op::stage_load) == 1);
     CHECK(count_of(b.p, op::stage_store) == 2);
+}
+
+// ---- keep_invariant_positions
+
+TEST("sgl ir keep_invariant_positions - what an invariant position is computed from keeps its order, and nothing else")
+{
+    auto b = program_builder();
+    b.p.stage_elements.push_back(
+        {.part = stage_part::output, .system = built_in::position, .type = b.float_type, .is_invariant = true});
+    b.p.stage_elements.push_back({.part = stage_part::output, .type = b.float_type, .location = 0});
+    b.blocks(1);
+    b.open(0);
+    auto const x = unknown(b);
+    auto const scaled = b.add(op::fmul, b.float_type, {u32(x), u32(b.two)});
+    auto const placed = b.add(op::fadd, b.float_type, {u32(scaled), u32(b.one)});
+    (void)b.add(op::stage_store, b.void_type, {0u, u32(placed)});
+    auto const other = b.add(op::fmul, b.float_type, {u32(x), u32(b.one)});
+    (void)b.add(op::stage_store, b.void_type, {1u, u32(other)});
+    b.finish();
+    // one stricter already stays as it is
+    b.p.instructions[index_of(scaled)].guarantee = check::float_level::ieee;
+    keep_invariant_positions(b.p);
+    require_whole(b.p, control_flow::structured);
+    CHECK(b.p.instructions[index_of(scaled)].guarantee == check::float_level::ieee);
+    CHECK(b.p.instructions[index_of(placed)].guarantee == check::float_level::precise);
+    CHECK(b.p.instructions[index_of(other)].guarantee == check::float_level::fast);
 }

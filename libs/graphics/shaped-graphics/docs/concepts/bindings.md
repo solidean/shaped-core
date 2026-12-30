@@ -116,6 +116,28 @@ A group records the buffers it binds as it is made, so the setting has to be on 
 A pipeline over another layout unbinds the groups, and one over the same layout keeps them, as WebGPU keeps them.
 Two draws are never checked against each other: where one needs another's write, the backend splits the render pass between them, and WebGPU's usage scope ends with the pass it splits.
 
+### A writable binding that is no array is never null
+
+**A writable binding that is no array always holds memory: a view of 0 bytes bound to one is refused.**
+A binding is writable where `binding::is_writable()` holds: a `read_write` buffer or `bytes`, and a `write` or `read_write` image.
+A buffer view of 0 bytes is a null, whether its buffer is empty or the view covers no element or byte of it.
+The reason is metal's: its null is address 0, and a read of the same command buffer sees what a write through it stored, where dx12 and vulkan drop the write.
+Guarding every writable access in the shader instead would make every shader pay for a case with almost no use.
+
+**An array element may be null even in a writable array**: a vacant element, or a view of 0 bytes.
+A write through a null element is undefined behavior, which the application keeps its shaders from, as it keeps them from any index past what it bound.
+A read-only binding takes a null anywhere.
+SGL states the same rule for its `mut` and `out` members ([its bindings](../../../shaped-graphics-language/docs/spec/bindings.md#access)).
+
+Where it is refused:
+
+- **`create_binding_group`**, on the persistent and the transient scope, by name and by slot, refuses before any backend sees the views.
+  It throws `sg::binding_group_exception` naming the binding.
+- **A `staging_binding_group`** refuses such a view as a feature it lacks ([Features](#features)): nothing is written, and `try_snapshot` reports it until the binding is set again.
+- **The metal backend asserts** where it would write a writable descriptor outside an array from a view of 0 bytes, which sg's own check keeps from reaching it.
+
+NVAPI's `g_NvidiaExt` is no binding of a group, so this does not reach it: its host binds a null or a valid buffer there, as NVIDIA's header asks.
+
 ## Features
 
 **A form some device lacks is refused where it is lacking, and refused alike on every backend.**
@@ -165,6 +187,7 @@ Three rules distinguish an array binding from a scalar one:
   The backend synthesizes its **null descriptor** from the *binding* alone: access and shape from `binding_type`, a texture's dimension from `binding.texture_dimension`.
   Reflection fills `texture_dimension`; hand-written bindings must set it.
   Reads of a null descriptor return zero.
+  A writable array takes one too, and a write through it is undefined ([A writable binding that is no array is never null](#a-writable-binding-that-is-no-array-is-never-null)).
   All-vacant is legal — a table can start empty — and a null-handle view is an error everywhere: a view always binds a resource.
 - **Access is never inferred.**
   Which elements a shader indexes, and how, cannot be read from the binding, so array bindings skip the automatic hazard tracking scalar bindings get.

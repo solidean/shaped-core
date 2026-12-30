@@ -45,6 +45,7 @@ On metal a ray-tracing pipeline's raygen alone takes `sg_debug` at its slot, and
 
 `u0, space13` on dx12 is no entry of this table but NVAPI's: an `nvapi` fill's counter UAV `g_NvidiaExt`, which the host lays out and binds itself (EMIT-265).
 It covers it as a UAV with a counter in a descriptor table, binds a null or a valid buffer there, and enables the slot on its device; sg lays out none, and slib refuses it.
+It is the one writable slot outside a binding array a null may fill: every other `mut` or `out` binding that is no array holds memory ([bindings](spec/bindings.md#access)).
 `emitted_source::bindings` lists it with `is_reserved`, DXC's reflection as `sg::compiled_shader::reserved_slots`, and no entry here takes space 13.
 
 `b1, space9` on dx12 is no entry of this table either, but SGL's draw start: the block `sgl_draw_start` a vertex entry point reads under the `root_constant` fill of `draw_start` (EMIT-128).

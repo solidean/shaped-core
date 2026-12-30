@@ -480,7 +480,7 @@ u64 cc::async_node_base::try_begin_running()
     {
         // A homed node runs only where its home is bound; anywhere else it is left for whoever routes it home.
         run = home_word();
-        if (async_scheduler::current_or_null() != impl::async_home_of(run))
+        if (auto* const home = impl::async_home_of(run); async_scheduler::current_or_null() != home && !home->runs_here())
             return 0;
     }
 

@@ -761,6 +761,10 @@ TEST("sgl shared library - modules of dotted names whose last parts are alike ma
                                          "test warm.tone() + hot.tone() == 5.0\n");
     auto const program_ast = sgl::ast::build(program_file);
     auto const user = sgl::check::module_file{.file = program_file, .ast = program_ast};
+    // a program reaching other modules first, so the library checks its whole chain
+    auto const other_file = sgl::parse("use heat.warm\nfun g() -> float => warm.tone()\n");
+    auto const other_ast = sgl::ast::build(other_file);
+    REQUIRE(sgl::layer_of(*shared, {.file = other_file, .ast = other_ast}) != nullptr);
 
     using options = cc::vector<sgl::check::option_value>;
     auto const defaults = sgl::layer_of(*shared, user);
@@ -790,6 +794,10 @@ TEST("sgl shared library - a compile that sets a module's option shares every li
     auto const program_file = sgl::parse("use tuned\nuse plain\nfun f() -> float => tuned.scale(plain.one())\n");
     auto const program_ast = sgl::ast::build(program_file);
     auto const user = sgl::check::module_file{.file = program_file, .ast = program_ast};
+    // a program reaching other modules first, so the library checks its whole chain
+    auto const other_file = sgl::parse("use plain\nfun g() -> float => plain.one()\n");
+    auto const other_ast = sgl::ast::build(other_file);
+    REQUIRE(sgl::layer_of(*shared, {.file = other_file, .ast = other_ast}) != nullptr);
 
     using options = cc::vector<sgl::check::option_value>;
     auto const defaults = sgl::layer_of(*shared, user);
@@ -815,7 +823,8 @@ TEST("sgl shared library - a compile that sets a module's option shares every li
 }
 
 TEST("sgl shared library - a host keeps each module's link as an artifact, and a process that never checked a module "
-     "loads its link from it")
+     "loads its link from it",
+     exclusive("sgl-library-checking"))
 {
     // sources no other test holds, so no other test's compile makes or shares these links
     auto const library = cc::vector<sgl::library_file>{
@@ -857,6 +866,8 @@ TEST("sgl shared library - a host keeps each module's link as an artifact, and a
     REQUIRE(loaded != nullptr);
     CHECK(loaded != checked);
     CHECK(loaded->layer->is_relocated());
+    // a link of the chain, which the artifacts are, not a layer of the modules the program reaches
+    REQUIRE(loaded->before != nullptr);
     CHECK(loaded->before->layer->is_relocated());
     for (auto const& a : sgl::take_module_artifacts())
         CHECK((a.key != keys[0] && a.key != keys[1]));
@@ -1400,4 +1411,47 @@ TEST("sgl checked modules - an instance a layer's module makes and only the prog
             CHECK(behind.diagnostics[i].detail == beside.diagnostics[i].detail);
         }
     }
+}
+
+TEST("sgl shared library - a library's first program checks the modules it reaches alone, and a second set of them "
+     "makes the whole chain",
+     exclusive("sgl-library-checking"))
+{
+    // sources no other test holds, so no other test's compile makes or shares these layers
+    auto const library = cc::vector<sgl::library_file>{
+        {.name = "lone_base.sgl", .source = "module lone_base\nfun lone_one() -> float => 1.0\n"},
+        {.name = "lone_top.sgl",
+         .source = "module lone_top\nuse lone_base\nfun lone_two() -> float => "
+                   "lone_base.lone_one() * 2.0\n"},
+        {.name = "lone_aside.sgl", .source = "module lone_aside\nfun lone_three() -> float => 3.0\n"},
+    };
+    auto const shared = sgl::shared_library_of(library, "program.sgl");
+    REQUIRE(shared != nullptr);
+    auto const has_chain
+        = [&] { return shared->checked.lock([](sgl::shared_library::layers& l) { return l.has_tried_library; }); };
+
+    // one shader's compile, as a process building one row makes it: no module it does not reach is checked
+    auto const top_file = sgl::parse("use lone_top\nfun f() -> float => lone_top.lone_two()\n");
+    auto const top_ast = sgl::ast::build(top_file);
+    auto const top = sgl::check::module_file{.file = top_file, .ast = top_ast};
+    auto const first = sgl::layer_of(*shared, top);
+    REQUIRE(first != nullptr);
+    CHECK(first->module.empty());
+    CHECK(!has_chain());
+    CHECK(sgl::check::check(*first->layer, shared->files, top).diagnostics.empty());
+    // the same program again, as a describe after its compile: the same layer, and still no chain
+    CHECK(sgl::layer_of(*shared, top) == first);
+    CHECK(!has_chain());
+
+    // a program reaching other modules: the library now serves several, and checks every module once
+    auto const aside_file = sgl::parse("use lone_aside\nfun g() -> float => lone_aside.lone_three()\n");
+    auto const aside_ast = sgl::ast::build(aside_file);
+    auto const aside = sgl::check::module_file{.file = aside_file, .ast = aside_ast};
+    auto const chained = sgl::layer_of(*shared, aside);
+    REQUIRE(chained != nullptr);
+    CHECK(!chained->module.empty());
+    CHECK(has_chain());
+    CHECK(sgl::check::check(*chained->layer, shared->files, aside).diagnostics.empty());
+    // and the first program continues from the chain from then on
+    CHECK(sgl::layer_of(*shared, top) == chained);
 }

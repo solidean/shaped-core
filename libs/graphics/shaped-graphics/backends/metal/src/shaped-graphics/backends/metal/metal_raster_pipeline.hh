@@ -76,6 +76,11 @@ public:
         _object_threads = object;
     }
 
+    /// Whether an indirect command buffer may run under this pipeline, which `draw_indexed_indirect_count` prefers.
+    /// Metal refuses one for a stage that takes a sampler from the argument table, which a layout's bound sampler is.
+    [[nodiscard]] bool runs_indirect_command_buffers() const { return _runs_indirect_command_buffers; }
+    void set_runs_indirect_command_buffers(bool runs) { _runs_indirect_command_buffers = runs; }
+
     /// Metal has no serialized-PSO blob on this path; see metal_compute_pipeline for why.
     [[nodiscard]] cc::pinned_data<byte const> cached_pipeline_data() const override { return {}; }
 
@@ -89,6 +94,7 @@ private:
     cc::small_vector<isize, sg::max_vertex_buffers> _vertex_strides;
     sg::pipeline_layout_handle _layout;
     bool _is_mesh = false;
+    bool _runs_indirect_command_buffers = false;
     MTL::Size _mesh_threads = MTL::Size(1, 1, 1);
     MTL::Size _object_threads = MTL::Size(1, 1, 1);
 };

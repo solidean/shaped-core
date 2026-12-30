@@ -351,6 +351,10 @@ sg::adapter_info describe_adapter(VkPhysicalDevice device)
     info.device_id = u32(props.deviceID);
     info.driver_version = cc::format("{}", props.driverVersion);
     info.is_software = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    // NVIDIA packs its release into driverVersion as 10 bits of major and 8 of minor: 621.47 is 621 << 22 | 47 << 14.
+    if (info.vendor_id == 0x10de)
+        info.release
+            = sg::driver_release{.major = props.driverVersion >> 22, .minor = (props.driverVersion >> 14) & 0xFF};
 
     auto driver = VkPhysicalDeviceDriverProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     auto ids = VkPhysicalDeviceIDProperties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, .pNext = &driver};
@@ -741,13 +745,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .apiVersion = k_required_api_version, // the floor every feature below is core in; see k_required_api_version
     };
 
+    // Debug utils is enabled wherever the loader has it, validation or not: it is what names objects and labels
+    // command buffers for a capture tool, and it costs nothing a caller does not call.
+    bool const enable_debug_utils = debug_utils_extension_available();
+
     cc::vector<char const*> layers;
     cc::vector<char const*> extensions;
     if (enable_validation)
-    {
         layers.push_back(k_validation_layer);
+    if (enable_debug_utils)
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-    }
     if (enable_sync_validation)
         extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
 
@@ -1166,6 +1173,7 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     auto vk12_features = VkPhysicalDeviceVulkan12Features{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &vk13_features,
+        .drawIndirectCount = shader_features.draw_indirect_count,
         .shaderBufferInt64Atomics = shader_features.buffer_int64_atomics,
         .shaderSharedInt64Atomics = shader_features.shared_int64_atomics,
         .shaderFloat16 = shader_features.shader_float16,
@@ -1179,7 +1187,6 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .runtimeDescriptorArray = VK_TRUE,
         .scalarBlockLayout = VK_TRUE,
         .shaderSubgroupExtendedTypes = shader_features.subgroup_extended_types,
-        .drawIndirectCount = shader_features.draw_indirect_count,
         // How the query system resets a pool: vkCmdResetQueryPool cannot be recorded inside a render-pass instance,
         // and a timestamp legitimately can be.
         // See vulkan_query.hh.
@@ -1249,12 +1256,12 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
         .features = {.imageCubeArray = supported.imageCubeArray,
                      .independentBlend = supported.independentBlend,
                      .geometryShader = supported.geometryShader,
-                     .multiViewport = supported.multiViewport,
-                     .multiDrawIndirect = supported.multiDrawIndirect,
                      .tessellationShader = supported.tessellationShader,
                      .sampleRateShading = supported.sampleRateShading,
+                     .multiDrawIndirect = supported.multiDrawIndirect,
                      .drawIndirectFirstInstance = supported.drawIndirectFirstInstance,
                      .fillModeNonSolid = supported.fillModeNonSolid,
+                     .multiViewport = supported.multiViewport,
                      .samplerAnisotropy = supported.samplerAnisotropy,
                      .textureCompressionBC = supported.textureCompressionBC,
                      .vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics,
@@ -1494,6 +1501,16 @@ cc::result<context_handle> create_vulkan_context(backend::vulkan::vulkan_config 
     }
     if (mesh_shader_supported)
         ctx->_cmd_draw_mesh_tasks = PFN_vkCmdDrawMeshTasksEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksEXT"));
+    if (enable_debug_utils)
+        ctx->_debug_utils = {
+            .set_object_name = PFN_vkSetDebugUtilsObjectNameEXT(vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectN"
+                                                                                                "ameEXT")),
+            .begin_label = PFN_vkCmdBeginDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelE"
+                                                                                            "XT")),
+            .end_label = PFN_vkCmdEndDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT")),
+            .insert_label = PFN_vkCmdInsertDebugUtilsLabelEXT(vkGetInstanceProcAddr(instance, "vkCmdInsertDebugUtilsLab"
+                                                                                              "elEXT")),
+        };
     ctx->_cmd_draw_mesh_tasks_indirect
         = PFN_vkCmdDrawMeshTasksIndirectEXT(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksIndirectEXT"));
     ctx->_mesh_shader = ctx->_cmd_draw_mesh_tasks != nullptr;

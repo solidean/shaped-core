@@ -3,11 +3,13 @@
 #include <clean-core/container/map.hh>
 #include <clean-core/container/pinned_data.hh>
 #include <clean-core/container/vector.hh>
+#include <clean-core/error/optional.hh>
 #include <clean-core/function/unique_function.hh>
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/backends/metal/fwd.hh>
 #include <shaped-graphics/backends/metal/metal_common.hh>
+#include <shaped-graphics/backends/metal/metal_stream.hh>
 #include <shaped-graphics/bytes_future.hh>
 #include <shaped-graphics/fwd.hh>
 
@@ -23,8 +25,11 @@
 /// **Ordering runs on one shared event, in both directions.**
 /// A transfer signals `_timeline` when it completes, and a command list that touches the resource waits on the value
 /// its last transfer claimed.
-/// The reverse — a transfer waiting for the frame's writes — rides the submission timeline the epoch system already
-/// keeps, which is why there is only one new event here rather than two.
+/// The reverse — a transfer waiting for the frame's writes — is never a wait on the transfer's queue.
+/// The GPU's watchdog ends a wait for another queue after about 4 s, and the copy would then run ahead of lists a busy direct
+/// queue has yet to reach: a download of bytes not written yet, or an upload over bytes not read yet, with no error.
+/// So a transfer behind an unfinished list is committed to the direct queue, as a submission of its own behind that list.
+/// What a transfer queue runs therefore waits for other copies alone.
 ///
 /// A resource's storage is held for the duration by the handle the completion handler keeps, and released explicitly
 /// inside it: a caller is free to drop its last handle the moment an async transfer is issued, and the copy is still
@@ -62,9 +67,7 @@ public:
                                                          sg::texture_region const& region);
 
     /// The timeline value a command list must wait for before it may touch this resource, or 0 for none.
-    /// One overload per kind, because a list tracks its buffers and its textures separately.
-    [[nodiscard]] pending_transfers pending_value_for(sg::raw_buffer const& buffer) const;
-    [[nodiscard]] pending_transfers pending_value_for(sg::raw_texture const& texture) const;
+    [[nodiscard]] pending_transfers pending_value_for(void const* resource) const;
 
     /// Commits one streaming batch on the transfer queue, running `on_complete` when the GPU has finished it.
     /// The streaming actor records the copies; this owns the queue, so it owns the commit.
@@ -72,9 +75,10 @@ public:
                              MTL4::CommandAllocator* allocator,
                              cc::unique_function<void()> on_complete);
 
-    /// Orders the transfer queue behind whatever the direct queue last did to this streaming job's resource.
-    /// Called with the batch's command buffer open, like every other wait here.
-    void order_stream_copy(metal_stream_job const& job);
+    /// The timelines async uploads and downloads signal, for the stream actor to hold a job back on.
+    /// **The streaming queue itself waits on nothing**: a wait there parks every later stream, see metal_stream.cc.
+    [[nodiscard]] MTL::SharedEvent* upload_timeline() const { return _upload_timeline; }
+    [[nodiscard]] MTL::SharedEvent* download_timeline() const { return _download_timeline; }
 
     // Per-resource streaming timelines.
     //
@@ -89,10 +93,14 @@ public:
     // a cancellation with no GPU work at all.
 
     /// Reserves this resource's next streaming value; the caller must signal it on every teardown path.
-    [[nodiscard]] u64 reserve_stream_value(void const* resource);
+    [[nodiscard]] u64 reserve_stream_value(void const* resource, stream_claim claim);
 
-    /// Marks `value` reached, releasing every list and deferred deletion waiting on it.
+    /// Marks the stream holding `value` as ended, and runs what the direct queue held back for it.
+    /// The timeline moves only once every earlier stream of the resource has ended too, since a cancelled one ends early.
     void signal_stream_value(void const* resource, u64 value);
+
+    /// Whether every stream of `resource` that took its place before `value` has ended.
+    [[nodiscard]] bool is_stream_turn(void const* resource, u64 value) const;
 
     /// The highest streaming value reserved against `resource`, and the event to wait on, or nulls for none.
     /// A list waits only when the value has not been signalled yet.
@@ -100,6 +108,8 @@ public:
     {
         MTL::SharedEvent* event = nullptr;
         u64 value = 0;
+        u64 list_value = 0; ///< what a command list waits for instead: the highest but for region claims, 0 for none
+        u64 warn_value = 0; ///< the highest a list is warned about waiting for, 0 for none
     };
     [[nodiscard]] stream_wait pending_stream_wait(void const* resource) const;
 
@@ -119,38 +129,43 @@ private:
     {
         MTL::SharedEvent* event = nullptr;
         u64 next_value = 1;
+        u64 last_list_value = 0;     ///< the newest value a command list waits for
+        u64 last_warning_value = 0;  ///< the newest value reserved as `stream_claim::resource`
+        cc::vector<u64> ended_early; ///< ended while an earlier stream had not
     };
 
-    /// A transfer's own timeline value, plus the one the same resource's previous transfer claimed (0 for none).
+    /// A transfer's own timeline value, plus everything claiming the same resource before it.
+    ///
+    /// Or, where `behind_stream` is set, a place among the resource's streams and nothing else.
+    /// What the transfer has to wait for may then take longer than any queue may wait: see metal_direct_queue.
+    ///
+    /// Or, where `on_direct_queue` is set, neither: `commit` gives it its place among the direct queue's submissions.
     struct claimed
     {
+        cc::optional<metal_stream_place> behind_stream;
+        bool on_direct_queue = false; ///< its resource is named by a list that has not finished
         u64 value = 0;
         bool is_download = false;
+        /// The resource's previous transfers, 0 for none.
+        /// Commits on one queue are ordered but the copies inside them are not, so one on the same queue counts too.
         pending_transfers previous;
     };
 
-    /// Claims the next value for `resource` and hands back the one it replaces.
-    /// Both under one lock, because the previous value is exactly what the new transfer has to wait for.
-    [[nodiscard]] claimed claim_value(void const* resource, bool is_download);
+    /// Claims the next value for `resource` and reads what it has to wait for, as one step of the submission order.
+    /// See metal_context::lock_submission_order for what goes wrong when they are two.
+    [[nodiscard]] claimed claim_value(void const* resource, submission_stamp const& stamp, bool is_download);
 
     /// Drops `resource`'s entry once `value` has completed, unless a newer transfer has since claimed it.
     void forget_value(void const* resource, u64 value, bool is_download);
 
-    /// Orders the transfer queue behind everything already claiming this resource: the last direct-queue submission
-    /// that named it, its own previous transfer, and any streaming transfer still filling it.
-    /// Called with the command buffer open, since an MTL4 queue wait is queue-sequential like the commit it precedes.
-    void wait_for_queues(MTL4::CommandQueue* queue,
-                         void const* resource,
-                         submission_stamp const& stamp,
-                         claimed const& claim);
-
-    /// Commits `command_buffer`, signals `value`, and releases everything the transfer owns once it has run.
+    /// Commits `command_buffer` to the queue `claim` names, behind what it has to wait for, and signals that it has run.
+    /// Everything the transfer owns is released once it has; `stamp` is the resource's, raised where the queue is the direct one.
     /// `on_complete` runs first, inside the same handler, and is where a download copies its bytes out.
-    void commit(MTL4::CommandQueue* queue,
-                MTL4::CommandBuffer* command_buffer,
+    void commit(MTL4::CommandBuffer* command_buffer,
                 MTL4::CommandAllocator* allocator,
                 MTL::Buffer* staging,
                 void const* resource,
+                submission_stamp& stamp,
                 claimed const& claim,
                 cc::unique_function<void()> on_complete);
 
@@ -194,8 +209,8 @@ private:
     /// Streaming batches go on a queue of their own, and that is a correctness requirement rather than tuning.
     ///
     /// A wait blocks everything committed after it on that queue.
-    /// An async transfer ordering behind an in-flight stream therefore blocks the stream's own copies too, if they
-    /// share a queue — the stream can never finish, so the wait never clears.
+    /// An async transfer waiting for a command list would therefore block every stream's copies too, if they shared a
+    /// queue, among them those of a stream that list waits for.
     /// A third queue costs one object and removes the cycle entirely.
     MTL4::CommandQueue* _stream_queue = nullptr;
 

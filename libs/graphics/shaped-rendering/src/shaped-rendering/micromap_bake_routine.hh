@@ -1,10 +1,12 @@
 #pragma once
 
 #include <clean-core/container/span.hh>
+#include <clean-core/container/vector.hh>
 #include <clean-core/error/optional.hh>
 #include <shaped-graphics/binding/sampler.hh>
 #include <shaped-graphics/fwd.hh>
 #include <shaped-graphics/raytracing/micromap.hh>
+#include <shaped-graphics/resource/buffer.hh>
 #include <shaped-graphics/resource/texture.hh>
 #include <shaped-graphics/routine/render_routine.hh>
 #include <shaped-rendering/fwd.hh>
@@ -46,6 +48,16 @@ struct sr::micromap_bake
     sg::raw_buffer_handle indices;
 };
 
+/// What `micromap_bake_routine::execute_to_host` records: each triangle's map, and the buffer its states land in for the host to read.
+struct sr::micromap_host_bake
+{
+    /// One per triangle, in `micromap_bake_input::indices`' order: its subdivision level, and where its states start in `states`.
+    cc::vector<sg::micromap_descriptor> descriptors;
+    /// The states, 16 micro-triangles of 2 bits a word as both APIs pack them, written by the bake's dispatch;
+    /// it has `copy_src` usage, so `ctx.download.bytes_from_buffer` reads it back, ordered after the dispatch.
+    sg::buffer<u32> states;
+};
+
 /// Bakes 4-state opacity micromaps from a texture: one map per triangle, about one micro-triangle per texel it covers.
 ///
 /// A micro-triangle is opaque only where every texel a lookup inside it reads passes the cutoff, and transparent only
@@ -62,6 +74,12 @@ public:
     /// The context must support `sg::feature::opacity_micromap`, and `input.indices` must hold whole triangles.
     [[nodiscard]] static cc::optional<micromap_bake> execute(sg::command_list& cmd, micromap_bake_input const& input);
 
+    /// Records the same bake for the host to read back rather than to build: what an offline baker of micromaps stores.
+    /// **No `sg::feature::opacity_micromap` is needed**, since nothing is built; the states buffer is persistent.
+    /// None while the shaders are still compiling, as `execute`.
+    [[nodiscard]] static cc::optional<micromap_host_bake> execute_to_host(sg::command_list& cmd,
+                                                                          micromap_bake_input const& input);
+
     /// The subdivision level a triangle gets: about one micro-triangle per texel of its area, from 0 to `max_level`.
     [[nodiscard]] static int level_for(tg::vec2f a, tg::vec2f b, tg::vec2f c, int width, int height, int max_level);
 
@@ -69,6 +87,11 @@ protected:
     cc::shared_async<cc::unit> init(sg::routine_init_scope scope) override;
 
 private:
+    struct recorded;
+    [[nodiscard]] static cc::optional<recorded> record(sg::command_list& cmd,
+                                                       micromap_bake_input const& input,
+                                                       bool to_host);
+
     sg::binding_group_layout_handle _seed_layout;
     sg::binding_group_layout_handle _reduce_layout;
     sg::binding_group_layout_handle _classify_layout;

@@ -100,6 +100,14 @@ The asymmetry is WebGPU's rather than ours.
 Core WebGPU allows read-write storage only for the `r32` formats, so an image of any other format is unmarked or `out` there, and `mut` needs a feature ([Features](#features)).
 dx12 and vulkan do not ask — a UAV is read-write to them whatever the shader said.
 
+**A `mut` or `out` binding that is no array always holds memory.**
+A `mut` buffer or `bytes` of length 0 counts as holding nothing, and sg refuses one there when the group is made.
+That is so on every target, because metal's null is address 0, and a read of the same command buffer sees what a write through it stored.
+Guarding every writable access against it would make every shader pay for a case with almost no use.
+**An element of a binding array may be null even in a `mut` or `out` array**, vacant or of length 0, and a write through a null element is undefined behavior.
+Keeping a shader's writes off the elements it left null is the application's, as keeping its indices inside what it bound is.
+NVAPI's `g_NvidiaExt` is the one writable slot outside a binding array a null may fill: the host binds a null or a valid buffer there, as NVIDIA's header asks (EMIT-265).
+
 ## Textures and images
 
 **A sampled texture and a storage texture are two families, because every target gives them different type arguments.**
@@ -392,6 +400,7 @@ fun total(v: float) -> float:
 A host targeting 6.6 asks the `root_constant` fill of `draw_start` and the `none` fill of `wave_size` (EMIT-128).
 An `nvapi` fill lists one slot no binding declares, `g_NvidiaExt`, as `is_reserved` at space 13 and register 0: NVAPI's, a structured buffer of `stride` 256 with a counter.
 The host covers it as a UAV in a descriptor table of its root signature, binds a null or a valid buffer there, and enables the slot on its device (EMIT-265).
+It is the one writable slot outside a binding array a null may fill ([Access](#access)).
 Its `reserved` is `reserved_slot::nvapi_extension`.
 Under the `root_constant` fill a vertex entry point that takes the draw's start lists another, `sgl_draw_start` (EMIT-271).
 It is `is_reserved` with `reserved_slot::draw_start`, at space 9 and register 1, an 8-byte block.
@@ -486,6 +495,7 @@ let counted = materials.albedo[uniform (counts.picked[0] % 64)].sample(p.uv)
   Its `length` is the views the group was given, a staging group's capacity, which sg writes per dispatch or draw and no host sets (CHK-491).
   A binding whose code reads it gains that constant, and with it a constant block, so a group built by hand binds and fills one; a staging group's is its capacity.
 * An element of a buffer or `bytes` array has its own `length`, how many elements or bytes that view holds (CHK-460).
+* An element may be vacant, in a `mut` or `out` array too, where a write through it is undefined behavior ([Access](#access)).
 * `sampler[N]` and `comparison_sampler[N]` are arrays of samplers, read by element and handed to a sample as the member would be.
   Each element is the host's per group, since sg has no static sampler array, and the generated field is a `cc::fixed_array<sg::sampler, N>`.
   An unbounded one and one of more than one dimension are `unsupported-yet`.

@@ -358,6 +358,9 @@ void sgl::check::impl::merge_stage_into(flat_entry_point& e, flat_entry_point co
         e.float_guarantee = v.float_guarantee;
         e.float_raised_by = v.float_raised_by;
     }
+    // the merged body's own nodes stand in neither stage's function alone, so they keep the stricter of the two
+    if (u8(v.float_base) > u8(e.float_base))
+        e.float_base = v.float_base;
 }
 
 flat_entry_point sgl::check::impl::slots_as_vertex_fetch(checked_module const& m,

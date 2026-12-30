@@ -315,6 +315,9 @@ link_ptr library_chain_of(shared_library const& library, sgl::check::checked_pre
             {
                 l.has_tried_library = true;
                 l.library = cc::move(made);
+                // every program continues from the chain now, so the layers of what single programs reach go
+                if (l.library != nullptr)
+                    l.made.clear();
             }
             return l.library;
         });
@@ -322,6 +325,45 @@ link_ptr library_chain_of(shared_library const& library, sgl::check::checked_pre
 
 /// How many chains with options a library keeps alive: the permutations a host compiles, most recent last.
 constexpr isize k_max_option_chains = 32;
+
+/// Whether `program` continues from the chain of every module of `library` rather than a layer of those it reaches.
+/// The chain checks every module, which pays once a library serves several programs: from the second set of reached
+/// modules on, and for an edit of a library the process used before, as an editor makes, whose links then move.
+/// Until then a layer of what the program reaches serves, so a process compiling one shader checks no other module.
+/// A layer serves the options' defaults alone, so a compile setting a module's option takes the chain at once, and so
+/// does a process whose host keeps or hands in artifacts, which are links of the chain.
+/// Whether the process checks every library whole from its first program on (`sgl::check_whole_libraries`).
+cc::mutex<bool> g_checks_whole_libraries;
+
+bool wants_library_chain(shared_library const& library,
+                         sgl::check::module_file program,
+                         cc::span<sgl::check::option_value const> options)
+{
+    if (g_checks_whole_libraries.lock([](bool const& is_on) { return is_on; }))
+        return true;
+    if (g_artifacts.lock([](artifact_shelf& s) { return s.is_keeping || !s.offered.empty(); }))
+        return true;
+    if (library.is_edit)
+        return true;
+    // a used module's option is named by its module, `common.taps`, and the program's own by its name alone
+    for (auto const& o : options)
+        if (o.name.contains('.'))
+            return true;
+    // the layers are compared outside the lock, since each comparison plans the program's modules
+    auto const made = library.checked.lock(
+        [&](shared_library::layers& l) -> cc::optional<cc::vector<link_ptr>>
+        {
+            if (l.has_tried_library)
+                return {};
+            return l.made;
+        });
+    if (!made.has_value())
+        return true;
+    for (auto const& link : made.value())
+        if (sgl::check::reaches_the_same_modules(*link->layer, library.files, program))
+            return !sgl::check::layer_serves_options(*link->layer, options);
+    return !made.value().empty();
+}
 } // namespace
 
 cc::shared_ptr<shared_library const> sgl::shared_library_of(cc::span<library_file const> library,
@@ -405,6 +447,7 @@ cc::shared_ptr<shared_library const> sgl::shared_library_of(cc::span<library_fil
         if (made->late_files.empty())
             made->late_files = last->late_files;
         made->previous = last;
+        made->is_edit = true;
     }
     auto shared = kept_in(g_libraries, key, cc::shared_ptr<shared_library const>(cc::move(made)), k_max_libraries);
     remember(shared);
@@ -419,7 +462,8 @@ sgl::shared_library::link_ptr sgl::layer_of(shared_library const& library,
     // a program that reaches no module, or its own module's files, checks beside the library, which is no failure
     if (prelude == nullptr || !check::reaches_modules_to_layer(library.files, program))
         return {};
-    if (auto whole = library_chain_of(library, *prelude); whole != nullptr)
+    if (auto whole = wants_library_chain(library, program, options) ? library_chain_of(library, *prelude) : link_ptr();
+        whole != nullptr)
     {
         if (check::layer_serves_options(*whole->layer, options))
             return whole;
@@ -491,6 +535,11 @@ cc::vector<cc::string> sgl::module_artifact_keys(cc::span<library_file const> li
     for (auto const& module : check::library_chain(shared->files))
         keys.push_back(artifact_key_of(*shared, module));
     return keys;
+}
+
+void sgl::check_whole_libraries(bool is_on)
+{
+    g_checks_whole_libraries.lock([&](bool& b) { b = is_on; });
 }
 
 void sgl::keep_module_artifacts(bool is_on)

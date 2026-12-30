@@ -238,6 +238,7 @@ cc::result<metal_raster_pipeline_handle> metal_context::create_metal_raster_pipe
     auto const scope = autorelease_scope();
 
     auto* state = static_cast<MTL::RenderPipelineState*>(nullptr);
+    auto runs_indirect_command_buffers = false;
     if (desc.mesh_shader.has_value())
     {
         auto built = build_mesh_state(_device, _compiler, desc);
@@ -300,9 +301,28 @@ cc::result<metal_raster_pipeline_handle> metal_context::create_metal_raster_pipe
 
         configure_color_targets(descriptor, desc);
 
+        // **`draw_indexed_indirect_count` runs from an indirect command buffer**, which inherits whichever pipeline is
+        // bound, and only a pipeline built for one may be.
+        // Metal refuses that for a stage taking a sampler from the argument table, so a layout binding one goes without,
+        // and a build refused for another reason is tried again without before it fails.
+        auto const* const layout = static_cast<metal_pipeline_layout const*>(desc.layout.get());
+        runs_indirect_command_buffers = layout == nullptr || layout->bound_samplers().empty();
+
         NS::Error* pipeline_error = nullptr;
         auto const compile_guard = std::lock_guard(pipeline_compilation_lock());
-        state = _compiler->newRenderPipelineState(descriptor, nullptr, &pipeline_error);
+        if (runs_indirect_command_buffers)
+        {
+            descriptor->setSupportIndirectCommandBuffers(MTL4::IndirectCommandBufferSupportStateEnabled);
+            state = _compiler->newRenderPipelineState(descriptor, nullptr, &pipeline_error);
+            if (state == nullptr)
+            {
+                runs_indirect_command_buffers = false;
+                descriptor->setSupportIndirectCommandBuffers(MTL4::IndirectCommandBufferSupportStateDisabled);
+                pipeline_error = nullptr;
+            }
+        }
+        if (state == nullptr)
+            state = _compiler->newRenderPipelineState(descriptor, nullptr, &pipeline_error);
 
         descriptor->release();
         if (vertex_descriptor.value() != nullptr)
@@ -359,6 +379,7 @@ cc::result<metal_raster_pipeline_handle> metal_context::create_metal_raster_pipe
     auto pipeline
         = std::make_shared<metal_raster_pipeline>(*this, state, depth_stencil, desc.rasterization, desc.topology,
                                                   desc.depth_stencil_format, cc::move(strides), desc.layout);
+    pipeline->set_runs_indirect_command_buffers(runs_indirect_command_buffers);
     if (desc.mesh_shader.has_value())
         pipeline->set_mesh_threads(threads_of(desc.mesh_shader.value()), desc.task_shader.has_value()
                                                                              ? threads_of(desc.task_shader.value())

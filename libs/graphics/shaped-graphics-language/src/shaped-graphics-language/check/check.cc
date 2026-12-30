@@ -74,7 +74,8 @@ checked_module check_files_once(cc::span<module_file const> prelude,
                                 module_file program,
                                 builtins::registry const& builtins,
                                 cc::span<option_value const> options,
-                                compile_target const& target)
+                                compile_target const& target,
+                                cc::span<cc::string_view const> built_entry_points)
 {
     auto planned = plan_files(prelude, library, program);
     auto c = checker{.files = planned.files, .builtins = builtins};
@@ -82,6 +83,7 @@ checked_module check_files_once(cc::span<module_file const> prelude,
     apply_plan(c, planned.plan, i32(prelude.size()));
     c.options = options;
     c.compiled_target = target;
+    c.built_entry_points = built_entry_points;
     c.run();
     return cc::move(c.out);
 }
@@ -92,15 +94,16 @@ checked_module sgl::check::check(cc::span<module_file const> prelude,
                                  module_file program,
                                  builtins::registry const& builtins,
                                  cc::span<option_value const> options,
-                                 compile_target const& target)
+                                 compile_target const& target,
+                                 cc::span<cc::string_view const> built_entry_points)
 {
     // EVAL-153: no host thread's float environment changes what a fold or a run computes
     sgl::ieee_float_scope const float_scope;
-    auto result = check_files_once(prelude, library, program, builtins, options, target);
+    auto result = check_files_once(prelude, library, program, builtins, options, target, built_entry_points);
     // CHK-577: an allowance this compile does not meet may be met by another
-    judge_allowances_elsewhere(result, options, target,
-                               [&](cc::span<option_value const> given, compile_target const& other)
-                               { return check_files_once(prelude, library, program, builtins, given, other); });
+    judge_allowances_elsewhere(
+        result, options, target, [&](cc::span<option_value const> given, compile_target const& other)
+        { return check_files_once(prelude, library, program, builtins, given, other, built_entry_points); });
     return result;
 }
 
@@ -612,7 +615,8 @@ checked_module sgl::check::check(checked_prelude const& prelude,
                                  cc::span<module_file const> library,
                                  module_file program,
                                  cc::span<option_value const> options,
-                                 compile_target const& target)
+                                 compile_target const& target,
+                                 cc::span<cc::string_view const> built_entry_points)
 {
     // EVAL-153: no host thread's float environment changes what a fold or a run computes
     sgl::ieee_float_scope const float_scope;
@@ -662,6 +666,7 @@ checked_module sgl::check::check(checked_prelude const& prelude,
             c.options = given;
             c.compiled_target = for_target;
             c.records_interface = false;
+            c.built_entry_points = built_entry_points;
             c.run(prelude._resume);
             return cc::move(c.out);
         }
@@ -676,6 +681,7 @@ checked_module sgl::check::check(checked_prelude const& prelude,
         c.options = given;
         c.compiled_target = for_target;
         c.records_interface = false;
+        c.built_entry_points = built_entry_points;
         c.run(prelude._resume);
         return cc::move(c.out);
     };
@@ -689,8 +695,8 @@ checked_module sgl::check::check(checked_prelude const& prelude,
                                {
                                    return layer_serves_options(prelude, given)
                                             ? once(given, other)
-                                            : check_files_once(prelude_files, library, program,
-                                                               prelude._state->builtins, given, other);
+                                            : check_files_once(prelude_files, library, program, prelude._state->builtins,
+                                                               given, other, built_entry_points);
                                });
     return result;
 }

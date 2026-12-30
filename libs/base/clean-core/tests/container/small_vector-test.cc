@@ -676,3 +676,16 @@ TEST("small_vector - replace_range matches vector and balances lifetimes")
                     CHECK(Tracked::alive == 0);
                 }
 }
+
+TEST("small_vector - contains, inline and on the heap")
+{
+    auto v = cc::small_vector<int, 2>();
+    v.push_back(3);
+    v.push_back(1);
+    CHECK(v.contains(1));
+    CHECK(!v.contains(4));
+    v.push_back(4); // spills to the heap
+    CHECK(v.contains(4));
+    CHECK(v.contains(3));
+    CHECK(!v.contains(5));
+}

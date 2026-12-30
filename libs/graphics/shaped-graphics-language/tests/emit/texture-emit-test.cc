@@ -794,7 +794,7 @@ TEST("sgl emit - a file-scope sampler reached at index 16 or more is too-many-sa
     {
         CHECK(sgl::emit::dump_errors(emit_source(source_using("s16"), 0, t))
                   .contains("too-many-samplers 'cs' reaches sampler 's16' at index 16, and a stage holds 16; every "
-                            "sampler declared above it counts toward its index, whether reached or not"));
+                            "sampler placed before it counts toward its index, whether reached or not"));
         CHECK(!sgl::emit::dump_errors(emit_source(source_using("s15"), 0, t)).contains("too-many-samplers"));
     }
 }

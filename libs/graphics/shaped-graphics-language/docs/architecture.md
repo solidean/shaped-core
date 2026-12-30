@@ -263,6 +263,15 @@ A ray-tracing stage's edge is `ir/lower_ray.cc`, and `dxil/impl/writer_ray.cc` i
 What has no lowering yet is one named gap, never a guess, and [epic-sgl-native-ir-targets](issues/epic-sgl-native-ir-targets.md) has the design and the numbers.
 A builtin reaches it by its record's name rather than by a spelling of its own: `lower_call.cc`'s table maps a name's stem to what it does, once per process.
 
+## Driver bugs
+
+**Pessimizing every program's code to work around one driver's bug is not acceptable.**
+A workaround is as narrow as the evidence: the shape that triggers it, on the devices that were measured to need it.
+The device half is a feature sg reports and a compile consults, as `nonuniform_atomic_workaround` is, so every other device keeps the code it had.
+A workaround may hold everywhere only where it is measured to cost nothing, as EMIT-295's flag does, and its rule says so.
+Before any workaround, the bug is reduced to a standalone repro under [docs/bugs-external](../../../../docs/bugs-external/_index.md), whose procedure this follows.
+Until a workaround that narrow lands, a test the bug trips over skips through sg's known issue, and the compiler's output stays as it was.
+
 ## The tool
 
 `sgl` is the toolchain's command line, a nexus binary under `tools/sgl/` whose jobs are `COMMAND`s.
@@ -272,10 +281,19 @@ uv run dev.py run sgl -- emit <file> --entry <name> --target <hlsl-dx12|hlsl-vul
 uv run dev.py run sgl -- test <file>...              # the tests of each file, on the interpreter
 uv run dev.py run sgl -- describe <file>             # what slib's generator reads: bindings, edge structs, entry points
 uv run dev.py run sgl -- link <group.json> --module-dir <dir> --target dxil --map <map.json> --out <dir>   # one pipeline's entries, numbered as one
+uv run dev.py run sgl -- scan --module-dir <dir> --out <dir>   # one manifest per module, for a build with one step per shader
 uv run dev.py run sgl -- prelude --check <path>      # exit 2, and where the texts part, when the file differs
 uv run dev.py run sgl -- prelude --write <path>      # what `uv run dev.py check sgl-prelude --fix` runs
 uv run dev.py run sgl -- bench <list> [--rounds N]   # compile speed in-process; shader-rosetta's sgl-benchmark.py drives it
 ```
+
+**A build runs `sgl scan` on every build, before its shader steps, and declares the manifests as the outputs of that step.**
+In ninja that is a step with `restat`, whose unchanged outputs build nothing again, and an order-only dependency of each shader step.
+A shader step then runs `sgl emit --depfile <file> --manifest-dir <dir>`, or a host calls `sgl::dependencies_of`, and depends on what that names.
+It also depends on the `sgl` binary itself, which no depfile names.
+A build that also keeps a cache, for a checkout whose files' times changed and bytes did not, keeps each compile's dependencies and their hashes under `sgl::request_hash`.
+The kept result stands while every file still hashes alike, and finding that out reads those files alone, never the library.
+A manifest the build does not declare still works, one build late: ninja reads a file's time before the scan rewrites it.
 
 A further tool of the toolchain is one more file with one more `COMMAND`, and `sgl` alone lists what the binary holds.
 It is built wherever `SC_BUILD_TOOLS` is on, and the `sgl-prelude` step skips with a line where it is not.

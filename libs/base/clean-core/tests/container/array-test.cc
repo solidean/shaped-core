@@ -1092,3 +1092,11 @@ TEST("array - destruction order")
         CHECK(total_ctors == Tracked::dtor_count);
     }
 }
+
+TEST("array - contains")
+{
+    auto const a = cc::array<int>{3, 1, 4};
+    CHECK(a.contains(1));
+    CHECK(!a.contains(2));
+    CHECK(!cc::array<int>::create_defaulted(0).contains(0));
+}

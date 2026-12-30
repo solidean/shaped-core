@@ -110,11 +110,14 @@ struct sgl::emit::bound_name
     bool operator==(bound_name const&) const = default;
 };
 
-/// One value of GPU memory as the text declares it: its name, dotted into a nested struct, and its offset from the start.
+/// One value of GPU memory as the text declares it: its names, dotted into a nested struct, and its offset from the start.
 struct sgl::emit::emitted_field
 {
-    /// `l.t.color`, each step as the text spells the member.
+    /// `l.t.color`, each step as the text spells the member, so `bias` is `bias_` in MSL: what a compiler reflects.
     cc::string name;
+    /// The same value as the program spells it, the same on every target: what a host binds by (EMIT-312).
+    /// Every scalar of a value written as its scalars carries that value's; empty where the program names none.
+    cc::string source_name;
     i32 offset = 0;
 
     bool operator==(emitted_field const&) const = default;
@@ -272,6 +275,12 @@ struct sgl::emit::emitted_text
     bool declares_acceleration_addresses = false;
     bool reads_acceleration_addresses = false;
     cc::string acceleration_addresses_global;
+    /// SGL's own SPIR-V holds a table `float3_table_workaround` decides how to write, which the compile then consulted
+    /// (EMIT-307).
+    bool holds_float3_table = false;
+    /// SGL's own DXIL traces a ray query, after which `ray_query_load_workaround` decides how a branch's loads are
+    /// written, so the compile consulted it.
+    bool traces_ray_query = false;
     cc::vector<error> errors;
 
     [[nodiscard]] bool has_text() const { return errors.empty(); }
@@ -292,6 +301,7 @@ struct sgl::emit::emitted_text
             && declares_acceleration_addresses == rhs.declares_acceleration_addresses
             && reads_acceleration_addresses == rhs.reads_acceleration_addresses
             && acceleration_addresses_global == rhs.acceleration_addresses_global
+            && holds_float3_table == rhs.holds_float3_table && traces_ray_query == rhs.traces_ray_query
             && ast::impl::is_equal(errors, rhs.errors);
     }
 };

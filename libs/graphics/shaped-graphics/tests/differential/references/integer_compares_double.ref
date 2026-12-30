@@ -1,0 +1,4 @@
+# The differential reference of integer_compares_double.sgl: what one machine computed, which every other is held to.
+# Rewritten by `SC_DIFFERENTIAL_REFRESH=1 uv run dev.py test "sg differential - every corpus entry point computes what its committed reference says"`; review the diff like code.
+# integer_compares_double written on dx12 (NVIDIA GeForce RTX 5080) dxc
+integer_compares_double output bytes 4096 fnv1a 0xd85b99b9936ab11e

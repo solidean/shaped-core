@@ -5,6 +5,7 @@
 #include <clean-core/container/ringbuffer.hh>
 #include <clean-core/container/vector.hh>
 #include <clean-core/string/format.hh>
+#include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
 
 #include <cstdio> // stderr, for the same reason every other report path here uses it
@@ -28,7 +29,23 @@ struct async_backlog_entries
 
     /// The size at which track_node compacts the whole ring: twice what survived the last compaction.
     isize compact_at = min_compact_size;
+
+    /// What next_settled hands out until it resolves.
+    cc::shared_async<cc::unit> next_settled;
+
+    /// next_settled's watchers, held here since an entry is weak; dropped once settled, at the next call.
+    cc::vector<cc::shared_async<cc::unit>> watchers;
 };
+
+namespace
+{
+/// The node next_settled hands out, and whether a watcher has resolved it: the first pushes, the rest find it taken.
+struct async_backlog_latch
+{
+    cc::shared_async<cc::unit> node;
+    cc::atomic<bool> fired = false;
+};
+} // namespace
 
 struct async_backlog_state
 {
@@ -225,6 +242,62 @@ cc::shared_async<cc::unit> cc::async_backlog::settled(cc::span<async_backlog con
                     return actx.success(cc::unit{});
             }
         });
+}
+
+cc::shared_async<cc::unit> cc::async_backlog::next_settled()
+{
+    // A watcher left cold would never fire, and a caller would wait on it for good.
+    if (!impl::async_can_schedule_here())
+        return cc::make_async_from_value(cc::unit{});
+
+    auto pinned = cc::vector<async_node_ptr>();
+    auto released = cc::vector<async_node_ptr>();
+    auto settled_watchers = cc::vector<cc::shared_async<cc::unit>>();
+    auto fresh = false;
+    auto out = _state->entries.lock(
+        [&](impl::async_backlog_entries& entries)
+        {
+            if (entries.next_settled != nullptr && !entries.next_settled->is_ready())
+                return entries.next_settled;
+            entries.next_settled = {};
+            auto watching = cc::vector<cc::shared_async<cc::unit>>();
+            for (auto& w : entries.watchers)
+                (w->is_ready() ? settled_watchers : watching).push_back(cc::move(w));
+            entries.watchers = cc::move(watching);
+            impl::compact(entries, &pinned, nullptr, released);
+            if (!pinned.empty())
+                entries.next_settled = cc::make_async_manual<cc::unit>();
+            fresh = true;
+            return entries.next_settled;
+        });
+    if (out == nullptr)
+        return cc::make_async_from_value(cc::unit{});
+    if (!fresh)
+        return out;
+
+    auto const latch = cc::make_shared<impl::async_backlog_latch>();
+    latch->node = out;
+    auto watchers = cc::vector<cc::shared_async<cc::unit>>();
+    for (auto& node : pinned)
+        watchers.push_back(cc::make_async_lazy<cc::unit>(
+            [node = cc::move(node), latch](cc::async_context<cc::unit>& actx) -> cc::async_step_status
+            {
+                if (!actx.require(node))
+                    return actx.wait_for_dependencies();
+                if (!latch->fired.exchange(true))
+                    latch->node->push_value(cc::unit{});
+                return actx.success(cc::unit{});
+            }));
+    // Held before any starts, so one that settles at once is still dropped only by a later call.
+    _state->entries.lock(
+        [&](impl::async_backlog_entries& entries)
+        {
+            for (auto const& w : watchers)
+                entries.watchers.push_back(w);
+        });
+    for (auto const& w : watchers)
+        (void)start(w);
+    return out;
 }
 
 isize cc::async_backlog::outstanding_count() const

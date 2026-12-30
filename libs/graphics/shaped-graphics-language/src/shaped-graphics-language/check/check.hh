@@ -56,12 +56,16 @@ namespace sgl::check
 /// An option `options` leaves out keeps its default, and a name no option has is `invalid-option`.
 /// `target` is what the compile writes for, which an inlined body reads through `target_api`, `target_language` and
 /// `has` (CHK-426); the default is no target, as a test runs.
+/// `built_entry_points` names the program's entry points to build, and every one is built where it is empty.
+/// One left unbuilt has no flat tree and reports nothing of its own, and no `require` is reported unused.
+/// Naming a ray-tracing stage builds every ray-tracing stage, which its pipeline and payloads are judged over.
 [[nodiscard]] checked_module check(cc::span<module_file const> prelude,
                                    cc::span<module_file const> library,
                                    module_file program,
                                    builtins::registry const& builtins,
                                    cc::span<option_value const> options = {},
-                                   compile_target const& target = {});
+                                   compile_target const& target = {},
+                                   cc::span<cc::string_view const> built_entry_points = {});
 
 /// The same with no library.
 [[nodiscard]] checked_module check(cc::span<module_file const> prelude,
@@ -90,7 +94,8 @@ namespace sgl::check
                                    cc::span<module_file const> library,
                                    module_file program,
                                    cc::span<option_value const> options = {},
-                                   compile_target const& target = {});
+                                   compile_target const& target = {},
+                                   cc::span<cc::string_view const> built_entry_points = {});
 
 /// The same with no library.
 [[nodiscard]] checked_module check(checked_prelude const& prelude,
@@ -250,7 +255,8 @@ private:
                                 cc::span<module_file const> library,
                                 module_file program,
                                 cc::span<option_value const> options,
-                                compile_target const& target);
+                                compile_target const& target,
+                                cc::span<cc::string_view const> built_entry_points);
     friend cc::optional<checked_prelude> check_modules(checked_prelude const& prelude,
                                                        cc::span<module_file const> library,
                                                        module_file program);

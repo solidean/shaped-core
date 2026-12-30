@@ -395,7 +395,7 @@ described_entry_point describe_entry_point(check::checked_module const& m,
     result.features = feature_names(e.features);
     result.options = option_names(m, e.options);
     result.footprint = check::footprint_of(m, legal);
-    for (auto const id : driver::impl::file_samplers_of(legal))
+    for (auto const id : driver::impl::file_samplers_of(m, legal))
         result.samplers.push_back(m.qualified_name_of(id));
     for (auto const t : m.callable_tables)
         for (auto const& x : legal.exprs)
@@ -438,13 +438,12 @@ cc::string layout_text(check::checked_module const& m, ast::range_of<check::symb
 cc::string baked_samplers(check::checked_module const& m, cc::span<u8 const> is_reached)
 {
     auto result = cc::string();
-    auto sampler_index = 0;
-    for (auto i = isize(0); i < m.symbols.size(); ++i)
+    for (auto i = isize(0); i < m.file_samplers.size(); ++i)
     {
-        if (is_reached[i] != 0)
-            result += cc::format("{}{}#{}@{}", result.empty() ? "" : ", ", m.qualified_name_of(check::symbol_id(i)),
-                                 sampler_index, check::hex_of(check::structural_hash(m.samplers[m.symbols[i].info])));
-        sampler_index += m.symbols[i].kind == check::symbol_kind::sampler && m.is_reached_file(m.symbols[i].file) ? 1 : 0;
+        auto const id = m.file_samplers[i];
+        if (is_reached[index_of(id)] != 0)
+            result += cc::format("{}{}#{}@{}", result.empty() ? "" : ", ", m.qualified_name_of(id), i,
+                                 check::hex_of(check::structural_hash(m.samplers[m.at(id).info])));
     }
     return result;
 }
@@ -460,7 +459,7 @@ void mark_samplers(check::checked_module const& m,
         return;
     for (auto i = isize(0); i < m.entry_points.size(); ++i)
         if (m.entry_points[i].function == entry)
-            for (auto const id : driver::impl::file_samplers_of(legal[i]))
+            for (auto const id : driver::impl::file_samplers_of(m, legal[i]))
                 is_reached[index_of(id)] = 1;
 }
 
@@ -588,9 +587,9 @@ described_raytracing_pipeline describe_raytracing_pipeline(check::checked_module
     for (auto const* const t : tables)
         for (auto const entry : m.at(t->records))
             mark_samplers(m, entry, legal, is_reached);
-    for (auto i = isize(0); i < m.symbols.size(); ++i)
-        if (is_reached[i] != 0)
-            result.samplers.push_back(m.qualified_name_of(check::symbol_id(i)));
+    for (auto const id : m.file_samplers)
+        if (is_reached[index_of(id)] != 0)
+            result.samplers.push_back(m.qualified_name_of(id));
 
     // The frozen part: what the generated definition fixes, so a reload that moves it cannot follow.
     auto rays = cc::string();
@@ -679,9 +678,9 @@ described_pipeline describe_pipeline(check::checked_module const& m,
             if (m.at(parameter.type).kind == check::type_kind::stream && m.at(parameter.type).count > 0)
                 result.geometry_corners = m.at(parameter.type).count;
     // One layout serves every stage, so it carries what any of them reaches, in index order.
-    for (auto i = isize(0); i < m.symbols.size(); ++i)
-        if (is_reached[i] != 0)
-            result.samplers.push_back(m.qualified_name_of(check::symbol_id(i)));
+    for (auto const id : m.file_samplers)
+        if (is_reached[index_of(id)] != 0)
+            result.samplers.push_back(m.qualified_name_of(id));
     for (auto const b : m.at(p.layout))
         result.layout.push_back(host_name_of(m, b));
     if (check::is_valid(p.inline_constants))
@@ -868,18 +867,19 @@ sgl::described_file_sampler sgl::driver::impl::describe_file_sampler(check::chec
             .shape = check::hex_of(check::structural_hash(state))};
 }
 
-cc::vector<sgl::check::symbol_id> sgl::driver::impl::file_samplers_of(check::flat_entry_point const& legal)
+cc::vector<sgl::check::symbol_id> sgl::driver::impl::file_samplers_of(check::checked_module const& m,
+                                                                      check::flat_entry_point const& legal)
 {
+    // one pass over the code for the samplers it reaches, then those in their EMIT-133 order
+    auto reached = cc::vector<check::symbol_id>();
+    for (auto const& x : legal.exprs.values())
+        if (auto const* const smp = x.node.try_as<check::flat_file_sampler>())
+            if (!reached.contains(smp->sampler))
+                reached.push_back(smp->sampler);
     auto result = cc::vector<check::symbol_id>();
-    for (auto const& x : legal.exprs)
-        if (auto const* const smp = x.node.try_as<check::flat_file_sampler>(); smp != nullptr)
-        {
-            auto at = isize(0);
-            while (at < result.size() && index_of(result[at]) < index_of(smp->sampler))
-                ++at;
-            if (at == result.size() || result[at] != smp->sampler)
-                result.insert_at(at, smp->sampler);
-        }
+    for (auto const id : m.file_samplers)
+        if (reached.contains(id))
+            result.push_back(id);
     return result;
 }
 
@@ -1093,6 +1093,8 @@ cc::result<sgl::module_description, cc::string> sgl::describe(describe_request c
                 result.structs.push_back(describe_struct(m, t));
         }
     }
+    cc::sort(cc::span<described_file_sampler>(result.samplers),
+             [](described_file_sampler const& a, described_file_sampler const& b) { return a.index < b.index; });
 
     // The structs the described bindings place in memory, each once and after what it holds.
     // Once by type: two modules may each declare a struct of one name.

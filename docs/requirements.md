@@ -270,6 +270,22 @@ uv run dev.py install android-sdk --accept-license   # into ~/tools/android-sdk,
 It needs no Java, since it fetches the archives directly rather than through sdkmanager.
 `apksigner`, one of those build-tools, does need a Java runtime, which `feat-android-apk` has yet to settle.
 
+### Nsight Graphics
+
+NVIDIA's profiler for D3D12 and Vulkan: GPU Trace, the shader profiler with per-instruction stall reasons, and frame capture.
+Nsight Compute profiles CUDA kernels only, so it cannot see a graphics API's work.
+
+```bash
+uv run dev.py install nsight-graphics --accept-license   # into ~/tools/nsight-graphics/<version>, checked against the SHA-256 tools/nsight-graphics.version pins
+```
+
+**The flag is yours to pass**, after reading [NVIDIA's license](https://docs.nvidia.com/nsight-graphics/CopyrightAndLicenses/index.html); nothing passes it for you.
+The installer is unpacked rather than run, so it needs no admin rights, and `--uninstall` removes the folder.
+`host/windows-desktop-nomad-x64/ngfx-ui.exe` in it is the application, and `ngfx.exe` beside it the command line.
+**GPU Trace reads the GPU's performance counters**, which NVIDIA's driver keeps for administrators by default.
+The NVIDIA Control Panel can allow them to all users ([ERR_NVGPUCTRPERM](https://developer.nvidia.com/ERR_NVGPUCTRPERM)).
+Windows x64 only so far.
+
 ### Monado
 
 Monado is an OpenXR runtime with a simulated headset, which shaped-xr's session tests run on so that they need no hardware.

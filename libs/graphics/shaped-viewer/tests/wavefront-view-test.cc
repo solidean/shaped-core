@@ -86,8 +86,10 @@ cc::shared_async<cc::unit> capture_scene(sg::context& ctx, sv::render_mode mode,
 
     auto const scene = parity_scene::create();
     auto const loop_start = cc::current_time_steady_secs();
-    for (auto f : sv::interactive(ctx, "sv-test/wavefront-parity"))
+    auto loop = sv::interactive_async(ctx, "sv-test/wavefront-parity");
+    while (auto* const next = co_await loop.next())
     {
+        auto& f = *next;
         f.register_capture("front", [](sv::capture_context const&) {});
         scene.place(f.window().view(), mode);
 

@@ -10,6 +10,7 @@
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
 #include <shaped-graphics/backends/dx12/dx12_context.hh>
+#include <shaped-graphics/backends/dx12/dx12_debug_layer.hh>
 #include <shaped-graphics/backends/dx12/dx12_dred.hh>
 #include <shaped-graphics/backends/dx12/dx12_runtime.hh>
 #include <shaped-graphics/context/gpu_selector.hh>
@@ -272,6 +273,12 @@ sg::adapter_info describe_adapter(IDXGIAdapter1* adapter)
     if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
         info.driver_version = cc::format("{}.{}.{}.{}", u16(umd.HighPart >> 16), u16(umd.HighPart & 0xFFFF),
                                          u16(umd.LowPart >> 16), u16(umd.LowPart & 0xFFFF));
+    // NVIDIA's release is the user-mode version's last five digits: 32.0.16.2147 is 621.47.
+    if (umd.QuadPart != 0 && info.vendor_id == 0x10de && !info.is_software)
+    {
+        auto const digits = u32(u16(umd.LowPart >> 16) % 10) * 10000 + u32(u16(umd.LowPart & 0xFFFF));
+        info.release = sg::driver_release{.major = digits / 100, .minor = digits % 100};
+    }
     if (info.is_software)
         if (auto warp = loaded_warp_identity(); !warp.empty())
             info.driver_version = cc::move(warp);
@@ -358,14 +365,26 @@ void log_debug_layer_message(dx12_message_severity severity, char const* descrip
 // So the oldest context without a listener ON THE SAME DEVICE is the one that logs, which makes it once per device.
 cc::mutex<cc::vector<dx12_context const*>> g_registered_contexts;
 
+// Whether a message is the debug layer's false error about the refit this thread records of a compacted BLAS.
+// The id alone does not say: every invalid acceleration-structure build shares it.
+[[nodiscard]] bool is_compacted_refit_false_error(D3D12_MESSAGE_ID id, cc::string_view description)
+{
+    return compacted_refit_scope::is_open() && id == D3D12_MESSAGE_ID_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INVALID
+        && description.contains("pDesc->DestAccelerationStructureData + SizeInBytes")
+        && description.contains("exceeds end of the virtual address range");
+}
+
 // Validation messages, handed to the context's listener or logged at the debug layer's own severity when it has none.
 // Registered on the device's info queue when the debug layer is active, and runs on whatever thread the runtime raises the message from.
 void CALLBACK dx12_message_callback(D3D12_MESSAGE_CATEGORY /*category*/,
                                     D3D12_MESSAGE_SEVERITY severity,
-                                    D3D12_MESSAGE_ID /*id*/,
+                                    D3D12_MESSAGE_ID id,
                                     LPCSTR description,
                                     void* context)
 {
+    if (is_compacted_refit_false_error(id, description))
+        return;
+
     auto const level = to_sg_severity(severity);
     auto* const ctx = static_cast<dx12_context*>(context);
     if (ctx != nullptr && ctx->_message_callback.is_valid())
@@ -649,6 +668,8 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     ComPtr<ID3D12CommandQueue> queue;
     if (HRESULT hr = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)); FAILED(hr))
         return dx12_error(hr, "ID3D12Device::CreateCommandQueue failed");
+    // Named for DRED, whose breadcrumbs name the queue a list ran on.
+    set_dx12_debug_name(queue.Get(), "sg direct");
 
     // Epoch system fences, both timelines on the direct queue.
     // The epoch fence gates resource reclamation; the submission fence tracks per-command-list completion.
@@ -754,6 +775,17 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     auto const clusters_and_ptlas = false;
 #endif
 
+    // Only the Agility SDK's runtime answers the query, and only where the whole of VRAM is CPU-visible.
+#if SG_HAS_AGILITY
+    D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
+    auto const gpu_upload_heap
+        = runs_agility_runtime()
+       && SUCCEEDED(check_feature_support(device.Get(), D3D12_FEATURE_D3D12_OPTIONS16, &options16, sizeof(options16)))
+       && options16.GPUUploadHeapSupported;
+#else
+    auto const gpu_upload_heap = false;
+#endif
+
     auto ctx = std::make_shared<dx12_context>();
     ctx->set_adapter_info(describe_adapter(adapter.Get()));
     log_adapter(ctx->metrics.adapter());
@@ -780,6 +812,7 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     ctx->_shader_execution_reordering = shader_execution_reordering;
     ctx->_opacity_micromap = opacity_micromap;
     ctx->_clusters_and_ptlas = clusters_and_ptlas;
+    ctx->_gpu_upload_heap = gpu_upload_heap;
     if (opacity_micromap)
         mark_acceleration_structures();
     ctx->_vertex_layer_output = vertex_layer_output;
@@ -897,6 +930,10 @@ cc::result<context_handle> create_dx12_context(backend::dx12::dx12_config const&
     auto dsv_heap = dx12_cpu_descriptor_heap::create(*ctx, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, config.dsv_heap_capacity);
     CC_RETURN_IF_ERROR(dsv_heap);
     ctx->_dsv_heap = cc::move(dsv_heap.value());
+    auto uav_clear_heap
+        = dx12_cpu_descriptor_heap::create(*ctx, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, config.uav_clear_heap_capacity);
+    CC_RETURN_IF_ERROR(uav_clear_heap);
+    ctx->_uav_clear_heap = cc::move(uav_clear_heap.value());
 
     ctx->debug_windows().create();
     return context_handle(cc::move(ctx));

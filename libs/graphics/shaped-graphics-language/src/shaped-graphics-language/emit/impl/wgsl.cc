@@ -85,7 +85,7 @@ public:
         {
             out += k_indent;
             if (member.is_position)
-                out += "@builtin(position) ";
+                out += member.is_invariant ? "@builtin(position) @invariant " : "@builtin(position) ";
             // EMIT-290: behind `enable clip_distances;`
             else if (member.is_clip_distances)
                 out += "@builtin(clip_distances) ";

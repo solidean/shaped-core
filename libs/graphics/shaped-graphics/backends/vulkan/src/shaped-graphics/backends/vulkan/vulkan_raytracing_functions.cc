@@ -13,6 +13,9 @@ bool vulkan_raytracing_functions::load(VkDevice device)
         = PFN_vkGetAccelerationStructureDeviceAddressKHR(fetch("vkGetAccelerationStructureDeviceAddressKHR"));
     cmd_build_acceleration_structures
         = PFN_vkCmdBuildAccelerationStructuresKHR(fetch("vkCmdBuildAccelerationStructuresKHR"));
+    cmd_write_properties
+        = PFN_vkCmdWriteAccelerationStructuresPropertiesKHR(fetch("vkCmdWriteAccelerationStructuresPropertiesKHR"));
+    cmd_copy_acceleration_structure = PFN_vkCmdCopyAccelerationStructureKHR(fetch("vkCmdCopyAccelerationStructureKHR"));
 
     create_raytracing_pipelines = PFN_vkCreateRayTracingPipelinesKHR(fetch("vkCreateRayTracingPipelinesKHR"));
     get_shader_group_handles = PFN_vkGetRayTracingShaderGroupHandlesKHR(fetch("vkGetRayTracingShaderGroupHandlesKHR"));
@@ -20,6 +23,7 @@ bool vulkan_raytracing_functions::load(VkDevice device)
 
     return create_acceleration_structure != nullptr && destroy_acceleration_structure != nullptr
         && get_build_sizes != nullptr && get_device_address != nullptr && cmd_build_acceleration_structures != nullptr
+        && cmd_write_properties != nullptr && cmd_copy_acceleration_structure != nullptr
         && create_raytracing_pipelines != nullptr && get_shader_group_handles != nullptr && cmd_trace_rays != nullptr;
 }
 

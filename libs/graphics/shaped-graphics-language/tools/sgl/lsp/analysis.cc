@@ -8,6 +8,7 @@
 #include <shaped-graphics-language/ast/build.hh>
 #include <shaped-graphics-language/builtins/registry.hh>
 #include <shaped-graphics-language/driver/prelude.hh>
+#include <shaped-graphics-language/driver/shared_library.hh>
 #include <shaped-graphics-language/test/run_tests.hh>
 
 namespace
@@ -31,6 +32,8 @@ cc::string uri_of_path(cc::string_view path)
 
 void sgl_lsp::set_module_dirs(cc::vector<cc::string> dirs)
 {
+    // the server analyzes many documents and every edit against one library, so it checks each library whole at once
+    sgl::check_whole_libraries(true);
     configured_module_dirs().lock([&](cc::vector<cc::string>& d) { d = cc::move(dirs); });
 }
 

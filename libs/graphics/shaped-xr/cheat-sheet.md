@@ -13,7 +13,11 @@ Format conventions live in [docs/guides/cheat-sheets.md](../../../docs/guides/ch
 
 **Early stage.** System, session, frames with depth, passthrough and actions exist; drawing controllers and Android are planned.
 
-## System and context
+## Setup
+
+The runtime, its GPU context, and what it offers.
+
+### System and context
 
 ```cpp
 #include <shaped-xr/xr.hh>
@@ -27,17 +31,7 @@ sys->create_session(*ctx, {.near_distance = 0.05f, .far_distance = 100.0f, .blen
 SXR_HAS_OPENXR                                      // 1/0: whether the build has the loader at all
 ```
 
-## Drawing the controllers
-
-```cpp
-#include <shaped-xr/controller_routine.hh>
-lib.add_package(sxr::shader_package());            // the application's shader library must mount these
-sxr::controller_poses(*session)                    // -> vector<controller_pose>: tracked hands, from `grip` and `aim`
-sxr::controller_routine::execute(pass, frame, hands)  // -> sg::routine_outcome; inside a view_count = 2 pass with frame.depth
-//   declines until built: asking registers it, ctx.routines.tick() builds it; prewarm(ctx, frame.color.format()) asks early
-```
-
-## What a runtime offers
+### What a runtime offers
 
 ```cpp
 #include <shaped-xr/runtime_report.hh>
@@ -49,7 +43,11 @@ r.features                                         // {name, is_supported}: what
 
 `uv run dev.py example xr-probe` prints it.
 
-## The frame loop
+## Per Frame
+
+The frame loop, the controllers, and actions.
+
+### The frame loop
 
 ```cpp
 while (session->poll_events())                     // false once the runtime wants the app to quit
@@ -69,7 +67,17 @@ f.color; f.depth                                   // sg::texture_2d_array, view
 // clear color to transparent where blend() is not opaque: the frame meets the room by its premultiplied alpha
 ```
 
-## Actions
+### Drawing the controllers
+
+```cpp
+#include <shaped-xr/controller_routine.hh>
+lib.add_package(sxr::shader_package());            // the application's shader library must mount these
+sxr::controller_poses(*session)                    // -> vector<controller_pose>: tracked hands, from `grip` and `aim`
+sxr::controller_routine::execute(pass, frame, hands)  // -> sg::routine_outcome; inside a view_count = 2 pass with frame.depth
+//   declines until built: asking registers it, ctx.routines.tick() builds it; prewarm(ctx, frame.color.format()) asks early
+```
+
+### Actions
 
 ```cpp
 create_session(*ctx, {.actions = sxr::standard_controller_actions()})  // grip, aim, trigger, squeeze, thumbstick, thumbstick_click,

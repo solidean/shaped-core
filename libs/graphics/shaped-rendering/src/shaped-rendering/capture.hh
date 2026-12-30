@@ -159,7 +159,8 @@ namespace sr
 ///
 /// Awaits the download rather than blocking for it, so it serves a context that never blocks as well.
 /// The texture must carry `copy_src` usage and must be `bgra8_unorm`: the channel swap is written for it.
-/// `texture` must outlive the returned async: it is read once the list is recorded, which may be after a hop to the device's home.
+/// It is read on the async tier, which waits only on the lists submitted before this call.
+/// `texture` must outlive the returned async: it is read once the async continues, which may be after a hop to the device's home.
 /// A loop that renders into `texture` again before awaiting this wants `submit_capture_readback` instead, which reads it at once.
 [[nodiscard]] cc::shared_async<cc::result<cc::unit>> write_capture_image_async(sg::context& ctx,
                                                                                sg::texture_2d const& texture,
@@ -169,6 +170,7 @@ namespace sr
 ///
 /// The caller must be on the thread that records `ctx`'s command lists, as a frame loop is between its frames.
 /// The texture must carry `copy_src` usage and must be `bgra8_unorm`: `encode_capture_image_async` swaps channels for it.
+/// It is read on the async tier, as `write_capture_image_async` reads it.
 [[nodiscard]] sg::bytes_future submit_capture_readback(sg::context& ctx, sg::texture_2d const& texture);
 
 /// Awaits `readback` of an image of `size`, then converts and writes it to `path` on the compute pool.

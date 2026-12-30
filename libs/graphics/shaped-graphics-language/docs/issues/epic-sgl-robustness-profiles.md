@@ -53,6 +53,15 @@ A shadow that would not fit beside its memory in 16 KiB is left out with the war
 The later passes walk 44 levels against a program's 40 (CHK-268), so a guard's 4 levels always fit: a site at a program's deepest was left unguarded before, two of shaped-viewer's among them.
 Since 2026-11-23 they walk 132 against a program's 128, the same 4 apart.
 
+## A writable binding that is no array is never null (2026-12-15)
+
+A `mut` or `out` binding that is no array always holds memory: sg refuses a `mut` buffer or `bytes` of length 0 there ([bindings](../spec/bindings.md#access)).
+An element of a binding array may be null even in a `mut` array, and a write through a null element is undefined behavior, the application's to avoid.
+On metal a null is address 0, and a read of the same command buffer sees what a write through it stored, where dx12 and vulkan drop the write.
+A guard on every writable access, under no profile, was the alternative, and was not taken: every shader would pay for a case with almost no use.
+So with no profile nothing guards a write through a null element.
+A null buffer or `bytes` element has length 0, so a profile's buffer guards fail there as past any other end (LEGAL-66, LEGAL-68); an image element has no such guard.
+
 ## Left
 
 The children, and:
