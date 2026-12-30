@@ -519,6 +519,22 @@ def test_known_matches_refs_and_markers(base: Path):
     assert cli(a, "known", "nothing-like-this")[0] == 1
 
 
+def test_markers_are_read_as_the_checkout_has_them(base: Path):
+    a, _ = setup(base)
+    write(a / "src/lib.cc", "// TEMPORARY(bug-crash): committed\n")
+    write(a / "src/other.cc", "// issue: feat-shiny\n")
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "markers")
+    # Edited, removed, staged and new: what counts is what is on the disk.
+    write(a / "src/lib.cc", "one\n// TEMPORARY(feat-shiny): edited\n")
+    (a / "src/other.cc").unlink()
+    write(a / "src/staged.cc", "// issue: bug-crash\n")
+    git(a, "add", "src/staged.cc")
+    write(a / "src/new.cc", "// issue: bug-crash\n")
+    found = [(rel, line, issue) for rel, line, _, issue in issues._markers(issues.Workspace(a).top)]
+    assert found == [("src/lib.cc", 2, "feat-shiny"), ("src/new.cc", 1, "bug-crash"), ("src/staged.cc", 1, "bug-crash")], found
+
+
 def test_open_issues_naming_test_matches_refs_strictly(base: Path):
     """What ship acts on unread, so a ref is a glob over the whole name or an invoked test's own, and nothing looser."""
     a, _ = setup(base)
