@@ -87,6 +87,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         except jsr.NotFound as e:
             ctx.die(str(e))
 
+    # The build is done, and the program may stay open for hours.
+    dev.checkout_lock.release()
+
     # A nexus program records its run and writes a crash report where these say; a variable the caller set wins.
     env = dict(os.environ)
     env.setdefault("NX_LOG_REC_DIR", str(log_rec_dir(preset)))

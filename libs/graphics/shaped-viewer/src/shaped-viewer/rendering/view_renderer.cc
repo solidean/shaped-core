@@ -74,6 +74,9 @@ constexpr u8 instance_mask_hybrid_skips = 0xFC;
 /// The mask of an instance the hybrid's shadow rays pass while its bounces still meet it: every bit but `ray_mask_hybrid_shadow`.
 constexpr u8 instance_mask_hybrid_shadow_skips = 0xFD;
 
+/// The bit of an instance's mask the camera's own rays ask for, module `tracer`'s `ray_mask_camera`: cleared on an item hidden from the camera.
+constexpr u8 instance_mask_camera = 0x04;
+
 /// The constant `f` names in `r`, or `fallback` where it is not one.
 [[nodiscard]] f32 constant_in(material_emission_factor const& f, instance_record const& r, f32 fallback)
 {
@@ -185,6 +188,14 @@ resolved_view resolve_scene(sg::command_list& cmd, layer const& l, gpu_resource_
 
     for (auto const& item : l.items)
     {
+        auto const first_instance = out.instances.size();
+        // An item adds one instance or none, and its mask is decided along the way, so the camera's bit comes last.
+        CC_DEFER
+        {
+            if (!item.visible_to_camera && out.instances.size() > first_instance)
+                out.instances.back().mask &= u8(~instance_mask_camera);
+        };
+
         if (item.kind == scene_item_kind::quadric_set)
         {
             auto const* const set = resources.quadrics.get_ptr(item.quadrics);
@@ -715,6 +726,8 @@ shaders::tracer::frame_constants make_frame_constants(view_data const& v,
         auto const& inst = r.instances[i];
         auto const content = r.frame_contents[i];
         h = cc::combine_hash(h, cc::make_hash_of_bytes(cc::span<float const>(inst.transform, 12).as_bytes()));
+        if ((inst.mask & instance_mask_camera) == 0)
+            h = cc::combine_hash(h, cc::make_hash(cc::string_view("hidden from the camera")));
         if (content == cc::hash128())
             h = cc::combine_hash(h, cc::make_hash(inst.instance_id, inst.hit_group_offset, inst.blas.get()));
         else
@@ -779,6 +792,8 @@ shaders::tracer::frame_constants make_frame_constants(view_data const& v,
         auto const& inst = r.instances[i];
         auto const shader = r.permutations[inst.hit_group_offset / 2];
         h = cc::combine_hash(h, cc::make_hash_of_bytes(cc::span<float const>(inst.transform, 12).as_bytes()));
+        if ((inst.mask & instance_mask_camera) == 0)
+            h = cc::combine_hash(h, cc::make_hash(cc::string_view("hidden from the camera")));
         h = cc::combine_hash(h, cc::make_hash(r.contents[i].low, r.contents[i].high, shader.low, shader.high));
     }
     return h;
@@ -1173,6 +1188,11 @@ struct raster_batch
         batch.permutations.push_back(group);
 
     for (auto i = isize(0); i < resolved.instances.size(); ++i)
+    {
+        // What a raster pass draws is what the camera sees.
+        if ((resolved.instances[i].mask & instance_mask_camera) == 0)
+            continue;
+
         batch.draws.push_back({.instance = u32(i),
                                .triangle_count = resolved.triangle_counts[i],
                                .primitive_count = resolved.primitive_counts[i],
@@ -1181,6 +1201,7 @@ struct raster_batch
                                .base_vertex = resolved.records[i].base_vertex,
                                .bounds = resolved.bounds[i],
                                .indices = resolved.own_indices[i]});
+    }
     return batch;
 }
 

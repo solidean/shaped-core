@@ -83,6 +83,7 @@ The frontmatter is YAML, and every key is optional.
 | `blocked-by` | a list of ids |
 | `refs` | a list of `- <kind>: <value>` items, below |
 | `claimed-by`, `claimed-at` | who works on it, and since when: `yyyy-mm-ddThh:mmZ`, UTC; always both |
+| `claimed-as` | the agent session that works on it, by its name, `teal-quiet-heron`; none where a person claims by hand |
 | `closed`, `resolution` | on a closed issue only: `yyyy-mm-dd`, and `fixed`, `wontfix`, `duplicate` or `obsolete` |
 
 The body is free markdown under the repository's prose rules.
@@ -151,13 +152,17 @@ That commit plus the claim is what every other checkout gets, so an issue or fil
 The usual catches are a `file` ref to code not written yet, and a `parent` not pushed yet: push those first, or add the ref later.
 
 **A claim is made under the git identity**, `user.name`, whether a person or an agent works the issue.
+**An agent's session adds its own name**, as `claimed-as: teal-quiet-heron`, so that two sessions of one person never take the same issue.
+The name is made of the session's id, `CLAUDE_CODE_SESSION_ID`, and of nothing else: it is the same in every checkout and is kept nowhere.
+`issues whoami` prints it.
+A session renews and releases its own claims, and those that name no session; a person does so with the claims of all their sessions.
 An agent's commits already say an agent did the work: their author is the person, and they carry the Assisted-By trailer, as the claim commit does.
 A claim recorded under the retired label `Claude (for <name>)` belongs to `<name>`.
 `issues release <id>` removes one's own claim the same way, with no flag.
-`--force` is for one case only: taking over or releasing a claim another identity holds, and an agent uses it only when the user asks.
+`--force` is for one case only: taking over or releasing a claim another identity or another session holds, and an agent uses it only when the user asks.
 `issues list --stale <days>` finds claims nobody touched for a while: it goes by `claimed-at` alone, which no other commit moves.
 **A claim still being worked on is renewed once it runs stale**: `issues claim <id> --renew` sets `claimed-at` to now, pushed as `renew <id>` the same way.
-It refreshes only one's own claim, and an agent taking over a lane its identity holds renews it rather than reaching for `--force`.
+It refreshes only one's own claim: a session that goes on with another session's work takes the claim over with `--force`, when the user says so.
 
 **A leftover claim whose work has landed may be cleared by anyone, without asking.**
 Nothing clears a claim automatically in every case, so a claim outlives its work: a closed issue still carrying `claimed-by`, or an open one whose resolving commit is already in the history.
@@ -236,7 +241,8 @@ A file ref may point into a submodule too, and a claim checks it inside the subm
 | `list` | open issues, epics' children indented: `--type`, `--tag`, `--in`, `--repo`, `--claimed`, `--unclaimed`, `--mine`, `--stale`, `--closed`, `--all`, `-g` |
 | `show <id>` | the issue; an epic also counts its children |
 | `known <query>` | the issues a file, line, test, symbol or text belongs to; exit code 1 when none |
-| `claim <id>`, `release <id>` | one commit, pushed alone, under the git identity: `--force` for another identity's claim, `claim --renew` refreshes one's own |
+| `claim <id>`, `release <id>` | one commit, pushed alone, under the git identity and the session's name: `--force` for another's claim, `claim --renew` refreshes one's own |
+| `whoami` | the name a claim is made under |
 | `close <id>`, `reopen <id>` | move it: `--resolution`, `--date` |
 | `move <id> <group>` | regroup an open issue |
 | `check` | validate every issue and every marker |

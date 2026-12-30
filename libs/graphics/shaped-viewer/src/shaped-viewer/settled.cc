@@ -76,7 +76,7 @@ cc::shared_async<settled_image> render_settled(sg::context& ctx,
         out.rgba[i + 3] = u8(span[i + 3]);
     }
 
-    // Each channel's mean: its sum over the pixel's count of primary samples, an escaped one adding nothing.
+    // Each channel's mean: its sum over the pixel's count of samples, an escaped one adding nothing.
     if (landing.channel_sums.has_value())
     {
         auto const sums_landing = landing.channel_sums.value().data();
@@ -98,7 +98,8 @@ cc::shared_async<settled_image> render_settled(sg::context& ctx,
                                            .values = cc::vector<tg::vec4f>::create_uninitialized(pixels)};
             for (auto s = isize(0); s < pixels; ++s)
             {
-                auto const n = sums->span()[s * slots][0];
+                // the radiance is counted as its paths end, every other channel as they start
+                auto const n = sums->span()[s * slots][render_channel(bit) == render_channel::radiance ? 1 : 0];
                 channel.values[s] = sums->span()[s * slots + k] / cc::max(n, 1.0f);
             }
             out.channels.push_back(cc::move(channel));

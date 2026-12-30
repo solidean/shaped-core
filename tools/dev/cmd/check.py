@@ -38,7 +38,7 @@ NAME = "check"
 # clean-simd's link-map check runs after every link of a dispatching binary, where a parser that silently stopped
 # matching would look exactly like a clean link.
 SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] = {
-    "dev-selftest-core": ("dev.py's process machinery: the job profile, the progress region, the guards, a quiet step, fail-fast, file holders", [
+    "dev-selftest-core": ("dev.py's process machinery: the job profile, the progress region, the guards, a quiet step, fail-fast, file holders, the checkout lock", [
         ("tools/dev/profile-self-test.py", [], ()),
         ("tools/dev/ui-self-test.py", [], ()),
         # The guard is installed in a child, whose script is a string: no import of it is visible here.
@@ -46,6 +46,8 @@ SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] =
         ("tools/dev/stall-report-self-test.py", [], ()),
         ("tools/dev/fail-fast-self-test.py", [], ()),
         ("tools/dev/file-holders-self-test.py", [], ()),
+        # Its contenders are children whose script is a string, but it imports the lock itself too.
+        ("tools/dev/checkout-lock-self-test.py", [], ()),
     ]),
     "dev-selftest-scope": ("what a change selects: the change scope, the gate registry, the source roots", [
         ("tools/dev/changes-self-test.py", [], ()),
@@ -98,7 +100,12 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     a.change_scope(p, default_all=False)
     a.server(p)
     p.add_argument("--no-test", action="store_true",
-                   help="Skip the test suite (build + run); just the static checks")
+                   help="Skip the slow tail, the test suite first of all; just the static checks")
+    p.add_argument("--slow", action="store_true",
+                   help="Only the slow tail that --no-test skips: the test suite, and a project's own slow gates the change touches. "
+                        "What `ship` runs once the static checks are green.")
+    p.add_argument("--skip", metavar="NAME", action="append", default=[],
+                   help="Leave this gate out; repeatable")
     p.add_argument("--list", action="store_true", help="List registered checks and exit")
     p.add_argument("--memo", action="store_true",
                    help="Read the verdict memo even for gates named on the command line, which otherwise run afresh. "
@@ -267,19 +274,19 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
             return True
 
         # Per preset, since the memo answers per artifact: a binary that passed before on identical bytes, and on identical
-        # files it reads at run time, is skipped on that preset alone, and a pass or failure is recorded the same way.
+        # files it reads and programs it starts at run time, is skipped on that preset alone, and a pass or failure is recorded the same way.
         # A build server keeps the memo out: it knows what each binary read when it ran, which the memo can only approximate.
-        from tools.dev.lib.project.targets import load_runtime_sources
+        from tools.dev.lib.project.targets import load_runtime_inputs
 
         test_memo = memo if ctx.build_server(gate=True) is None else None
         records: list[dict] = []
         for preset in presets:
             to_run = list(names)
             artifacts: dict[str, Path] = {}
-            runtime_sources = load_runtime_sources(preset.build_dir)
+            runtime_inputs = load_runtime_inputs(preset.build_dir)
             if test_memo is not None and names:
                 artifacts = {t.name: t.artifact for t in ctx.discover(preset) if t.name in names and t.artifact}
-                done = test_memo.tests_passed_before(preset.name, artifacts.items(), runtime_sources)
+                done = test_memo.tests_passed_before(preset.name, artifacts.items(), runtime_inputs)
                 if done:
                     dev.ui.write_line(console.dim(
                         f"test: {preset.name}: {len(done)} of {len(names)} binaries passed before on identical artifacts"))
@@ -301,7 +308,7 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
                     preset.name,
                     [(r["name"], artifacts[r["name"]]) for r in preset_records if r["returncode"] == 0 and r["name"] in artifacts],
                     [r["name"] for r in preset_records if r["returncode"] != 0],
-                    runtime_sources,
+                    runtime_inputs,
                 )
         ok = dev.report.summarize_tests(records, presets, ctx.root, table=False) if names else True
 
@@ -1058,6 +1065,10 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         selected = [c for c in checks if c.name in wanted]
     else:
         selected = list(checks)
+    for name in args.skip:
+        if name not in by_name:
+            ctx.die(f"unknown check {name!r}. Available: {', '.join(by_name)}")
+    selected = [c for c in selected if c.name not in args.skip and (c.requires_green or not args.slow)]
 
     # Default: everything changed against the default branch's merge base, working tree included.
     # There is no working-tree fallback: a gate scoped to dirty files empties as you commit, so the run right before

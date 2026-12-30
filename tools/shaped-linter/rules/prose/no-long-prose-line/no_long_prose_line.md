@@ -63,6 +63,19 @@ No way of breaking it brings it under, so it is not a wrapping mistake and there
 // see https://example.com/a/very/long/generated/path/that/nobody/would/ever/want/to/break/across/two/lines/because/it/is/one/single/unbreakable/token/from/its/start/all/the/way/through/to/its/finish/right/here
 ```
 
+A markdown link counts as its text, its target left out: the target is where the reader goes, not what they read.
+So a link made longer by moving the file it is in, as `dev.py issues close` moves an issue under `.closed/<year>/<month>/`, never pushes its line over.
+
+````md ~[no-long-prose-line] path="a.md"
+- Left: [feat-draft-suite-ours-msvc-mode](../../../../../tools/draft-suite/docs/issues/feat-draft-suite-ours-msvc-mode.md), the suite's column on request, and the question of what its preprocessor is given, both filed
+````
+
+But the link's text is read, so a line whose words run past the ceiling fires, links or not.
+
+````md [no-long-prose-line] path="a.md"
+A paragraph line in a document can run just as long as a comment can, as [this link's text runs on too](a.md), and when it does it is just as hard to skim, because the eye cannot see where the next point begins
+````
+
 Code is not prose, however long the line.
 
 ```cpp ~[no-long-prose-line]

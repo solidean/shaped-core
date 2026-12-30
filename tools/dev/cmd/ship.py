@@ -463,9 +463,10 @@ def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = No
     # A proof runs no thorough test, and the ones the change declared itself about are the test gate's: so they run here.
     if proven and not _thorough(ctx):
         ctx.die("ship: a thorough test the change reruns failed; nothing was pushed (the bump commit, if any, stays local)")
-    # --memo, so a test binary that already passed on these exact bytes is not run again.
-    if proven is None and _dev(ctx, "check", "test", "--memo") != 0:
-        ctx.die("ship: the tests failed; nothing was pushed (the bump commit, if any, stays local)")
+    # The whole slow tail, never `test` by name: a project's own slow gate would be skipped by --no-test above and run nowhere.
+    # A test binary that already passed on these exact bytes is not run again.
+    if _dev(ctx, "check", "--slow", *(("--skip", "test") if proven else ())) != 0:
+        ctx.die("ship: the slow gates failed; nothing was pushed (the bump commit, if any, stays local)")
 
 
 def _gate_submodule(ctx: Context, s: lib.Submodule, *, tests: bool) -> None:
@@ -478,7 +479,7 @@ def _gate_submodule(ctx: Context, s: lib.Submodule, *, tests: bool) -> None:
         ctx.die(f"ship: {s.path}'s own gate failed; nothing was pushed")
     if dirty := _dirty(repo):
         ctx.die(_changed_during_gate(dirty, f"commit them in {s.path} and ship again", f"{s.path}'s "))
-    if tests and subprocess.run(["uv", "run", "dev.py", "check", "test"], cwd=str(repo)).returncode != 0:
+    if tests and subprocess.run(["uv", "run", "dev.py", "check", "--slow"], cwd=str(repo)).returncode != 0:
         ctx.die(f"ship: {s.path}'s own tests failed; nothing was pushed")
 
 

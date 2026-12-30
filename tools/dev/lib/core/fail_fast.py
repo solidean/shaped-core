@@ -126,7 +126,7 @@ def is_failure_line(line: str) -> bool:
     """Whether a line of a test step's output says that something is red."""
     if any(m in line for m in FAILURE_MARKERS):
         return True
-    return line.lstrip().startswith("ccs: test ") and _SERVER_FAILED in line
+    return line.lstrip().startswith("ccs: test ") and _SERVER_FAILED in line.lower()
 
 
 def _abort() -> None:

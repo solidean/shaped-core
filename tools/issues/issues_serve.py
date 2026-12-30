@@ -247,6 +247,7 @@ class State:
                 updates[key] = value or None
             elif key == "claimed-by":
                 updates[key] = value or None
+                updates["claimed-as"] = None
                 updates["claimed-at"] = self.t._now_stamp() if value else None
         return updates
 

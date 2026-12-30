@@ -34,6 +34,8 @@ sys.modules["issues_serve"] = serve
 _spec.loader.exec_module(serve)
 
 VERBOSE = "-v" in sys.argv
+# A test is a person unless it says which session it is.
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
 
 
 def git(cwd: Path, *argv: str) -> str:
@@ -281,6 +283,37 @@ def test_a_claim_under_the_retired_agent_label_is_its_identity_s(base: Path):
     assert cli(a, "release", "feat-shiny")[0] == 0, "Alice releases it without --force"
 
 
+def as_session(session_id: str, cwd: Path, *argv: str) -> tuple[int, str, str]:
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session_id
+    try:
+        return cli(cwd, *argv)
+    finally:
+        del os.environ["CLAUDE_CODE_SESSION_ID"]
+
+
+def test_two_sessions_of_one_person_hold_claims_of_their_own(base: Path):
+    a, _ = setup(base)
+    one, two = issues.session_name("one"), issues.session_name("two")
+    assert one == "amber-noble-crane", "a name never changes, as claims are held under it: " + one
+    assert as_session("one", a, "whoami")[1] == f"Alice as {one}\n" and cli(a, "whoami")[1] == "Alice\n"
+    assert as_session("one", a, "claim", "feat-shiny")[0] == 0
+    text = (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+    assert "claimed-by: Alice\n" in text and f"claimed-as: {one}\n" in text, text
+
+    for argv in (("claim", "feat-shiny"), ("claim", "feat-shiny", "--renew"), ("release", "feat-shiny")):
+        code, _, err = as_session("two", a, *argv)
+        assert code == 2 and f"claimed by Alice as {one}" in err, err
+    assert "feat-shiny" in as_session("one", a, "list", "--mine")[1] and "feat-shiny" in cli(a, "list", "--mine")[1]
+    assert "feat-shiny" not in as_session("two", a, "list", "--mine")[1]
+
+    # Renewed within the same minute there is nothing to push, which is another refusal than whose claim it is.
+    assert "claimed by" not in as_session("one", a, "claim", "feat-shiny", "--renew")[2]
+    assert as_session("two", a, "claim", "feat-shiny", "--force")[0] == 0
+    assert f"claimed-as: {two}\n" in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+    assert cli(a, "release", "feat-shiny")[0] == 0, "a person releases what any of their sessions holds"
+    assert "claimed-" not in (a / "docs/issues/feat-shiny.md").read_text(encoding="utf-8")
+
+
 def test_a_claim_in_an_agent_session_carries_the_trailer(base: Path):
     a, _ = setup(base)
     was = os.environ.get("CLAUDECODE")
@@ -417,14 +450,16 @@ def test_close_moves_and_relinks(base: Path):
     write(a / "docs/notes.md", "See [the crash](issues/bug-crash.md#repro) and [shiny](issues/feat-shiny.md).\n")
     write(a / "docs/issues/feat-shiny.md",
           issue_text("Shiny", "parent: epic-big", "claimed-by: Alice", "claimed-at: 2026-03-01T09:00Z")
-          + "Related: [notes](../notes.md).\n")
+          + "Related: [notes](../notes.md), and [the group](api/).\n")
     write(a / "docs/issues/epic-big.md", issue_text("Big"))
+    write(a / "docs/issues/api/feat-api.md", issue_text("Api"))
     code, _, err = cli(a, "close", "feat-shiny", "--date", "2026-03-05", "--resolution", "obsolete")
     assert code == 0, err
     moved = a / "docs/issues/.closed/2026/03/feat-shiny.md"
     text = moved.read_text(encoding="utf-8")
     assert "closed: 2026-03-05\nresolution: obsolete" in text and "[notes](../../../../notes.md)" in text, text
     assert "claimed-by" not in text and "claimed-at" not in text, "closing ends the claim: " + text
+    assert "[the group](../../../api/)" in text, "a link to a folder keeps its slash: " + text
     notes = (a / "docs/notes.md").read_text(encoding="utf-8")
     assert "(issues/bug-crash.md#repro)" in notes and "(issues/.closed/2026/03/feat-shiny.md)" in notes, notes
     assert cli(a, "check")[0] == 0
@@ -482,6 +517,22 @@ def test_known_matches_refs_and_markers(base: Path):
     assert "bug-flaky" in hits("kernels-test/segment-triangle")
     assert "bug-flaky" in hits("intersect") and "bug-flaky" in hits("h256::intersect")
     assert cli(a, "known", "nothing-like-this")[0] == 1
+
+
+def test_markers_are_read_as_the_checkout_has_them(base: Path):
+    a, _ = setup(base)
+    write(a / "src/lib.cc", "// TEMPORARY(bug-crash): committed\n")
+    write(a / "src/other.cc", "// issue: feat-shiny\n")
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "markers")
+    # Edited, removed, staged and new: what counts is what is on the disk.
+    write(a / "src/lib.cc", "one\n// TEMPORARY(feat-shiny): edited\n")
+    (a / "src/other.cc").unlink()
+    write(a / "src/staged.cc", "// issue: bug-crash\n")
+    git(a, "add", "src/staged.cc")
+    write(a / "src/new.cc", "// issue: bug-crash\n")
+    found = [(rel, line, issue) for rel, line, _, issue in issues._markers(issues.Workspace(a).top)]
+    assert found == [("src/lib.cc", 2, "feat-shiny"), ("src/new.cc", 1, "bug-crash"), ("src/staged.cc", 1, "bug-crash")], found
 
 
 def test_open_issues_naming_test_matches_refs_strictly(base: Path):

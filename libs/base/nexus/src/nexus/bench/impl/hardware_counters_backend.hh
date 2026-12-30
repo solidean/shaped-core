@@ -33,6 +33,9 @@ cc::vector<backend_counter> backend_enumerate_counters();
 /// Baseline counters are always valid; a PMU counter degrades to `valid == false` when it cannot be read.
 cc::vector<hw_counter_sample> backend_measure(cc::function_ref<void()> body, cc::span<hw_counter const> counters);
 
+/// Between a call with true and its one with false, `backend_measure` may keep open what is dear to open for each measurement.
+void backend_keep_session(bool on);
+
 /// What `backend_measure_process` saw of a process run to its end.
 struct backend_process_run
 {
@@ -48,7 +51,8 @@ cc::result<backend_process_run> backend_measure_process(cc::string_view command_
                                                         cc::span<hw_counter const> counters);
 
 /// A one-line hint on how to make the PMU readable, or empty when there is nothing to say.
-/// Non-empty exactly when this CPU has a PMU that the current process cannot read — missing privilege, missing setup, or a sandbox.
+/// Non-empty exactly when this CPU has a PMU that the current process cannot read — missing privilege, missing setup, or a sandbox —
+/// or cannot read all of: on Windows, an event this CPU needs registered that the kernel refused.
 /// Empty when the PMU is readable, even if some individual counter lacks a source, and empty when the platform has no PMU at all.
 cc::string backend_setup_hint();
 

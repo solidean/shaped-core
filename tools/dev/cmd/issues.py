@@ -17,6 +17,8 @@ from tools.issues import issues as tracker
 from .context import Context
 
 NAME = "issues"
+# It touches no build folder and no fetched dependency (lib/core/checkout_lock.py).
+TAKES_CHECKOUT_LOCK = False
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "issues" / "issues.py"
 

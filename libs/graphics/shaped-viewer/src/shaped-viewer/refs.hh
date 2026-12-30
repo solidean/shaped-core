@@ -38,6 +38,10 @@ public:
     /// Where this placement puts the mesh, overriding the transform the mesh itself carries.
     void transform(tg::affine_transform3f const& t);
 
+    /// Whether the camera's own rays meet this placement, true unless set — see `scene_item::visible_to_camera`.
+    /// Hidden, it still casts shadows and bounces light, as a floor that is composited in later wants.
+    void visible_to_camera(bool visible);
+
 private:
     [[nodiscard]] scene_item& target() const;
 
@@ -63,6 +67,9 @@ public:
     /// Where this placement puts the batch, overriding the transform the set itself carries.
     /// A no-op on a handle to an empty batch.
     void transform(tg::affine_transform3f const& t);
+
+    /// Whether the camera's own rays meet this placement — see `mesh_ref::visible_to_camera`.
+    void visible_to_camera(bool visible);
 
 private:
     [[nodiscard]] scene_item& target() const;

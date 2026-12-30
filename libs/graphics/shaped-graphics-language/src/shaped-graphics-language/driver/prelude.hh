@@ -61,6 +61,7 @@ namespace sgl
 
 /// Whether `a` and `b` are one path, each a path or a `file://` uri: either separator matches, `.`, `..` and doubled
 /// separators are read lexically, and on Windows any case matches.
+/// A drive letter matches in either case on every platform, since a wasm build on a Windows host reads Windows paths.
 /// Nothing is opened, so a relative path and its absolute spelling, or a path and a symbolic link to it, are two paths.
 [[nodiscard]] bool is_same_path(cc::string_view a, cc::string_view b);
 } // namespace sgl

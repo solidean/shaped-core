@@ -299,6 +299,19 @@ The implementation is nexus'.
 The page itself is the shared renderer [nexus-web-driver.js](../../libs/base/nexus/web/nexus-web-driver.js).
 Its template is [nexus-web-page.html.in](../../libs/base/nexus/web/nexus-web-page.html.in).
 
+## One dev.py at a time
+
+Two runs of dev.py in one checkout never overlap: they would configure, fetch and build into the same folders, and corrupt them.
+- **A second run waits**, and names the command and the process it waits for.
+  There is no time limit; end the run it names if that one hangs.
+- `run`, `example` and `test-web` let the next run go once their program or server starts, so an open window holds nobody up.
+  A benchmark keeps it, since a build beside it would spoil the measurement.
+- `issues`, `list-presets` and `list-toolsets` touch no build and never wait.
+- A run that dev.py starts itself, as `ship` does, passes through; another checkout, a worktree or a submodule, has a lock of its own.
+- The lock is the OS's, on `.tmp/dev.lock`, so a killed run releases it; the file staying behind means nothing.
+
+[checkout_lock.py](../../tools/dev/lib/core/checkout_lock.py) has the details, and [its self-test](../../tools/dev/checkout-lock-self-test.py) runs with `check`.
+
 ## The memory guard
 
 Everything dev.py starts runs under a memory guard, so a runaway process or a pile of parallel links fails instead of swapping the machine to a halt.
@@ -346,6 +359,8 @@ The first red step of a command, a build, a gate or a test binary, gives everyth
 - A test is red as soon as its output says so, a judged `nexus: check failed` or the build server's verdict on a binary, not only once the binary has ended.
 - A binary dev.py runs itself gets `--fail-grace 10`, so it stops starting tests by then and ends with its report.
   One the build server runs does not, since the server keys its results on the arguments.
+- Of a request to the build server that ends so, the binaries it said are red count as failed and the rest as `did not finish`.
+  Nothing is written beside a binary then: a red one's report stays to be read, and the server may still be storing what it finds there.
 - `build --keep-going` turns it off, since it asks for every error the build has.
 - `ship`'s proof and its run of red tests at the change's base are exempt: a red there may be the remote's, and telling which is their job.
   A dev.py that one of them starts runs with `DEV_FAIL_FAST=0` for the same reason.
@@ -395,6 +410,7 @@ It is never required: where it is not installed, everything builds and tests the
   That covers a missing client, a server that cannot be started, another protocol version, a server restarting, and a server failing on its own.
 - **A compile error through the server is a failed build** with the compiler's output, as with ninja, and never a rebuild without it.
 - **Tests run through it too**: it serves a stored pass when nothing a test binary executes or reads changed, and runs the rest side by side.
+  A pass whose own JUnit report names a failure, or a stored one without a report, is no evidence: that binary runs again, and without the server where it names one again.
   Each binary's line says whether it `ran` or was `cached`, and the table marks the cached ones.
   A failure reads as without the server: the output's tail, the run logs, resolved sites, and the kept failure folder test_diag reads.
   A failing test is a failure, never rerun without the server; `--repeat` has every binary run, whatever is stored.
@@ -526,6 +542,7 @@ It auto-applies every unambiguous fix it can (clang-tidy, shaped-linter, then cl
 uv run dev.py check            # run every check -> one verdict
 uv run dev.py check --fix      # apply fixable checks (clang-format -i), then report
 uv run dev.py check --no-test  # static checks only — skip the build+test tail (docs-only re-check)
+uv run dev.py check --slow     # that tail alone: the test suite and a project's own slow gates
 uv run dev.py check --all      # widen lint, shaped-lint and format to the whole tree
 uv run dev.py check --dirty-only     # narrow them to uncommitted work alone
 uv run dev.py check --commit <rev>   # check a commit or range instead
@@ -663,7 +680,8 @@ Where the tool cannot be built — `SC_BUILD_TOOLS` off, or an emscripten preset
 [adding-a-builtin.md](../../libs/graphics/shaped-graphics-language/docs/adding-a-builtin.md) is what the registry is.
 
 `test` is the slow tail and runs **only after the static checks pass** — no point building a tree that already fails a cheap lint — and `--no-test` skips it.
-It is an `always` gate: which binaries a change selects is its own question, answered inside it from the CMake graph.
+A project's own gate declared `requires_green` is of the same tail: `check --slow` runs the tail alone, and `--skip <name>` leaves a gate out of any run.
+`test` is an `always` gate: which binaries a change selects is its own question, answered inside it from the CMake graph.
 
 **Which test binaries run comes from the CMake File API, not from paths anyone writes down.**
 Every preset is built in full, so a compile break anywhere still fails; the selection is what *runs*.
@@ -711,7 +729,9 @@ A watched gate is keyed on the content id of every tracked file its globs match,
 A test binary is keyed per preset on the hash of its artifact, which already folds in every source it compiled from.
 It is keyed on the files it reads at run time too, shader sources above all, which no artifact's bytes see:
 `sc_target_source_paths` and `sc_add_shader_package` record their directories, and `nexus-binaries.json` lists them as `runtime_sources`.
-A build configured before that list existed memoizes no test, and a run through the build server memoizes none either, since the server tracks what each binary read.
+And it is keyed on the executables its tests start, which `sc_nexus_binary(<target> KINDS tests STARTS <program>...)` names and builds before it.
+A test that starts one it does not name is skipped though that program changed.
+A build configured before those lists existed memoizes no test, and a run through the build server memoizes none either, since the server tracks what each binary read.
 The platform and the GPU driver version are part of that key too, because a driver update is the change git never sees.
 A gate or binary whose key matches a recorded pass is skipped and named; a failure forgets the pass.
 An `always` gate and a thorough trigger are never memoized, and `--all` or a gate named on the command line bypasses the reads.
@@ -749,7 +769,7 @@ The command runs between the merge and the push, so it has to be quick, and its 
 
 A gate that rewrites a file stops before any push with a request to commit it; nothing is committed on the tool's own initiative beyond the bump and the closes.
 That question is asked right after the static gates and before the test tail, so a formatter's rewrite costs a minute rather than the whole run.
-The gate is `check --fix --no-test`, then the dirty check, then `check test`.
+The gate is `check --fix --no-test`, then the dirty check, then `check --slow`: the test suite and every other slow gate the change touches.
 `--dry-run` says what would be bumped and pushed.
 
 `--closes <id>[,<id>] [--resolution fixed]`, repeatable, closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.

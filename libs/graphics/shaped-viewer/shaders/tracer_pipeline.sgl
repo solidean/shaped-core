@@ -102,7 +102,7 @@ fun noise_settled(f: tracer.frame_constants, frames: float, m2: float, mean: flo
         if guided:
             guide_hit.guide = 1u
             let gr = ray(origin = pos3(origin.x, origin.y, origin.z), direction = vec3(dir.x, dir.y, dir.z), t_min = 0.0, t_max = 1e4)
-            trace(tracer.traced.world, gr, tracer.path_rays.surface, mut guide_hit)
+            trace(tracer.traced.world, gr, tracer.path_rays.surface, mut guide_hit, mask = tracer.ray_mask_camera)
 
         let mut throughput = float3(1.0)
         let mut radiance = float3(0.0)
@@ -145,7 +145,7 @@ fun noise_settled(f: tracer.frame_constants, frames: float, m2: float, mean: flo
             p.cone_width = cone_width
             p.cone_spread = cone_spread
             let r = ray(origin = pos3(origin.x, origin.y, origin.z), direction = vec3(dir.x, dir.y, dir.z), t_min = 0.0, t_max = 1e4)
-            trace(tracer.traced.world, r, tracer.path_rays.surface, mut p)
+            trace(tracer.traced.world, r, tracer.path_rays.surface, mut p, mask = if b == 0 => tracer.ray_mask_camera else tracer.ray_mask_all)
 
             // The random state comes back advanced by whatever the hit drew from it.
             rng = p.rng

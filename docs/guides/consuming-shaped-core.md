@@ -55,6 +55,8 @@ The driver is mechanism under `tools/dev/lib/` plus commands under `tools/dev/cm
 
 - **A `dev.py`** that puts `extern/shaped-core` on `sys.path` (and its own root off it), then builds a `cmd.Policy`.
   The preset tables name presets from the project's own `CMakePresets.json`.
+- **The checkout lock**, `dev.checkout_lock.acquire(ROOT, ...)` ahead of the `Context`, as the template's `main` has it.
+  A project's dev.py without it runs as before, and may overlap [another run](building-and-testing.md#one-devpy-at-a-time).
 - **A `Layout`** in that Policy, naming the project's first-party directories: what clang-format owns, what shaped-linter and the crossref check walk, where libraries live.
   The driver's own files — the pinned clang-format, the emsdk pin — are found in the submodule without any configuration.
 - **Its `check` registry**, `Policy.checks`, since which gates run is project policy.

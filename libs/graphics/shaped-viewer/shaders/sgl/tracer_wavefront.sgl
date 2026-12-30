@@ -26,6 +26,8 @@ const path_flag_prev_nee_reachable = 4u
 const path_flag_specular = 8u
 /// the path is a pixel's guide ray, not a sample: its camera ray skips every partial coverage, its hit writes the guides, and it gathers nothing
 const path_flag_guide = 16u
+/// the path's camera ray met a surface, so what it gathers belongs to that surface rather than to the backdrop
+const path_flag_covered = 32u
 
 /// how many of `path_state::bounce` were free refractions, `is_free_refraction`, which `max_bounces` does not count
 const path_free_shift = 8u
@@ -76,6 +78,9 @@ const channel_base_color = 16u
 const channel_material = 32u
 /// The hit instance's index in .x, and a number in [0, 1) of it in .y, the same for every hit on it.
 const channel_instance = 64u
+/// The radiance the surface sends to the camera, and 1 in .w: a sample whose camera ray escaped adds nothing, so the mean is premultiplied by its coverage.
+/// Known only once a path ends, so finalize adds it, and slot 0's .y counts the paths it did that for.
+const channel_radiance = 128u
 
 /// How many float4 a pixel's channel sums take: its count of primary samples, then one a channel `mask` names.
 fun channel_slots(mask: uint) -> int:
@@ -110,6 +115,13 @@ fun add_channels(s: int, mask: uint, p: float3, view_depth: float, n: float3, sh
         at += 1
     if (mask & channel_instance) != 0u:
         traced.channel_sums[at] += float4(instance as float, ((pt.hash(instance) >> 8u) as float) / 16777216.0, 0.0, 0.0)
+
+/// Counts a finished path in slot `s`'s sums and adds its radiance where it met a surface; the radiance is the last channel, having the highest bit.
+fun add_radiance_channel(s: int, mask: uint, radiance: float3, covered: bool){traced}:
+    let at = channel_base(s, mask)
+    traced.channel_sums[at] += float4(0.0, 1.0, 0.0, 0.0)
+    if covered => traced.channel_sums[at + channel_slots(mask) - 1] += float4(..radiance, 1.0)
+
 /// `frame_constants::wavefront_flags`: the guides come from guide rays rather than the samples' camera rays, set where the trace writes guides and holds a partial coverage.
 /// A sample's camera ray takes or skips a partial coverage at random, so guides of its hit would flicker with the cutout, and a temporal denoiser keeps what its guides explain.
 const wavefront_flag_guide_rays = 2u
@@ -356,6 +368,8 @@ fun wavefront_begin(slot: uint){traced, wavefront_step}:
 const ray_mask_all = 255
 const ray_mask_hybrid = 1
 const ray_mask_hybrid_shadow = 2
+/// The camera's own rays trace against this one, which `view_renderer` clears on an item hidden from the camera.
+const ray_mask_camera = 4
 
 /// The nearest hit the segment from `origin` along `direction` meets, traced inline, the cutouts it crosses drawing from `seed`.
 /// It meets only the instances whose mask shares a bit with `mask`.
@@ -378,8 +392,9 @@ fun wavefront_extend(index: uint){traced, bindless, wavefront_step}:
     let st = traced.path_states[s]
     let cutouts = cutout_seed(st.rng, cutout_ray_surface)
     let guide = (st.flags & path_flag_guide) != 0u
+    let mask = if st.bounce == 0u => ray_mask_camera else ray_mask_all
     let pr = ray(origin = pos3(r.origin.x, r.origin.y, r.origin.z), direction = vec3(r.direction.x, r.direction.y, r.direction.z), t_min = 0.0, t_max = 1e4)
-    let h = traced.world.trace(pr, any_hit = c => (if guide => guide_cutout(candidate_opacity(c)) else cutout(c, cutouts, candidate_opacity(c))), intersection = intersect_quadric, procedural_any_hit = c => hit_decision.accept)
+    let h = traced.world.trace(pr, any_hit = c => (if guide => guide_cutout(candidate_opacity(c)) else cutout(c, cutouts, candidate_opacity(c))), intersection = intersect_quadric, procedural_any_hit = c => hit_decision.accept, mask = mask)
 
     if h.kind == hit_kind.triangle:
         traced.hits[s] = hit_record(h.instance_id as uint, h.primitive_index as uint, hit_triangle, h.t, float2(h.barycentrics.y, h.barycentrics.z), float3(0.0))
@@ -753,7 +768,7 @@ fun shade_stored(slot: uint, inst: scene.instance, n_obj: float3, reach: float, 
     if (st.flags & path_flag_primary) != 0u and gathers:
         // The lobe the continuation was drawn from is what this path IS, for the denoiser's purposes.
         path_is_specular = openpbr.bsdf_lobe_is_specular(p.lobe)
-        st.flags = st.flags & ~path_flag_primary
+        st.flags = (st.flags & ~path_flag_primary) | path_flag_covered
         if path_is_specular => st.flags = st.flags | path_flag_specular
 
     // A surface's own emission reaches the camera at full weight.
@@ -883,6 +898,7 @@ fun wavefront_finalize(index: uint){traced, wavefront_step}:
         tally.frame_sum_specular += specular
         tally.frame_count += 1.0
         traced.tallies[s] = tally
+        if (f.channel_mask & channel_radiance) != 0u => add_radiance_channel(s, f.channel_mask, radiance, (st.flags & path_flag_covered) != 0u)
 
     // The next sample continues the path's stream from where this one left it.
     let count = traced.tallies[s].count

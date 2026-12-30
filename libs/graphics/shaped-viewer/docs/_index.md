@@ -13,6 +13,7 @@ shaped-viewer is built on [shaped-rendering](../../shaped-rendering/readme.md), 
 - [lights](lights.md) — one light record tagged by the integrator's path: placement, units, shaping, identity, and the landing order for the GPU side.
 - [canvas](canvas.md) — drawings: 2D vector content built once like a mesh, instanced on a canvas in 2D and on a scene in 3D.
 - [quadrics](quadrics.md) — analytic quadric primitives as a second scene-item kind: the record, the procedural BLAS batching, and the material fork.
+- [paper-figures](paper-figures.md) — a guide with complete code: 3D figures for print, as an object layer and a shadow layer, composited and labeled in Python.
 - [raster](raster.md) — the raster path: the same materials drawn rather than traced, lit directly, and the G-buffer seam the hybrid mode grows from.
 - [wavefront](wavefront.md) — the wavefront path tracer: its stages, the decisions behind them, and what was rejected.
   Built, and the default; the megakernel stays as the other integrator.

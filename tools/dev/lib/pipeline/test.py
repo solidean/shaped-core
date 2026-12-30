@@ -18,6 +18,7 @@ import functools
 import itertools
 import json
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -372,6 +373,58 @@ def _served_summary(r: dict, result: StepResult, xml_path: Path) -> None:
     ui.write_line(console.red(f"  {name} {verdict}{seed}"))
 
 
+# How the server's client says on stderr that a binary is red, while the request still runs.
+_SERVER_FAILED = re.compile(r"^\s*ccs: test (\S+) failed \(", re.IGNORECASE)
+
+
+def _ended_request(group: list[Target], preset: Preset) -> list[dict]:
+    """The records of a request that ended with the failing command, before it answered: red for each binary said to be red, not run for the rest.
+
+    Nothing is written beside a binary: the server may still be storing what it finds there, and a red one's own report says what failed.
+    """
+    stdout_path, stderr_path = step_log_paths(preset.build_dir, "test", "build-server")
+    try:
+        lines = stderr_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    red = {m.group(1) for line in lines if (m := _SERVER_FAILED.match(line))}
+    records = []
+    for t in group:
+        failed = t.name in red
+        xml_path = t.artifact.parent / f"{t.artifact.name}.results.xml"
+        if failed:
+            ui.write_line(console.red(f"  {t.name} failed{_test_extra(xml_path)}"))
+        result = StepResult("test", t.name, [str(t.artifact), "--tests"], 1 if failed else fail_fast.ABORTED_RC, 0.0,
+                            stdout_path, stderr_path, timed_out=False)
+        records.append({
+            "name": t.name,
+            "preset": preset.name,
+            "artifact": str(t.artifact),
+            "junit": _junit_fields(parse_junit(xml_path)) if failed else None,
+            **step_fields(result, preset.build_dir),
+        })
+    if len(red) < len(group):
+        ui.write_line(console.yellow(f"  {len(group) - len(red)} other test binaries did not finish: {fail_fast.reason()}"))
+    return records
+
+
+def _contradicted(results: list[dict], group: list[Target]) -> list[str]:
+    """The binaries said to have passed whose own report does not say so, and so no evidence: it names a failure, or a stored pass has none.
+
+    One that ran just now and wrote no report is taken at its word, as a runner need not write any.
+    """
+    artifact = {t.name: t.artifact for t in group}
+    out = []
+    for r in results:
+        if r["status"] != "Passed" or r["name"] not in artifact:
+            continue
+        exe = artifact[r["name"]]
+        summary = parse_junit(exe.parent / f"{exe.name}.results.xml")
+        if (r.get("cached") if summary is None else summary.failures + summary.errors > 0):
+            out.append(r["name"])
+    return out
+
+
 # Numbers each request to the build server, so a report can tell which binaries shared one wall clock (report.wall_s).
 _REQUESTS = itertools.count()
 
@@ -414,12 +467,28 @@ def _test_through_server(
             args += ["--deadline", f"{deadline_of(binary_timeout):g}"]
         args += runner_args
         request, started = next(_REQUESTS), time.monotonic()
-        results = server.test(
-            preset.build_dir, [t.name for t in group], runner_args=args, timeout=binary_timeout,
-            threads=jobs or None, rerun=rerun, verbose=verbose, env=env,
+        ask = functools.partial(
+            server.test, preset.build_dir, runner_args=args, timeout=binary_timeout, threads=jobs or None, verbose=verbose, env=env,
             run=functools.partial(run_step, step_type="test", name="build-server", build_dir=preset.build_dir,
                                   cwd=root, env=env, mirror=mirror, verbose=verbose),
         )
+        results = ask([t.name for t in group], rerun=rerun)
+        if results is not None and (again := _contradicted(results, group)):
+            ui.write_line(console.yellow(f"  run again, as its report does not say what the build server's stored pass does: {', '.join(again)}"))
+            fresh = ask(again, rerun=True) or []
+            told = {r["name"]: r for r in fresh}
+            doubted = {n for n in again if n not in told} | set(_contradicted(fresh, group))
+            results = [told.get(r["name"], r) for r in results]
+            unsaid = [t for t in group if t.name in doubted]
+            group = [t for t in group if t.name not in doubted]
+            # The server cannot say it, so the binary does, unless the command is ending.
+            if fail_fast.aborted():
+                records += _ended_request(unsaid, preset)
+            else:
+                left.extend(unsaid)
+        if results is None and fail_fast.aborted():
+            records += _ended_request(group, preset)
+            continue
         if results is None:
             left.extend(group)
             continue
@@ -443,10 +512,11 @@ def _test_through_server(
                 record["build_server"].update(request=request, request_s=request_s)
                 records.append(record)
 
-    served = [r for r in records if r["build_server"]["cached"]]
-    if records:
+    answered = [r for r in records if "build_server" in r]
+    served = [r for r in answered if r["build_server"]["cached"]]
+    if answered:
         saved = sum(r["build_server"]["stored_ms"] or 0 for r in served) / 1000
-        ui.write_line(console.dim(f"  build server: of {len(records)} test binaries {len(records) - len(served)} ran, "
+        ui.write_line(console.dim(f"  build server: of {len(answered)} test binaries {len(answered) - len(served)} ran, "
                                   f"{len(served)} served from its cache ({saved:.1f} s of runs saved)"))
     return records, left
 

@@ -11,6 +11,7 @@
 namespace nx::bench
 {
 struct hw_measure_config;
+class hw_counter_session;
 } // namespace nx::bench
 
 // Hardware performance counters, miniperf-style.
@@ -90,6 +91,23 @@ struct nx::bench::hw_measure_config
     /// The always-on baseline (elapsed/cycles) is taken from the first pass.
     /// No effect when the requested counters already fit in one pass.
     bool measure_all = false;
+};
+
+/// While one lives, measure_hw_counters() keeps what it opened for the next measurement of the same counters.
+/// On Windows that is the trace session, whose end takes the system some 0.5 s: one costs that for all measurements, and each some 50 ms.
+/// Elsewhere it changes nothing.
+///
+/// **The machine has one such session**, so while one lives no other process can measure: keep it for a run of measurements and not for a program.
+/// **It ends before `main` does**, so none is a global: what ends it waits for a thread.
+/// Measurements within it are made one at a time, and one made meanwhile by another thread is a precondition violated.
+class nx::bench::hw_counter_session
+{
+public:
+    hw_counter_session();
+    ~hw_counter_session();
+
+    hw_counter_session(hw_counter_session const&) = delete;
+    hw_counter_session& operator=(hw_counter_session const&) = delete;
 };
 
 /// What measure_process_hw_counters() saw of a child process run to its end.

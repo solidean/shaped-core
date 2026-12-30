@@ -138,6 +138,16 @@ cc::result<hw_process_measurement> measure_process_hw_counters(cc::string_view c
                                   .exit_code = run.value().exit_code};
 }
 
+hw_counter_session::hw_counter_session()
+{
+    impl::backend_keep_session(true);
+}
+
+hw_counter_session::~hw_counter_session()
+{
+    impl::backend_keep_session(false);
+}
+
 hw_measurement measure_hw_counters(cc::function_ref<void()> body, hw_measure_config const& config)
 {
     auto const requested

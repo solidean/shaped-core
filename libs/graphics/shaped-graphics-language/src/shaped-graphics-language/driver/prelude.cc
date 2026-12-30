@@ -68,7 +68,7 @@ sgl::check::checked_prelude const* sgl::checked_prelude()
 namespace
 {
 /// `path` spelled one way: a `file://` uri decoded to its path, `/` as the separator, no `.`, `..` or empty segment
-/// that a lexical reading removes, and lower case on Windows.
+/// that a lexical reading removes, a lower-case drive letter, and lower case throughout on Windows.
 /// A uri that does not decode stays as written, so it matches only itself.
 [[nodiscard]] cc::string normalized(cc::string_view path)
 {
@@ -91,6 +91,9 @@ namespace
         text[i] = cc::to_lower(text[i]);
 #endif
     }
+    // a drive letter names one drive in either case, also where a build that is not Windows reads a Windows path
+    if (text.size() >= 2 && text[1] == ':' && (cc::is_lower(text[0]) || cc::is_upper(text[0])))
+        text[0] = cc::to_lower(text[0]);
 
     auto segments = cc::vector<cc::string_view>();
     auto rest = cc::string_view(text);

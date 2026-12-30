@@ -1,7 +1,7 @@
 # Running tests in parallel
 
 A run is a **graph of `cc::async` nodes**, one per test, driven by a scheduler.
-Nexus owns no thread pool, no job queue and no admission control; which thread picks up which test is the scheduler's business.
+Nexus owns no thread pool and no job queue; which thread picks up which test is the scheduler's business.
 
 `TEST` is not "the synchronous case" — it is a test node whose body happens never to suspend.
 There is one node kind, and parallelism falls out of that rather than being bolted beside it.
@@ -11,6 +11,12 @@ The check-attribution contract this rests on is [threaded-checks](threaded-check
 ## `--jobs N`
 
 `--jobs N`, `-j N` or `-jN` caps how many tests may run at once; `-j0` means the machine's hardware concurrency.
+
+**It counts tests that have begun and not ended**, not threads: each takes one of N slots, a `cc::async_semaphore` of its phase, before its body and gives it back when it resolves.
+An `ASYNC_TEST` that awaits keeps its slot while its worker runs other tests' work.
+Without that the worker would begin yet another test at each await, so a binary of async tests had all of them open at once at any N above 1:
+their memory added up, their reported times were mostly waiting, and a run could take longer than at `-j1`.
+A child of `nx::invoke_tests` takes no slot of its own, as its driver holds one.
 
 **The default is `-j0`** — every core, because a test suite that only runs correctly one at a time is hiding something.
 `-jN` for N > 1 builds a join over the whole phase and drives it on a `cc::async_thread_pool` of N-1 workers, the caller participating as the Nth.

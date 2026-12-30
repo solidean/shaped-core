@@ -10,7 +10,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from . import console, ui
+from . import console, fail_fast, ui
 from .models import Preset, StepResult
 from .profile import ProfileSummary, TypeStat
 
@@ -169,6 +169,8 @@ def _print_test_table(records: list[dict]) -> None:
     `serial` is the share of that wall time no --jobs could shorten: tests running alone, plus the largest exclusion group, which `group` names.
     A binary with a low load and a low serial share is waiting on something undeclared rather than on its own exclusions.
     """
+    # One the failing command ended has no figures to show; the verdict counts it.
+    records = [r for r in records if r["returncode"] != fail_fast.ABORTED_RC]
     if not records:
         return
 
@@ -242,14 +244,17 @@ def summarize_tests(records: list[dict], presets: list[Preset], root: Path, *, t
     """
     if table:
         _print_test_table(records)
-    failed = sum(1 for r in records if r["returncode"] != 0)
+    # Red, but none of their tests is known to be: the command ended before them.
+    unfinished = sum(1 for r in records if r["returncode"] == fail_fast.ABORTED_RC)
+    failed = sum(1 for r in records if r["returncode"] != 0) - unfinished
     tests = sum(r["junit"]["tests"] for r in records if r["junit"])
     checks = sum(r["junit"]["assertions"] for r in records if r["junit"])
     skipped = sum(r["junit"].get("skipped", 0) for r in records if r["junit"])
     stats = f"{tests} tests, {checks} checks"
-    if failed:
+    if failed or unfinished:
+        cut = f", {unfinished} did not finish" if unfinished else ""
         ui.write_line(
-            console.red(f"\n{failed} of {len(records)} test run(s) failed ({stats}) {_took(records)}"))
+            console.red(f"\n{failed} of {len(records)} test run(s) failed{cut} ({stats}) {_took(records)}"))
         ui.write_line(console.red(f"tests failed - {test_diag_hint(presets, root)}"))
         _print_skips(records, skipped)
         return False

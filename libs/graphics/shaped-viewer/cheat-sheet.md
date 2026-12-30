@@ -1134,7 +1134,8 @@ sv::render_settled([ctx,] "id", {.size, .samples, .timeout_seconds}, [&](sv::fra
                                  // -> cc::result<sv::settled_image>: the loop inside one call, the capture handed back as rgba bytes
                                  //   the same body draws the same image here and in a window; .settled is false where time ran out
                                  //   .channels: what the first wavefront layer averaged at its primary hits, render_settings::channels =
-                                 //   u32(sv::render_channel::position) | ... (position+coverage, view_depth, normals, base_color, material, instance)
+                                 //   u32(sv::render_channel::position) | ... (position+coverage, view_depth, normals, base_color, material, instance, radiance)
+                                 //   radiance: linear, premultiplied by its coverage in .w, no backdrop in it — the layer to composite over another image
 sv::viewer::try_create("id", cfg) / ::create("id", cfg)        // the viewer by hand; also the (ctx, ...) overloads
 viewer.frames() -> frame_range;  viewer.request_close()
                                  //   yields sv::frame_scope: a frame whose destructor presents, so the loop body needs no present call
@@ -1213,6 +1214,7 @@ scene.add_point_light / add_spot_light / add_rect_light / add_directional_light 
 scene.fallback_light(optional<light>)                        // traced when the layer has none; a sun by default, nullopt for none
 scene.background(bg) / .settings(render_settings)
 scene.settings({.samples_per_pixel = 4, .reconstruct = {.denoiser = sr::denoise_method::automatic}})  // a denoised layer
+mesh_ref.visible_to_camera(false)                            // quadric_ref's too: hidden from the camera's own rays alone, still casting shadows and bouncing light
 mesh_ref.transform(t);  light_ref.light(l);  light_ref.id();  light_ref.candela(800).color(c)   // light_ref takes light's setters
 ```
 

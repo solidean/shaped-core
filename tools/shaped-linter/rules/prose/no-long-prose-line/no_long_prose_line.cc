@@ -1,5 +1,6 @@
 #include "no_long_prose_line.hh"
 
+#include <clean-core/container/vector.hh>
 #include <clean-core/string/format.hh>
 #include <clean-core/string/string.hh>
 
@@ -17,7 +18,8 @@ constexpr cc::string_view k_rationale
       "hard ceiling: a point that long almost always holds two, and wants splitting at the seam rather than "
       "wrapping. See docs/coding-guidelines.md, section \"Prose style - one semantic point per line\". "
       "A line whose longest unbreakable run is itself over the ceiling (a bare URL, a long path) is left "
-      "alone, since no split can bring it under.";
+      "alone, since no split can bring it under. A markdown link counts as its text: its target is where the reader "
+      "goes, not what they read, so a link moved deeper, as a closed issue's, never pushes a line over.";
 
 // Why this is its own rule rather than part of no-flow-prose.
 //
@@ -39,6 +41,38 @@ isize char_count(cc::string_view s)
     auto n = isize(0);
     for (auto const c : s)
         if (!is_continuation_byte(c))
+            ++n;
+    return n;
+}
+
+/// Whether the byte at `i` is inside the target of a markdown link, `[text](target)`: from its `(` to its `)`.
+/// A target has no blank, so `](` followed by a blank or by no `)` is no link.
+cc::vector<bool> link_targets(cc::string_view s)
+{
+    auto inside = cc::vector<bool>::create_filled(s.size(), false);
+    for (isize i = 0; i + 1 < s.size(); ++i)
+    {
+        if (s[i] != ']' || s[i + 1] != '(')
+            continue;
+        auto close = i + 2;
+        while (close < s.size() && s[close] != ')' && s[close] != ' ' && s[close] != '\t')
+            ++close;
+        if (close >= s.size() || s[close] != ')')
+            continue;
+        for (auto k = i + 1; k <= close; ++k)
+            inside[k] = true;
+        i = close;
+    }
+    return inside;
+}
+
+/// The characters a reader reads of `s`: all but its links' targets.
+isize read_char_count(cc::string_view s)
+{
+    auto const targets = link_targets(s);
+    auto n = isize(0);
+    for (isize i = 0; i < s.size(); ++i)
+        if (!targets[i] && !is_continuation_byte(s[i]))
             ++n;
     return n;
 }
@@ -65,16 +99,17 @@ isize longest_unbreakable_run(cc::string_view s)
     return best;
 }
 
-/// The byte offset of character `n`, or the whole size if `s` has fewer than that.
+/// The byte offset of the `n`th character a reader reads, links' targets not counted, or the whole size if `s` has fewer than that.
 isize byte_offset_of_char(cc::string_view s, isize n)
 {
     if (n <= 0)
         return 0;
 
+    auto const targets = link_targets(s);
     auto chars = isize(0);
     for (isize i = 0; i < s.size(); ++i)
     {
-        if (is_continuation_byte(s[i]))
+        if (targets[i] || is_continuation_byte(s[i]))
             continue;
         if (chars == n)
             return i;
@@ -89,7 +124,7 @@ void check(lint_context& ctx)
         for (auto const& line : block.lines)
         {
             // The marker is stripped from `text`, so the line as written is its indent plus what is left.
-            auto const total = isize(line.indent) + char_count(line.text);
+            auto const total = isize(line.indent) + read_char_count(line.text);
             if (total <= k_max_chars)
                 continue;
             if (longest_unbreakable_run(line.text) > k_max_chars)

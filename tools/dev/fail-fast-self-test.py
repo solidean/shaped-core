@@ -102,6 +102,8 @@ def test_a_red_line_starts_the_grace_before_the_step_ends(build_dir: Path) -> No
     check(result.returncode == fail_fast.ABORTED_RC, "a binary that says it is red is ended after the grace", str(result.returncode))
     check(fail_fast.is_failure_line("  ccs: test shaped-graphics-test failed (ran 3.3 s, 3 test(s), 3 failed)"),
           "the build server client's verdict on a binary counts as red")
+    check(fail_fast.is_failure_line("ccs: test nexus-test FAILED (ran 2.3 s, 3228 test(s), 1 failed, 0 skipped)"),
+          "and so it does in capitals")
     check(not fail_fast.is_failure_line("  ccs: test clean-core-test passed (ran 1.0 s, 0 failed)"),
           "a passing binary's line does not, though it says `0 failed`")
 

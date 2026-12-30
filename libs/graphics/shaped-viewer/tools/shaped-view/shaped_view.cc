@@ -4,7 +4,7 @@
 #include <clean-core/record/log.hh>
 #include <clean-core/string/string.hh>
 #include <nexus/args/ambient.hh> // nx::test_args
-#include <nexus/test.hh>
+#include <nexus/async-test.hh>
 #include <shaped-rendering/input.hh>
 #include <shaped-viewer/all.hh>
 
@@ -48,7 +48,7 @@ sv::orbit_state orbit_around(tg::aabb3f const& box)
 } // namespace
 
 // Waives nexus's log rule: a file that does not open or imports with issues is the user's news, never the program's failure.
-APP("view", default_entry, allow_logs(cc::rec::level::error))
+ASYNC_APP("view", default_entry, allow_logs(cc::rec::level::error))
 {
     // Declared before the files, so it outlives every load it started.
     auto const loader = sv::asset_loader();
@@ -71,8 +71,10 @@ APP("view", default_entry, allow_logs(cc::rec::level::error))
     auto row_end = 0.0f;
     auto scene_bounds = cc::optional<tg::aabb3f>();
 
-    for (auto f : sv::interactive("shaped-view"))
+    auto frames = sv::interactive_async("shaped-view");
+    while (auto* frame = co_await frames.next())
     {
+        auto& f = *frame;
         for (auto const& e : f.input_events())
             if (e.is_file_drop())
                 open(e.as_file_drop().path);

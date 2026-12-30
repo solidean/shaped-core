@@ -91,6 +91,28 @@ TEST("shaped-linter - no-long-prose-line - what it leaves alone")
     }
 }
 
+TEST("shaped-linter - no-long-prose-line - a markdown link counts as its text")
+{
+    auto const target
+        = cc::string_view("(../../../../../tools/draft-suite/docs/issues/feat-draft-suite-ours-msvc-mode.md)");
+    /// A line of `chars` characters read, then a link whose target is `target`, behind `between`.
+    auto const linked = [&](isize chars, cc::string_view between)
+    {
+        auto const full = line_of_width("", chars);
+        auto s = cc::string(cc::string_view(full).subview(cc::offset_size{.offset = 0, .size = full.size() - 1}));
+        s += between;
+        s += target;
+        s += cc::string_view("\n");
+        return s;
+    };
+    // 194 characters read, a target of 82 beside them: under the ceiling, as a reader reads it.
+    CHECK(count_in(linked(190, " [x]"), "a.md") == 0);
+    // Its text is read: the words past the ceiling fire, links or not.
+    CHECK(count_in(linked(200, " [x]"), "a.md") == 1);
+    // `](` followed by a blank is no link, so nothing is left out.
+    CHECK(count_in(linked(190, " [x]( "), "a.md") == 1);
+}
+
 TEST("shaped-linter - no-long-prose-line - every language it binds")
 {
     SECTION("a Python comment")

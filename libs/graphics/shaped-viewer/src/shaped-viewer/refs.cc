@@ -93,6 +93,11 @@ void mesh_ref::transform(tg::affine_transform3f const& t)
     target().transform = t;
 }
 
+void mesh_ref::visible_to_camera(bool visible)
+{
+    target().visible_to_camera = visible;
+}
+
 scene_item& quadric_ref::target() const
 {
     return _frame->_views[u32(_view)].layers[_layer].items[_item];
@@ -104,6 +109,14 @@ void quadric_ref::transform(tg::affine_transform3f const& t)
         return; // an empty batch was never placed, so there is nothing to move
 
     target().transform = t;
+}
+
+void quadric_ref::visible_to_camera(bool visible)
+{
+    if (_item == no_item)
+        return;
+
+    target().visible_to_camera = visible;
 }
 
 scene_light& light_ref::target() const

@@ -37,6 +37,8 @@ VERBOSE = "-v" in sys.argv
 
 # The fake client: its behaviour comes from FAKE_SERVER (`ensure=<rc>,build=<rc>,failed`), and every call is appended to FAKE_SERVER_LOG.
 # Under `test` it answers from FAKE_TESTS, a JSON object of binary name to the result's fields plus `out`, the binary's console output.
+# `stale` there is a pass stored with a report that names a failure, which a `--rerun` clears, or with `stale: 2` does not; `bare` is a stored one without any report, which `bare: 2` never writes.
+# `red=<name>` says on stderr that the binary failed, and then answers nothing for half a minute.
 # Under `proof` it prints FAKE_PROOF, a report, and exits by its verdict, or exits `proof=<rc>` without one.
 FAKE = r'''
 import json, os, sys
@@ -60,8 +62,17 @@ if sys.argv[1] == "test":
     build, words = Path(sys.argv[2]), sys.argv[3:]
     names = words[:words.index("--json")]
     answers, results = json.loads(os.environ["FAKE_TESTS"]), []
+    if "red" in spec:
+        (build / f"{spec['red']}.exe.results.xml").write_text(
+            '<testsuites><testsuite name="s" tests="2" failures="1"/></testsuites>', encoding="utf-8")
+        print(f"ccs: test {spec['red']} FAILED (ran 0.1 s, 2 test(s), 1 failed)", file=sys.stderr, flush=True)
+        import time
+        time.sleep(30)
     for name in names:
         a = dict(answers[name])
+        stale, bare = a.pop("stale", 0), a.pop("bare", 0)
+        if bare and "--rerun" not in words:
+            a["cached"] = True
         exe = build / f"{name}.exe"
         log = build / f"{name}.exe.server.log"
         log.write_text(a.pop("out", ""), encoding="utf-8")
@@ -69,6 +80,11 @@ if sys.argv[1] == "test":
             (build / f"{name}.exe.results.xml").write_text(
                 '<testsuites><testsuite name="s" tests="2" failures="0"><testcase name="a"/><testcase name="b"/>'
                 "</testsuite></testsuites>", encoding="utf-8")
+        if stale > (1 if "--rerun" in words else 0):
+            (build / f"{name}.exe.results.xml").write_text(
+                '<testsuites><testsuite name="s" tests="1" failures="1"/></testsuites>', encoding="utf-8")
+        if bare > (1 if "--rerun" in words else 0):
+            (build / f"{name}.exe.results.xml").unlink(missing_ok=True)
         results.append({"name": name, "path": str(exe), "status": "Passed", "cached": False, "verified": None,
                         "exit_code": 0, "ms": 5, "stored_ms": 0, "seed": 7, "log": str(log), **a})
     print(json.dumps(results, indent=2))
@@ -360,6 +376,43 @@ def test_a_failing_binary_is_a_failure_with_its_log_sites_and_kept_folder(f: Tes
     assert len(kept) == 1 and (kept[0] / stdout.name).is_file(), "the failed run's logs are kept for test_diag"
 
 
+@with_tests({"a": {}, "stale": {"stale": 1}, "worse": {"stale": 2}})
+def test_a_pass_whose_report_names_a_failure_is_no_evidence_and_runs_again(f: TestFixture) -> None:
+    records, left = f.run()
+    assert [t.name for t in left] == ["worse"], "one the server cannot say runs the plain way"
+    assert [(r["name"], r["returncode"], r["junit"]["tests"]) for r in records] == [("a", 0, 2), ("stale", 0, 2)], records
+    asked = [c.split(" --json")[0] + (" --rerun" if "--rerun" in c else "") for c in f.calls()]
+    assert asked == [f"test {f.dir} a stale worse", f"test {f.dir} stale worse --rerun"], asked
+    assert not f.session.warnings, f.session.warnings
+
+
+@with_tests({"bare": {"bare": 1}, "mute": {"bare": 2}})
+def test_a_stored_pass_without_a_report_runs_once_more(f: TestFixture) -> None:
+    records, left = f.run()
+    assert not left, "a runner that writes no report is taken at its word once it ran"
+    assert [(r["name"], r["returncode"], r["junit"]["tests"]) for r in records] == [("bare", 0, 2), ("mute", 0, 1)], records
+    assert [("--rerun" in c) for c in f.calls()] == [False, True], f.calls()
+
+
+@with_tests({"bad": {}, "slow": {}, "old": {}}, "red=bad")
+def test_a_request_the_failing_command_ends_leaves_every_report_as_it_is(f: TestFixture) -> None:
+    grace = fail_fast.GRACE_S
+    fail_fast.GRACE_S, fail_fast._enabled = 0.3, True
+    (f.dir / "old.exe.results.xml").write_text("a report the server may be storing", encoding="utf-8")
+    try:
+        records, left = f.run()
+        assert not left, "nothing runs in place of what the command ended"
+        assert not f.session.warnings, "nor is the server at fault"
+    finally:
+        fail_fast.disable()
+        fail_fast.GRACE_S, fail_fast._first, fail_fast._aborted, fail_fast._timer = grace, None, False, None
+    assert [(r["name"], r["returncode"]) for r in records] == [
+        ("bad", 1), ("slow", fail_fast.ABORTED_RC), ("old", fail_fast.ABORTED_RC)], records
+    assert records[0]["junit"]["failures"] == 1 and records[1]["junit"] is None, "only the red one has a report to show"
+    assert (f.dir / "old.exe.results.xml").read_text(encoding="utf-8") == "a report the server may be storing"
+    assert not (f.dir / "slow.exe.results.xml").exists(), "none is made up beside a binary"
+
+
 @with_tests({"slow": {"status": "TimedOut", "exit_code": None}, "gone": {"status": "Missing", "exit_code": None}})
 def test_a_timeout_and_a_missing_binary_fail_as_in_a_plain_run(f: TestFixture) -> None:
     records, left = f.run()
@@ -544,8 +597,8 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
     ship._thorough = lambda ctx: calls.append(("thorough",)) or True
     ctx = _ship_ctx(None)
     try:
-        for proven, expected in ((True, [("check", "--fix", "--no-test"), ("thorough",)]),
-                                 (None, [("check", "--fix", "--no-test"), ("check", "test", "--memo")])):
+        for proven, expected in ((True, [("check", "--fix", "--no-test"), ("thorough",), ("check", "--slow", "--skip", "test")]),
+                                 (None, [("check", "--fix", "--no-test"), ("check", "--slow")])):
             calls.clear()
             ship._prove = lambda ctx, server, p=proven: p
             ship._gate(ctx, tests=True, prover=object())
@@ -560,7 +613,7 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
         assert calls == [("check", "--fix", "--no-test")], "and the full gate does not run after it"
         calls.clear()
         ship._gate(ctx, tests=True)
-        assert calls[-1] == ("check", "test", "--memo"), "without a prover the gate is today's"
+        assert calls[-1] == ("check", "--slow"), "without a prover the gate is today's"
         calls.clear()
         ship._prove = lambda ctx, server: True
         ship._thorough = lambda ctx: False

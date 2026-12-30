@@ -98,6 +98,13 @@ There is no user-mode API that reads PMU counters directly on Windows, so `nx::b
 - **A source can program and run and never count.**
   So once per process, every candidate source runs through a short workload that misses every cache and mispredicts, and one that still reads 0 is not offered.
   The first query or measurement pays for it: 0.23–0.27 s on a Zen 5, two probe sessions of four sources, each session about 75 ms.
+  With many devices on the machine a session takes some 0.5 s, as the system writes them all down when it ends.
+- **Instructions and cycles alone are never probed**, as no code runs without either: a measurement that asks for nothing else is one session.
+  Name them in `hw_measure_config::counters` where that is all a test needs.
+- **Several measurements in a row share a session while an `nx::bench::hw_counter_session` lives**, as ending one is nearly all that a measurement takes.
+  Each flushes the session instead and waits for its own events, 15 to 50 ms.
+  Events of two CPUs are not delivered in their order, so it waits for a switch of a second flush, which comes after all of the first.
+  A measurement during which the system dropped events is no reading.
 - nexus starts its own private `SystemTraceProvider` session under a fixed GUID, enables `CSWITCH`, and attaches the chosen PMC sources.
   `TracePmcCounterListInfo` picks the counters and `TracePmcEventListInfo` stamps them onto context-switch events.
   Both calls are required: counters attached to no event produce context-switch records carrying no PMC payload at all.
@@ -144,6 +151,20 @@ Calibrated on a Ryzen 9 9950X3D2 under Windows 11 against row- and column-major 
 
 **The miss counters count demand fills**, so a line the prefetchers brought in first is not a miss.
 The column-major walk misses L1 on nearly every load and still fills little from DRAM on demand: its 8192 live lines fit in L2, and the prefetchers fetch the next ones.
+
+### What Windows registers on a Zen 3
+
+nexus registers three events on a Zen 3 too, from Linux perf's `amdzen3/cache.json`, whose unit masks name fewer sources than Zen 5's:
+
+| source | logical counter |
+|---|---|
+| `Zen3L1DMisses`: event 0x41, unit 0x03, `ls_mab_alloc` | `cache_l1d_misses` |
+| `Zen3LLCReferences`: event 0x43, unit 0x5e, `ls_dmnd_fills_from_sys` | `cache_llc_references` |
+| `Zen3LLCMisses`: event 0x43, unit 0x48, `ls_dmnd_fills_from_sys` | `cache_llc_misses` |
+
+Zen 3 and Zen 4 share CPU family 19h and are told apart by model; Zen 4 registers nothing.
+**Where a CPU has a registered event for a counter, only that event serves it**, on Zen 3 and Zen 5 alike:
+a built-in source of the same name may count something else, so a denied registration leaves the counter unavailable, and the setup hint says so.
 
 ### Caveats
 
