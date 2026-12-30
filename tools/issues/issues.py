@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
@@ -575,8 +576,16 @@ def cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
 
 def _markers(repo: Repo) -> list[tuple[str, int, str | None, str]]:
     """Every marker in the repository's files: (path, line, qualifier, id); issue files themselves are skipped."""
+    # git finds the files that have one: the index's as they are there, and from the disk only what differs from it.
+    # Opening each of a large checkout's files takes some 10 s on Windows, and minutes beside a build.
+    with ThreadPoolExecutor() as pool:
+        differing = pool.submit(lambda: _git(repo.root, "ls-files", "-z", "--modified", "--others", "--exclude-standard").stdout)
+        held = _git(repo.root, "grep", "--cached", "-l", "-z", "-I", "-F", "-e", "issue:", "-e", "TEMPORARY(", check=False)
+    if held.returncode > 1:
+        raise IssueError(f"git grep failed in {repo.root}:\n{held.stderr.strip()}")
+    changed = differing.result()
     found = []
-    for rel in _ls_files(repo.root):
+    for rel in sorted({p for p in (held.stdout + changed).split("\0") if p}):
         if repo.excluded(rel) or "docs/issues/" in f"/{rel}" or rel == CONFIG_FILE:
             continue
         path = repo.root / rel
@@ -1171,7 +1180,14 @@ def _check_issue(ws: Workspace, issue: Issue, at: str | None = None) -> list[tup
 def cmd_check(ws: Workspace, args: argparse.Namespace) -> int:
     problems: list[tuple[str, int, str]] = []
     count = 0
-    for repo in ws.default:
+    # Nearly all of a check is git going through the checkout, once for each question: side by side they take as long as the slowest.
+    pool = ThreadPoolExecutor()
+    markers = [pool.submit(_markers, repo) for repo in ws.default]
+    listed = [pool.submit(repo.issues) for repo in ws.default]
+    pool.shutdown()
+    for done in listed:
+        done.result()
+    for repo, found in zip(ws.default, markers):
         issues = repo.issues()
         count += len(issues)
         by_id: dict[str, list[Issue]] = {}
@@ -1182,7 +1198,7 @@ def cmd_check(ws: Workspace, args: argparse.Namespace) -> int:
             if len(same) > 1:
                 problems += [(ws.show_path(i.path), 1, f"id {issue_id} is used {len(same)} times in {repo.name}; ids are never reused")
                              for i in same]
-        for rel, n, qualifier, issue_id in _markers(repo):
+        for rel, n, qualifier, issue_id in found.result():
             qid = f"{qualifier}:{issue_id}" if qualifier else issue_id
             if qualifier and ws.repo_named(qualifier) is None:
                 continue
