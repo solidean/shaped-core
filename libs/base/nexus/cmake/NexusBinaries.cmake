@@ -41,6 +41,11 @@ function(sc_nexus_binary target)
     if(WIN32)
         target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/utf8-code-page.manifest")
     endif()
+    if(MSVC)
+        # The main thread runs tests beside the pool's threads, which have cc::native_thread's 8 MiB, where Windows gives it 1:
+        # a test with much in its frame passed or overflowed by which thread came to it first.
+        target_link_options(${target} PRIVATE "LINKER:/STACK:8388608")
+    endif()
 
     if(DEFINED NB_TIMEOUT)
         if(NOT NB_TIMEOUT MATCHES "^[0-9]+$" OR NB_TIMEOUT EQUAL 0)
