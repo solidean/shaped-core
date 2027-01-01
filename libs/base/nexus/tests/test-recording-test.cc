@@ -207,6 +207,9 @@ TEST("test recording - a capture compacting as it goes outlasts the recorder's b
 {
     // A mark is neither folded nor dropped by compaction, so the recording kept grows past the whole budget.
     // Under backpressure a chunk never released is a wait that never ends.
+    if (!CC_HAS_THREADS)
+        SKIP("this build has no threads (SC_THREADS=OFF), so no consumer frees a chunk the producer waits for");
+
     constexpr auto budget_bytes = isize(1) << 20;
     cc::rec::initialize(
         {.chunk_bytes = 16 << 10, .budget_bytes = budget_bytes, .overflow = cc::rec::overflow_policy::backpressure});

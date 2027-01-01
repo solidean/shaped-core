@@ -97,6 +97,15 @@ constexpr sg::known_issue registry[] = {
          return ctx.backend() == sg::backend_kind::dx12 && adapter.vendor_id == vendor_microsoft
              && cc::string_view(adapter.driver_version).starts_with("1.0.21.0 ");
      }},
+    {.id = "warp-tlas-null-blas-instance-crashes",
+     .symptom = "Windows' own WARP 10.0.26100.10248 faults in a TLAS build holding an instance that names no BLAS",
+     .affects =
+         [](sg::context const& ctx)
+     {
+         auto const& adapter = ctx.metrics.adapter();
+         return ctx.backend() == sg::backend_kind::dx12 && adapter.vendor_id == vendor_microsoft
+             && cc::string_view(adapter.driver_version).starts_with("6.2.26100.10248 ");
+     }},
     {.id = "radv-aco-scheduler-wrong-bc7-indices",
      .symptom = "RADV in Mesa 26.2.0-devel reorders ACO's VGPR spills to LDS, so DXC's spilling BC7 encoder reads "
                 "stale values",

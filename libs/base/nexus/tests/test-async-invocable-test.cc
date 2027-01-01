@@ -1,12 +1,14 @@
 #include <clean-core/common/time.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/container/vector.hh>
+#include <clean-core/string/format.hh>
 #include <clean-core/string/string.hh>
 #include <clean-core/string/to_string.hh>
 #include <clean-core/thread/async.hh>
 #include <clean-core/thread/async_coroutine.hh>
 #include <clean-core/thread/atomic.hh>
 #include <clean-core/thread/mutex.hh>
+#include <clean-core/thread/native_thread.hh>
 #include <clean-core/thread/thread.hh>
 #include <nexus/async-test.hh>
 #include <nexus/test.hh>
@@ -449,6 +451,103 @@ TEST("async invocables - parallel siblings sharing a tag take turns through the 
     CHECK(p.result.executed == 3);
     CHECK(p.most_inside.load() == 1);
 }
+
+#if CC_HAS_THREADS
+namespace
+{
+/// Drivers that hold their slots of --jobs until a thread of the test's own has let the pool look at every other test.
+struct held_drivers
+{
+    cc::atomic<int> open = {0};
+    cc::shared_async<cc::unit> gate = cc::make_async_manual<cc::unit>();
+};
+
+cc::shared_async<cc::unit> drive_once_let_go(held_drivers* h, probe_key k)
+{
+    h->open.fetch_add(1);
+    co_await h->gate;
+    auto const r = co_await nx::async_invoke_tests_in_sequence("g", k);
+    CHECK(r.executed == 1);
+}
+
+// Tests of their own rather than children, so they take the key by value: no invocation keeps a box alive for them.
+cc::shared_async<cc::unit> wait_for_latch(probe_key k)
+{
+    CHECK(co_await k.p->latch == 7);
+}
+
+cc::shared_async<cc::unit> release_latch(probe_key k)
+{
+    (void)co_await a_moment_later();
+    k.p->latch->push_value(7);
+    CHECK(true);
+}
+} // namespace
+
+TEST("async invocables - drivers holding every slot of --jobs get a tag that a test waiting for a slot wants too",
+     no_scheduler)
+{
+    // The test took the tag and then waited for a slot, while the drivers' children waited for the tag: no one moved again.
+    // Which of the three is polled last is the scheduler's choice, so the tagged one is declared at each place in turn.
+    auto const tagged = nx::impl::merge_config(nx::config::exclusive("async-invocables-slots"));
+    for (auto place = 0; place < 3; ++place)
+    {
+        probe p;
+        held_drivers h;
+        nx::test_registry reg;
+        add_async_child(reg, "child", &child_counting, tagged);
+        for (auto i = 0; i < 3; ++i)
+            if (i == place)
+                reg.add_declaration("tagged", tagged, [] { CHECK(true); });
+            else
+                reg.add_async_declaration(cc::format("driver {}", i), {}, [&](nx::impl::async_test_sink& sink)
+                                          { nx::impl::submit_test_async(sink, drive_once_let_go(&h, probe_key{&p})); });
+
+        auto opener = cc::native_thread::start(
+            [&]
+            {
+                while (h.open.load() < 2)
+                    cc::this_thread_yield();
+                // Queued behind the tagged test, so it has asked for its locks by the time the last of these ran.
+                for (auto i = 0; i < 50; ++i)
+                {
+                    auto const passed = cc::make_async_scheduled_on(cc::compute_scheduler(), [] { return 1; });
+                    while (!passed->is_ready())
+                        cc::this_thread_yield();
+                }
+                h.gate->push_value(cc::unit{});
+            });
+
+        auto config = nx::test_schedule_config{};
+        config.jobs = 2;
+        auto const schedule = nx::test_schedule::create({}, reg);
+        auto const exec = nx::execute_tests(schedule, config);
+        opener.join();
+        CHECK(exec.count_total_tests() == 5); // each driver ran the child once
+        CHECK(exec.count_failed_tests() == 0);
+        CHECK(p.most_inside.load() == 1);
+    }
+}
+
+TEST("async invocables - tests waiting for a tag leave the slots of --jobs to tests that could run", no_scheduler)
+{
+    // The holder of the tag finishes only once the untagged test ran, which a second tagged test in the other slot would prevent.
+    auto const tagged = nx::impl::merge_config(nx::config::exclusive("async-invocables-turns"));
+    probe p;
+    nx::test_registry reg;
+    for (auto const* const name : {"tagged one", "tagged two", "tagged three"})
+        reg.add_async_declaration(name, tagged, [&p](nx::impl::async_test_sink& sink)
+                                  { nx::impl::submit_test_async(sink, wait_for_latch(probe_key{&p})); });
+    reg.add_async_declaration("untagged", {}, [&p](nx::impl::async_test_sink& sink)
+                              { nx::impl::submit_test_async(sink, release_latch(probe_key{&p})); });
+
+    auto config = nx::test_schedule_config{};
+    config.jobs = 2;
+    auto const schedule = nx::test_schedule::create({}, reg);
+    auto const exec = nx::execute_tests(schedule, config);
+    CHECK(exec.count_failed_tests() == 0);
+}
+#endif
 
 TEST("async invocables - a child asking for main_thread runs on main under a driver that does not", no_scheduler)
 {

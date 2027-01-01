@@ -10,6 +10,7 @@
 #include <shaped-graphics/command_list/raytracing.hh>
 #include <shaped-graphics/compute/compute_pipeline.hh>
 #include <shaped-graphics/context/context.hh>
+#include <shaped-graphics/context/known_issues.hh>
 #include <shaped-graphics/raytracing/blas_slots.hh>
 #include <shaped-graphics/raytracing/blas_table.hh>
 #include <shaped-graphics/raytracing/clusters.hh>
@@ -311,6 +312,8 @@ ASYNC_INVOCABLE_TEST("sg - a tlas takes instances a compute pass wrote after the
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
     if (!ctx->supports(sg::feature::gpu_written_tlas))
         SKIP("this device builds no tlas from GPU-written instances");
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "warp-tlas-null-blas-instance-crashes"))
+        nx::skip_known_issue(issue->id, issue->symptom);
     auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
     auto const write_instances = co_await shaders::ptlas_records::write_tlas_instances.acquire_pipeline(*ctx);
 
@@ -369,6 +372,8 @@ ASYNC_INVOCABLE_TEST("sg - blas slots name a BLAS by a slot that growing and rep
         SKIP("no compiler builds this binary's shaders into a format this context accepts");
     if (!ctx->supports(sg::feature::gpu_written_tlas))
         SKIP("this device builds no tlas from GPU-written instances");
+    if (auto const* issue = sg::known_issue_affecting(*ctx, "warp-tlas-null-blas-instance-crashes"))
+        nx::skip_known_issue(issue->id, issue->symptom);
     auto const pipeline = co_await shaders::raytracing::trace_cells_opaque.acquire_pipeline(*ctx);
     auto const write = co_await shaders::ptlas_records::write_slot_instance.acquire_pipeline(*ctx);
 
