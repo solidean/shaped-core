@@ -26,13 +26,12 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tokenize
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import profile
+from ..core import git_files, profile
 from ..core.layout import Layout
 from . import roots as extra_roots
 
@@ -120,20 +119,13 @@ def list_files(root: Path, layout: Layout) -> list[Path]:
     # Tracked plus untracked-but-not-ignored, so a freshly added doc is seen before it is committed.
     # Scoped to the dirs we own cross-references for, plus the repo-root meta files (CLAUDE.md, README.md, dev.py, CMakeLists.txt).
     # The file pathspecs match at any depth, so anything outside a scan dir is dropped again below and only its root-level matches survive.
-    result = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard",
-         "--", *layout.crossref_scan_dirs, "*.md", "*.py", "*.cmake", _CMAKE_NAME],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    listed = git_files.listed(root, *layout.crossref_scan_dirs, "*.md", "*.py", "*.cmake", _CMAKE_NAME)
     scan_prefixes = tuple(f"{d}/" for d in layout.crossref_scan_dirs)
     excluded = tuple(f"{d}/" for d in layout.crossref_exclude)
     files: list[Path] = []
     seen: set[str] = set()
-    for line in result.stdout.splitlines():
-        rel = line.strip()
-        if not rel or rel in seen:
+    for rel in listed:
+        if rel in seen:
             continue
         if "/" in rel and not rel.startswith(scan_prefixes):
             continue

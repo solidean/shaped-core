@@ -52,6 +52,7 @@ SELFTESTS: dict[str, tuple[str, list[tuple[str, list[str], tuple[str, ...]]]]] =
     "dev-selftest-scope": ("what a change selects: the change scope, the gate registry, the source roots", [
         ("tools/dev/changes-self-test.py", [], ()),
         ("tools/dev/checks-self-test.py", [], ()),
+        ("tools/dev/git-files-self-test.py", [], ()),
         ("tools/dev/roots-self-test.py", [], ()),
         ("tools/dev/imports-self-test.py", [], ()),
     ]),
@@ -1091,7 +1092,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         # Same, for the branch-base kind: changed_files raises on an unresolvable base, and a gate is a bad place to
         # discover that.
         try:
-            dev.changed_files(ctx.root, scope)
+            dev.require_revision(ctx.root, scope.since)
         except dev.ChangeScopeError as e:
             ctx.die(str(e))
 

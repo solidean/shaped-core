@@ -20,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import console, profile
+from ..core import console, git_files, profile
 
 
 class ChangeScopeError(Exception):
@@ -228,11 +228,15 @@ def _since_files(root: Path, base: str) -> list[Path]:
     stdout = _git_or_raise(root, ["diff", "--name-only", "--diff-filter=d", "-z", base])
     paths = {(root / name).resolve() for name in _split_z(stdout)}
 
-    untracked = _git(root, ["ls-files", "--others", "--exclude-standard", "-z"], timeout=30)
-    if untracked is not None and untracked.returncode == 0:
-        paths |= {(root / name).resolve() for name in _split_z(untracked.stdout)}
+    paths |= {(root / name).resolve() for name in git_files.untracked(root)}
 
     return sorted(p for p in paths if p.is_file())
+
+
+def require_revision(root: Path, rev: str) -> None:
+    """Raises `ChangeScopeError` where `rev` names no commit, which is all that there is to ask of a scope since it."""
+    if _rev_parse(root, rev) is None:
+        raise ChangeScopeError(f"{rev!r} does not name a commit")
 
 
 def changed_files(root: Path, scope: ChangeScope) -> list[Path]:
@@ -257,9 +261,7 @@ def touched_paths(root: Path, scope: ChangeScope) -> list[str]:
         if _rev_parse(root, scope.since) is None:
             raise ChangeScopeError(f"{scope.since!r} does not name a commit")
         names = set(_split_z(_git_or_raise(root, ["diff", "--name-only", "-z", scope.since])))
-        untracked = _git(root, ["ls-files", "--others", "--exclude-standard", "-z"], timeout=30)
-        if untracked is not None and untracked.returncode == 0:
-            names |= set(_split_z(untracked.stdout))
+        names |= set(git_files.untracked(root))
         return sorted(names)
     if scope.is_working_tree:
         out = _git(root, ["status", "--porcelain", "--untracked-files=all", "-z"], timeout=30)
@@ -350,13 +352,8 @@ def changed_line_ranges(root: Path, scope: ChangeScope) -> dict[Path, list[tuple
 
 def _untracked_ranges(root: Path, ranges: dict[Path, list[tuple[int, int]]]) -> None:
     """Mark every untracked file as changed end to end, since it has no diff to number lines by."""
-    untracked = _git(root, ["ls-files", "--others", "--exclude-standard"], timeout=30)
-    if untracked is None or untracked.returncode != 0:
-        return
-    for name in untracked.stdout.splitlines():
-        if not name.strip():
-            continue
-        p = (root / name.strip()).resolve()
+    for name in git_files.untracked(root):
+        p = (root / name).resolve()
         if p.is_file():
             ranges.setdefault(p, []).append((1, _ALL_LINES))
 

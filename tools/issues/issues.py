@@ -90,10 +90,29 @@ def _toplevel(path: Path) -> Path:
     return Path(proc.stdout.strip()).resolve()
 
 
-def _ls_files(root: Path, *pathspec: str) -> list[str]:
-    """Tracked and untracked-but-not-ignored files, repo-relative; a submodule's content is not listed."""
-    out = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec).stdout
-    return sorted({p for p in out.split("\0") if p and (root / p).is_file()})
+def _md_files(root: Path, *, issues_only: bool = False) -> list[str]:
+    """Tracked and untracked-but-not-ignored markdown files, repo-relative; a submodule's content is not listed."""
+    pathspec = ":(glob)**/docs/issues/**/*.md" if issues_only else "*.md"
+    with ThreadPoolExecutor() as pool:
+        differing = pool.submit(_differing, root)
+        tracked = _git(root, "ls-files", "-z", "--cached", "--", pathspec).stdout.split("\0")
+    untracked, _, deleted = differing.result()
+    names = {p for p in tracked if p}
+    names |= {p for p in untracked if p.endswith(".md") and (not issues_only or "/docs/issues/" in f"/{p}")}
+    return sorted(names - set(deleted))
+
+
+def _differing(root: Path) -> tuple[list[str], list[str], list[str]]:
+    """What the disk has otherwise than the index: the files that are untracked and not ignored, the modified and the deleted.
+
+    `ls-files --others`, `--modified` and `--deleted` look at a large checkout on one thread, 3 s each on Windows, and `status` says all in less than one.
+    """
+    out = _git(root, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+               "--ignore-submodules=all").stdout
+    entries = [(entry[:2], entry[3:]) for entry in out.split("\0") if entry]
+    return ([p for how, p in entries if how == "??"],
+            [p for how, p in entries if how != "??" and how[1] not in " D"],
+            [p for how, p in entries if how[1] == "D"])
 
 
 def _is_tracked(root: Path, rel: str) -> bool:
@@ -164,7 +183,9 @@ def _parse_meta(text: str) -> tuple[dict, dict[str, int], list[str], int, str | 
     key_lines = {m.group(1): i + 2 for i, line in enumerate(lines[1:end]) if (m := re.match(r"([\w-]+)\s*:", line))}
     try:
         # BaseLoader keeps every scalar a string: a date stays `2026-10-16`, and `no` stays `no`.
-        meta = yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader) or {}
+        # The one in C where PyYAML has it, ten times as fast.
+        loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+        meta = yaml.load("\n".join(lines[1:end]), Loader=loader) or {}
     except yaml.YAMLError as e:
         return {}, key_lines, lines[end + 1:], end + 2, f"the frontmatter is not valid YAML: {e}"
     if not isinstance(meta, dict):
@@ -226,8 +247,12 @@ class Repo:
 
     def issues(self) -> list[Issue]:
         if self._issues is None:
-            files = _ls_files(self.root, ":(glob)**/docs/issues/**/*.md")
-            self._issues = [_load_issue(self, self.root / rel) for rel in files if not self.excluded(rel)]
+            files = _md_files(self.root, issues_only=True)
+            paths = [self.root / rel for rel in files if not self.excluded(rel)]
+            # Opening a file is what takes the time on Windows, and goes on beside others.
+            with ThreadPoolExecutor() as pool:
+                texts = pool.map(lambda p: p.read_text(encoding="utf-8", errors="replace"), paths)
+                self._issues = [_load_issue(self, p, text) for p, text in zip(paths, texts)]
         return self._issues
 
 
@@ -579,13 +604,13 @@ def _markers(repo: Repo) -> list[tuple[str, int, str | None, str]]:
     # git finds the files that have one: the index's as they are there, and from the disk only what differs from it.
     # Opening each of a large checkout's files takes some 10 s on Windows, and minutes beside a build.
     with ThreadPoolExecutor() as pool:
-        differing = pool.submit(lambda: _git(repo.root, "ls-files", "-z", "--modified", "--others", "--exclude-standard").stdout)
+        differing = pool.submit(_differing, repo.root)
         held = _git(repo.root, "grep", "--cached", "-l", "-z", "-I", "-F", "-e", "issue:", "-e", "TEMPORARY(", check=False)
     if held.returncode > 1:
         raise IssueError(f"git grep failed in {repo.root}:\n{held.stderr.strip()}")
-    changed = differing.result()
+    untracked, modified, _ = differing.result()
     found = []
-    for rel in sorted({p for p in (held.stdout + changed).split("\0") if p}):
+    for rel in sorted({p for p in (*held.stdout.split("\0"), *untracked, *modified) if p}):
         if repo.excluded(rel) or "docs/issues/" in f"/{rel}" or rel == CONFIG_FILE:
             continue
         path = repo.root / rel
@@ -984,7 +1009,7 @@ def _move(ws: Workspace, issue: Issue, new_path: Path, updates: dict[str, str | 
         old_path.replace(new_path)
     new_path.write_text(text, encoding="utf-8", newline="\n")
 
-    for rel in _ls_files(repo.root, "*.md"):
+    for rel in _md_files(repo.root):
         path = repo.root / rel
         if path == new_path or repo.excluded(rel):
             continue

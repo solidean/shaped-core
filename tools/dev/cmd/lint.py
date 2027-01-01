@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from tools import dev
+from tools.dev.lib.core import git_files
 
 from . import args as a
 from .context import Context
@@ -373,7 +374,7 @@ def _changed_against(ctx: Context, rev: str) -> list[Path]:
         names = _git_lines(repo, "diff", "--name-only", rev)
         if names is None:
             ctx.die(f"lint prose-verify: {rev!r} is not a revision of {repo.relative_to(ctx.root) if repo != ctx.root else 'this repository'}")
-        names += _git_lines(repo, "ls-files", "--others", "--exclude-standard") or []
+        names += git_files.untracked(repo)
         found += [repo / n for n in names if n.endswith(_PROSE_VERIFY_SUFFIXES) and (repo / n).is_file()]
     return sorted(set(found))
 

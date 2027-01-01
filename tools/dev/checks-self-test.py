@@ -5,8 +5,8 @@
 
 """Self-test for tools/dev/lib/quality/checks.py — the order `run_checks` runs a gate selection in.
 
-A build-free gate that fails must stop the run before the build, so a cheap check's verdict costs seconds.
-Nothing else exercises it, and a regression only shows as a slow red gate, never as a wrong verdict.
+Every static gate must run whatever another says, so that one run names all that is wrong, and a red one must keep the tests from running.
+Nothing else exercises it, and a regression only shows as a round more for each finding, never as a wrong verdict.
 
 Kept out of `dev.py test`, which drives the C++ nexus suites; this is Python tooling testing Python tooling.
 
@@ -16,6 +16,7 @@ Kept out of `dev.py test`, which drives the C++ nexus suites; this is Python too
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -52,11 +53,37 @@ def run(checks: list[Check], build: callable, *, no_test: bool = True) -> bool:
     return run_checks(checks, fix=True, scope=None, mirror=False, verbose=False, no_test=no_test, build=build)
 
 
-def test_a_failing_build_free_gate_stops_before_the_build() -> None:
+def test_a_failing_static_gate_stops_no_other_one_and_every_slow_one() -> None:
     log: list[str] = []
     checks, build = selection(log, cheap_ok=False)
-    assert not run(checks, build)
-    assert sorted(log) == ["cheap-a", "cheap-b"], log
+    checks += [gate(log, "test", slow=True, builds=("program",))]
+    assert not run(checks, build, no_test=False)
+    assert sorted(log[:2]) == ["cheap-a", "cheap-b"], log
+    assert log[2:] == ["build:target", "needs-build", "fixer"], log
+
+
+def test_a_failing_static_gate_gives_the_others_all_their_time() -> None:
+    from tools.dev.lib.core import fail_fast
+
+    grace, fail_fast.GRACE_S = fail_fast.GRACE_S, 0.05
+    log: list[str] = []
+
+    def slow_one(**_: object) -> bool:
+        time.sleep(0.3)
+        log.append("aborted" if fail_fast.aborted() else "whole")
+        return True
+
+    def red_by_its_child(**_: object) -> bool:
+        fail_fast.note_failure("child")
+        return False
+
+    try:
+        checks = [Check(name=n, description=n, supports_fix=False, run=r, always=True)
+                  for n, r in (("red", red_by_its_child), ("slow", slow_one))]
+        assert not run_checks(checks, fix=False, scope=None, mirror=False, verbose=False, no_test=True)
+        assert log == ["whole"], log
+    finally:
+        fail_fast.GRACE_S = grace
 
 
 def test_a_green_run_builds_after_the_build_free_gates_and_fixes_last() -> None:

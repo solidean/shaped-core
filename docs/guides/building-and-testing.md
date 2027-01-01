@@ -361,6 +361,7 @@ The first red step of a command, a build, a gate or a test binary, gives everyth
   One the build server runs does not, since the server keys its results on the arguments.
 - Of a request to the build server that ends so, the binaries it said are red count as failed and the rest as `did not finish`.
   Nothing is written beside a binary then: a red one's report stays to be read, and the server may still be storing what it finds there.
+- The static gates of `check` and `ship` are exempt: each says all that it finds ([below](#concurrent-by-default-ordered-where-a-gate-writes)).
 - `build --keep-going` turns it off, since it asks for every error the build has.
 - `ship`'s proof and its run of red tests at the change's base are exempt: a red there may be the remote's, and telling which is their job.
   A dev.py that one of them starts runs with `DEV_FAIL_FAST=0` for the same reason.
@@ -625,8 +626,9 @@ The budget is a ceiling a run must not cross rather than a target it should hit:
 ### Concurrent by default, ordered where a gate writes
 
 The static gates are independent, so the read-only ones run at the same time, in two batches.
-The ones that build nothing go first, and **one of them failing stops the run there**: the build, the gates that need it and the fixers are skipped, and the verdict lists them.
-A cheap gate's red verdict then costs seconds rather than a build; the price is that on a green run the build waits for the slowest build-free gate.
+The ones that build nothing go first, and then those that need a tool built.
+**One of them failing stops no other**, and starts no grace period: all of them take seconds, and one run then names all that is wrong, where a run a finding costs a round for each.
+It does stop the tests, and every other gate of the slow tail, before anything is built for those.
 Under `--fix` the gates that write run after the read-only ones, serially and in registry order: a fixer's rewrite is what the later ones must see.
 Without `--fix` nothing writes, so every static gate is read-only and they all run together.
 A gate that must not overlap another declares an `exclusive` tag, `"gpu"` for anything that opens a device, and gates sharing a tag take turns.

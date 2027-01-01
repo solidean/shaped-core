@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,6 +65,19 @@ class Watch:
 
     def matches(self, rel_posix: str) -> bool:
         return any(rx.match(rel_posix) for rx in self._compiled)
+
+    def covered(self, ordered: list[str]) -> list[str]:
+        """What of `ordered`, which is sorted, this watch covers, in that order.
+
+        Each pattern looks only where its text before the first wildcard leads, as a checkout can have a hundred thousand files and each gate asks.
+        """
+        found: set[str] = set()
+        for pattern, rx in zip(self.patterns, self._compiled):
+            begins = re.split(r"[*?]", pattern, maxsplit=1)[0]
+            first = bisect_left(ordered, begins)
+            end = bisect_left(ordered, begins + "\U0010ffff", first) if begins else len(ordered)
+            found.update(p for p in ordered[first:end] if rx.match(p))
+        return sorted(found)
 
     def touched_by(self, paths: list[str]) -> list[str]:
         """The subset of `paths` this watch covers."""

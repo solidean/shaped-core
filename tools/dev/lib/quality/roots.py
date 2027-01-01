@@ -7,12 +7,11 @@ A submodule is the usual case, and the reason this module exists: the superproje
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
 
-from ..core import console, profile
+from ..core import console, git_files, profile
 from ..core.layout import ExtraRoot
 from .changes import ChangeScope, ChangeScopeError, changed_files, submodule_changes
 
@@ -81,17 +80,14 @@ def list_files(root: Path, extra: ExtraRoot, *, pruned: frozenset[str] = frozens
     if not is_checked_out(root, extra):
         return []
     base = root / extra.path
-    argv = ["git", "-C", str(base), "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
-    if not extra.submodule:
-        # A plain directory is listed by the project's own git, which then names paths from the project root.
-        argv = ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", extra.path]
     with profile.span(f"git ls-files {extra.path}", type="git"):
-        out = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+        # A plain directory is listed by the project's own git, which then names paths from the project root.
+        names = git_files.listed(base) if extra.submodule else git_files.listed(root, extra.path)
 
     prefix = "" if extra.submodule else extra.path + "/"
     found: list[str] = []
-    for name in out.stdout.split("\0"):
-        if not name or not name.startswith(prefix):
+    for name in names:
+        if not name.startswith(prefix):
             continue
         rel = name[len(prefix):]
         if any(part in pruned for part in rel.split("/")[:-1]):

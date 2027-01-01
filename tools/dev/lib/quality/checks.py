@@ -4,7 +4,7 @@ A `Check` is a named gate the CLI can run, and the registry of which gates exist
 This module only knows how to *run* a selected set, with a colored verdict at the end.
 Select by what the change touched, run the build-free read-only gates concurrently, build what the rest need once, run those read-only gates,
 then the fixers in order, then the slow `requires_green` tail.
-A build-free gate that fails stops the run before the build: its verdict costs seconds, not a build.
+Every static gate runs whatever another says, so one run names all that is wrong; only the build and the tests wait for all of them to be green.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core import console, fail_fast, profile, ui
+from ..core import console, fail_fast, git_files, profile, ui
 from ..core.report import fmt_dur
 from .changes import ChangeScope, touched_paths
 from .memo import CheckMemo
@@ -122,9 +122,9 @@ def run_checks(
     """Run the selected checks and print a verdict; return True if all passed.
 
     The read-only gates that build nothing run first, concurrently, bounded by their `exclusive` tags.
-    If one fails, the run stops there: the build, the gates that need it and the fixers are skipped and reported as skipped.
-    Otherwise every target the remaining gates declare is built, in one invocation, through `build`; a failed build fails those gates and no other.
+    Then every target the remaining static gates declare is built, in one invocation, through `build`; a failed build fails those gates and no other.
     The read-only gates that needed it run next, concurrently.
+    One that fails stops none of these and ends nothing early: they take seconds, and a run that names one finding at a time costs a round for each.
     The gates that write under `--fix` run after them in registry order, since a fixer's rewrite is what the later ones must see.
     Without `--fix` nothing writes, so every static gate is read-only.
     A `requires_green` check runs last, only if no static gate failed and `no_test` is False: there is no point building and testing a tree that already fails a cheap lint.
@@ -157,7 +157,7 @@ def run_checks(
     writers = [c for c in static if fix and c.supports_fix]
     readers = [c for c in static if c not in writers]
 
-    # The build-free readers go first: most gates are, and one that fails makes the build and everything after it moot.
+    # The build-free readers go first: most gates are, and their verdicts are there before the build is.
     cheap = [c for c in readers if not c.builds]
     after_build = [c for c in readers if c.builds]
 
@@ -233,15 +233,13 @@ def run_checks(
 
         # Mirrored output from several gates at once would interleave into noise, so those runs stay serial.
         workers = 1 if (mirror or verbose) else max(1, len(readers))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(run_one, cheap))
-        if failed:
-            for c in after_build + writers:
-                ui.write_line(console.yellow(f"\n--- skipped {c.name} (a build-free gate failed) ---"))
-                gates.advance(c.name)
-        else:
+        # A static gate that is red ends no other one.
+        with fail_fast.exempt():
+            # None of them writes, so that they share one look at what files there are.
+            with git_files.held(), ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(run_one, cheap))
             build_targets(static)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with git_files.held(), ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(run_one, after_build))
             for c in writers:
                 run_one(c)

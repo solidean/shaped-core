@@ -221,6 +221,9 @@ def test_watch_globs_are_gitignore_shaped(root: Path) -> None:
     assert w.matches("tools/review/x/y.py") and not w.matches("tools/reviewer/x.py")
     assert w.matches("docs/guides/prose.md") and not w.matches("docs/guides/prose.md.bak")
     assert w.matches("libs/base/x/a.hh") and not w.matches("libs/base/y/x/a.hh")
+    # The same of a whole list, which is how a gate asks.
+    every = sorted(["a.cc", "a.hh", "libs/a/x/b.hh", "libs/a/y/b.hh", "libs/a/x/deep/b.hh", "tools/review/c.py", "tools/reviews.py", "docs/guides/prose.md", "é.cc"])
+    assert w.covered(every) == [p for p in every if w.matches(p)], w.covered(every)
     bare = Watch.of(["tools/review"])
     assert bare.matches("tools/review") and bare.matches("tools/review/a.py") and not bare.matches("tools/reviewer")
     assert w.dead_patterns(["a.cc", "tools/review/x"]) == ["docs/guides/prose.md", "libs/*/x/*.hh"]

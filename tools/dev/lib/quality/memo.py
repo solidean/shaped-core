@@ -123,6 +123,7 @@ class CheckMemo:
         self.path = path
         self.read = read
         self._ids: dict[str, str] | None = None
+        self._ordered: list[str] = []
         self._ids_loaded = False
         self._env: str | None = None
         self._data: dict = {"version": _VERSION, "gates": {}, "tests": {}}
@@ -143,6 +144,7 @@ class CheckMemo:
     def _file_ids(self) -> dict[str, str] | None:
         if not self._ids_loaded:
             self._ids = file_ids(self.root)
+            self._ordered = sorted(self._ids or ())
             self._ids_loaded = True
         return self._ids
 
@@ -156,9 +158,8 @@ class CheckMemo:
         h = hashlib.sha256()
         h.update(f"gate:{name}\n".encode())
         h.update(((stamp() if stamp else "") + "\n").encode())
-        for path in sorted(ids):
-            if watch.matches(path):
-                h.update(f"{path}\0{ids[path]}\n".encode())
+        for path in watch.covered(self._ordered):
+            h.update(f"{path}\0{ids[path]}\n".encode())
         return h.hexdigest()
 
     def gate_passed_before(self, name: str, key: str | None) -> bool:
