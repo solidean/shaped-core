@@ -79,6 +79,9 @@ _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # A whole untracked file is "changed", and its length is not worth a stat — the linter clamps anyway.
 _ALL_LINES = 0xFFFFFFFF
 
+# More files than that are not named on a command line, which has a limit.
+_MOST_ASKED_BY_NAME = 200
+
 # At most this many drifted files are named before the warning collapses to a count.
 _DRIFT_NAMES = 5
 
@@ -215,20 +218,33 @@ def _warn_on_drift(root: Path, head: str, selected: set[Path]) -> None:
     )
 
 
+def _differing_from(root: Path, base: str) -> set[str]:
+    """The tracked files that differ from `base` on disk, deleted ones and both names of a moved one included, as posix paths.
+
+    What `git diff --name-only <base>` says, which looks at each file of the checkout to say it: 1.5 s for 125,000 of them.
+    Two commits are compared in a tenth of that, and what is not committed is known from the look that `git_files.held()` shares.
+    """
+    committed = set(_split_z(_git_or_raise(root, ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"])))
+    here = set(git_files.uncommitted(root))
+    both = committed & here
+    if not both:
+        return committed | here
+    # An edit may have put one back to what it was.
+    asked = sorted(both) if len(both) <= _MOST_ASKED_BY_NAME else []
+    still = set(_split_z(_git_or_raise(root, ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z", base, "--", *asked])))
+    return (committed - both) | (here - both) | (still & both)
+
+
 def _since_files(root: Path, base: str) -> list[Path]:
     """Files that differ from `base` on disk — the branch's commits and its uncommitted edits together.
 
-    `git diff <base>` with no second revision compares against the WORKING TREE, so one listing
-    covers both halves, so nothing falls between "already committed" and "not committed yet".
+    It compares against the WORKING TREE, so nothing falls between "already committed" and "not committed yet".
     Untracked files are added separately, since a diff cannot see them.
     """
     if _rev_parse(root, base) is None:
         raise ChangeScopeError(f"{base!r} does not name a commit")
 
-    stdout = _git_or_raise(root, ["diff", "--name-only", "--diff-filter=d", "-z", base])
-    paths = {(root / name).resolve() for name in _split_z(stdout)}
-
-    paths |= {(root / name).resolve() for name in git_files.untracked(root)}
+    paths = {(root / name).resolve() for name in (*_differing_from(root, base), *git_files.untracked(root))}
 
     return sorted(p for p in paths if p.is_file())
 
@@ -260,9 +276,7 @@ def touched_paths(root: Path, scope: ChangeScope) -> list[str]:
     if scope.since is not None:
         if _rev_parse(root, scope.since) is None:
             raise ChangeScopeError(f"{scope.since!r} does not name a commit")
-        names = set(_split_z(_git_or_raise(root, ["diff", "--name-only", "-z", scope.since])))
-        names |= set(git_files.untracked(root))
-        return sorted(names)
+        return sorted({*_differing_from(root, scope.since), *git_files.untracked(root)})
     if scope.is_working_tree:
         out = _git(root, ["status", "--porcelain", "--untracked-files=all", "-z"], timeout=30)
         if out is None or out.returncode != 0:

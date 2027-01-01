@@ -66,7 +66,12 @@ def test_a_held_look_is_one_look_and_the_next_is_new(root: Path) -> None:
         before = git_files.untracked(root)
         write(root, "later.cc")
         assert git_files.untracked(root) == before
+        # What is not committed is of the same look.
+        (root / "a.md").write_text("y", encoding="utf-8")
+        assert "a.md" not in git_files.uncommitted(root)
     assert "later.cc" in git_files.untracked(root)
+    assert git_files.uncommitted(root) == ["a.md", "gone.cc", "is.cc", "lib/added.cc", "was.cc"], git_files.uncommitted(root)
+    assert git_files.uncommitted(root / "lib") == ["added.cc"], git_files.uncommitted(root / "lib")
 
 
 def main() -> int:

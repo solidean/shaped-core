@@ -203,6 +203,35 @@ def test_touched_paths_keep_deletions_and_both_names_of_a_rename(root: Path) -> 
     assert "a.md" in touched or "renamed.md" in touched, touched
 
 
+def test_what_differs_from_a_base_is_what_git_diff_says(root: Path) -> None:
+    """Put together from two commits and the uncommitted files, as `git diff <base>` looks at each file of a checkout to say it."""
+    for name in ("same.md", "put back.md", "edited.md", "moved.md", "deleted.md", "both.md"):
+        write(root, name, f"{name}\n" * 9)
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "a base")
+    base = git(root, "rev-parse", "HEAD").strip()
+    for name in ("put back.md", "both.md", "committed.md"):
+        write(root, name, "another\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "on top of it")
+    write(root, "put back.md", "put back.md\n" * 9)
+    write(root, "both.md", "a third\n")
+    write(root, "edited.md", "another\n")
+    write(root, "staged.md", "new, and added\n")
+    git(root, "add", "staged.md")
+    git(root, "mv", "moved.md", "is moved.md")
+    (root / "deleted.md").unlink()
+    write(root, "stray.md", "no file of git's\n")
+    try:
+        said = {n for n in git(root, "diff", "--name-only", "--no-renames", "-z", base).split("\0") if n}
+        assert said == {"both.md", "committed.md", "edited.md", "staged.md", "moved.md", "is moved.md", "deleted.md"}, said
+        assert set(touched_paths(root, ChangeScope(since=base))) == said | {"stray.md"}, touched_paths(root, ChangeScope(since=base))
+        assert names(root, changed_files(root, ChangeScope(since=base))) == said - {"moved.md", "deleted.md"} | {"stray.md"}
+    finally:
+        git(root, "reset", "-q", "--hard")
+        (root / "stray.md").unlink()
+
+
 def test_touched_paths_in_the_working_tree_include_a_deletion(root: Path) -> None:
     write(root, "fresh.md", "brand new\n")
     (root / "root.md").unlink()
