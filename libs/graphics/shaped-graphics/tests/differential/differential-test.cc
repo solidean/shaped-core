@@ -56,7 +56,8 @@ void judge(sg_diff::workload const& w,
                     w.file, w.entry, c.label, against, known->issue, known->through.value().major,
                     known->through.value().minor);
     else if (lines.empty())
-        CC_LOG_INFO("differential: {} {} on {} AGREES with {}, though its file expects {}: note this GPU and its driver "
+        CC_LOG_INFO("differential: {} {} on {} AGREES with {}, though its file expects {}: note this GPU and its "
+                    "driver "
                     "in the issue, and bound that `known` line, `nvidia<=610.88`, once a release fixed it on every GPU",
                     w.file, w.entry, c.label, against, known->issue);
     else
