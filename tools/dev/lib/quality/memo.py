@@ -28,11 +28,14 @@ import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
-from ..core import profile
+from ..core import git_files, profile
 from ..core.models import RuntimeInputs
 from .watch import Watch
 
 _VERSION = 1
+
+# The mode of a submodule in the index.
+_GITLINK = "160000"
 
 # How many passes of a gate, and of a test binary on a preset, are remembered.
 _KEPT = 20
@@ -60,13 +63,18 @@ def file_ids(root: Path) -> dict[str, str] | None:
 
     A clean tracked file carries its blob id straight from the index, one git call for the whole tree.
     A dirty or untracked file is hashed from disk, and a deleted one is left out.
+    Which those are is known from the look that `git_files.held()` shares.
     """
     with profile.span("file ids", type="git"):
         listed = _git(root, ["ls-files", "-s", "-z"])
-        status = _git(root, ["status", "--porcelain", "--untracked-files=all", "-z"])
-    if listed is None or status is None:
-        return None
+        if listed is None:
+            return None
+        try:
+            differing = {*git_files.uncommitted(root), *git_files.untracked(root)}
+        except (OSError, subprocess.SubprocessError):
+            return None
     ids: dict[str, str] = {}
+    submodules: list[str] = []
     for entry in listed.split("\0"):
         if not entry:
             continue
@@ -75,14 +83,14 @@ def file_ids(root: Path) -> dict[str, str] | None:
         parts = meta.split()
         if len(parts) >= 2 and path:
             ids[path] = parts[1]
-    entries = [e for e in status.split("\0") if e]
-    i = 0
-    while i < len(entries):
-        entry = entries[i]
-        code, path = entry[:2], entry[3:]
-        if "R" in code or "C" in code:
-            i += 1  # the old name follows as its own entry
-        i += 1
+            if parts[0] == _GITLINK and (root / path / ".git").exists():
+                submodules.append(path)
+    # The look says nothing of new files that a submodule has, and they are in its builds.
+    try:
+        differing.update(path for path in submodules if git_files.untracked(root / path))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for path in sorted(differing):
         full = root / path
         if full.is_file():
             ids[path] = "disk:" + _sha256_file(full)

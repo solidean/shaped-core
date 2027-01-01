@@ -2,7 +2,7 @@
 
 `git ls-files --others` opens every folder on one thread, 3 s of a large checkout on Windows and more beside a build.
 `git status` finds the same files in a quarter of that.
-Within `held()` the walk is made once for each root, for a phase in which nobody writes.
+Within `held()` the walk is made once for each root, for a phase in which nobody writes, or where who does says so by `forget()`.
 """
 
 from __future__ import annotations
@@ -58,6 +58,12 @@ def held() -> Iterator[None]:
             _holders -= 1
             if _holders == 0:
                 _held.clear()
+
+
+def forget() -> None:
+    """Somebody may have written, as a fixer does, so that the next question looks again; `held()` goes on."""
+    with _lock:
+        _held.clear()
 
 
 def untracked(root: Path) -> list[str]:

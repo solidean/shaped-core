@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -548,6 +549,40 @@ def test_markers_are_read_as_the_checkout_has_them(base: Path):
     write(a / "src/new.cc", "// issue: bug-crash\n")
     found = [(rel, line, issue) for rel, line, _, issue in issues._markers(issues.Workspace(a).top)]
     assert found == [("src/lib.cc", 2, "feat-shiny"), ("src/new.cc", 1, "bug-crash"), ("src/staged.cc", 1, "bug-crash")], found
+
+
+def test_markers_found_from_what_is_remembered_are_those_of_a_search(base: Path):
+    a, _ = setup(base)
+    remembered = Path(git(a, "rev-parse", "--absolute-git-dir").strip()) / issues._MARKED_FILE
+
+    def found() -> list[tuple[str, str]]:
+        now = [(rel, issue) for rel, _, _, issue in issues._markers(issues.Workspace(a).top)]
+        before = remembered.read_text(encoding="utf-8")
+        remembered.unlink()
+        anew = [(rel, issue) for rel, _, _, issue in issues._markers(issues.Workspace(a).top)]
+        assert now == anew, (now, anew)
+        # Back to the older commit, so that the next question is asked across all that came since.
+        remembered.write_text(before, encoding="utf-8")
+        return now
+
+    write(a / "src/lib.cc", "// TEMPORARY(bug-crash): committed\n")
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "one")
+    assert found() == [("src/lib.cc", "bug-crash")]
+    write(a / "src/lib.cc", "none\n")
+    write(a / "src/two.cc", "// issue: bug-crash\n")
+    assert found() == [("src/two.cc", "bug-crash")]
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "two")
+    assert found() == [("src/two.cc", "bug-crash")]
+    git(a, "mv", "src/two.cc", "src/three.cc")
+    assert found() == [("src/three.cc", "bug-crash")]
+    git(a, "reset", "-q", "--hard", "HEAD~1")
+    assert found() == [("src/lib.cc", "bug-crash")]
+    # A commit that is gone, or a file that is none of ours, is a search again.
+    for broken in (json.dumps({"words": list(issues._MARKER_WORDS), "commit": "0" * 39 + "1", "files": []}), "[]", "{"):
+        remembered.write_text(broken, encoding="utf-8")
+        assert found() == [("src/lib.cc", "bug-crash")], broken
 
 
 def test_open_issues_naming_test_matches_refs_strictly(base: Path):

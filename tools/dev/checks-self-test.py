@@ -15,13 +15,17 @@ Kept out of `dev.py test`, which drives the C++ nexus suites; this is Python too
 
 from __future__ import annotations
 
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tools.dev.lib.core import git_files  # noqa: E402
 from tools.dev.lib.quality.checks import Check, run_checks  # noqa: E402
+from tools.dev.lib.quality.memo import CheckMemo  # noqa: E402
 
 VERBOSE = "-v" in sys.argv
 
@@ -136,6 +140,41 @@ def test_check_slow_selects_the_whole_slow_tail_and_skip_leaves_one_out() -> Non
             assert names == expected, (argv, names)
     finally:
         check._build_checks, check._memo, check._run_gates, check.dev.validate_checks = saved
+
+
+def test_a_fixer_s_pass_is_kept_for_the_files_it_left() -> None:
+    def git(*argv: str) -> None:
+        subprocess.run(["git", "-C", str(root), *argv], check=True, capture_output=True)
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        root = Path(folder)
+        git("init", "-q")
+        (root / "a.md").write_text("as committed", encoding="utf-8")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        (root / "a.md").write_text("edited", encoding="utf-8")
+        runs: list[str] = []
+
+        def fixer(**_: object) -> bool:
+            runs.append((root / "a.md").read_text(encoding="utf-8"))
+            (root / "a.md").write_text("fixed", encoding="utf-8")
+            (root / "made.md").write_text("fixed", encoding="utf-8")
+            return True
+
+        def once() -> None:
+            memo = CheckMemo(root, root / ".git" / "memo.json")
+            with git_files.held():
+                git_files.untracked(root)
+                assert run_checks([Check(name="fixer", description="", supports_fix=True, run=fixer, watches=("*.md",))],
+                                  fix=True, scope=None, mirror=False, verbose=False, no_test=True, memo=memo)
+
+        once()
+        assert runs == ["edited"], runs
+        once()
+        assert runs == ["edited"], "nothing was written since, so it has nothing to do"
+        (root / "made.md").write_text("broken", encoding="utf-8")
+        once()
+        assert len(runs) == 2, "a file it made counts as it was then"
 
 
 def main() -> int:

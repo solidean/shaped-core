@@ -347,7 +347,11 @@ def changed_line_ranges(root: Path, scope: ChangeScope) -> dict[Path, list[tuple
     if scope.since is not None:
         # Against the working tree, so the ranges are numbered against what is on disk and there is no drift to warn
         # about — which is the other reason this kind is the right default for a gate that runs before a commit.
-        _parse_diff_ranges(root, _git_or_raise(root, ["diff", "--unified=0", "--no-color", scope.since]), ranges)
+        # By name where they are few, as git looks at each file of the checkout otherwise.
+        names = sorted(_differing_from(root, scope.since))
+        if names:
+            named = ["--", *names] if len(names) <= _MOST_ASKED_BY_NAME else []
+            _parse_diff_ranges(root, _git_or_raise(root, ["--literal-pathspecs", "diff", "--unified=0", "--no-color", scope.since, *named]), ranges)
         _untracked_ranges(root, ranges)
         return ranges
 

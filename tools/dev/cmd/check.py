@@ -7,7 +7,6 @@ docs/guides/building-and-testing.md documents what each gate does, and the argum
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import platform
 import subprocess
@@ -1102,7 +1101,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
             ctx.die(str(e))
 
     # A gate named on the command line runs whatever the change touched; the registry walk is what selection narrows.
-    # Without `--fix` no gate writes what git would list, so the choice of gates and each gate share one look at what is not committed.
-    with contextlib.nullcontext() if args.fix else git_files.held():
+    # The choice of gates and each gate share one look at what is not committed; behind a fixer `run_checks` has it made anew.
+    with git_files.held():
         ok = _run_gates(args, ctx, selected, scope, named=bool(args.names), memo=memo)
     sys.exit(0 if ok else 1)

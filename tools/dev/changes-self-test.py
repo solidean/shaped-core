@@ -324,6 +324,19 @@ def test_a_change_of_prose_alone_is_read_by_no_test(root: Path) -> None:
         "a build input that is also prose is still read"
 
 
+def test_file_ids_see_a_new_file_in_a_submodule(root: Path) -> None:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        top = Path(folder)
+        git(top, "init", "-q")
+        git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", root.as_posix(), "sub")
+        git(top, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        before = file_ids(top)
+        assert before is not None and "sub" in before, before
+        write(top / "sub", "brand new.md", "x\n")
+        after = file_ids(top)
+        assert after is not None and after.get("sub") != before["sub"], "git status of the checkout itself may not say so"
+
+
 def test_memo_keys_a_gate_on_what_it_watches_and_nothing_else(root: Path) -> None:
     memo = CheckMemo(root, root / "build" / "memo.json")
     w = Watch.of(["a.md"])

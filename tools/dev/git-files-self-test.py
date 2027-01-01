@@ -74,6 +74,17 @@ def test_a_held_look_is_one_look_and_the_next_is_new(root: Path) -> None:
     assert git_files.uncommitted(root / "lib") == ["added.cc"], git_files.uncommitted(root / "lib")
 
 
+def test_a_held_look_is_made_anew_once_somebody_says_that_they_wrote(root: Path) -> None:
+    checkout(root)
+    with git_files.held():
+        assert "later.cc" not in git_files.untracked(root)
+        write(root, "later.cc")
+        git_files.forget()
+        assert "later.cc" in git_files.untracked(root)
+        write(root, "latest.cc")
+        assert "latest.cc" not in git_files.untracked(root), "and is held again"
+
+
 def main() -> int:
     tests = [v for k, v in globals().items() if k.startswith("test_")]
     failures = 0

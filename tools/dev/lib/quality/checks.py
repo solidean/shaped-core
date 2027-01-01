@@ -234,6 +234,9 @@ def run_checks(
             finally:
                 if guard is not None:
                     guard.release()
+                # It may have rewritten files, made some or deleted them; ahead of `remember`, which keys its pass on them.
+                if c in writers:
+                    git_files.forget()
             with lock:
                 timings.append((c.name, time.monotonic() - started))
                 step_times.note(c.name, timings[-1][1])

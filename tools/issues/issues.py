@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
@@ -59,6 +59,11 @@ _MAX_SCAN_BYTES = 1 << 20
 # A claim retries this often when someone else pushes in between.
 _PUSH_ATTEMPTS = 5
 
+# What `_marked_in_index` remembers, in the git directory of a checkout, and how many files may differ from that before it searches anew.
+_MARKED_FILE = "issue-markers.json"
+_MARKER_WORDS = ("issue:", "TEMPORARY(")
+_MOST_DIFFERING = 500
+
 
 class IssueError(Exception):
     pass
@@ -90,20 +95,19 @@ def _toplevel(path: Path) -> Path:
     return Path(proc.stdout.strip()).resolve()
 
 
-def _md_files(root: Path, *, issues_only: bool = False) -> list[str]:
-    """Tracked and untracked-but-not-ignored markdown files, repo-relative; a submodule's content is not listed."""
-    pathspec = ":(glob)**/docs/issues/**/*.md" if issues_only else "*.md"
+def _issue_files(repo: Repo) -> list[str]:
+    """The tracked and the untracked-but-not-ignored issue files, repo-relative; a submodule's content is not listed."""
     with ThreadPoolExecutor() as pool:
-        differing = pool.submit(_differing, root)
-        tracked = _git(root, "ls-files", "-z", "--cached", "--", pathspec).stdout.split("\0")
+        differing = pool.submit(repo.differing)
+        tracked = _git(repo.root, "ls-files", "-z", "--cached", "--", ":(glob)**/docs/issues/**/*.md").stdout.split("\0")
     untracked, _, deleted = differing.result()
     names = {p for p in tracked if p}
-    names |= {p for p in untracked if p.endswith(".md") and (not issues_only or "/docs/issues/" in f"/{p}")}
+    names |= {p for p in untracked if p.endswith(".md") and "/docs/issues/" in f"/{p}"}
     return sorted(names - set(deleted))
 
 
 def _md_files_naming(root: Path, name: str) -> list[str]:
-    """Those of `_md_files` that may have `name` in them: what the index has is searched there, and only what the disk has otherwise is left to read.
+    """The markdown files that may have `name` in them: what the index has is searched there, and only what the disk has otherwise is left to read.
 
     Opening each of a large checkout's files takes seconds where nobody read them lately, as after a pull.
     """
@@ -242,6 +246,11 @@ class Repo:
     config: Config
     gitmodules_branch: str | None = None
     _issues: list[Issue] | None = None
+    # One look at the disk for a command that asks several questions and writes nothing between them.
+    _shared_look: Future | None = None
+
+    def differing(self) -> tuple[list[str], list[str], list[str]]:
+        return self._shared_look.result() if self._shared_look is not None else _differing(self.root)
 
     @property
     def branch(self) -> str:
@@ -260,7 +269,7 @@ class Repo:
 
     def issues(self) -> list[Issue]:
         if self._issues is None:
-            files = _md_files(self.root, issues_only=True)
+            files = _issue_files(self)
             paths = [self.root / rel for rel in files if not self.excluded(rel)]
             # Opening a file is what takes the time on Windows, and goes on beside others.
             with ThreadPoolExecutor() as pool:
@@ -612,33 +621,77 @@ def cmd_show(ws: Workspace, args: argparse.Namespace) -> int:
 # known — which issues a file, a line, a test, a symbol or some text belongs to
 # ---------------------------------------------------------------------------
 
+def _marked_in_index(root: Path) -> set[str]:
+    """Files of the index among which are all that have a marker; whoever asks reads them.
+
+    Searching a checkout of 100 000 files takes 2 s and nearly all of them are as they were the last time.
+    So the files of one commit that have a marker are remembered, and each that the index has otherwise than that commit joins them.
+    """
+    remembered = Path(_git_out(root, "rev-parse", "--absolute-git-dir")) / _MARKED_FILE
+    try:
+        known = json.loads(remembered.read_text(encoding="utf-8"))
+        if known["words"] == list(_MARKER_WORDS):
+            # It fails for a commit that is gone.
+            since = _git(root, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", known["commit"], "--", check=False)
+            names = {p for p in since.stdout.split("\0") if p}
+            if since.returncode == 0 and len(names) <= _MOST_DIFFERING:
+                return {*known["files"], *names}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+    def search(*of: str) -> set[str]:
+        words = [a for w in _MARKER_WORDS for a in ("-e", w)]
+        held = _git(root, "grep", "-l", "-z", "-I", "-F", *words, *of, check=False)
+        if held.returncode > 1:
+            raise IssueError(f"git grep failed in {root}:\n{held.stderr.strip()}")
+        return {p for p in held.stdout.split("\0") if p}
+
+    head = _git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}", check=False).stdout.strip()
+    if not head:
+        return search("--cached")
+    files = {p.removeprefix(f"{head}:") for p in search(head)}
+    _remember(remembered, {"words": list(_MARKER_WORDS), "commit": head, "files": sorted(files)})
+    since = _git(root, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", head, "--").stdout
+    return files | {p for p in since.split("\0") if p}
+
+
+def _remember(path: Path, what: dict) -> None:
+    """Written whole or not at all, and a checkout that cannot be written to only searches again."""
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(what), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+
+
 def _markers(repo: Repo) -> list[tuple[str, int, str | None, str]]:
     """Every marker in the repository's files: (path, line, qualifier, id); issue files themselves are skipped."""
     # git finds the files that have one: the index's as they are there, and from the disk only what differs from it.
     # Opening each of a large checkout's files takes some 10 s on Windows, and minutes beside a build.
     with ThreadPoolExecutor() as pool:
-        differing = pool.submit(_differing, repo.root)
-        held = _git(repo.root, "grep", "--cached", "-l", "-z", "-I", "-F", "-e", "issue:", "-e", "TEMPORARY(", check=False)
-    if held.returncode > 1:
-        raise IssueError(f"git grep failed in {repo.root}:\n{held.stderr.strip()}")
-    untracked, modified, _ = differing.result()
+        differing = pool.submit(repo.differing)
+        marked = _marked_in_index(repo.root)
+        untracked, modified, _ = differing.result()
+        asked = [rel for rel in sorted({*marked, *untracked, *modified})
+                 if not (repo.excluded(rel) or "docs/issues/" in f"/{rel}" or rel == CONFIG_FILE)]
+        contents = list(pool.map(lambda rel: _scannable(repo.root / rel), asked))
     found = []
-    for rel in sorted({p for p in (*held.stdout.split("\0"), *untracked, *modified) if p}):
-        if repo.excluded(rel) or "docs/issues/" in f"/{rel}" or rel == CONFIG_FILE:
-            continue
-        path = repo.root / rel
-        try:
-            if path.stat().st_size > _MAX_SCAN_BYTES:
-                continue
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if b"\0" in data[:8192] or (b"issue:" not in data and b"TEMPORARY(" not in data):
+    for rel, data in zip(asked, contents):
+        if b"\0" in data[:8192] or not any(w.encode() in data for w in _MARKER_WORDS):
             continue
         for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             for m in MARKER_RE.finditer(line):
                 found.append((rel, n, m.group(1), m.group(2)))
     return found
+
+
+def _scannable(path: Path) -> bytes:
+    """What `path` has, and nothing for a file that is gone or too large to have been written by hand."""
+    try:
+        return path.read_bytes() if path.stat().st_size <= _MAX_SCAN_BYTES else b""
+    except OSError:
+        return b""
 
 
 def _file_ref(value: str) -> tuple[str, int | None, int | None]:
@@ -1225,11 +1278,16 @@ def cmd_check(ws: Workspace, args: argparse.Namespace) -> int:
     count = 0
     # Nearly all of a check is git going through the checkout, once for each question: side by side they take as long as the slowest.
     pool = ThreadPoolExecutor()
+    for repo in ws.default:
+        repo._shared_look = pool.submit(_differing, repo.root)
     markers = [pool.submit(_markers, repo) for repo in ws.default]
     listed = [pool.submit(repo.issues) for repo in ws.default]
     pool.shutdown()
     for done in listed:
         done.result()
+    for repo in ws.default:
+        repo._shared_look.result()
+        repo._shared_look = None
     for repo, found in zip(ws.default, markers):
         issues = repo.issues()
         count += len(issues)

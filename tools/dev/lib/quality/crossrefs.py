@@ -302,6 +302,12 @@ def cpp_comments(path: Path) -> list[tuple[int, str]]:
     # Only `"` is tracked: a `'` is as often a digit separator as a char literal, and a raw string spanning lines is rare enough to leave to the fail-safe direction.
     out: list[tuple[int, str]] = []
     for lineno, line in enumerate(read_lines(path), start=1):
+        first = line.find("//")
+        if first < 0:
+            continue
+        if '"' not in line[:first]:
+            out.append((lineno, line[first + 2 :]))
+            continue
         in_string = False
         i = 0
         while i < len(line) - 1:
@@ -346,7 +352,14 @@ def python_comments(path: Path) -> list[tuple[int, str]]:
     return out
 
 
+def may_have_reference(line: str) -> bool:
+    # Quick, and true of each line that has one in a comment: what it costs to find the comments is spent on few files.
+    return ".md" in line or ("](" in line and MD_LINK_RE.search(line) is not None)
+
+
 def source_comments(src_path: Path) -> list[tuple[int, str]]:
+    if not any(map(may_have_reference, read_lines(src_path))):
+        return []
     if src_path.suffix == ".py":
         return python_comments(src_path)
     if src_path.suffix == ".cmake" or src_path.name == _CMAKE_NAME:

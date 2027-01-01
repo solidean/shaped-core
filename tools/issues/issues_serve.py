@@ -111,7 +111,7 @@ class State:
     def version(self, ws) -> str:
         h = hashlib.sha1()
         for repo in ws.default:
-            for rel in self.t._md_files(repo.root, issues_only=True):
+            for rel in self.t._issue_files(repo):
                 st = (repo.root / rel).stat()
                 h.update(f"{repo.name}:{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode())
         return h.hexdigest()[:16]
