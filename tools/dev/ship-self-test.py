@@ -14,6 +14,7 @@ Captured git output pins the classification, and live pushes against local bare 
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,9 @@ from tools.dev.lib.core import step_times  # noqa: E402
 from tools.dev.lib.core.step_times import StepTimes  # noqa: E402
 
 VERBOSE = "-v" in sys.argv
+
+# Nothing here is the user's own: their settings may sign, or run hooks, and another program that holds the file for a moment fails a test.
+os.environ["GIT_CONFIG_GLOBAL"] = "/dev/null"
 
 # Captured from git 2.56 pushing to a remote that gained a commit the pusher has not fetched.
 FETCH_FIRST = """\
