@@ -195,10 +195,12 @@ def _ship_while_main_moves(base: Path, gates_merges: bool, tries_merge: Callable
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
         ship_gates_merges=gates_merges, ship_tries_merge=tries_merge, build_server=None, generated=()))
     real, ship._dev = ship._dev, fake_dev
+    real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     try:
         ship.run(parser.parse_args(["ship"]), ctx)
     finally:
         ship._dev = real
+        ship._dev_captured = real_captured
     return gates, _git(remote, "log", "--format=%s", "main")
 
 
@@ -235,6 +237,74 @@ def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=True)
     assert gates == ["check --fix --no-test", "check --slow", "check --fix --no-test"], gates
     assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
+
+
+def _ship_with(base: Path, dev: Callable[..., int], closes: str = "") -> tuple[list[str], str, Path]:
+    """Ships one commit where `dev(root, *argv)` answers each command of dev.py: the commands in their order, what ship died of, and the clone."""
+    _, mine = _world(base)
+    _commit(mine, "mine")
+    asked: list[str] = []
+
+    class Died(Exception):
+        pass
+
+    def die(message: str) -> None:
+        raise Died(message)
+
+    def answer(ctx, *argv: str) -> int:
+        asked.append(" ".join(argv))
+        return dev(ctx.root, *argv)
+
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
+        ship_gates_merges=False, ship_tries_merge=None, build_server=None, generated=()))
+    real, ship._dev = ship._dev, answer
+    real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (answer(ctx, *argv), "1 finding in 1 file (1 fixable with --fix)")
+    died = ""
+    try:
+        ship.run(parser.parse_args(["ship", *(["--closes", closes] if closes else [])]), ctx)
+    except Died as e:
+        died = str(e)
+    finally:
+        ship._dev = real
+        ship._dev_captured = real_captured
+    return asked, died, mine
+
+
+def test_live_a_red_first_look_stops_ship_before_all_else(base: Path) -> None:
+    asked, died, mine = _ship_with(base, lambda root, *argv: int(argv[0] == "issues"), closes="bug-x")
+    assert sorted(a.split()[0] for a in asked) == ["format", "issues", "lint"] and "issues check" in asked, asked
+    assert "issues failed" in died and "to commit" not in died, died
+    assert _git(mine, "log", "-1", "--format=%s").strip() == "mine"
+
+
+def test_live_what_the_first_look_can_fix_is_fixed_and_left_to_commit(base: Path) -> None:
+    def fixes(root: Path, *argv: str) -> int:
+        if argv[0] == "lint" and "--fix" in argv:
+            (root / "mine").write_text("fixed", encoding="utf-8")
+        return int(argv[0] != "issues")
+
+    asked, died, _ = _ship_with(base, fixes)
+    assert "shaped-lint, format failed" in died and "to commit:\n   M mine" in died, died
+    assert [a.split()[0] for a in asked[3:]] == ["lint", "format"] and "--fix" in asked[3] and "--check-only" not in asked[4], asked
+
+
+def test_live_closes_are_one_call_and_one_commit_of_what_they_changed(base: Path) -> None:
+    def closes(root: Path, *argv: str) -> int:
+        if argv[:2] == ("issues", "close"):
+            # As the tracker leaves it: a file that git moved and that was written since, one that links to it, and a new one.
+            _git(root, "mv", "c1", "closed c1")
+            for name in ("closed c1", "mine", "\u00fcber"):
+                (root / name).write_text("closed", encoding="utf-8")
+        return 0
+
+    asked, died, mine = _ship_with(base, closes, closes="bug-x,feat-y")
+    assert not died, died
+    assert [a for a in asked if a.startswith("issues close")] == ["issues close bug-x feat-y --resolution fixed"], asked
+    said = _git(mine, "-c", "core.quotepath=off", "show", "--no-renames", "--name-only", "--format=%s", "HEAD").split("\n")
+    assert said[0].startswith("issues: close bug-x, feat-y") and set(filter(None, said[1:])) == {"c1", "closed c1", "mine", "\u00fcber"}, said
+    assert not _git(mine, "status", "--porcelain")
 
 
 # Writes total.txt from the files under parts/, as an overview is written from measurements; `stray` writes another file too.
@@ -283,6 +353,7 @@ def _ship_over_generated(base: Path, *flags: str, also: bool = False) -> tuple[P
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
         ship_gates_merges=False, ship_tries_merge=None, build_server=None, generated=(generated,)))
     real, ship._dev = ship._dev, lambda ctx, *argv: 0
+    real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     died = ""
     try:
         ship.run(parser.parse_args(["ship"]), ctx)
@@ -290,6 +361,7 @@ def _ship_over_generated(base: Path, *flags: str, also: bool = False) -> tuple[P
         died = str(e)
     finally:
         ship._dev = real
+        ship._dev_captured = real_captured
     return mine, remote, died
 
 

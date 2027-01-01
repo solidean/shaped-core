@@ -183,7 +183,7 @@ It closes each issue in a commit of its own on top of the fix, ahead of the gate
 If the gate fails, nothing is pushed, and the close stays a local commit to keep or reset.
 Coupling the close to the push is what keeps a claim from outliving its work: the moment the fix is real is the moment the issue ends.
 
-`issues close <id> [--resolution fixed]` is the same close by hand, for a close that belongs inside a larger commit.
+`issues close <id>... [--resolution fixed]` is the same close by hand, for a close that belongs inside a larger commit.
 It adds `closed` and `resolution`, ends the claim, moves the file to `.closed/<yyyy>/<mm>/` with `git mv`, and commits nothing.
 It rewrites the moved file's own relative links, and every markdown link in the repository that pointed at it.
 A path in plain text, such as a code comment naming the issue file, is not rewritten; name the id there instead.

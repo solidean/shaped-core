@@ -462,6 +462,21 @@ def test_close_moves_and_relinks(base: Path):
     assert "[the group](../../../api/)" in text, "a link to a folder keeps its slash: " + text
     notes = (a / "docs/notes.md").read_text(encoding="utf-8")
     assert "(issues/bug-crash.md#repro)" in notes and "(issues/.closed/2026/03/feat-shiny.md)" in notes, notes
+    draft = a / "docs/draft.md"
+    assert not draft.exists() and cli(a, "reopen", "feat-shiny")[0] == 0
+    # Links in a file nobody added yet, and in one that was edited since.
+    write(draft, "See [shiny](issues/feat-shiny.md).\n")
+    write(a / "docs/notes.md", "[crash](issues/bug-crash.md) and [shiny](issues/feat-shiny.md) again.\n")
+    write(a / "docs/issues/bug-crash.md", issue_text("Crash") + "As [shiny](feat-shiny.md).\n")
+    write(a / "docs/issues/feat-shiny.md", issue_text("Shiny", "parent: epic-big") + "After [the crash](bug-crash.md).\n")
+    assert cli(a, "close", "feat-shiny", "no-such-issue", "--date", "2026-03-05")[0] == 2
+    assert (a / "docs/issues/feat-shiny.md").is_file(), "a wrong id closes none"
+    code, _, err = cli(a, "close", "feat-shiny", "bug-crash", "--date", "2026-03-05", "--resolution", "obsolete")
+    assert code == 0, err
+    for path in (draft, a / "docs/notes.md"):
+        assert "(issues/.closed/2026/03/feat-shiny.md)" in path.read_text(encoding="utf-8"), path
+    assert "(feat-shiny.md)" in (a / "docs/issues/.closed/2026/03/bug-crash.md").read_text(encoding="utf-8")
+    assert "(bug-crash.md)" in moved.read_text(encoding="utf-8")
     assert cli(a, "check")[0] == 0
     code, out, _ = cli(a, "show", "epic-big")
     assert "children: 1 of 1 closed" in out, out

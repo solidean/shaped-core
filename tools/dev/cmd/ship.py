@@ -28,6 +28,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tools import dev
@@ -46,6 +48,9 @@ NAME = "ship"
 _ROUNDS = 3
 # Where a round is only a merge and a push, seconds apart.
 _ROUNDS_UNGATED = 20
+
+# What the first look may take before it says that it is too slow, in seconds.
+_FIRST_LOOK_AT_MOST = 5.0
 
 
 def closed_ids(values: list[str]) -> list[str]:
@@ -84,6 +89,11 @@ def _dev(ctx: Context, *argv: str) -> int:
     return subprocess.run(["uv", "run", "dev.py", *argv], cwd=str(ctx.root)).returncode
 
 
+def _dev_captured(ctx: Context, *argv: str) -> tuple[int, str]:
+    done = subprocess.run(["uv", "run", "dev.py", *argv], cwd=str(ctx.root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return done.returncode, done.stdout + done.stderr
+
+
 def _branch_of(repo: Path) -> str | None:
     head = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     return head.stdout.strip() if head.returncode == 0 else None
@@ -100,6 +110,12 @@ def _dirty(repo: Path) -> list[str]:
     """What is uncommitted in `repo`, a submodule's moved pointer aside: that is a bump, not an edit."""
     out = _git(repo, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all")
     return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+def _dirty_z(repo: Path) -> list[str]:
+    """`_dirty`, each name as it is and no rename as one line."""
+    out = _git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
+    return [line for line in out.stdout.split("\0") if line]
 
 
 def _changed_during_gate(dirty: list[str], advice: str, whose: str = "the ") -> str:
@@ -156,15 +172,53 @@ def _regenerate(ctx: Context) -> bool:
     return True
 
 
-def _commit_closes(ctx: Context, ids: list[str], resolution: str, subs: list[lib.Submodule]) -> None:
+def _first_look(ctx: Context, branch: str) -> None:
+    """What an edit gets wrong most often, said before anything is fetched, merged, closed or built: shaped-linter, clang-format and the issue tracker.
+
+    The gate asks the same again with all the others, minutes of work later in the worst case.
+    All three are asked beside each other and say what they find, as the gate's do; then fixes are written, which are to be committed as the gate's are.
+    """
+    started = time.monotonic()
+    base = _git(ctx.root, "merge-base", f"origin/{branch}", "HEAD")
+    if base.returncode != 0:
+        return  # never pushed, so there is no change to narrow this to
+    # Nothing is uncommitted, so what the push sends is between two commits, and no file of the checkout has to be looked at for it.
+    sent = ("--commit", f"{base.stdout.strip()}..HEAD")
+    looks = {"shaped-lint": ("lint", "shaped", *sent), "format": ("format", *sent, "--check-only"), "issues": ("issues", "check")}
+    with ThreadPoolExecutor() as pool:
+        asked = {name: pool.submit(_dev_captured, ctx, *argv) for name, argv in looks.items()}
+        answers = {name: one.result() for name, one in asked.items()}
+    took = time.monotonic() - started
+    red = [name for name, (code, _) in answers.items() if code != 0]
+    for name in red:
+        dev.ui.write_line(answers[name][1].rstrip())
+    _say(f"first look: {took:.1f} s")
+    if took > _FIRST_LOOK_AT_MOST:
+        dev.ui.write_line(console.yellow(f"ship: the first look is to take {_FIRST_LOOK_AT_MOST:.0f} s at most, so this is a bug to file"))
+    if not red:
+        return
+    # The formatter last, over what the linter fixed, which says itself whether it can.
+    is_fixable = "shaped-lint" in red and "fixable with --fix" in answers["shaped-lint"][1]
+    if is_fixable:
+        _dev_captured(ctx, *looks["shaped-lint"], "--fix")
+    if is_fixable or "format" in red:
+        _dev_captured(ctx, "format", *sent)
+    advice = f"ship: {', '.join(red)} failed; nothing was merged, closed or pushed"
+    if dirty := _dirty(ctx.root):
+        advice += "; what could be fixed is, for you to commit:\n  " + "\n  ".join(dirty)
+    ctx.die(advice)
+
+
+def _commit_closes(ctx: Context, ids: list[str], resolution: str) -> None:
     """Close each issue and commit the closes as one commit on top of HEAD, ahead of the gate, which validates them like any other.
     A moved submodule pointer stays out of it: a bump is a commit of its own."""
-    for issue_id in ids:
-        if _dev(ctx, "issues", "close", issue_id, "--resolution", resolution) != 0:
-            ctx.die(f"ship: could not close {issue_id}")
-    _git(ctx.root, "add", "-A")
-    if subs:
-        _git(ctx.root, "reset", "-q", "--", *[s.path for s in subs])
+    if _dev(ctx, "issues", "close", *ids, "--resolution", resolution) != 0:
+        ctx.die(f"ship: could not close {', '.join(ids)}")
+    # By name, as `add -A` looks at every file of the checkout; a second column that is blank is staged already.
+    if changed := [line[3:] for line in _dirty_z(ctx.root) if line[1] != " "]:
+        added = _git(ctx.root, "add", "-A", "--", *changed)
+        if added.returncode != 0:
+            ctx.die(f"ship: git add failed after closing the issues:\n{added.stderr.strip()}")
     subject = f"issues: close {', '.join(ids)} ({resolution})"
     committed = _git(ctx.root, "commit", "-q", "-m", subject, "-m", "Resolved by the commits pushed with this one.")
     if committed.returncode != 0:
@@ -509,6 +563,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     if dirty := _dirty(ctx.root):
         ctx.die("ship needs every edit committed; uncommitted here:\n  " + "\n  ".join(dirty[:10]))
 
+    if not args.dry_run:
+        _first_look(ctx, branch)
+
     # The submodules that carry work of their own: unpushed commits on the branch .gitmodules names.
     subs = lib.list_submodules(ctx.root)
     named = {Path(p).as_posix().rstrip("/") for p in args.bump}
@@ -553,7 +610,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
 
     _bump(ctx, bumping)
     if closes := closed_ids(args.closes):
-        _commit_closes(ctx, closes, args.resolution, subs)
+        _commit_closes(ctx, closes, args.resolution)
 
     rounds = _ROUNDS if gates_merges else _ROUNDS_UNGATED
     for round_no in range(1, rounds + 1):

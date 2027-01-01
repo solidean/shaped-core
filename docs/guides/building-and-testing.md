@@ -747,6 +747,9 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
 
 1. It refuses uncommitted work, here and in every submodule.
    What gets pushed is commits, and this is also what keeps an edit out of a running gate.
+   Then comes **the first look**, before anything is fetched, merged, closed or built: shaped-linter and clang-format over what the push sends, and the issue tracker.
+   All three say what they find and any of them stops it there, in 5 s at most; it says how long that took, and past those it is a bug to file.
+   What the linter and the formatter can fix is written then, and is to be committed.
 2. It finds the submodules carrying unpushed commits on the branch `.gitmodules` names, and merges each one's `origin/<branch>` when it moved.
 3. It merges this repository's `origin/<branch>` and syncs the other submodules; a conflict anywhere stops it with the merge in progress, as git would leave it.
 4. A shipping submodule with a `dev.py` of its own runs its own `check --fix` first, since its rules require that gate and the parent's does not run it.

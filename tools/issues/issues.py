@@ -102,6 +102,19 @@ def _md_files(root: Path, *, issues_only: bool = False) -> list[str]:
     return sorted(names - set(deleted))
 
 
+def _md_files_naming(root: Path, name: str) -> list[str]:
+    """Those of `_md_files` that may have `name` in them: what the index has is searched there, and only what the disk has otherwise is left to read.
+
+    Opening each of a large checkout's files takes seconds where nobody read them lately, as after a pull.
+    """
+    untracked, modified, deleted = _differing(root)
+    found = _git(root, "grep", "--cached", "-lzF", "-e", name, "--", "*.md", check=False)
+    if found.returncode > 1:
+        raise IssueError(f"git grep failed in {root}:\n{found.stderr.strip()}")
+    names = {p for p in found.stdout.split("\0") if p} | {p for p in (*untracked, *modified) if p.endswith(".md")}
+    return sorted(names - set(deleted))
+
+
 def _differing(root: Path) -> tuple[list[str], list[str], list[str]]:
     """What the disk has otherwise than the index: the files that are untracked and not ignored, the modified and the deleted.
 
@@ -1009,7 +1022,7 @@ def _move(ws: Workspace, issue: Issue, new_path: Path, updates: dict[str, str | 
         old_path.replace(new_path)
     new_path.write_text(text, encoding="utf-8", newline="\n")
 
-    for rel in _md_files(repo.root):
+    for rel in _md_files_naming(repo.root, old_path.name):
         path = repo.root / rel
         if path == new_path or repo.excluded(rel):
             continue
@@ -1027,17 +1040,22 @@ def _move(ws: Workspace, issue: Issue, new_path: Path, updates: dict[str, str | 
 
 
 def cmd_close(ws: Workspace, args: argparse.Namespace) -> int:
-    issue = ws.resolve(args.id)
-    if issue.closed:
-        raise IssueError(f"{issue.qid} is closed already")
     date = args.date or _today()
     if not _DATE_RE.match(date):
         raise IssueError("--date is yyyy-mm-dd")
+    # All are found before one is moved, so that a wrong id closes none.
+    issues = list({i.qid: i for i in map(ws.resolve, args.id)}.values())
+    for issue in issues:
+        if issue.closed:
+            raise IssueError(f"{issue.qid} is closed already")
     year, month = date[:4], date[5:7]
-    new_path = issue.repo.root / issue.scope / "docs" / "issues" / CLOSED_DIR / year / month / f"{issue.id}.md"
-    # The claim ends with the work: a closed issue still carrying one is the leftover the guide tells people to clear.
-    _move(ws, issue, new_path, {"closed": date, "resolution": args.resolution, "claimed-by": None, "claimed-as": None, "claimed-at": None})
-    print(f"closed {issue.qid} as {args.resolution}: {ws.show_path(new_path)}")
+    for issue in issues:
+        # One closed before may have linked to this one, and was moved and relinked since this was read.
+        issue.text = issue.path.read_text(encoding="utf-8", errors="replace")
+        new_path = issue.repo.root / issue.scope / "docs" / "issues" / CLOSED_DIR / year / month / f"{issue.id}.md"
+        # The claim ends with the work: a closed issue still carrying one is the leftover the guide tells people to clear.
+        _move(ws, issue, new_path, {"closed": date, "resolution": args.resolution, "claimed-by": None, "claimed-as": None, "claimed-at": None})
+        print(f"closed {issue.qid} as {args.resolution}: {ws.show_path(new_path)}")
     print("commit it together with the change that resolves it", file=sys.stderr)
     return 0
 
@@ -1298,7 +1316,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     sub.add_parser("whoami", help="the name a claim is made under: the git identity, and an agent session's own name")
 
     q = sub.add_parser("close", help=f"move an issue to docs/issues/{CLOSED_DIR}/<yyyy>/<mm>/ (commits nothing)")
-    q.add_argument("id")
+    q.add_argument("id", nargs="+")
     q.add_argument("--resolution", choices=RESOLUTIONS, default="fixed")
     q.add_argument("--date", help="yyyy-mm-dd (default: today)")
 
