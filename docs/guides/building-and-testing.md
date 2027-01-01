@@ -786,6 +786,11 @@ That question is asked right after the static gates and before the test tail, so
 The gate is `check --fix --no-test`, then the dirty check, then `check --slow`: the test suite and every other slow gate the change touches.
 `--dry-run` says what would be bumped and pushed.
 
+**It ends with where its time went**, a line a step with the longest parts behind it, whether it pushed or stopped.
+Parts run beside and within each other, so they do not add up to their step.
+A project that does more within a step says so with `note` or `noted` of `tools/dev/lib/core/step_times.py`, in whichever process that is;
+`always=True` is for what is rare and long, and has a line of its own.
+
 `--closes <id>[,<id>] [--resolution fixed]`, repeatable, closes those issues in a commit of their own after the bump and ahead of the gate, so the push that resolves them is the one that closes them.
 If the gate fails, nothing is pushed; [issue-tracking.md](issue-tracking.md#closed) has the rule.
 

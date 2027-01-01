@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.dev.lib.core import crash_reports, fail_fast  # noqa: E402
 from tools.dev.lib.core.models import StepResult, Target  # noqa: E402
 from tools.dev.lib.core.process import run_step  # noqa: E402
+from tools.dev.lib.core.step_times import StepTimes  # noqa: E402
 from tools.dev.lib.pipeline import build_server as bs  # noqa: E402
 from tools.dev.lib.pipeline import test as pipeline_test  # noqa: E402
 
@@ -591,6 +592,7 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
     from tools.dev.cmd import ship
     calls: list[tuple] = []
     saved = (ship._dev, ship._dirty, ship._prove, ship._thorough)
+    times = StepTimes()
     ship._dev = lambda ctx, *argv: calls.append(argv) or 0
     ship._dirty = lambda repo: []
     # the thorough leg runs after a proof that holds, since no proof runs a thorough test; the test gate runs it itself
@@ -601,28 +603,29 @@ def test_ship_s_gate_takes_the_proof_for_the_build_and_test_steps() -> None:
                                  (None, [("check", "--fix", "--no-test"), ("check", "--slow")])):
             calls.clear()
             ship._prove = lambda ctx, server, p=proven: p
-            ship._gate(ctx, tests=True, prover=object())
+            ship._gate(ctx, times, tests=True, prover=object())
             assert calls == expected, (proven, calls)
         calls.clear()
         ship._prove = lambda ctx, server: False
         try:
-            ship._gate(ctx, tests=True, prover=object())
+            ship._gate(ctx, times, tests=True, prover=object())
             raise AssertionError("a proof that does not hold must stop ship")
         except SystemExit as e:
             assert "proof does not hold" in str(e), e
         assert calls == [("check", "--fix", "--no-test")], "and the full gate does not run after it"
         calls.clear()
-        ship._gate(ctx, tests=True)
+        ship._gate(ctx, times, tests=True)
         assert calls[-1] == ("check", "--slow"), "without a prover the gate is today's"
         calls.clear()
         ship._prove = lambda ctx, server: True
         ship._thorough = lambda ctx: False
         try:
-            ship._gate(ctx, tests=True, prover=object())
+            ship._gate(ctx, times, tests=True, prover=object())
             raise AssertionError("a thorough test that fails after a proof must stop ship")
         except SystemExit as e:
             assert "thorough test" in str(e), e
     finally:
+        times.end()
         ship._dev, ship._dirty, ship._prove, ship._thorough = saved
 
 

@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core import console, fail_fast, git_files, profile, ui
+from ..core import console, fail_fast, git_files, profile, step_times, ui
 from ..core.report import fmt_dur
 from .changes import ChangeScope, touched_paths
 from .memo import CheckMemo
@@ -236,6 +236,7 @@ def run_checks(
                     guard.release()
             with lock:
                 timings.append((c.name, time.monotonic() - started))
+                step_times.note(c.name, timings[-1][1])
                 if not ok:
                     failed.append(c.name)
                 remember(c, ok)
