@@ -323,8 +323,56 @@ def test_memo_keys_a_gate_on_what_it_watches_and_nothing_else(root: Path) -> Non
         git(root, "checkout", "--", "root.md", "a.md")
     memo.invalidate_files()
     assert memo.gate_key("g", w, None) == key, "and reverting restores it"
-    memo.forget_gate("g")
-    assert not memo.gate_passed_before("g", key)
+    memo.record_gate("g", edited)
+    assert memo.gate_passed_before("g", key) and memo.gate_passed_before("g", edited), "one pass does not push out another"
+    memo.forget_gate("g", key)
+    assert not memo.gate_passed_before("g", key) and memo.gate_passed_before("g", edited), "a failure forgets its own inputs alone"
+    for i in range(25):
+        memo.record_gate("g", str(i))
+    assert memo.gate_passed_before("g", "24") and memo.gate_passed_before("g", "5") and not memo.gate_passed_before("g", "4"), "the last 20"
+    (root / "build" / "old.json").write_text('{"version": 1, "gates": {"g": "k"}, "tests": {}}', encoding="utf-8")
+    assert CheckMemo(root, root / "build" / "old.json").gate_passed_before("g", "k"), "as they were written when one was kept"
+
+
+def test_memo_keys_a_submodule_on_what_is_watched_in_it(root: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="memo-within-") as tmp:
+        sub, top = Path(tmp) / "sub", Path(tmp) / "top"
+        for repo in (sub, top):
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.name", "T")
+            git(repo, "config", "user.email", "t@example.com")
+        write(sub, "src/a.cc", "a\n")
+        write(sub, "readme.md", "r\n")
+        git(sub, "add", "-A")
+        git(sub, "commit", "-q", "-m", "one")
+        git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "extern/sub")
+        git(top, "commit", "-q", "-m", "one")
+        inside = top / "extern" / "sub"
+        git(inside, "config", "user.name", "T")
+        git(inside, "config", "user.email", "t@example.com")
+
+        watch, within = Watch.of(["extern/sub"]), {"extern/sub": Watch.of(["src/**"])}
+
+        def keys() -> tuple[str | None, str | None]:
+            memo = CheckMemo(top, top / "build" / "memo.json")
+            return memo.gate_key("g", watch, None, within), memo.gate_key("g", watch, None)
+
+        def bump() -> None:
+            git(inside, "commit", "-q", "-am", "more")
+            git(top, "commit", "-q", "-am", "bump")
+
+        first = keys()
+        write(inside, "readme.md", "changed\n")
+        edited = keys()
+        assert edited[0] == first[0] and edited[1] != first[1], "its commit stands for all of it where nobody says what counts"
+        bump()
+        bumped = keys()
+        assert bumped[0] == first[0] and bumped[1] not in (first[1], None)
+        write(inside, "src/a.cc", "b\n")
+        assert keys()[0] != first[0]
+        bump()
+        assert keys()[0] not in (first[0], None)
 
 
 def test_memo_keys_a_test_binary_on_its_artifact(root: Path) -> None:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,7 +52,11 @@ class Check:
     #: A watched gate without one is keyed on its files alone.
     stamp: Callable[[], str] | None = None
 
+    #: Of a submodule that is watched, the globs in it that the gate is about, so that no other change of it is a new key; without them its commit is.
+    within: Mapping[str, tuple[str, ...]] | None = None
+
     _watch: Watch | None = field(default=None, init=False, repr=False, compare=False)
+    _within: dict[str, Watch] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.always == (self.watches is not None):
@@ -62,6 +66,10 @@ class Check:
             if not self.watches:
                 raise CheckRegistryError(f"check {self.name!r} watches nothing, so it would never run")
             self._watch = Watch.of(self.watches)
+        for path, globs in (self.within or {}).items():
+            if self._watch is None or not self._watch.matches(path) or not globs:
+                raise CheckRegistryError(f"check {self.name!r} says what it watches within {path!r}, which it does not watch")
+            self._within[path] = Watch.of(globs)
 
     def touched_by(self, paths: list[str]) -> list[str]:
         """Which of `paths` this gate is about; everything for an `always` gate."""
@@ -74,6 +82,9 @@ def validate_checks(checks: list[Check], *, root: Path) -> None:
     if not tracked:
         return
     dead = [(c.name, p) for c in checks if c._watch is not None for p in c._watch.dead_patterns(tracked)]
+    # One that is not checked out has none of its files here, and the gate no key.
+    inner = {path: tracked_files(root / path) for path in {p for c in checks for p in c._within} if (root / path / ".git").exists()}
+    dead += [(c.name, f"{path}/{p}") for c in checks for path, watch in c._within.items() if path in inner for p in watch.dead_patterns(inner[path])]
     if dead:
         lines = "\n".join(f"  {name}: {pattern!r}" for name, pattern in dead)
         raise CheckRegistryError(f"check: these watch globs match no tracked file, so the rule is stale:\n{lines}")
@@ -147,7 +158,7 @@ def run_checks(
     keys: dict[str, str | None] = {}
     if memo is not None:
         for c in static + slow:
-            keys[c.name] = memo.gate_key(c.name, c._watch, c.stamp)
+            keys[c.name] = memo.gate_key(c.name, c._watch, c.stamp, c._within)
     done = [c for c in static + slow if memo is not None and memo.gate_passed_before(c.name, keys.get(c.name))]
     for c in done:
         ui.write_line(console.dim(f"--- skipped {c.name} (passed before on identical inputs) ---"))
@@ -189,12 +200,12 @@ def run_checks(
             if memo is None:
                 return
             if not ok:
-                memo.forget_gate(c.name)
+                memo.forget_gate(c.name, keys.get(c.name))
                 return
             # A writer may have rewritten what it watches, so its pass is keyed on the files as they are now.
             if c in writers:
                 memo.invalidate_files()
-                memo.record_gate(c.name, memo.gate_key(c.name, c._watch, c.stamp))
+                memo.record_gate(c.name, memo.gate_key(c.name, c._watch, c.stamp, c._within))
             else:
                 memo.record_gate(c.name, keys.get(c.name))
 

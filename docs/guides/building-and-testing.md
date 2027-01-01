@@ -735,7 +735,8 @@ And it is keyed on the executables its tests start, which `sc_nexus_binary(<targ
 A test that starts one it does not name is skipped though that program changed.
 A build configured before those lists existed memoizes no test, and a run through the build server memoizes none either, since the server tracks what each binary read.
 The platform and the GPU driver version are part of that key too, because a driver update is the change git never sees.
-A gate or binary whose key matches a recorded pass is skipped and named; a failure forgets the pass.
+A gate or binary whose key matches one of its last 20 passes is skipped and named; a gate that fails forgets the pass on those inputs, and a binary all of its own.
+**A watched submodule counts as its commit**, so that any change of it is a new key, unless the gate says by `Check.within` which files in it count.
 An `always` gate and a thorough trigger are never memoized, and `--all` or a gate named on the command line bypasses the reads.
 The cache is `build/check-memo.json`, and deleting it can never affect correctness: a miss is a run.
 This is what makes a second `check` after a docs tweak, a flaky test or a no-op merge cost only what changed.

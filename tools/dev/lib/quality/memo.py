@@ -1,7 +1,8 @@
 """A cache of `check` verdicts, keyed on content rather than on git history.
 
 Selection answers "could this change affect this gate"; the memo answers "has this gate already passed on exactly these inputs".
-A gate whose key is unchanged since it last passed is skipped, and the run says so.
+A gate whose key is one of those it passed with lately is skipped, and the run says so.
+Several are kept, as a merge, a run over the change without it and a look at an older state each have their own.
 
 A watched gate's key is the blob id of every tracked file its globs match, with a dirty or untracked file hashed from disk instead, plus a stamp naming the tool that runs it.
 A test binary's key is the hash of its artifact, which already folds in every source it compiled from, plus the preset,
@@ -24,7 +25,7 @@ import os
 import platform
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from ..core import profile
@@ -32,6 +33,9 @@ from ..core.models import RuntimeInputs
 from .watch import Watch
 
 _VERSION = 1
+
+# How many passes of a gate, and of a test binary on a preset, are remembered.
+_KEPT = 20
 
 
 def _sha256_file(path: Path) -> str:
@@ -82,6 +86,12 @@ def file_ids(root: Path) -> dict[str, str] | None:
         full = root / path
         if full.is_file():
             ids[path] = "disk:" + _sha256_file(full)
+        elif path in ids and (full / ".git").exists():
+            # A submodule that is moved or edited: what it has in it.
+            within = file_ids(full)
+            if within is None:
+                return None
+            ids[path] = "disk:" + hashlib.sha256("\n".join(f"{p}\0{i}" for p, i in sorted(within.items())).encode()).hexdigest()
         else:
             ids.pop(path, None)
     return ids
@@ -123,6 +133,7 @@ class CheckMemo:
         self.path = path
         self.read = read
         self._ids: dict[str, str] | None = None
+        self._within: dict[str, dict[str, str] | None] = {}
         self._ordered: list[str] = []
         self._ids_loaded = False
         self._env: str | None = None
@@ -140,6 +151,7 @@ class CheckMemo:
         """Forget the working tree's ids, after a fixer rewrote files."""
         self._ids_loaded = False
         self._ids = None
+        self._within = {}
 
     def _file_ids(self) -> dict[str, str] | None:
         if not self._ids_loaded:
@@ -148,8 +160,12 @@ class CheckMemo:
             self._ids_loaded = True
         return self._ids
 
-    def gate_key(self, name: str, watch: Watch | None, stamp: Callable[[], str] | None) -> str | None:
-        """The key for a watched gate, or None when it cannot be keyed and must run."""
+    def gate_key(self, name: str, watch: Watch | None, stamp: Callable[[], str] | None,
+                 within: Mapping[str, Watch] | None = None) -> str | None:
+        """The key for a watched gate, or None when it cannot be keyed and must run.
+
+        A submodule in `within` counts by those of its files that are watched there, and any other by its commit.
+        """
         if watch is None:
             return None
         ids = self._file_ids()
@@ -159,21 +175,40 @@ class CheckMemo:
         h.update(f"gate:{name}\n".encode())
         h.update(((stamp() if stamp else "") + "\n").encode())
         for path in watch.covered(self._ordered):
-            h.update(f"{path}\0{ids[path]}\n".encode())
+            if within is None or path not in within:
+                h.update(f"{path}\0{ids[path]}\n".encode())
+                continue
+            if path not in self._within:
+                self._within[path] = file_ids(self.root / path) if (self.root / path / ".git").exists() else None
+            inner = self._within[path]
+            if inner is None:
+                return None
+            for p in within[path].covered(sorted(inner)):
+                h.update(f"{path}/{p}\0{inner[p]}\n".encode())
         return h.hexdigest()
 
     def gate_passed_before(self, name: str, key: str | None) -> bool:
-        return self.read and key is not None and self._data["gates"].get(name) == key
+        return self.read and key is not None and key in self._kept("gates", name)
 
     def record_gate(self, name: str, key: str | None) -> None:
         if key is None:
             return
-        self._data["gates"][name] = key
+        self._keep("gates", name, key)
         self._save()
 
-    def forget_gate(self, name: str) -> None:
-        if self._data["gates"].pop(name, None) is not None:
+    def forget_gate(self, name: str, key: str | None) -> None:
+        """A failure says that a pass on the same inputs was by chance, and nothing of any other."""
+        if key in self._kept("gates", name):
+            self._data["gates"][name] = [k for k in self._kept("gates", name) if k != key]
             self._save()
+
+    def _kept(self, kind: str, name: str) -> list[str]:
+        """The keys that passed, the last first."""
+        kept = self._data[kind].get(name, [])
+        return [kept] if isinstance(kept, str) else kept
+
+    def _keep(self, kind: str, name: str, key: str) -> None:
+        self._data[kind][name] = [key, *(k for k in self._kept(kind, name) if k != key)][:_KEPT]
 
     # -- tests -------------------------------------------------------------
 
@@ -230,7 +265,7 @@ class CheckMemo:
         done: set[str] = set()
         for name, artifact in artifacts:
             key = self.test_key(preset_name, name, artifact, inputs)
-            if key is not None and self._data["tests"].get(f"{preset_name}/{name}") == key:
+            if key is not None and key in self._kept("tests", f"{preset_name}/{name}"):
                 done.add(name)
         return done
 
@@ -241,7 +276,7 @@ class CheckMemo:
         for name, artifact in passed:
             key = self.test_key(preset_name, name, artifact, inputs)
             if key is not None:
-                self._data["tests"][f"{preset_name}/{name}"] = key
+                self._keep("tests", f"{preset_name}/{name}", key)
         self._save()
 
     # -- storage -----------------------------------------------------------
