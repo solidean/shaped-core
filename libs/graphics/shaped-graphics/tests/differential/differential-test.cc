@@ -31,9 +31,10 @@ struct configuration
 };
 
 /// Holds a configuration's differences from a ground truth: each fails, unless the file knows its driver diverges.
-/// A known `bug-` divergence that no longer shows fails too, so a fixed driver bounds its line.
-/// A `debt-` one names a difference both APIs allow, which a driver may show or not, so agreement only logs.
-/// So does a bounded one, since a release known to diverge may compute it right on another GPU.
+/// What is known never fails: nobody who ships something else can mend a driver, and the issue has it already.
+/// A `bug-` divergence that no longer shows says so in the log, as the driver may be fixed or another GPU of the vendor compute it right;
+/// not as a warning, which fails a test as well.
+/// A `debt-` one names a difference both APIs allow, which a driver may show or not, so agreement is only logged; a bounded one's as well.
 void judge(sg_diff::workload const& w,
            configuration const& c,
            cc::string_view against,
@@ -55,10 +56,9 @@ void judge(sg_diff::workload const& w,
                     w.file, w.entry, c.label, against, known->issue, known->through.value().major,
                     known->through.value().minor);
     else if (lines.empty())
-        CHECK(false).context(cc::format("{} {} on {} agrees with {}, though its file expects {}: if the driver "
-                                        "fixed it, bound that `known` line by the newest release that diverged, "
-                                        "`nvidia<=610.88`, and check the issue",
-                                        w.file, w.entry, c.label, against, known->issue));
+        CC_LOG_INFO("differential: {} {} on {} AGREES with {}, though its file expects {}: note this GPU and its driver "
+                    "in the issue, and bound that `known` line, `nvidia<=610.88`, once a release fixed it on every GPU",
+                    w.file, w.entry, c.label, against, known->issue);
     else
         CC_LOG_INFO("differential: {} {} on {} diverges from {} as {} says: {}", w.file, w.entry, c.label, against,
                     known->issue, lines.front());

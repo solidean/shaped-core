@@ -41,3 +41,8 @@ Bounded on 2026-12-06 as `known nvidia<=610.88 vulkan`, the newest release seen 
 On releases up to it the line logs whether they diverge or not.
 Every GPU seen agreeing is a Blackwell, the RTX 5080 already on 610.88, and the one seen diverging an Ada, so the fix may be the architecture rather than the driver.
 An RTX 4090 on a release after 610.88 is the measurement that would tell, and it fails there if it still diverges.
+
+**It is the architecture and not the driver**, measured on 2027-01-01: an RTX 3080 Ti Laptop GPU, an Ampere, diverges on 617.14 by dxc and native alike, 1023 of 1024 elements.
+That is the release on which the RTX 5070 Laptop GPU agrees.
+So the lines are without a bound again, and a GPU that agrees is told in the log.
+What is known fails no test (Philip, 2027-01-01): it blocked ships that had nothing to do with it.

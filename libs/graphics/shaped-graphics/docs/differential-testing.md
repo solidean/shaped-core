@@ -92,8 +92,9 @@ The vendor is `amd`, `apple`, `intel` or `nvidia`, matched by the adapter's PCI 
 A vendor may name its drivers: `amd/mesa` is RADV and any other Mesa driver of AMD's hardware, `amd/own` is AMD's own, and `amd` is both.
 Mesa's are those whose driver info starts `Mesa`, so no driver's name need be known.
 On a matching context a difference logs at info, naming the issue, where it would fail.
-**A known line that stops diverging fails**, against the reference and against the interpreter, and the issue gets checked.
-**A fixed driver bounds its line rather than retiring it**, or every machine on an older driver would fail at once:
+**What is known never fails a test** (Philip, 2027-01-01), as it would block whoever ships something else on such a machine.
+So where a matching context agrees after all the log says so, `AGREES`, and asks for the GPU and its driver to be noted in the issue.
+**A driver that is fixed on every GPU bounds its line**, so that a divergence that comes back is found:
 
 ```sgl
 // differential: known nvidia<=610.88 vulkan bug-sg-diff-half-math-unrounded-on-nvidia-vulkan
@@ -102,8 +103,9 @@ On a matching context a difference logs at info, naming the issue, where it woul
 `<=` names the newest release known to diverge, so the line matches no later driver, which is held as if the line were absent.
 On the releases it matches it logs either way, since one release may compute a file right on one GPU and wrong on another.
 A release is `sg::adapter_info::release`, which sg reads for NVIDIA so far; a bound on another vendor does not parse.
-The exception is a line naming a `debt-` issue: there the test, not the driver, is what falls short, and a driver may pick either behavior the APIs allow.
-So a matching context that agrees logs at info, and the line goes once the test can tell the two apart.
+Of a divergence that depends on the GPU no release is the last one, so its line has no bound.
+A line naming a `debt-` issue is for where the test, not the driver, is what falls short, and a driver may pick either behavior the APIs allow.
+It goes once the test can tell the two apart.
 A trailing `precise` scopes a line to [the strict-floor twin](#the-strict-floor-twin) alone.
 A trailing `across` scopes it to the tests that hold one GPU to another, the reference and the backends of one machine.
 Those pass two values that both lie in the interpreter's range, but a file held `exact` commits only a hash of each output.

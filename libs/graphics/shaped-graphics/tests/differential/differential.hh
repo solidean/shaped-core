@@ -107,7 +107,7 @@ struct sg_diff::setup
     interpreter_half (*interpreted)(sg::context& ctx) = nullptr;
 };
 
-/// A divergence a vendor's driver is known for, which logs rather than fails until the driver stops showing it.
+/// A divergence a vendor's driver is known for, which logs and never fails, whether a GPU shows it or not.
 struct sg_diff::known_divergence
 {
     /// Which of a vendor's drivers a line names: every one, Mesa's alone, or the vendor's own alone.
@@ -122,7 +122,7 @@ struct sg_diff::known_divergence
     drivers driver = drivers::any;
     /// The newest release known to diverge, `nvidia<=610.88`'s: a line with one matches only drivers up to it,
     /// and logs there whether they diverge or not, since the same release may compute it right on another GPU.
-    /// Without one, a line matches every release and fails where it agrees, so a fixed driver gets its bound.
+    /// Without one, a line matches every release, and says so where it agrees: for what depends on the GPU, or is in the newest driver.
     cc::optional<sg::driver_release> through;
     sg::backend_kind backend = sg::backend_kind::dx12;
     cc::string issue;
