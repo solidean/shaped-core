@@ -761,7 +761,8 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
    Any other refusal — a protected branch, a declined server hook, a missing permission, an unreachable remote — stops at once with git's own output, since no merge answers it.
    The tests do not rerun: they passed on this change, and what came in was gated by whoever pushed it.
 
-**A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, with what step 3's merge brought in, and what the remote gains during the gate is merged and pushed without one.
+**A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, with what step 3's merge brought in.
+What the remote gains during the gate is merged and pushed without one.
 
 **A gate that is red over such a first merge is run again over the change alone**, and ship says whose fault it is: this change's, or what came in, alone or with it.
 The branch is as it was afterwards, with the merge in it.
