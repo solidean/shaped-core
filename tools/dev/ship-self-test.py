@@ -25,6 +25,8 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.dev.cmd import Generated, ship  # noqa: E402
+from tools.dev.lib.core import step_times  # noqa: E402
+from tools.dev.lib.core.step_times import StepTimes  # noqa: E402
 
 VERBOSE = "-v" in sys.argv
 
@@ -460,6 +462,19 @@ def test_live_a_generator_that_writes_another_file_stops_ship(base: Path) -> Non
 
 
 # ---------------------------------------------------------------------------
+
+def test_times_of_other_processes_are_in_the_step_they_ran_in() -> None:
+    times = StepTimes()
+    times.begin("first")
+    times.begin("second")
+    subprocess.run([sys.executable, "-c", "from tools.dev.lib.core import step_times as t; t.note('long', 2); t.note('short', 0.1); t.note('rare', 0.2, always=True)"],
+                   cwd=Path(__file__).resolve().parents[2], check=True)
+    times.begin("first")
+    lines = times.end()
+    assert len(lines) == 4 and "first (2 times)" in lines[1] and "long 2.0" in lines[2] and "short" not in "".join(lines), lines
+    assert lines[3].strip() == "rare: 0.2 s", lines
+    step_times.note("nobody listens", 1)
+
 
 def main() -> int:
     tests = [v for k, v in globals().items() if k.startswith("test_")]

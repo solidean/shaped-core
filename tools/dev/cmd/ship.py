@@ -36,6 +36,7 @@ from tools import dev
 from tools.dev import console
 
 from ..lib.core import fail_fast
+from ..lib.core.step_times import StepTimes
 from ..lib.pipeline import build_server
 from ..lib.pipeline import test as pipeline_test
 from ..lib.project import submodules as lib
@@ -524,8 +525,9 @@ def _say_whose(ctx: Context, own: str, *argv: str) -> None:
          else "IT IS WHAT CAME IN, alone or with this change: without it the gate is green")
 
 
-def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = None, own: str | None = None) -> None:
+def _gate(ctx: Context, times: StepTimes, *, tests: bool, prover: build_server.Session | None = None, own: str | None = None) -> None:
     """`own` is the change before the merge that is gated with it, where one was made."""
+    times.begin("static gates")
     # The static gates first, then the question only they raise, so a fixer's rewrite stops ship before the test tail runs.
     if _dev(ctx, "check", "--fix", "--no-test") != 0:
         if own is not None and not _dirty(ctx.root):
@@ -535,6 +537,7 @@ def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = No
         ctx.die(_changed_during_gate(dirty, "commit them and ship again"))
     if not tests:
         return
+    times.begin("slow gates")
     # The server's proof stands in for the build and test steps; a server that cannot prove leaves them to run.
     proven = _prove(ctx, prover) if prover is not None else None
     if proven is False:
@@ -582,6 +585,16 @@ def _is_rejected(text: str) -> bool:
 
 
 def run(args: argparse.Namespace, ctx: Context) -> None:
+    times = StepTimes()
+    try:
+        _ship(args, ctx, times)
+    finally:
+        # Also of one that stopped, as a gate that is red took its time as well.
+        for line in times.end():
+            _say(line)
+
+
+def _ship(args: argparse.Namespace, ctx: Context, times: StepTimes) -> None:
     # The gates run in child dev.py processes, the submodules' own among them, and read the flags from the environment.
     build_server.export(a.server_flag(args))
     branch = _branch_of(ctx.root)
@@ -591,7 +604,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         ctx.die("ship needs every edit committed; uncommitted here:\n  " + "\n  ".join(dirty[:10]))
 
     if not args.dry_run:
+        times.begin("first look")
         _first_look(ctx, branch)
+    times.begin("pull")
 
     # The submodules that carry work of their own: unpushed commits on the branch .gitmodules names.
     subs = lib.list_submodules(ctx.root)
@@ -635,8 +650,11 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     _dev(ctx, "submodules", "sync")  # brings the others to what a pull recorded; never touches the ones ahead
 
     # A submodule with a driver of its own has a gate of its own, which its rules require before its push; the parent's gate does not run it.
+    if shipping:
+        times.begin("gates of submodules")
     for s in shipping:
         _gate_submodule(ctx, s, tests=True)
+    times.begin("bump and close")
 
     _bump(ctx, bumping)
     if closes := closed_ids(args.closes):
@@ -646,8 +664,9 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     for round_no in range(1, rounds + 1):
         # A later round follows a merge the remote forced: the static gates see what it broke, and the tests ran on this change already.
         if gates_merges or round_no == 1:
-            _gate(ctx, tests=round_no == 1, prover=prover, own=own if round_no == 1 else None)
+            _gate(ctx, times, tests=round_no == 1, prover=prover, own=own if round_no == 1 else None)
         if not gates_merges:
+            times.begin("merge before the push")
             before = _git(ctx.root, "rev-parse", "HEAD").stdout.strip()
             _merge_upstream(ctx, ctx.root, branch, "this repository")
             _dev(ctx, "submodules", "sync")
@@ -657,6 +676,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
                         "mend it, commit, and ship again")
         # Submodules first, so the pointers the parent pushes always name commits their remotes have.
         # One whose remote moved merges what came in, gates it statically and is bumped again, and the round starts over.
+        times.begin("push")
         moved = None
         for s in list(shipping):
             pushed = _git(ctx.root / s.path, "push", "origin", f"HEAD:{s.branch}")
@@ -669,6 +689,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
             shipping.remove(s)
         if moved is not None:
             _say(f"origin/{moved.branch} of {moved.path} moved during the gate (round {round_no}); merging it and gating again")
+            times.begin("gates of submodules")
             _merge_upstream(ctx, ctx.root / moved.path, moved.branch, moved.path)
             _gate_submodule(ctx, moved, tests=False)
             _bump(ctx, [moved])
@@ -687,6 +708,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         if not gates_merges:
             _say(f"origin/{branch} moved before the push (round {round_no}); merging it")
             continue
+        times.begin("pull")
         _say(f"origin/{branch} moved during the gate (round {round_no}); merging it and gating again")
         _merge_upstream(ctx, ctx.root, branch, "this repository")
         _dev(ctx, "submodules", "sync")
