@@ -64,6 +64,8 @@ class Policy:
     # With `ship_gates_merges` False, what a merge has to pass before it is pushed, given the context and the commit before the merge: a quick build.
     # It is called only where something came in, again for each later round, and False stops ship with the merge committed and nothing pushed.
     ship_tries_merge: Callable[[Context, str], bool] | None = None
+    # Builds all that the test gate would build for that preset, and every test binary, in a way of the project's own; False has the gate build as ever.
+    gate_builds: Callable[[Context, dev.Preset], bool] | None = None
     # What `ship` writes again where its merge conflicts in nothing else, instead of stopping at a conflict nobody has to judge.
     generated: tuple[Generated, ...] = ()
     # The `check` registry, `(ctx, standard, *, memo, all_presets) -> list[Check]` over cmd/check.py's standard gates by name.

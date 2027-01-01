@@ -246,8 +246,10 @@ def standard_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_pres
             dev.ui.write_line("test: the change touches no file a test reads, so nothing is built or run")
             return True
 
-        results = dev.build(presets, None, root=ctx.root, auto_configure=True, mirror=mirror, verbose=verbose,
-                            server=ctx.build_server(gate=True))
+        builds = ctx.policy.gate_builds
+        left = presets[1:] if builds is not None and builds(ctx, presets[0]) else presets
+        results = dev.build(left, None, root=ctx.root, auto_configure=True, mirror=mirror, verbose=verbose,
+                            server=ctx.build_server(gate=True)) if left else []
         if not all(r.ok for r in results):
             dev.report.print_build_failure(results, presets, ctx.root)
             return False

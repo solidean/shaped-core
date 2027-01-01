@@ -765,6 +765,10 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
 It is then merged and pushed, and merged again where the remote moved, with no gate run on a merge.
 `Policy.ship_tries_merge` is a function that such a merge has to pass before its push, a quick build, called only where something came in.
 
+**A project with a faster way to build than a process for each file gives it to the test gate as `Policy.gate_builds`**:
+it is called for the default preset, and builds all that the gate would, every test binary included.
+Where it returns False the gate builds as ever, and says what is wrong.
+
 **A project names the files it generates in `Policy.generated`**, each set with the command that writes it, as an overview made of measurements:
 where a merge of this repository conflicts in those alone, ship runs the command on the merged tree and commits the merge.
 A conflict in any other file stops it as before, and so does a command that fails or changes another file, with the merge left open.
