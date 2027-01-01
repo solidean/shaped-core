@@ -182,6 +182,8 @@ def _first_look(ctx: Context, branch: str) -> None:
     base = _git(ctx.root, "merge-base", f"origin/{branch}", "HEAD")
     if base.returncode != 0:
         return  # never pushed, so there is no change to narrow this to
+    if base.stdout == _git(ctx.root, "rev-parse", "HEAD").stdout:
+        return  # only a submodule has something to push, which its own gate looks at
     # Nothing is uncommitted, so what the push sends is between two commits, and no file of the checkout has to be looked at for it.
     sent = ("--commit", f"{base.stdout.strip()}..HEAD")
     looks = {"shaped-lint": ("lint", "shaped", *sent), "format": ("format", *sent, "--check-only"), "issues": ("issues", "check")}

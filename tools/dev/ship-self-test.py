@@ -257,13 +257,14 @@ def _ship_over_a_merge(base: Path, is_red: Callable[[Path], bool], gates_merges:
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
         ship_gates_merges=gates_merges, ship_tries_merge=None, build_server=None, generated=()))
     real, ship._dev = ship._dev, fake_dev
+    real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     real_say, ship._say = ship._say, said.append
     try:
         ship.run(parser.parse_args(["ship"]), ctx)
     except AssertionError as e:
         said.append(str(e))
     finally:
-        ship._dev, ship._say = real, real_say
+        ship._dev, ship._dev_captured, ship._say = real, real_captured, real_say
     return saw, "\n".join(said), _git(mine, "branch", "--show-current").strip() + " " + " ".join(sorted(p.name for p in mine.iterdir() if p.is_file()))
 
 
@@ -340,6 +341,19 @@ def test_live_what_the_first_look_can_fix_is_fixed_and_left_to_commit(base: Path
     asked, died, _ = _ship_with(base, fixes)
     assert "shaped-lint, format failed" in died and "to commit:\n   M mine" in died, died
     assert [a.split()[0] for a in asked[3:]] == ["lint", "format"] and "--fix" in asked[3] and "--check-only" not in asked[4], asked
+
+
+def test_live_nothing_is_looked_at_where_only_a_submodule_has_work(base: Path) -> None:
+    _, mine = _world(base)
+
+    def unasked(ctx, *argv: str) -> tuple[int, str]:
+        raise AssertionError(argv)
+
+    real, ship._dev_captured = ship._dev_captured, unasked
+    try:
+        ship._first_look(types.SimpleNamespace(root=mine), "main")
+    finally:
+        ship._dev_captured = real
 
 
 def test_live_closes_are_one_call_and_one_commit_of_what_they_changed(base: Path) -> None:
