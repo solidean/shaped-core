@@ -761,6 +761,7 @@ It knows its own verdict, so there is no wrapper exit code to misread and no pus
 
 **A project whose every push is gated can set `Policy.ship_gates_merges` to False**: the change is gated once, as it was made, before step 3's merge of this repository.
 It is then merged and pushed, and merged again where the remote moved, with no gate run on a merge.
+`Policy.ship_tries_merge` is a function that such a merge has to pass before its push, a quick build, called only where something came in.
 
 **A project names the files it generates in `Policy.generated`**, each set with the command that writes it, as an overview made of measurements:
 where a merge of this repository conflicts in those alone, ship runs the command on the merged tree and commits the merge.

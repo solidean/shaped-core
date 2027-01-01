@@ -9,6 +9,7 @@ The gate is the project's own `dev.py check`, whatever registry the project wire
 A push the remote rejected because it moved merges again and re-runs the static gates on top of what came in, up to three rounds;
 the tests ran on this change already, and what came in was gated by whoever pushed it.
 A project whose `Policy.ship_gates_merges` is False gates its change as it was made, then merges and pushes, and gates nothing of a merge.
+`Policy.ship_tries_merge` is what such a project has a merge pass all the same, a quick build, before the push.
 A merge that conflicts only in files the project generates (`Policy.generated`) is finished by writing them again; any other conflict stops ship.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
 
@@ -560,8 +561,13 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
         if gates_merges or round_no == 1:
             _gate(ctx, tests=round_no == 1, prover=prover)
         if not gates_merges:
+            before = _git(ctx.root, "rev-parse", "HEAD").stdout.strip()
             _merge_upstream(ctx, ctx.root, branch, "this repository")
             _dev(ctx, "submodules", "sync")
+            tries = ctx.policy.ship_tries_merge
+            if tries is not None and _git(ctx.root, "rev-parse", "HEAD").stdout.strip() != before and not tries(ctx, before):
+                ctx.die(f"ship: what origin/{branch} brought in does not go together with this; the merge is committed here and nothing was pushed: "
+                        "mend it, commit, and ship again")
         # Submodules first, so the pointers the parent pushes always name commits their remotes have.
         # One whose remote moved merges what came in, gates it statically and is bumped again, and the round starts over.
         moved = None

@@ -20,6 +20,7 @@ import tempfile
 import traceback
 import types
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -171,7 +172,7 @@ def test_live_a_declining_hook_is_final(base: Path) -> None:
     assert "[remote rejected]" in text and not ship._is_rejected(text), text
 
 
-def _ship_while_main_moves(base: Path, gates_merges: bool) -> tuple[list[str], str]:
+def _ship_while_main_moves(base: Path, gates_merges: bool, tries_merge: Callable[..., bool] | None = None) -> tuple[list[str], str]:
     """The gates `ship` ran while another push landed during the first, and the remote's commits after it."""
     remote, mine = _world(base)
     other = _clone(base, remote, "other")
@@ -191,7 +192,8 @@ def _ship_while_main_moves(base: Path, gates_merges: bool) -> tuple[list[str], s
 
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
-    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=gates_merges, build_server=None, generated=()))
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
+        ship_gates_merges=gates_merges, ship_tries_merge=tries_merge, build_server=None, generated=()))
     real, ship._dev = ship._dev, fake_dev
     try:
         ship.run(parser.parse_args(["ship"]), ctx)
@@ -204,6 +206,29 @@ def test_live_a_project_that_trusts_merges_gates_its_change_once(base: Path) -> 
     gates, log = _ship_while_main_moves(base, gates_merges=False)
     assert gates == ["check --fix --no-test", "check --slow"], gates
     assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
+
+
+def test_live_a_merge_is_tried_before_it_is_pushed(base: Path) -> None:
+    tried: list[str] = []
+
+    def tries(ctx, before: str) -> bool:
+        tried.append(_git(ctx.root, "log", "-1", "--format=%s", before).strip())
+        return True
+
+    _, log = _ship_while_main_moves(base, gates_merges=False, tries_merge=tries)
+    assert tried == ["mine"], tried
+    assert "mine" in log.split("\n") and "theirs" in log.split("\n"), log
+
+
+def test_live_a_merge_that_does_not_build_is_not_pushed(base: Path) -> None:
+    said = ""
+    try:
+        _ship_while_main_moves(base, gates_merges=False, tries_merge=lambda ctx, before: False)
+    except AssertionError as e:
+        said = str(e)
+    assert "nothing was pushed" in said, said
+    log = _git(base / "remote.git", "log", "--format=%s", "main")
+    assert "mine" not in log.split("\n") and "theirs" in log.split("\n"), log
 
 
 def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
@@ -255,7 +280,8 @@ def _ship_over_generated(base: Path, *flags: str, also: bool = False) -> tuple[P
     generated = Generated(paths=("total.txt",), command=(sys.executable, "generate.py", *flags))
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
-    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(ship_gates_merges=False, build_server=None, generated=(generated,)))
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
+        ship_gates_merges=False, ship_tries_merge=None, build_server=None, generated=(generated,)))
     real, ship._dev = ship._dev, lambda ctx, *argv: 0
     died = ""
     try:

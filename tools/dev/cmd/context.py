@@ -61,6 +61,9 @@ class Policy:
     # Whether `ship` merges the remote before its gate, and gates again what it merges when the remote moved meanwhile.
     # False gates the change as it was made, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
     ship_gates_merges: bool = True
+    # With `ship_gates_merges` False, what a merge has to pass before it is pushed, given the context and the commit before the merge: a quick build.
+    # It is called only where something came in, again for each later round, and False stops ship with the merge committed and nothing pushed.
+    ship_tries_merge: Callable[[Context, str], bool] | None = None
     # What `ship` writes again where its merge conflicts in nothing else, instead of stopping at a conflict nobody has to judge.
     generated: tuple[Generated, ...] = ()
     # The `check` registry, `(ctx, standard, *, memo, all_presets) -> list[Check]` over cmd/check.py's standard gates by name.
