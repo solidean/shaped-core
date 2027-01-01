@@ -233,6 +233,58 @@ def test_live_a_merge_that_does_not_build_is_not_pushed(base: Path) -> None:
     assert "mine" not in log.split("\n") and "theirs" in log.split("\n"), log
 
 
+def _ship_over_a_merge(base: Path, is_red: Callable[[Path], bool], gates_merges: bool = False) -> tuple[list[str], str, str]:
+    """What each slow gate saw where the remote had a commit before ship began, what ship said, and the branch afterwards."""
+    remote, mine = _world(base)
+    other = _clone(base, remote, "other")
+    _commit(other, "theirs")
+    _git(other, "push", "-q", "origin", "main")
+    _commit(mine, "mine")
+    saw: list[str] = []
+    said: list[str] = []
+
+    def fake_dev(ctx, *argv: str) -> int:
+        if argv[:2] != ("check", "--slow"):
+            return 0
+        saw.append(" ".join(n for n in ("mine", "theirs") if (mine / n).exists()))
+        return 1 if is_red(mine) else 0
+
+    def die(message: str) -> None:
+        raise AssertionError(message)
+
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
+        ship_gates_merges=gates_merges, ship_tries_merge=None, build_server=None, generated=()))
+    real, ship._dev = ship._dev, fake_dev
+    real_say, ship._say = ship._say, said.append
+    try:
+        ship.run(parser.parse_args(["ship"]), ctx)
+    except AssertionError as e:
+        said.append(str(e))
+    finally:
+        ship._dev, ship._say = real, real_say
+    return saw, "\n".join(said), _git(mine, "branch", "--show-current").strip() + " " + " ".join(sorted(p.name for p in mine.iterdir() if p.is_file()))
+
+
+def test_live_what_the_remote_had_is_gated_with_the_change(base: Path) -> None:
+    saw, said, _ = _ship_over_a_merge(base, lambda repo: False)
+    assert saw == ["mine theirs"] and "whose" not in said and "IT IS" not in said, (saw, said)
+    assert "mine" in _git(base / "remote.git", "log", "--format=%s", "main").split("\n")
+
+
+def test_live_a_red_gate_says_that_it_is_what_came_in(base: Path) -> None:
+    saw, said, after = _ship_over_a_merge(base, lambda repo: (repo / "theirs").exists())
+    assert saw == ["mine theirs", "mine"] and "IT IS WHAT CAME IN" in said and "nothing was pushed" in said, (saw, said)
+    assert after == "main c1 mine theirs", after
+
+
+def test_live_a_red_gate_says_that_it_is_the_change(base: Path) -> None:
+    saw, said, after = _ship_over_a_merge(base, lambda repo: (repo / "mine").exists())
+    assert saw == ["mine theirs", "mine"] and "IT IS THIS CHANGE" in said, (saw, said)
+    assert after == "main c1 mine theirs", after
+
+
 def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=True)
     assert gates == ["check --fix --no-test", "check --slow", "check --fix --no-test"], gates

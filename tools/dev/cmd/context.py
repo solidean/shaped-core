@@ -58,8 +58,8 @@ class Policy:
     companions: tuple[dev.Companion, ...] = ()
     # The optional local build server `build` and `test` build through when opted in (lib/pipeline/build_server.py).
     build_server: dev.BuildServer | None = None
-    # Whether `ship` merges the remote before its gate, and gates again what it merges when the remote moved meanwhile.
-    # False gates the change as it was made, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
+    # Whether `ship` gates again what it merges when the remote moved during its gate; before that gate it merges in any case.
+    # False gates once, then merges and pushes: for a busy branch whose every push was gated by whoever made it.
     ship_gates_merges: bool = True
     # With `ship_gates_merges` False, what a merge has to pass before it is pushed, given the context and the commit before the merge: a quick build.
     # It is called only where something came in, again for each later round, and False stops ship with the merge committed and nothing pushed.
