@@ -8,7 +8,7 @@ so `ship` is the only command that pushes.
 The gate is the project's own `dev.py check`, whatever registry the project wired, so its extra roots already cover the submodules' prose and links.
 A push the remote rejected because it moved merges again and re-runs the static gates on top of what came in, up to three rounds;
 the tests ran on this change already, and what came in was gated by whoever pushed it.
-A project whose `Policy.ship_gates_merges` is False gates its change as it was made, then merges and pushes, and gates nothing of a merge.
+A project whose `Policy.ship_gates_merges` is False gates once, its change with what the remote had as it began, and gates nothing of what it merges later.
 `Policy.ship_tries_merge` is what such a project has a merge pass all the same, a quick build, before the push.
 A merge that conflicts only in files the project generates (`Policy.generated`) is finished by writing them again; any other conflict stops ship.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
@@ -449,9 +449,31 @@ def _thorough(ctx: Context) -> bool:
     return thorough_gate(ctx, branch_scope(ctx))
 
 
-def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = None) -> None:
+def _say_whose(ctx: Context, own: str, *argv: str) -> None:
+    """After a red gate over the change and what the merge before it brought in: the same gate over the change alone, commit `own`, so that it is known whose fault it is."""
+    _say("the gate is red with what came in; it is run again over this change alone, to say which of the two it is")
+    branch = _branch_of(ctx.root)
+    if branch is None or _git(ctx.root, "checkout", "-q", "--detach", own).returncode != 0:
+        _say("the change alone cannot be checked out, so nobody knows")
+        return
+    try:
+        _dev(ctx, "submodules", "sync")
+        is_red = _dev(ctx, *argv) != 0
+    finally:
+        back = _git(ctx.root, "checkout", "-q", branch)
+        _dev(ctx, "submodules", "sync")
+    if back.returncode != 0:
+        _say(f"`git checkout {branch}` brings the branch back, which failed here:\n{back.stderr.strip()}")
+    _say("IT IS THIS CHANGE: the gate is red without what came in, too" if is_red
+         else "IT IS WHAT CAME IN, alone or with this change: without it the gate is green")
+
+
+def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = None, own: str | None = None) -> None:
+    """`own` is the change before the merge that is gated with it, where one was made."""
     # The static gates first, then the question only they raise, so a fixer's rewrite stops ship before the test tail runs.
     if _dev(ctx, "check", "--fix", "--no-test") != 0:
+        if own is not None and not _dirty(ctx.root):
+            _say_whose(ctx, own, "check", "--no-test")
         ctx.die("ship: the gate failed; nothing was pushed (the bump commit, if any, stays local)")
     if dirty := _dirty(ctx.root):
         ctx.die(_changed_during_gate(dirty, "commit them and ship again"))
@@ -466,7 +488,10 @@ def _gate(ctx: Context, *, tests: bool, prover: build_server.Session | None = No
         ctx.die("ship: a thorough test the change reruns failed; nothing was pushed (the bump commit, if any, stays local)")
     # The whole slow tail, never `test` by name: a project's own slow gate would be skipped by --no-test above and run nowhere.
     # A test binary that already passed on these exact bytes is not run again.
-    if _dev(ctx, "check", "--slow", *(("--skip", "test") if proven else ())) != 0:
+    slow = ("check", "--slow", *(("--skip", "test") if proven else ()))
+    if _dev(ctx, *slow) != 0:
+        if own is not None:
+            _say_whose(ctx, own, *slow)
         ctx.die("ship: the slow gates failed; nothing was pushed (the bump commit, if any, stays local)")
 
 
@@ -543,8 +568,11 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     for s in shipping:
         _merge_upstream(ctx, ctx.root / s.path, s.branch, s.path)
     gates_merges = ctx.policy.ship_gates_merges
-    if gates_merges:
-        _merge_upstream(ctx, ctx.root, branch, "this repository")
+    own = _git(ctx.root, "rev-parse", "HEAD").stdout.strip()
+    _merge_upstream(ctx, ctx.root, branch, "this repository")
+    # A remote that had nothing new leaves nobody else to blame, and neither does a merge that only goes forward.
+    if _git(ctx.root, "rev-parse", "HEAD").stdout.strip() == own or _unpushed(ctx.root, branch) == 0:
+        own = None
     _dev(ctx, "submodules", "sync")  # brings the others to what a pull recorded; never touches the ones ahead
 
     # A submodule with a driver of its own has a gate of its own, which its rules require before its push; the parent's gate does not run it.
@@ -559,7 +587,7 @@ def run(args: argparse.Namespace, ctx: Context) -> None:
     for round_no in range(1, rounds + 1):
         # A later round follows a merge the remote forced: the static gates see what it broke, and the tests ran on this change already.
         if gates_merges or round_no == 1:
-            _gate(ctx, tests=round_no == 1, prover=prover)
+            _gate(ctx, tests=round_no == 1, prover=prover, own=own if round_no == 1 else None)
         if not gates_merges:
             before = _git(ctx.root, "rev-parse", "HEAD").stdout.strip()
             _merge_upstream(ctx, ctx.root, branch, "this repository")
