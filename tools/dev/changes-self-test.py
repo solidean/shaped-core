@@ -314,13 +314,13 @@ def test_test_selection_narrows_and_never_guesses(root: Path) -> None:
 
 
 def test_a_change_of_prose_alone_is_read_by_no_test(root: Path) -> None:
-    inputs = Watch.of(["**/CMakeLists.txt", "tools/dev/cmd/check.py"])
+    inputs = Watch.of(["**/CMakeLists.txt", "tools/dev/cmd/test.py"])
     prose = Watch.of(["**/*.md", "tools/dev/**"])
     assert read_by_tests(["docs/a.md", "libs/geo/readme.md", "tools/dev/x.py"], build_inputs=inputs, prose=prose) == [], \
         "nothing to build"
     assert read_by_tests([], build_inputs=inputs, prose=prose) == []
     assert read_by_tests(["docs/a.md", "libs/geo/src/g.cc"], build_inputs=inputs, prose=prose) == ["libs/geo/src/g.cc"]
-    assert read_by_tests(["tools/dev/cmd/check.py"], build_inputs=inputs, prose=prose) == ["tools/dev/cmd/check.py"], \
+    assert read_by_tests(["tools/dev/cmd/test.py"], build_inputs=inputs, prose=prose) == ["tools/dev/cmd/test.py"], \
         "a build input that is also prose is still read"
 
 

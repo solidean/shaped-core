@@ -873,7 +873,8 @@ def _build_checks(ctx: Context, *, memo: dev.CheckMemo | None = None, all_preset
 _BUILD_INPUTS = Watch.of([
     "**/CMakeLists.txt", "**/*.cmake", "CMakePresets.json", "tools/cmake/**",
     # The harness files that run the tests, as opposed to the rest of dev.py, which the dev-selftest-* gates cover.
-    "tools/dev/lib/pipeline/test.py", "tools/dev/cmd/test.py", "tools/dev/cmd/check.py",
+    # This file is not among them: `project-template-selftest` has it gate a small project, tests and all, where every library was built anew for a line here.
+    "tools/dev/lib/pipeline/test.py", "tools/dev/cmd/test.py",
 ])
 
 # A change to one of these is read by no test, so it runs none.
