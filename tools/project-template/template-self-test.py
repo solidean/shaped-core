@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,6 +40,21 @@ def _run(argv: list[str], cwd: Path) -> None:
     result = subprocess.run(argv, cwd=cwd)
     if result.returncode != 0:
         raise SystemExit(f"template-self-test: FAILED: `{' '.join(argv)}` exited {result.returncode} in {cwd}")
+
+
+def _remove(base: Path, onexc) -> None:
+    """Removes the tree once nobody holds a file of it: the build server lets a build's lock go a moment after the build is answered.
+
+    What the test found is known by then, so a tree that stays held is said and left, and fails nothing.
+    """
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            return shutil.rmtree(base, onexc=onexc)
+        except PermissionError as e:
+            if time.monotonic() > deadline:
+                return print(f"template-self-test: {e.filename} is held by another process, so {base} is left for a person to remove")
+            time.sleep(0.1)
 
 
 def main() -> int:
@@ -76,7 +92,7 @@ def main() -> int:
         if link.exists():
             print(f"template-self-test: {link} is still linked to this checkout, so {base} is left for a person to remove")
         else:
-            shutil.rmtree(base, onexc=clear_readonly)
+            _remove(base, clear_readonly)
 
 
 if __name__ == "__main__":
