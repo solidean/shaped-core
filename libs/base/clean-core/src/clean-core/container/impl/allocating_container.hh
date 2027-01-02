@@ -513,11 +513,20 @@ public:
 
         // Construct new elements with args (not forwarded, so they can be reused)
         // This is safe even if args reference old data because old allocation remains valid
-        for (isize i = 0; i < count; ++i)
+        if constexpr (std::is_trivially_copyable_v<T> && std::is_nothrow_constructible_v<T, Args&...>)
         {
-            new (cc::placement_new, *p_obj_end) T(args...);
-            (*p_obj_end)++;
+            // Nothing throws between two elements, so nobody needs to know how far this is.
+            auto* const end = *p_obj_end + count;
+            for (auto* p = *p_obj_end; p != end; ++p)
+                new (cc::placement_new, p) T(args...);
+            *p_obj_end = end;
         }
+        else
+            for (isize i = 0; i < count; ++i)
+            {
+                new (cc::placement_new, *p_obj_end) T(args...);
+                (*p_obj_end)++;
+            }
 
         if (new_allocation.is_valid()) [[unlikely]]
             this->ensure_capacity_back_finalize(new_allocation);
@@ -564,11 +573,20 @@ public:
         this->reserve_back(new_size);
 
         // Construct new elements with args (not forwarded, so they can be reused)
-        for (isize i = 0; i < new_size; ++i)
+        if constexpr (std::is_trivially_copyable_v<T> && std::is_nothrow_constructible_v<T, Args&...>)
         {
-            new (cc::placement_new, _data.obj_end) T(args...);
-            _data.obj_end++;
+            // Nothing throws between two elements, so nobody needs to know how far this is.
+            auto* const end = _data.obj_end + new_size;
+            for (auto* p = _data.obj_end; p != end; ++p)
+                new (cc::placement_new, p) T(args...);
+            _data.obj_end = end;
         }
+        else
+            for (isize i = 0; i < new_size; ++i)
+            {
+                new (cc::placement_new, _data.obj_end) T(args...);
+                _data.obj_end++;
+            }
     }
 
     /// Clears the container and resizes it to new_size, default-constructing all elements.
