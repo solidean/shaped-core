@@ -1685,6 +1685,42 @@ TEST("vector - resize_to_filled")
         CHECK(v[3] == 99);
         CHECK(v[6] == 99);
     }
+
+    SECTION("with a value of its own, in place and where it moves")
+    {
+        for (auto const capacity : {isize(3), isize(64)})
+        {
+            auto v = cc::vector<int>::create_filled(3, 10);
+            v[1] = 77;
+            v.reserve_back(capacity - 3);
+            v.resize_to_filled(40, v[1]);
+
+            CHECK(v.size() == 40);
+            CHECK(v[0] == 10);
+            CHECK(v[2] == 10);
+            for (auto i = 3; i < 40; ++i)
+                CHECK(v[i] == 77);
+        }
+    }
+
+    SECTION("members with initializers")
+    {
+        struct slot
+        {
+            int a = 3;
+            char b = 'x';
+            void* p = nullptr;
+        };
+        auto v = cc::vector<slot>();
+        v.resize_to_defaulted(20);
+        v[4].a = 5;
+        v.resize_to_defaulted(50);
+
+        CHECK(v.size() == 50);
+        CHECK(v[4].a == 5);
+        for (auto i = 20; i < 50; ++i)
+            CHECK((v[i].a == 3 && v[i].b == 'x' && v[i].p == nullptr));
+    }
 }
 
 TEST("vector - resize_down_to")
