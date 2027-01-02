@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import types
 from pathlib import Path
@@ -199,7 +200,7 @@ def _ship_while_main_moves(base: Path, gates_merges: bool, tries_merge: Callable
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
-        ship_gates_merges=gates_merges, ship_tries_merge=tries_merge, build_server=None, generated=()))
+        ship_gates_merges=gates_merges, ship_tries_merge=tries_merge, build_server=None, ship_after_hours=0.0, ship_at_once=(), generated=()))
     real, ship._dev = ship._dev, fake_dev
     real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     try:
@@ -261,7 +262,7 @@ def _ship_over_a_merge(base: Path, is_red: Callable[[Path], bool], gates_merges:
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
-        ship_gates_merges=gates_merges, ship_tries_merge=None, build_server=None, generated=()))
+        ship_gates_merges=gates_merges, ship_tries_merge=None, build_server=None, ship_after_hours=0.0, ship_at_once=(), generated=()))
     real, ship._dev = ship._dev, fake_dev
     real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     real_say, ship._say = ship._say, said.append
@@ -292,6 +293,87 @@ def test_live_a_red_gate_says_that_it_is_the_change(base: Path) -> None:
     assert after == "main c1 mine theirs", after
 
 
+def _wait(repo: Path, hours: float = 1.0, *argv: str) -> str | None:
+    ctx = types.SimpleNamespace(root=repo, policy=types.SimpleNamespace(ship_after_hours=hours, ship_at_once=("**/*.md",)))
+    return ship._wait_of(ctx, "main")
+
+
+def _commit_aged(repo: Path, name: str, minutes: int) -> None:
+    (repo / name).parent.mkdir(exist_ok=True)
+    _commit(repo, name)
+    _git(repo, "commit", "-q", "--amend", "--no-edit", f"--date=@{int(time.time()) - minutes * 60}")
+
+
+def test_live_work_waits_until_its_oldest_commit_is_old_enough(base: Path) -> None:
+    _, mine = _world(base)
+    assert _wait(mine) is None, "nothing is unpushed"
+    _commit_aged(mine, "a.cc", 20)
+    said = _wait(mine)
+    assert said is not None and "20 minutes old" in said and "--now" in said, said
+    assert _wait(mine, hours=0.0) is None, "a project that does not want it"
+    _commit_aged(mine, "b.cc", 61)
+    assert _wait(mine) is None
+    # Amended or not, it is as old as it was when it was first written.
+    _git(mine, "commit", "-q", "--amend", "-m", "again")
+    assert _wait(mine) is None
+    _commit_aged(mine, "c.cc", 1)
+    assert _wait(mine) is None, "the oldest counts"
+
+
+def test_live_text_waits_for_nothing(base: Path) -> None:
+    _, mine = _world(base)
+    _commit_aged(mine, "a.md", 1)
+    _commit_aged(mine, "docs/b.md", 1)
+    assert _wait(mine) is None
+    _commit_aged(mine, "a.cc", 1)
+    assert _wait(mine) is not None
+
+
+def test_live_what_others_pushed_is_no_work_of_ours(base: Path) -> None:
+    remote, mine = _world(base)
+    other = _clone(base, remote, "other")
+    _commit_aged(other, "theirs.cc", 300)
+    _git(other, "push", "-q", "origin", "main")
+    _commit_aged(mine, "mine.cc", 5)
+    _git(mine, "pull", "-q", "--no-rebase", "--no-edit")
+    said = _wait(mine)
+    assert said is not None and "5 minutes old" in said, said
+
+
+def test_live_a_ship_that_has_to_wait_gates_nothing_and_now_goes_past_it(base: Path) -> None:
+    remote, mine = _world(base)
+    _commit_aged(mine, "mine.cc", 5)
+    gates: list[str] = []
+
+    def fake_dev(ctx, *argv: str) -> int:
+        gates.append(argv[0])
+        return 0
+
+    def die(message: str) -> None:
+        raise AssertionError(message)
+
+    parser = argparse.ArgumentParser()
+    ship.add_parser(parser.add_subparsers())
+    ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
+        ship_gates_merges=False, ship_tries_merge=None, build_server=None, ship_after_hours=1.0, ship_at_once=(), generated=()))
+    real, ship._dev = ship._dev, fake_dev
+    real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (gates.append(argv[0]), (0, ""))[1]
+    said: list[str] = []
+    real_ui, ship.dev.ui.write_line = ship.dev.ui.write_line, said.append
+    code = None
+    try:
+        try:
+            ship.run(parser.parse_args(["ship"]), ctx)
+        except SystemExit as e:
+            code = e.code
+        # It is no error, and who chains a command behind it has to see that nothing was pushed.
+        assert code == 1 and "NOT YET" in said[0] and "ERROR" not in said[0] and gates == [], (code, said, gates)
+        ship.run(parser.parse_args(["ship", "--now"]), ctx)
+    finally:
+        ship._dev, ship._dev_captured, ship.dev.ui.write_line = real, real_captured, real_ui
+    assert "check" in gates and "mine.cc" in _git(remote, "log", "--format=%s", "main").split("\n"), gates
+
+
 def test_live_a_merge_is_gated_statically_by_default(base: Path) -> None:
     gates, log = _ship_while_main_moves(base, gates_merges=True)
     assert gates == ["check --fix --no-test", "check --slow", "check --fix --no-test"], gates
@@ -317,7 +399,7 @@ def _ship_with(base: Path, dev: Callable[..., int], closes: str = "") -> tuple[l
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
-        ship_gates_merges=False, ship_tries_merge=None, build_server=None, generated=()))
+        ship_gates_merges=False, ship_tries_merge=None, build_server=None, ship_after_hours=0.0, ship_at_once=(), generated=()))
     real, ship._dev = ship._dev, answer
     real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (answer(ctx, *argv), "1 finding in 1 file (1 fixable with --fix)")
     died = ""
@@ -423,7 +505,7 @@ def _ship_over_generated(base: Path, *flags: str, also: bool = False) -> tuple[P
     parser = argparse.ArgumentParser()
     ship.add_parser(parser.add_subparsers())
     ctx = types.SimpleNamespace(root=mine, die=die, policy=types.SimpleNamespace(
-        ship_gates_merges=False, ship_tries_merge=None, build_server=None, generated=(generated,)))
+        ship_gates_merges=False, ship_tries_merge=None, build_server=None, ship_after_hours=0.0, ship_at_once=(), generated=(generated,)))
     real, ship._dev = ship._dev, lambda ctx, *argv: 0
     real_captured, ship._dev_captured = ship._dev_captured, lambda ctx, *argv: (0, "")
     died = ""

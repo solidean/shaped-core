@@ -746,6 +746,11 @@ This is what makes a second `check` after a docs tweak, a flaky test or a no-op 
 `uv run dev.py ship` is the pull, gate, push chain as one command, and the one that should end a piece of work; `check` itself never pushes.
 It knows its own verdict, so there is no wrapper exit code to misread and no push after a gate that was not read.
 
+**A project where many sessions push may have it wait**: `Policy.ship_after_hours` is how old the oldest unpushed commit has to be before `ship` starts, 0 by default.
+Each push has every other ship merge again, so that fewer and larger ones are late less often.
+A commit counts from when it was first written, amended or not, and one that touches only `Policy.ship_at_once` does not wait, as text that no build reads.
+`--now` goes past it.
+
 1. It refuses uncommitted work, here and in every submodule.
    What gets pushed is commits, and this is also what keeps an edit out of a running gate.
    Then comes **the first look**, before anything is fetched, merged, closed or built: shaped-linter and clang-format over what the push sends, and the issue tracker.

@@ -64,6 +64,11 @@ class Policy:
     # With `ship_gates_merges` False, what a merge has to pass before it is pushed, given the context and the commit before the merge: a quick build.
     # It is called only where something came in, again for each later round, and False stops ship with the merge committed and nothing pushed.
     ship_tries_merge: Callable[[Context, str], bool] | None = None
+    # How many hours old the oldest unpushed commit has to be before `ship` starts, 0 for no wait: for a branch where so many ship that each is late again.
+    # It counts from when that commit was first written, so that work goes out in batches, and sessions at different times.
+    ship_after_hours: float = 0.0
+    # Globs of the paths that wait for nothing, as text that no build reads: a commit of these alone is no reason to wait.
+    ship_at_once: tuple[str, ...] = ()
     # Builds all that the test gate would build for that preset, and every test binary, in a way of the project's own; False has the gate build as ever.
     gate_builds: Callable[[Context, dev.Preset], bool] | None = None
     # What `ship` writes again where its merge conflicts in nothing else, instead of stopping at a conflict nobody has to judge.

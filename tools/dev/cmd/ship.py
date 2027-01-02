@@ -10,6 +10,8 @@ A push the remote rejected because it moved merges again and re-runs the static 
 the tests ran on this change already, and what came in was gated by whoever pushed it.
 A project whose `Policy.ship_gates_merges` is False gates once, its change with what the remote had as it began, and gates nothing of what it merges later.
 `Policy.ship_tries_merge` is what such a project has a merge pass all the same, a quick build, before the push.
+`Policy.ship_after_hours` has ship start only once the oldest unpushed commit is so old, so that many sessions of one branch push in batches; `--now` goes past it.
+Once it has started it goes on until it has pushed: who gives up behind the gate has paid for that already.
 A merge that conflicts only in files the project generates (`Policy.generated`) is finished by writing them again; any other conflict stops ship.
 A submodule's push is retried the same way, its own static gate re-run and its pointer bumped again, within the same rounds.
 
@@ -30,7 +32,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tools import dev
 from tools.dev import console
@@ -73,6 +75,9 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
                    help="Prove the build and the tests through the build server instead of the gate's build and test steps "
                         "(default: the project's BuildServer.ship_proof, off); needs the server opted in, "
                         "and runs the full gate whenever the server cannot prove")
+    p.add_argument("--now", action="store_true",
+                   help="Do not wait until the oldest unpushed commit is as old as the project wants (Policy.ship_after_hours): "
+                        "where nobody goes on in this checkout, where the branch is broken, or where somebody waits for the change")
     a.server(p)
     return p
 
@@ -117,6 +122,43 @@ def _dirty_z(repo: Path) -> list[str]:
     """`_dirty`, each name as it is and no rename as one line."""
     out = _git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
     return [line for line in out.stdout.split("\0") if line]
+
+
+def _oldest_waiting(repo: Path, branch: str, at_once: tuple[str, ...]) -> float | None:
+    """When the oldest unpushed commit was first written that has more than what goes at once, in seconds since 1970; None where there is none.
+
+    That is the author's date, which an amended commit keeps.
+    A merge has only what others pushed.
+    """
+    if _git(repo, "rev-parse", "--verify", "--quiet", f"origin/{branch}").returncode != 0:
+        return None  # never pushed, so nobody is there to be late behind
+    out = _git(repo, "log", "--no-merges", "--format=%x00%at", "--name-only", f"origin/{branch}..HEAD").stdout
+    oldest = None
+    for commit in out.split("\0")[1:]:
+        written, *paths = [line for line in commit.splitlines() if line]
+        if all(any(PurePosixPath(p).full_match(g) for g in at_once) for p in paths):
+            continue
+        oldest = min(oldest, float(written)) if oldest is not None else float(written)
+    return oldest
+
+
+def _wait_of(ctx: Context, branch: str) -> str | None:
+    """Why `ship` is not to start yet, None where it may."""
+    hours = ctx.policy.ship_after_hours
+    if hours <= 0:
+        return None
+    repos = [(ctx.root, branch)]
+    repos += [(ctx.root / s.path, s.branch) for s in lib.list_submodules(ctx.root) if s.branch is not None and _branch_of(ctx.root / s.path) == s.branch]
+    written = [t for repo, b in repos if (t := _oldest_waiting(repo, b, ctx.policy.ship_at_once)) is not None]
+    if not written:
+        return None
+    due = min(written) + hours * 3600
+    if time.time() >= due:
+        return None
+    return (f"ship: NOT YET, and nothing is wrong: the oldest unpushed commit is {(time.time() - min(written)) / 60:.0f} minutes old, "
+            f"and this project ships in batches of {hours:g} h; nothing was checked or pushed\n"
+            f"  commit, go on working, and ship after {time.strftime('%H:%M', time.localtime(due))}\n"
+            "  --now ships all the same: where nobody goes on in this checkout, where the branch is broken, or where somebody waits for the change")
 
 
 def _changed_during_gate(dirty: list[str], advice: str, whose: str = "the ") -> str:
@@ -602,6 +644,13 @@ def _ship(args: argparse.Namespace, ctx: Context, times: StepTimes) -> None:
         ctx.die("ship needs a checked-out branch here")
     if dirty := _dirty(ctx.root):
         ctx.die("ship needs every edit committed; uncommitted here:\n  " + "\n  ".join(dirty[:10]))
+
+    wait = None if args.now else _wait_of(ctx, branch)
+    if wait is not None:
+        dev.ui.write_line(console.yellow(wait))
+        # No error, and no push either, which whoever chains something behind it has to know.
+        if not args.dry_run:
+            sys.exit(1)
 
     if not args.dry_run:
         times.begin("first look")
