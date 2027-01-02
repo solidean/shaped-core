@@ -214,6 +214,63 @@ TEST("node_allocation - slab trim returns surplus fully-free slabs to backing")
     CHECK(trimmed_ring <= 3);
 }
 
+TEST("node_allocation - a trim gives back every slab without a node however many there are, and what lives stays")
+{
+    cc::node_allocator alloc(cc::default_node_memory_resource);
+    auto const idx = cc::node_class_index_for<T8B>();
+    int const usable = usable_slots<T8B>();
+
+    auto peak = cc::vector<cc::node_allocation<T8B>>();
+    for (int i = 0; i < usable * 200; ++i)
+        peak.push_back(cc::node_allocation<T8B>::create_from(alloc, u64(i)));
+    REQUIRE(ring_len(alloc, idx) == 200);
+    auto const is_kept = [&](int i) { return i % (usable * 50) == 7; };
+    auto kept = cc::vector<cc::node_allocation<T8B>>();
+    for (int i = 0; i < int(peak.size()); ++i)
+        if (is_kept(i))
+            kept.push_back(cc::move(peak[i]));
+    REQUIRE(kept.size() == 4);
+
+    SECTION("freed by the thread that made them")
+    {
+        peak.clear();
+    }
+#if CC_HAS_THREADS
+    SECTION("freed by another")
+    {
+        cc::native_thread::start([&peak] { peak.clear(); }).join();
+    }
+#endif
+    alloc.trim();
+    CHECK(ring_len(alloc, idx) == 5); // one of them is the spare
+    for (int i = 0; i < int(kept.size()); ++i)
+        CHECK(kept[i].ptr->value == u64(i * usable * 50 + 7));
+    // what has room is found again before a slab is made
+    for (int i = 0; i < usable * 5 - 4; ++i)
+        kept.push_back(cc::node_allocation<T8B>::create_from(alloc, u64(i)));
+    CHECK(ring_len(alloc, idx) == 5);
+}
+
+TEST("node_allocation - the slabs of a large phase go back as its thread allocates on")
+{
+    cc::node_allocator alloc(cc::default_node_memory_resource);
+    auto const idx = cc::node_class_index_for<T8B>();
+    int const usable = usable_slots<T8B>();
+    {
+        cc::vector<cc::node_allocation<T8B>> peak;
+        for (int i = 0; i < usable * 500; ++i)
+            peak.push_back(cc::node_allocation<T8B>::create_from(alloc, u64(i)));
+    }
+    REQUIRE(ring_len(alloc, idx) == 500);
+    for (int round = 0; round < 1000; ++round)
+    {
+        cc::vector<cc::node_allocation<T8B>> burst;
+        for (int i = 0; i < usable + 5; ++i)
+            burst.push_back(cc::node_allocation<T8B>::create_from(alloc, u64(i)));
+    }
+    CHECK(ring_len(alloc, idx) <= 3);
+}
+
 #if CC_HAS_THREADS
 TEST("node_allocation - remote drain reclaims cross-thread frees")
 {

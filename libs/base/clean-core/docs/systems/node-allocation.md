@@ -113,7 +113,8 @@ unhydrated ──refill──▶ owned(T) ──thread exit, has live nodes─�
 - **Trim.** On the cold allocation path only, never on free, a per-class counter gates a rare O(ring) sweep that returns surplus fully-free slabs to the backing resource.
   One fully-free spare is kept, so a steady working set never re-mallocs.
   The sweep drains every `remote`, so it rebuilds the available stack from what is left.
-  It skips a ring of more than 64 slabs, so the slabs of a big bulk phase stay with the thread after it is freed.
+  It relinks the ring in place, whatever its length, and the next sweep of a ring of more than 64 slabs waits for as many exhaustions as it has slabs, so a sweep stays paid for.
+  A thread that allocates no more sweeps no more: `cc::trim_thread_memory` does it for the thread that calls it, and so `node_allocator::trim`.
   A stable set of live nodes never produces a fully-free slab, so a long-lived thread never actually trims.
 
 The per-class orphan bins are `constinit` spinlocks rather than `std::mutex`, so they are never torn down and the main thread's allocator can reclaim safely even during static destruction.

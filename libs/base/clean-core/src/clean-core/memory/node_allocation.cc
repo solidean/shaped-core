@@ -108,10 +108,10 @@ void node_free_slab_to_backing(byte* base, cc::node_class_index idx)
     cc::default_memory_resource->deallocate_bytes(base, slab_size, slab_size, cc::default_memory_resource->userdata);
 }
 
-// how many cold-path (ring-exhaustion) entries to skip between trim sweeps, per class.
+// how many cold-path (ring-exhaustion) entries to skip between trim sweeps, per class, at the least: a ring longer than that waits for its length.
 // trim is a rare O(ring) sweep, so it is amortized.
 // a long-lived thread with a stable working set never produces a fully-free slab, so it never actually frees anything however often the sweep runs.
-constexpr u16 node_trim_period = 64;
+constexpr u32 node_trim_period = 64;
 
 // how many slabs one walk for remote frees visits before it refills: the walk is a clock hand, resuming where the last one stopped.
 // owner frees never wait for it, they list their slab at once; only a remote free into a full slab waits for the hand.
@@ -120,71 +120,66 @@ constexpr int node_walk_limit = 8;
 
 /// Reclaim surplus fully-free slabs of a class back to the backing resource, keeping the ring non-empty and
 /// retaining exactly one fully-free slab as a spare (so steady churn never re-mallocs). Cold path only.
-/// Rebuilds the available stack from what is left, so the remote frees it drained are listed too.
+/// Relinks the ring in place, however long it is, and rebuilds the available stack, so the remote frees it drained are listed too.
 void node_trim_ring(cc::node_allocator::slab_info& slabs, cc::node_class_index idx)
 {
-    byte* const hand = slabs.hand[isize(idx)];
-    if (hand == nullptr)
+    byte* const start = slabs.hand[isize(idx)];
+    if (start == nullptr)
         return;
 
-    // gather the ring into a local buffer; rings are small (bounded working set). skip if pathologically big.
-    constexpr int cap = 64;
-    byte* ring[cap];
-    int n = 0;
-    for (byte* cur = hand;;)
-    {
-        if (n == cap)
-            return; // unexpectedly large ring: leave it alone this sweep
-        ring[n++] = cur;
-        cur = cc::node_slab_next_for_base(cur);
-        if (cur == hand)
-            break;
-    }
-
-    // survivors = every non-fully-free slab, plus one fully-free spare; free the rest.
-    // never empties the ring.
     byte* const old_head = slabs.slab_base[isize(idx)];
+    byte*& available = slabs.available[isize(idx)];
+    available = nullptr;
+
+    // survivors = every non-fully-free slab, plus the first fully-free one as a spare; free the rest.
+    byte* first = nullptr;
+    byte* last = nullptr;
     bool head_survives = false;
-    byte* survivors[cap];
-    int s = 0;
     bool kept_spare = false;
-    for (int i = 0; i < n; ++i)
+    u32 count = 0;
+    for (byte* cur = start;;)
     {
-        if (node_slab_drain_and_is_fully_free(ring[i], idx))
-        {
-            if (!kept_spare)
-                kept_spare = true;
-            else
-            {
-                node_free_slab_to_backing(ring[i], idx);
-                continue;
-            }
-        }
-        head_survives |= ring[i] == old_head;
-        survivors[s++] = ring[i];
-    }
-
-    // rebuild the cyclic ring from the survivors (s >= 1 always: a non-empty ring keeps >= 1 slab)
-    for (int i = 0; i < s; ++i)
-        *cc::node_slab_next_ptr_for_base(survivors[i]) = survivors[(i + 1) % s];
-    byte* const head = head_survives ? old_head : survivors[0];
-    slabs.slab_base[isize(idx)] = head;
-    slabs.hand[isize(idx)] = survivors[0];
-
-    // every survivor but the head is listed if it has room and marked full if not; the head is never marked
-    slabs.available[isize(idx)] = nullptr;
-    for (int i = 0; i < s; ++i)
-    {
-        if (survivors[i] == head)
-            node_slab_clear_full(survivors[i]);
-        else if (node_slab_free_bits(survivors[i]) != 0)
-        {
-            node_slab_clear_full(survivors[i]);
-            node_push_available(slabs, idx, survivors[i]);
-        }
+        byte* const next = cc::node_slab_next_for_base(cur); // read before a free clobbers it
+        if (node_slab_drain_and_is_fully_free(cur, idx) && cc::exchange(kept_spare, true))
+            node_free_slab_to_backing(cur, idx);
         else
-            node_slab_mark_full(survivors[i]);
+        {
+            // every survivor but the head is listed if it has room and marked full if not; the head is never marked
+            if (cur == old_head)
+                head_survives = true;
+            else if (node_slab_free_bits(cur) != 0)
+            {
+                node_slab_clear_full(cur);
+                node_push_available(slabs, idx, cur);
+            }
+            else
+                node_slab_mark_full(cur);
+
+            if (last == nullptr)
+                first = cur;
+            else
+                *cc::node_slab_next_ptr_for_base(last) = cur;
+            last = cur;
+            ++count;
+        }
+        if (next == start)
+            break;
+        cur = next;
     }
+    *cc::node_slab_next_ptr_for_base(last) = first;
+    slabs.hand[isize(idx)] = first;
+
+    if (!head_survives)
+    {
+        // it was fully free beside the spare, which is listed then
+        CC_ASSERT(available != nullptr, "a freed head leaves a spare with room");
+        slabs.slab_base[isize(idx)] = available;
+        available = node_slab_available_next_for_base(available);
+    }
+
+    // an exhaustion adds at most one slab, so a sweep of a ring is paid by as many exhaustions as it is long
+    slabs.trim_gate[isize(idx)] = 0;
+    slabs.trim_at[isize(idx)] = cc::max(node_trim_period, count);
 }
 
 #if CC_HAS_THREADS
@@ -495,16 +490,20 @@ byte* cc::node_allocator::refill_slabs_and_allocate_node_bytes(node_class_index 
     return _resource->refill_slabs_and_allocate_node_bytes(_slabs, idx, _resource->userdata);
 }
 
+void cc::node_allocator::trim()
+{
+    for (isize ci = 0; ci < isize(cc::node_class_index::small_count); ++ci)
+        node_trim_ring(_slabs, cc::node_class_index(ci));
+}
+
 byte* cc::node_allocator::allocate_node_bytes_non_fast(node_class_index idx)
 {
     // rare, gated trim: return surplus fully-free slabs (from a past watermark) to the backing resource.
     // cold path only, so the hot alloc/free codegen is unchanged; a stable working set never trims (no slab
     // is ever fully free), so long-lived threads pay nothing but an occasional cheap counter bump + walk.
-    if (_slabs.slab_base[isize(idx)] != nullptr && ++_slabs.trim_gate[isize(idx)] >= node_trim_period)
-    {
-        _slabs.trim_gate[isize(idx)] = 0;
+    if (_slabs.slab_base[isize(idx)] != nullptr
+        && ++_slabs.trim_gate[isize(idx)] >= cc::max(node_trim_period, _slabs.trim_at[isize(idx)]))
         node_trim_ring(_slabs, idx);
-    }
 
     byte* const head = _slabs.slab_base[isize(idx)];
     if (head == nullptr) [[unlikely]]

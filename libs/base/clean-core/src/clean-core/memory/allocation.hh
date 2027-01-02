@@ -57,7 +57,7 @@ namespace impl
 enum class cc::memory_trim : cc::u8
 {
     expired, // what the allocator already meant to give back: its delayed purges past their delay
-    all,     // everything it holds freed: the thread's empty pages, and every purge pending
+    all,     // everything it holds freed: the thread's empty slabs of nodes and empty pages, and every purge pending
 };
 
 namespace cc
@@ -66,7 +66,8 @@ namespace cc
 /// mimalloc keeps what a thread frees for that thread to reuse, and runs a delayed purge only when some thread collects:
 /// a pool thread that frees a large phase's memory and then idles, or allocates elsewhere, keeps it resident indefinitely.
 /// Only the owning thread can free its pages, so each thread that should give memory back calls this itself.
-/// mimalloc: mi_collect(how == memory_trim::all). The system resource: nothing.
+/// The slabs of the thread's nodes that hold none any more go first, where `how` is memory_trim::all (node_allocator::trim).
+/// mimalloc: mi_collect(how == memory_trim::all). The system resource: nothing more.
 /// About as costly as walking the thread's pages: meant after a large phase, not per allocation.
 void trim_thread_memory(memory_trim how = memory_trim::all);
 

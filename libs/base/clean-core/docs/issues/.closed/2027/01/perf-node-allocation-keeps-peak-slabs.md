@@ -2,11 +2,13 @@
 created: 2026-11-28
 refs:
   - file: libs/base/clean-core/src/clean-core/memory/node_allocation.cc
+closed: 2027-01-02
+resolution: fixed
 ---
 
 # Node allocation: a thread keeps the slabs of its peak once its ring passes 64
 
-`node_trim_ring` gathers a class's ring into a buffer of 64 slabs and leaves a longer ring alone, as [node-allocation.md](../systems/node-allocation.md) says.
+`node_trim_ring` gathers a class's ring into a buffer of 64 slabs and leaves a longer ring alone, as [node-allocation.md](../../../../systems/node-allocation.md) says.
 So every slab a thread's peak needed stays with that thread after its nodes are freed, empty, for as long as the thread lives.
 
 Measured: a workload on a 15-worker `async_thread_pool` that allocates bursts of 32-byte nodes on the workers and frees most of them on other threads.

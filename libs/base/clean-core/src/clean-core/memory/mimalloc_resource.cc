@@ -4,6 +4,7 @@
 #include <clean-core/common/macros.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/memory/large_allocations.hh>
+#include <clean-core/memory/node_allocation.hh>
 #include <clean-core/thread/atomic.hh>
 #include <mimalloc-stats.h>
 #include <mimalloc.h>
@@ -180,6 +181,8 @@ void cc::publish_thread_memory_usage()
 
 void cc::trim_thread_memory(memory_trim how)
 {
+    if (auto* const nodes = cc::get_default_node_allocator(); nodes != nullptr && how == memory_trim::all)
+        nodes->trim(); // first, as the slabs it frees leave empty pages
     // forced, mimalloc also frees the thread's empty pages and purges every arena now, whatever the purge delay
     mi_collect(how == memory_trim::all);
 }

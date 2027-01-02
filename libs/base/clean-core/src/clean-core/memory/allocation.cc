@@ -4,6 +4,7 @@
 #include <clean-core/common/macros.hh>
 #include <clean-core/common/utility.hh>
 #include <clean-core/memory/large_allocations.hh>
+#include <clean-core/memory/node_allocation.hh>
 #include <clean-core/thread/atomic.hh>
 
 #include <cstdlib>
@@ -136,8 +137,10 @@ void cc::publish_thread_memory_usage()
     // the platform's malloc counts nothing to publish
 }
 
-void cc::trim_thread_memory(memory_trim)
+void cc::trim_thread_memory(memory_trim how)
 {
+    if (auto* const nodes = cc::get_default_node_allocator(); nodes != nullptr && how == memory_trim::all)
+        nodes->trim();
     // the platform's malloc decides for itself what it returns
 }
 #endif

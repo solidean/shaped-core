@@ -351,7 +351,9 @@ public:
 
         // per-class cold-path counter: gates the rare O(ring) trim sweep (see node_trim_ring). Allocator-side
         // bookkeeping only -- the hot path never reads it, so it does not touch slab metadata or codegen.
-        cc::u16 trim_gate[isize(node_class_index::small_count)] = {};
+        cc::u32 trim_gate[isize(node_class_index::small_count)] = {};
+        // the count at which the next sweep runs, from the length the last one left the ring at
+        cc::u32 trim_at[isize(node_class_index::small_count)] = {};
     };
 
     // ctors
@@ -406,6 +408,10 @@ public:
         // all else goes through fallback paths (local empty: drain remote / walk ring / refill)
         return this->allocate_node_bytes_non_fast(idx);
     }
+
+    /// Gives every slab without a live node back to the backing resource, but for one of each class.
+    /// A walk of all slabs of this allocator, by its own thread: meant after a large phase, as cc::trim_thread_memory does it.
+    void trim();
 
 private:
     // fallback when the current slab is either not allocated or doesn't have free slots
